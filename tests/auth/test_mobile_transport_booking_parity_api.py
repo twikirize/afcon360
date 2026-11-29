@@ -252,10 +252,8 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
     assert len(quote_data["route_geometry"]) == 3
     assert quote_data["route_identity"]
 
-    selected = next(
-        option for option in quote_data["options"]
-        if option["vehicle_class"] == "comfort"
-    )
+    assert quote_data["options"]
+    selected = quote_data["options"][0]
     with app.app_context():
         quote_facts = road_measurements_from_quote(
             load_fare_quote(selected["quote_token"])
@@ -295,8 +293,9 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
             idempotency_key=idempotency_key,
             is_deleted=False,
         ).one()
+        saved_public_id = saved_request.public_id
         metadata = saved_request.request_metadata or {}
-        assert request_body["data"]["request_id"] == saved_request.public_id
+        assert request_body["data"]["request_id"] == saved_public_id
         assert metadata["distance_basis"] == "road_network"
         assert metadata["distance_km"] == pytest.approx(quote_facts["distance_km"])
         assert metadata["route_duration_s"] == pytest.approx(quote_facts["route_duration_s"])
@@ -307,7 +306,7 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
             user_id=rider_id, is_deleted=False
         ).count() == 0
 
-    assert dispatched == [saved_request.public_id]
+    assert dispatched == [saved_public_id]
 
 
 def test_native_scheduled_airport_booking_uses_booking_service_without_early_dispatch(
