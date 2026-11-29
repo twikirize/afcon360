@@ -18,7 +18,11 @@ from app.transport.models import Currency, VehicleClass
 from app.transport.services import fare_service
 from datetime import datetime
 
-from app.transport.services.fare_quote_service import issue_fare_quote, money_amount
+from app.transport.services.fare_quote_service import (
+    build_route_snapshot,
+    issue_fare_quote,
+    money_amount,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +160,25 @@ class RideOptionsResource(Resource):
                 "error": exc.message,
             }, 503
 
-        distance_km = route["distance_km"]
+        from app.utils.exceptions import ValidationError
+        try:
+            route_snapshot = build_route_snapshot(
+                pickup=pickup,
+                dropoff=dropoff,
+                distance_km=route["distance_km"],
+                route_duration_s=route["duration_s"],
+                route_provider=route["provider"],
+                route_geometry=route["geometry"],
+            )
+        except ValidationError as exc:
+            logger.warning("Ride-options route snapshot rejected: %s", exc)
+            return {
+                "success": False,
+                "code": "ROUTING_UNAVAILABLE",
+                "error": "A verified driving route could not be prepared. Please try again.",
+            }, 503
+
+        distance_km = route_snapshot["distance_km"]
         distance_basis = route["distance_basis"]
 
         # The fare engine currently denominates transport quotes in its own
@@ -200,7 +222,8 @@ class RideOptionsResource(Resource):
                     dropoff=dropoff,
                     distance_km=distance_km,
                     route_duration_s=route["duration_s"],
-                    route_provider=route["provider"],
+                    route_provider=route_snapshot["route_provider"],
+                    route_geometry=route_snapshot["route_geometry"],
                     quoted_at=quote_at,
                 )
             except Exception as exc:
@@ -236,8 +259,9 @@ class RideOptionsResource(Resource):
                 "distance_basis": distance_basis,
                 "duration_s":     route["duration_s"],
                 "duration_minutes": route["duration_minutes"],
-                "route_provider": route["provider"],
-                "route_geometry": route["geometry"],
+                "route_provider": route_snapshot["route_provider"],
+                "route_geometry": route_snapshot["route_geometry"],
+                "route_identity": route_snapshot["route_identity"],
                 "options":        options,
                 "note": (
                     "Fare estimate only. This endpoint does not query driver "
