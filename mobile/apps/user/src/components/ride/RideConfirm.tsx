@@ -16,6 +16,7 @@ type RideConfirmProps = {
   dropoff: { label: string } | null;
   selectedQuote: Quote | null;
   distanceKm: number | null;
+  durationSeconds: number | null;
   schedule: "now" | "later";
   scheduledAt: string;
   vip: boolean;
@@ -35,6 +36,7 @@ export function RideConfirm({
   dropoff,
   selectedQuote,
   distanceKm,
+  durationSeconds,
   schedule,
   scheduledAt,
   vip,
@@ -49,6 +51,12 @@ export function RideConfirm({
   onBackToWhere,
 }: RideConfirmProps) {
   const fmtSchedule = schedule === "later" ? scheduledAt.replace("T", " ") : "Leaving now";
+  const durationMinutes = durationSeconds == null ? null : Math.max(0, Math.ceil(durationSeconds / 60));
+  const durationLabel = durationMinutes == null
+    ? null
+    : durationMinutes >= 60
+      ? Math.floor(durationMinutes / 60) + "h " + (durationMinutes % 60) + "m"
+      : durationMinutes + " min";
   const displayCurrency = selectedQuote?.display_currency ?? selectedQuote?.currency ?? "USD";
   const displayAmount = selectedQuote?.display_amount ?? selectedQuote?.fare_total ?? 0;
   const displayApprox = selectedQuote?.display_is_approximate === true;
@@ -66,7 +74,10 @@ export function RideConfirm({
       <StatusPill tone={schedule === "later" ? "gold" : "green"}>
         {schedule === "later" ? "Pickup scheduled" : "Leaving now"}
       </StatusPill>
-      <Text style={styles.helperText}>{fmtSchedule}</Text>
+      <Text style={styles.helperText}>
+        {fmtSchedule} · Road route {distanceKm != null ? Number(distanceKm).toFixed(1) + " km" : "—"}
+        {durationLabel ? " · approx. " + durationLabel : ""}
+      </Text>
       <View style={styles.summary}>
         <View style={styles.summaryRow}>
           <Text style={styles.summaryLabel}>Pickup</Text>

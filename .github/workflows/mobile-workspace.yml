@@ -234,6 +234,8 @@ jobs:
         run: pnpm navigation:check
       - name: Verify Android journey expectations match the current rider screen
         run: node scripts/check-user-journey-ui-contracts.mjs
+      - name: Verify native GEO road-route and service-area presentation
+        run: node scripts/check-user-road-route-contract.mjs
       - name: Test Android authenticated-journey field scrolling
         run: |
           python -m py_compile scripts/verify-user-authenticated-journey.py
