@@ -6,6 +6,10 @@ const contractPath = path.join(root, "scripts/user-ride-screen-contract.json");
 const journeyPath = path.join(root, "scripts/verify-user-authenticated-journey.py");
 const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
 const journey = fs.readFileSync(journeyPath, "utf8");
+const journeyTestsPath = path.join(root, "scripts/test-user-authenticated-journey.py");
+const workflowPath = path.resolve(root, "../.github/workflows/mobile-workspace.yml");
+const journeyTests = fs.readFileSync(journeyTestsPath, "utf8");
+const workflow = fs.readFileSync(workflowPath, "utf8");
 
 if (!Array.isArray(contract.requiredVisibleText) || contract.requiredVisibleText.length < 10) {
   throw new Error("Rider UI contract must include the visible booking controls, not an empty or partial list.");
@@ -54,6 +58,17 @@ if (
 ) {
   missing.push(
     "Android journey must scroll the rider search panel and refresh the UI hierarchy when a later input is clipped."
+  );
+}
+
+if (
+  !journeyTests.includes("test_scroll_targets_inner_search_panel_not_outer_page") ||
+  !journeyTests.includes("test_missing_destination_is_revealed_before_it_is_tapped") ||
+  !workflow.includes("python -m py_compile scripts/verify-user-authenticated-journey.py") ||
+  !workflow.includes("python scripts/test-user-authenticated-journey.py")
+) {
+  missing.push(
+    "The Android field-scroll recovery must have a Python unit test and run before emulator execution."
   );
 }
 

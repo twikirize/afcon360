@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Unit tests for the Android authenticated-journey input recovery helpers."""
+from __future__ import annotations
+
+import unittest
+import xml.etree.ElementTree as ET
+from unittest.mock import call, patch
+
+import verify_user_authenticated_journey as journey
+
+
+def make_ui_tree(*, destination_visible: bool, destination_focused: bool = False) -> ET.Element:
+    """Build the relevant part of a native UIAutomator hierarchy."""
+    destination = ""
+    if destination_visible:
+        destination = (
+            '<node class="android.widget.EditText" text="" '
+            'content-desc="Destination" focused="'
+            + ("true" if destination_focused else "false")
+            + '" bounds="[170,510][900,590]" />'
+        )
+
+    xml = (
+        '<hierarchy>'
+        '<node class="android.widget.ScrollView" scrollable="true" '
+        'bounds="[0,0][1080,2300]">'
+        '<node class="android.widget.ScrollView" scrollable="true" '
+        'bounds="[100,300][980,780]">'
+        '<node class="android.widget.EditText" text="AFCON360E2ENoSuchPickup" '
+        'content-desc="Pickup" focused="false" bounds="[170,380][900,470]" />'
+        + destination
+        + '</node></node></hierarchy>'
+    )
+    return ET.fromstring(xml)
+
+
+class RiderInputScrollTests(unittest.TestCase):
+    def test_scroll_targets_inner_search_panel_not_outer_page(self) -> None:
+        root = make_ui_tree(destination_visible=False)
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertTrue(
+                journey.scroll_input_container_into_view("Destination", root)
+            )
+
+        adb.assert_called_once_with(
+            "shell", "input", "swipe", "540", "693", "540", "405", "420"
+        )
+
+    def test_missing_destination_is_revealed_before_it_is_tapped(self) -> None:
+        before_scroll = make_ui_tree(destination_visible=False)
+        after_scroll = make_ui_tree(destination_visible=True)
+        focused = make_ui_tree(
+            destination_visible=True,
+            destination_focused=True,
+        )
+        tree_sequence = [before_scroll, after_scroll, focused]
+
+        with (
+            patch.object(journey, "dump_tree", side_effect=tree_sequence),
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_edit_field("Destination", attempts=2)
+
+        commands = [entry.args for entry in adb.call_args_list]
+        self.assertIn(
+            ("shell", "input", "swipe", "540", "693", "540", "405", "420"),
+            commands,
+        )
+        self.assertIn(("shell", "input", "tap", "535", "550"), commands)
+
+    def test_does_not_swipe_when_no_scrollable_parent_contains_pickup(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.EditText" '
+            'content-desc="Pickup" focused="false" bounds="[10,10][300,80]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertFalse(
+                journey.scroll_input_container_into_view("Destination", root)
+            )
+        adb.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
