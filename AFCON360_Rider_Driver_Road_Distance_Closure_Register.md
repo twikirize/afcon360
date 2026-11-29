@@ -1,0 +1,550 @@
+# AFCON360 — Rider & Driver Road-Distance Closure Register
+
+> **Purpose:** This is the single working checklist for closing the road-distance, route display, fare, and driver journey across AFCON360. Every change, test, review, and deployment proof should be checked against this register. Do not mark an item complete without evidence.
+>
+> **Baseline reviewed:** 29 November 2026  
+> **Backend reference:** `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`  
+> **Native Rider work:** PR [#165](https://github.com/twikirize/afcon360/pull/165), head `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`  
+> **Native Rider integration base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`  
+> **Latest referenced CI run:** [Main workflow #856](https://github.com/twikirize/afcon360/actions/runs/46231855076)  
+> **Document status:** Initial register created from the findings reviewed on 29 November 2026. Update the status and evidence sections as work progresses.
+
+---
+
+## 1. How to use this register
+
+This file is intended to remain in the repository and be updated throughout implementation. Use it at the start and end of each work session.
+
+### Status key
+
+- `[x]` **Done and evidenced** — implementation and the required verification are complete; record the commit, PR, test, or runtime evidence.
+- `[ ]` **Not done** — work remains.
+- `[/]` **In progress** — work has started but its acceptance criteria are not yet met.
+- `[?]` **Needs investigation / proof** — code or configuration may exist, but its behavior or live state has not been verified.
+- `[!]` **Blocked** — work cannot proceed until the stated dependency is resolved.
+- `[-]` **Not applicable / intentionally excluded** — explain why; do not use this to hide unfinished work.
+
+### Rules for checking items off
+
+1. **Code present is not the same as behavior proven.** Mark an implementation item done only after its acceptance criteria and relevant tests pass.
+2. **Keep each client separate.** Rider website, native User APK, Driver PWA, and native Driver APK each need their own proof.
+3. **Do not infer production readiness from CI.** Production routing configuration, service-area policy, and provider health need runtime verification.
+4. **Do not hide failures.** For CI failures, record the first failing command and its original log. Do not change tests or increase timeouts just to make a run green without identifying the cause.
+5. **No fallback to straight-line distance for fare or navigation.** A routing failure must be explicit and fail safely. Straight-line distance remains valid for intended proximity/matching calculations.
+6. **No production writes, configuration changes, migrations, deployment, OTA publication, PR merge, or destructive operation without the owner's explicit approval.**
+7. At the end of each work session, update **Work log**, **Current blockers**, and the affected checkboxes below.
+
+### Completion standard
+
+A section is not closed because its code was written. It is closed when the acceptance criteria pass, the evidence is recorded, the relevant clients are covered, and the associated closure gate is satisfied.
+
+---
+
+## 2. Scope: the four experiences that must agree
+
+| Experience | What must be proven | Baseline status |
+|---|---|---|
+| Rider website | Road distance, duration, and route geometry are used consistently for ride options, displayed fare, and commitment | **Implemented on reviewed `main`; runtime proof still required** |
+| Native User / Rider APK | Native Rider requests the canonical GEO road route, shows the same route and quote facts, and fails safely | **PR #165 implements much of this; merge-base/backend alignment and full ride-journey proof remain** |
+| Driver PWA / web dashboard | Driver offer shows the passenger trip's road distance and duration; active trip provides a useful route experience | **Offer summary partly implemented; active-trip route experience remains incomplete** |
+| Native Driver APK | Driver offers and active trips show the relevant road facts and route/navigation information | **Not yet implemented/proven in the reviewed native Driver app** |
+
+**Important:** A successful Rider login test is not a successful route-quote test. A successful Rider test does not close Driver work. A route displayed on a fare-options screen does not by itself prove the driver receives and follows the same route.
+
+---
+
+## 3. The four distance concepts — preserve the distinction
+
+These measurements serve different purposes and must never be presented as if they were interchangeable.
+
+| Measurement | Meaning | Correct use | Must not be used as |
+|---|---|---|---|
+| **Passenger trip road distance** | GEO driving-route distance from pickup to destination | Fare calculation, Rider quote, Driver offer, passenger-trip overview | Driver-to-pickup distance or actual odometer distance |
+| **Passenger trip road duration** | GEO driving-route estimate from pickup to destination | Rider estimate, Driver offer, trip overview | Live driver pickup ETA or guaranteed completion time |
+| **Driver-to-pickup distance / ETA** | Route or live estimate from the driver's current valid location to the pickup | Driver approach/pickup experience; refresh as location changes | Passenger trip distance or fare distance |
+| **Actual distance travelled** | Distance derived from the real trip trace, with appropriate validation/map matching | Post-trip operational reporting, mileage, analytics, or agreed billing rules | The pre-trip quoted route estimate |
+| **Straight-line proximity** | Haversine/geodesic distance between coordinates | Driver matching, candidate ranking, spatial radius checks, bounding-box/proximity logic where intended | Fare distance, route display, driving ETA, or navigation |
+
+### Distance-model acceptance checklist
+
+- [x] Backend ride-options path is designed to request GEO road routing and return road distance, duration, provider, basis, and geometry on the reviewed `main` baseline.
+- [x] Fare quote v2 signs core road-route fare facts: distance basis, trip coordinates, road distance, route duration, provider, quote time, fare amount/version, and currency/service/vehicle facts.
+- [x] Straight-line proximity in driver matching is intentionally retained; it is not a fare/navigation fallback.
+- [ ] Add and prove a distinct driver-to-pickup ETA/route flow; do not reuse the passenger trip duration for this.
+- [ ] Decide and implement actual travelled-distance telemetry/map-matching separately if actual kilometres are required by the product.
+- [ ] Ensure product labels identify whether a displayed duration is **passenger trip estimate** or **driver pickup ETA**.
+
+---
+
+## 4. Shared backend and GEO checklist
+
+**Reviewed source baseline:** `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`.
+
+### 4.1 Road routing and ride-options contract
+
+- [x] `app/transport/api/ride_options_routes.py` checks the service-area policy before requesting the driving route.
+- [x] Ride-options uses the shared `measure_road_route` service and returns road distance, `distance_basis`, duration, route provider, and route geometry.
+- [x] `app/transport/services/road_distance_service.py` validates route resolution, distance/duration, provider, and geometry.
+- [x] Routing errors are explicit (`ROUTING_UNAVAILABLE`); the reviewed service does not silently replace an unavailable driving route with Haversine distance.
+- [ ] Run and record focused backend tests for success, provider failure, invalid geometry, invalid distance/duration, and route-service timeout/unavailability.
+- [ ] Verify the API response contract in an integrated test using the same backend revision as the mobile/client journey.
+
+**Source files:**
+- `app/transport/api/ride_options_routes.py`
+- `app/transport/services/road_distance_service.py`
+- `docs/transport/nodes/ROAD-DISTANCE-FARE-02-contract.md`
+- `docs/geo/nodes/ROUTING-01-contract.md`
+
+### 4.2 Fare quote integrity and booking persistence
+
+- [x] `app/transport/services/fare_quote_service.py` signs the core route/fare facts in quote v2, including road-network basis, coordinates, road distance, duration, and provider.
+- [x] `BookingService` and `RideRequestService` validate and consume signed quote facts rather than trusting client-supplied fare metrics.
+- [x] Reviewed booking/request persistence carries road distance, distance basis, duration, and provider facts.
+- [ ] Close the route-geometry continuity gap: the signed fare quote currently does **not** bind the route geometry or a geometry hash/identity.
+- [ ] Decide the bounded route-snapshot format and retention policy (for example, compact encoded polyline in existing metadata where safe and appropriate).
+- [ ] Ensure the route snapshot is tied to the exact accepted quote and cannot be replaced by client-supplied geometry.
+- [ ] Add tests proving the accepted booking/request retains the exact route identity associated with the fare quote.
+- [ ] Review payload size, JSONB/metadata limits, privacy implications, and retention before choosing persistence. Avoid a DB migration unless the existing schema is genuinely insufficient.
+
+**Important architecture decision:** The Driver should ideally see the same route geometry that informed the accepted Rider fare. Recalculating later may produce a different path after the routing provider's road graph changes.
+
+**Source files:**
+- `app/transport/services/fare_quote_service.py`
+- `app/transport/services/booking_service.py`
+- `app/transport/services/ride_request_service.py`
+- `docs/transport/nodes/ROAD-DISTANCE-FARE-02-contract.md`
+
+### 4.3 Service-area enforcement
+
+- [x] Shared service-area assessment code exists in `app/geo/service_areas.py`.
+- [x] Reviewed code paths include service-area checks for transport geocoding, ride options, mobile service-area check, route preview, booking/request creation, and driver matching.
+- [x] Driver matching has an area assessment path intended to exclude drivers whose fresh canonical location is outside the permitted pickup service area when the policy is enabled.
+- [ ] Verify the active owner-managed service-area policy and configured polygons in the target runtime/database.
+- [ ] Confirm whether the legacy `SystemConfig` fallback or owner-managed configuration is authoritative in each environment.
+- [ ] Confirm service-area policy is enabled for the intended operating area; the reviewed default configuration has `enabled=False`.
+- [ ] Prove server-side rejection for pickup outside service area, destination outside service area, and a policy change between search and commitment.
+- [ ] Confirm the frontend's displayed service-area result never overrides the server's final decision.
+
+**Not yet proven:** The existence of service-area code does not prove that the live production geofence is enabled or configured correctly.
+
+**Source files:**
+- `app/geo/service_areas.py`
+- `docs/geo/nodes/SERVICE-AREAS-01-contract.md`
+- `docs/transport/nodes/RIDER-ROAD-ROUTE-PREVIEW-01-contract.md`
+
+### 4.4 Straight-line matching — retain intentionally
+
+- [x] Reviewed `matching_service.py` uses `straight_line_distance_m` from GEO for driver proximity/ranking.
+- [x] GEO routing contract distinguishes route distance from straight-line proximity helpers; proximity/radius/bounding-box use is not to be converted indiscriminately to road distance.
+- [ ] Add/confirm tests that matching proximity remains correct and is not accidentally coupled to fare-route distance.
+- [ ] Add/confirm tests that a driver with stale/missing/invalid canonical location is not treated as a valid nearby candidate.
+
+**Source:** `app/transport/services/matching_service.py` and `docs/geo/nodes/ROUTING-01-contract.md`.
+
+### 4.5 Route preview and secure Driver route access
+
+- [x] Public rider route-preview endpoint exists at `POST /api/transport/route-preview`, with rate limiting, service-area checks, and fail-closed route serialization.
+- [ ] Do not use the public Rider route-preview endpoint as a substitute for an authenticated, assignment-authorized Driver active-trip route API.
+- [ ] Design a Driver route API that proves the authenticated driver is assigned/authorized for the booking before returning route facts or geometry.
+- [ ] Provide compatible session-authenticated access for Driver PWA and bearer-authenticated access for native Driver, using shared business/service logic.
+- [ ] Never trust client-supplied booking IDs, driver IDs, or route geometry as authorization evidence.
+- [ ] Ensure unassigned drivers, other drivers, cancelled/expired assignments, and unrelated users cannot retrieve the route.
+- [ ] Add API authorization tests for both PWA and native bearer-auth flows.
+
+**Source:** `app/transport/api/route_preview_routes.py`.
+
+---
+
+## 5. Rider website checklist
+
+**Baseline finding:** Reviewed `main` backend supports road-based ride options and fare facts. The website Rider flow was assessed as implemented in the previous review, but this register requires a fresh end-to-end proof before the website gate is closed.
+
+- [x] Backend ride-options contract supplies road route facts and geometry for the Rider journey on the reviewed `main` revision.
+- [ ] Verify the website Ride Options UI displays road distance and the corresponding estimated duration from the same response used for the fare.
+- [ ] Verify the website map draws the returned road geometry, not a straight line between pickup and destination.
+- [ ] Verify fare selection and confirmation preserve the same quote facts; no client recalculation or straight-line substitution.
+- [ ] Verify editing pickup/destination invalidates the old route and old fare quote.
+- [ ] Verify a failed or stale route cannot leave an old route/fare looking current.
+- [ ] Verify route/provider failure gives a clear safe error and does not allow commitment with a fabricated straight-line fare.
+- [ ] Verify service-area errors are clear and prevent ride commitment.
+- [ ] Capture browser screenshots or E2E evidence for a successful ride-options journey and the important failure states.
+
+**Gate status:** `[/]` Backend capability reviewed; current website UI/runtime proof should be recorded before declaring full Rider website closure.
+
+---
+
+## 6. Native User / Rider APK checklist — PR #165
+
+**PR:** [#165 — feat(mobile): show GEO road routes in native ride flow](https://github.com/twikirize/afcon360/pull/165)  
+**Head:** `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`  
+**Base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`  
+**State at review:** Open, Ready for Review, mergeable. Not merged. Do not publish OTA or merge without approval.
+
+### 6.1 Implementation reviewed in PR #165
+
+- [x] Added route-geometry and service-area result types in `mobile/apps/user/src/components/ride/types.ts`.
+- [x] Added validation for route geometry finite values, coordinate range, and shape in `utils.ts`.
+- [x] `PlaceSearchField.tsx` uses transport-scoped geocoding (`service=transport`) and requires a fresh service-area verdict before accepting a candidate.
+- [x] Removed the client-side place-search cache so current service-area policy is not bypassed by stale cached candidates.
+- [x] `RideScreen.tsx` clears stale route/quote state when location or service changes or a request fails.
+- [x] GPS and map-pin locations are rechecked through `/api/geo/service-area/check` before ride options are requested.
+- [x] Native Rider calls `/api/mobile/v1/transport/ride-options` and requires `distance_basis === "road_network"`, finite distance/duration, and valid route geometry; it does not fall back to straight-line distance.
+- [x] Passes the received route geometry through the Rider selection/confirmation experience.
+- [x] `MapProvider.tsx` renders the supplied road geometry in its Leaflet WebView and removes the false dashed pickup-to-destination connector.
+- [x] If route geometry is not available, the map shows locations without drawing a misleading straight connector.
+- [x] `RideChoose.tsx` shows road distance/duration and handles map tile failure; corrected `StyleSheet.absoluteFillObject` to `StyleSheet.absoluteFill`.
+- [x] `RideConfirm.tsx` shows road distance and duration.
+- [x] `RideWhere.tsx` no longer tells the Rider that the fare distance is straight-line; it explains that route information appears with ride options.
+- [x] Added mobile road-route contract check script and workflow integration.
+
+### 6.2 CI evidence reviewed
+
+- [x] Workflow validation run #72 (`46231855073`) succeeded.
+- [x] Main workflow run #856 (`46231855076`) succeeded for the checks described in the review.
+- [x] User-focused Expo dependency and TypeScript checks passed.
+- [x] Strict `pnpm user:typecheck` passed.
+- [x] Android and iOS Expo bundle exports passed.
+- [x] Prebuild integration session-security tests passed.
+- [x] Authenticated Android journey passed for login, protected flows, session restore/logout, and application of an updated JS bundle on an isolated preview OTA channel using a cached APK.
+
+**Limit of this proof:** The successful Android journey was not a complete road-route ride-options → quote → confirmation → booking journey. The Android native compatibility matrix was skipped. No OTA was published.
+
+### 6.3 Outstanding PR #165 integration and journey proof
+
+- [ ] Reconcile/update the PR branch against current `main` using a normal, non-force-push process.
+- [ ] Confirm the resulting PR merge revision includes the current backend GEO road-routing and service-area implementation.
+- [ ] Re-run the backend/client tests against the same merge revision; do not accept a mobile-only test against an obsolete backend.
+- [ ] Add/run an authenticated Android Rider journey that reaches ride options and verifies road distance, duration, provider/basis, and route geometry.
+- [ ] Verify fare selection and confirmation use the exact road facts returned by the server.
+- [ ] Verify changing pickup/destination clears route and quote and forces fresh server validation.
+- [ ] Verify unsupported service area and route-provider failure are handled safely in the native app.
+- [ ] Verify map tile failure does not invalidate the quote and does not draw an invented straight route.
+- [ ] Record iOS/native bundle proof as required by the release gate; distinguish bundle export from runtime device/simulator proof.
+- [ ] Review the skipped Android native compatibility matrix and decide whether any compatibility proof is required before release.
+- [ ] Obtain explicit approval before PR merge or OTA publication.
+
+### 6.4 Important base-branch mismatch
+
+At the time of review, the native integration base was **14 commits behind current `main`**. On that base, the ride-options backend still used the older straight-line planner, and the newer `app/transport/services/road_distance_service.py` and `app/geo/service_areas.py` were not present. The mobile PR's own checks therefore could not, on their own, prove the Rider journey against the current backend implementation.
+
+**Required resolution:** test the actual PR merge revision, not only the mobile head or the stale base. The workflow was corrected to check out the PR merge revision for E2E; keep that behavior and confirm the merge revision truly contains the expected backend code.
+
+**CI failure diagnostic note:** Earlier Android emulator logs showed a shell exit code around emulator termination, a disabled-snapshot notice, and shutdown wait/kill messages. Those cleanup messages alone do not identify the first failing command. For any recurrence, inspect the first non-zero command, test report, and logcat before changing code, tests, or timeout settings.
+
+---
+
+## 7. Driver PWA / web dashboard checklist
+
+### 7.1 Offer summary — partial implementation already present
+
+- [x] `OfferService.enrich_offer()` includes road distance, distance basis, estimated passenger-trip duration, route duration seconds, and route provider when those facts are available on the booking.
+- [x] Driver PWA offer summary displays road-route distance and approximate driving minutes when the booking has road-network facts.
+- [x] Offer UI labels the road-route fare/distance context.
+- [x] Existing comments distinguish full passenger-trip driving duration from live driver pickup ETA.
+- [ ] Verify the actual offer JSON delivered to the PWA contains the expected route facts for a real road-based booking.
+- [ ] Verify the PWA renders sensible behavior for older bookings that lack road-route facts; do not mislabel missing data as road distance.
+- [ ] Verify a driver cannot accept an offer using stale or altered client-side fare/distance facts.
+
+**Source files:** `app/transport/services/offer_service.py`, `templates/transport/driver/driver_dashboard.html`.
+
+### 7.2 Active trip — outstanding
+
+- [x] Active Trip focus card currently displays an estimated distance field.
+- [ ] Update active trip summary to explicitly label the passenger trip's road distance and estimated duration when present.
+- [ ] Display a clear fallback state for legacy bookings without road-route data; do not invent route facts.
+- [ ] Add active-trip map/route presentation using the authorized route snapshot/API, not a straight line.
+- [ ] Show the correct trip phase: driver-to-pickup before pickup; pickup-to-destination after passenger pickup.
+- [ ] Provide a separate live pickup ETA when the driver is approaching the Rider; do not reuse passenger-trip duration.
+- [ ] Provide safe map/provider error handling and an appropriate navigation handoff if in-app navigation is not available.
+- [ ] Prove only the assigned driver can access the active-trip route.
+
+### 7.3 Driver map distinction
+
+- [x] Existing `static/js/modules/transport/driver-dashboard-map.js` is a driver-location/demand map, not a passenger active-trip navigation map.
+- [ ] Do not treat the demand map as proof of active-trip route support.
+- [ ] Add/extend the active-trip route workspace separately, respecting assignment authorization and route-snapshot integrity.
+
+---
+
+## 8. Native Driver APK checklist
+
+**Baseline finding:** The reviewed native Driver app does not yet display road-route facts or route geometry. This work is separate from PR #165, which concerns the native User/Rider app.
+
+### 8.1 Offers
+
+- [ ] Extend the native Driver offer type to include road distance, distance basis, passenger-trip estimated duration, and route provider where available.
+- [ ] Confirm `/api/mobile/v1/driver/offers` returns the server-enriched offer facts on the current backend.
+- [ ] Render the passenger trip road distance and estimated duration in the native offer UI.
+- [ ] Clearly distinguish passenger trip distance/duration from the driver's distance/ETA to pickup.
+- [ ] Ensure missing legacy route facts show a neutral “route estimate unavailable” state rather than a straight-line estimate.
+- [ ] Ensure offer state changes, expiry, and acceptance do not leave stale route facts on screen.
+
+### 8.2 Active trips
+
+- [ ] Extend the native active-trip response with authorized route facts and route access appropriate to the assigned driver.
+- [ ] Add a route view for the correct journey phase: driver → pickup before pickup, pickup → destination after pickup.
+- [ ] Show passenger trip road distance/duration only as the passenger-leg estimate.
+- [ ] Add separate pickup ETA/route behavior based on the driver's fresh location.
+- [ ] Handle missing/invalid route, tile/network errors, revoked assignment, cancellation, and trip completion safely.
+- [ ] Ensure only the assigned driver can retrieve the route.
+
+### 8.3 Native implementation / build impact
+
+- [ ] Inspect existing `mobile/apps/driver` dependencies and workspace conventions before selecting a map implementation.
+- [ ] Do not casually add a native maps dependency. Determine whether a WebView/shared map approach is viable and whether the chosen change requires a new APK build.
+- [ ] If a native dependency or native configuration changes, update the correct build profile and verify the resulting APK; a JavaScript bundle check alone is insufficient.
+- [ ] Add Driver-specific typecheck, unit/contract tests, Android bundle/build checks, and an authenticated Driver journey.
+- [ ] Add iOS checks if/when the Driver iOS target is supported and part of the release scope.
+
+### 8.4 Known reviewed baseline details
+
+- Native Driver home: `mobile/apps/driver/app/(tabs)/index.tsx` fetches driver profile, offers, and active trips, but its offer model/UI omits road distance, basis, duration, and provider.
+- Native Driver trips: `mobile/apps/driver/app/(tabs)/trips.tsx` shows pickup/dropoff and trip state but no road-route information or route map.
+- Driver mobile API: `app/auth/mobile_api.py` proxies `/api/mobile/v1/driver/offers` to the shared offer resource. The active-trip response currently does not include passenger road distance, basis, duration, provider, or route geometry.
+- Native Driver location permissions reviewed are foreground-only; the driver can request/publish location. Background tracking was not established by the review and should not be assumed.
+
+---
+
+## 9. Routing provider and production readiness checklist
+
+**Critical:** GEO Valhalla was disabled by default in the reviewed configuration. Code support does not mean production route requests are currently being served by a healthy routing provider.
+
+- [ ] Identify the actual routing provider and endpoint configured for each runtime serving Transport requests.
+- [ ] Confirm the required secure configuration, including `GEO_VALHALLA_ENABLED=true` and `GEO_VALHALLA_URL=...` where Valhalla is the intended provider.
+- [ ] Confirm credentials/secrets are not committed or exposed in logs.
+- [ ] Confirm routing provider health from every relevant runtime/network location (web app, mobile API/backend, worker if it performs routing).
+- [ ] Confirm timeouts, retry policy, connection failure behavior, and bounded response sizes.
+- [ ] Prove a successful route returns valid distance, duration, provider identity, and geometry.
+- [ ] Prove provider unavailable/timeout/invalid response fails closed and does not fall back to Haversine for fare or navigation.
+- [ ] Confirm provider health monitoring/alerts and useful operational logs exist.
+- [ ] Confirm service-area policy and provider availability are checked in the actual production environment before opening ride booking.
+- [ ] Record production proof (timestamp, environment, provider health result, sanitized response evidence, and responsible approval).
+
+**No production configuration has been inspected or changed as part of the baseline review recorded here.** Do not assume production routing is enabled.
+
+---
+
+## 10. End-to-end scenario test matrix
+
+Use these scenarios as the shared test suite across clients. Record which client(s) each test covers. A scenario is not globally complete until every applicable client is checked.
+
+| ID | Scenario | Expected result | Rider web | User APK | Driver PWA | Driver APK | Backend/API |
+|---|---|---|---|---|---|---|---|
+| S01 | Normal supported-area ride | Road distance, passenger-trip duration, route geometry, fare, and provider are consistent | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S02 | Route is materially longer than straight line | Fare/UI use road distance, not Haversine | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S03 | Routing provider unavailable | Clear failure; no straight-line fare/navigation fallback | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S04 | Provider returns malformed geometry or invalid metrics | Response rejected; no misleading route or quote | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S05 | Rider changes pickup or destination after route loads | Old geometry and old quote are cleared; new server validation required | [ ] | [ ] | N/A | N/A | [ ] |
+| S06 | Quote expires or client tampers with route/fare facts | Server rejects invalid quote/claims; client cannot set fare distance | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S07 | Pickup/destination outside configured service area | Server rejects request/commitment with clear reason | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S08 | Service-area policy changes between search and commitment | Server rechecks current policy and rejects if now unsupported | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S09 | Driver matching with nearby/far-away drivers | Straight-line proximity remains a matching signal; valid area/location rules apply | N/A | N/A | [ ] | [ ] | [ ] |
+| S10 | Driver receives a road-based offer | Passenger trip road distance/duration/basis are correct and clearly labelled | N/A | N/A | [ ] | [ ] | [ ] |
+| S11 | Driver approaches pickup | Driver-to-pickup ETA is separate and refreshes; it is not passenger trip duration | N/A | N/A | [ ] | [ ] | [ ] |
+| S12 | Driver starts passenger trip | Driver sees the accepted passenger route snapshot or its verified equivalent | N/A | N/A | [ ] | [ ] | [ ] |
+| S13 | Map tiles/network fail while route facts are valid | Route/fare facts remain accurate; UI does not invent a straight line | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S14 | Trip completes | Quoted road estimate remains distinct from actual travelled distance; actual km only shown if separately measured | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S15 | Cross-client parity | Same accepted quote facts and route identity are represented consistently across Rider and assigned Driver clients | [ ] | [ ] | [ ] | [ ] | [ ] |
+
+**Scenario evidence format:** Test ID, client/platform, environment, backend SHA, app/client SHA, test command or E2E run URL, expected result, actual result, log/screenshot reference, and date.
+
+---
+
+## 11. CI and release verification checklist
+
+- [x] Mobile workspace workflow was corrected to check out the PR merge revision for E2E rather than testing only `head.sha`.
+- [x] Main workflow run #856 succeeded for the checks described in the previous review.
+- [ ] Keep merge-revision checkout for PR E2E and verify the tested merge revision includes backend commits required by the client.
+- [ ] Run focused backend routing/quote/booking/service-area tests.
+- [ ] Run focused Rider website tests for route display, quote integrity, and failure states.
+- [ ] Run Rider native typecheck/contract/unit tests and complete ride journey on a matching backend.
+- [ ] Run Driver PWA tests for offer facts, active trip, pickup ETA separation, and route authorization.
+- [ ] Run native Driver typecheck/contract/unit tests and authenticated journey.
+- [ ] Run required Android build/device/emulator compatibility tests for each app whose native code/dependencies changed.
+- [ ] Run iOS bundle/build or simulator proof where included in the supported release target.
+- [ ] For any emulator failure, record the first non-zero command, test report, and logcat; do not diagnose from emulator cleanup text alone.
+- [ ] Verify CI does not rely on a missing Redis/Socket.IO service if the test actually requires those services; classify environment failures separately from product failures.
+- [ ] Record exact commit SHAs and workflow URLs in the evidence register.
+
+**Existing CI links:**
+- Workflow validation #72: `https://github.com/twikirize/afcon360/actions/runs/46231855073`
+- Main workflow #856: `https://github.com/twikirize/afcon360/actions/runs/46231855076`
+
+---
+
+## 12. Recommended implementation order
+
+Use this order to avoid polishing a client against an outdated API or implementing duplicate route logic.
+
+1. [ ] **Synchronize native Rider PR #165 with current `main`.** Preserve the PR merge-revision E2E behavior; no force push.
+2. [ ] **Prove the Rider quote journey end to end.** Use the same backend revision as the mobile merge revision; prove road facts, route geometry, quote, confirmation, and failure behavior.
+3. [ ] **Close route snapshot integrity.** Bind the accepted route geometry/identity to the signed quote and persist a bounded snapshot or equivalent server-owned reference.
+4. [ ] **Add an assignment-authorized Driver route API.** Share business logic across PWA session auth and native bearer auth; prove authorization boundaries.
+5. [ ] **Complete Driver PWA offer and active-trip experience.** Add road facts to active trip and correct phase-specific route/ETA behavior.
+6. [ ] **Complete native Driver offer and active-trip experience.** Inspect map dependencies first; identify APK rebuild implications.
+7. [ ] **Add distinct driver-to-pickup ETA.** Do not repurpose passenger-trip duration.
+8. [ ] **Verify service-area policy and routing provider in runtime.** Code defaults are not production proof.
+9. [ ] **Run the cross-client scenario matrix and close all gates.** Record all evidence against this register.
+10. [ ] **Only after approval, merge/release/deploy.** No merge, production config change, deployment, or OTA publication is implied by this checklist.
+
+---
+
+## 13. Closure gates
+
+All six gates must be satisfied before calling the Rider–Driver road-route experience complete.
+
+### Gate G1 — Shared backend / fare integrity
+
+- [ ] GEO route service is the single authority for passenger fare distance and duration.
+- [ ] Quote is signed, validated, and consumed without trusting client metrics.
+- [ ] Route identity/geometry is preserved for the accepted booking.
+- [ ] Routing/provider failure is fail-closed; no Haversine fallback for fare/navigation.
+- [ ] Matching proximity remains separately tested and intentionally straight-line where appropriate.
+
+**Baseline:** Core road-distance and quote implementation exists on reviewed `main`; geometry binding/snapshot and full proof remain open.
+
+### Gate G2 — Rider website
+
+- [ ] Website shows the road route, road distance, and passenger-trip duration associated with the current fare quote.
+- [ ] Route/quote invalidation, service-area, and routing-failure states pass.
+- [ ] End-to-end evidence recorded.
+
+**Baseline:** Backend capability reviewed; current end-to-end UI/runtime evidence must be recorded.
+
+### Gate G3 — Native User / Rider APK
+
+- [ ] PR #165 is aligned to current backend and merge revision is tested.
+- [ ] Native route/fare/confirmation journey passes.
+- [ ] Failure, stale-selection, and service-area cases pass.
+- [ ] Release/build requirements are satisfied and approval obtained.
+
+**Baseline:** Most intended Rider implementation is in PR #165; it is open/unmerged and the full route journey is not yet proven.
+
+### Gate G4 — Driver PWA
+
+- [ ] Offers show the correct passenger trip road distance and duration.
+- [ ] Active trip shows the relevant route facts and route view.
+- [ ] Pickup ETA is separate from passenger trip duration.
+- [ ] Driver route access is assignment-authorized.
+
+**Baseline:** Offer summary is partly implemented; active-trip route experience and authorization proof remain.
+
+### Gate G5 — Native Driver APK
+
+- [ ] Offers show correct passenger road facts.
+- [ ] Active trip shows the authorized route in the correct trip phase.
+- [ ] Pickup ETA remains separate.
+- [ ] Native map/build requirements and authenticated Driver E2E pass.
+
+**Baseline:** Not yet implemented/proven in the reviewed native Driver client.
+
+### Gate G6 — Production/runtime proof
+
+- [ ] Routing provider is enabled/configured and healthy in the target runtime.
+- [ ] Service-area policy is active and correct for the intended operating area.
+- [ ] Production route success and safe failure are proven.
+- [ ] Monitoring, logs, and operational response are adequate.
+- [ ] Release is approved and evidence is recorded.
+
+**Baseline:** Not proven. The reviewed GEO Valhalla default was disabled; production configuration was not inspected or changed in the baseline review.
+
+---
+
+## 14. Evidence register
+
+Add a row whenever a meaningful implementation or test is completed. Do not leave the evidence as “passed” without a link, SHA, or reproducible command.
+
+| Date | Item / scenario | Client / layer | Commit SHA / PR | Test command or workflow URL | Result | Evidence / notes |
+|---|---|---|---|---|---|---|
+| 2026-11-29 | Baseline code and architecture review | Shared backend + all four clients | `main` `414ca37cbb27fd8dbeca7e5b472f72d94c479220` | Review record summarized into this register | Reviewed | Rider backend road routing exists; geometry-to-Driver continuity, Driver client parity, and production runtime proof remain |
+| 2026-11-29 | Native Rider implementation | User APK | PR #165, head `3c88d52b9818f965631d0a473e9f59f4e4bb40ff` | PR #165 | Open / partially verified | Implementation reviewed; merge-base alignment and full road-route E2E remain |
+| 2026-11-29 | Workflow validation #72 | Mobile CI | Run `46231855073` | `https://github.com/twikirize/afcon360/actions/runs/46231855073` | Passed | Workflow validation |
+| 2026-11-29 | Main workflow #856 | Mobile CI / authenticated User journey | Run `46231855076` | `https://github.com/twikirize/afcon360/actions/runs/46231855076` | Passed with stated scope | Does not prove full road-route ride journey; Android native compatibility matrix skipped |
+| | | | | | | |
+
+---
+
+## 15. Current blockers and decisions
+
+Keep this section current. Remove a blocker only when its resolution is evidenced.
+
+| ID | Blocker / decision | Impact | Resolution required | Status |
+|---|---|---|---|---|
+| B01 | Native Rider PR base is 14 commits behind current `main` | Mobile checks may not exercise the current road-routing backend | Reconcile branch; test the actual PR merge revision with current backend | [ ] Open |
+| B02 | Fare quote does not bind route geometry/hash | Driver may not be able to reproduce the exact route associated with the accepted Rider fare | Choose and implement signed route identity + bounded snapshot/server-owned reference | [ ] Open |
+| B03 | No assignment-authorized Driver active-trip route API established | Driver route display cannot safely rely on the public Rider preview | Add shared route service with PWA session and native bearer authorization | [ ] Open |
+| B04 | Driver PWA active-trip route experience is incomplete | Offer preview is not full Driver route parity | Add road facts and phase-specific route experience | [ ] Open |
+| B05 | Native Driver omits road facts and route experience | Driver APK does not have road-route parity | Implement offer and active-trip UI/API contract, plus test/build gates | [ ] Open |
+| B06 | Passenger trip duration and driver pickup ETA are distinct but pickup ETA flow is not proven | Driver may see a misleading estimate | Implement and label separate live pickup ETA | [ ] Open |
+| B07 | GEO Valhalla default is disabled; production configuration not checked | Road routing may not be active in production | Inspect/health-check runtime configuration with explicit approval for changes | [?] Needs runtime proof |
+| B08 | Service-area default policy has `enabled=False`; live policy not inspected | Service-area enforcement may not be active in production | Verify owner-managed policy/polygons and test live behavior | [?] Needs runtime proof |
+| B09 | Actual travelled distance is not part of the reviewed route-estimate scope | Do not confuse estimate with real trip mileage | Decide separately whether GPS trace/map-matching is required | [?] Product decision |
+
+### Decisions to record
+
+- **Route snapshot format:** ______________________________________________
+- **Snapshot storage / retention approach:** _______________________________
+- **Driver navigation approach (embedded map vs handoff):** ________________
+- **Pickup ETA source and refresh rule:** __________________________________
+- **Actual travelled-distance scope (yes/no/later):** _______________________
+- **Production route provider and owner:** ________________________________
+- **Release approval reference:** _________________________________________
+
+---
+
+## 16. Work log — append an entry after each work session
+
+Use this template for each new session. Keep older entries; this gives us a traceable history of what changed and why.
+
+### Work session template
+
+```text
+Date:
+Objective:
+Branch / PR:
+Starting commit SHA:
+Files inspected or changed:
+Findings:
+Changes made:
+Tests run:
+First failing command (if any):
+Test / CI evidence:
+Scenarios checked (S01–S15):
+Gates affected (G1–G6):
+Items checked off in this register:
+Outstanding items / blockers:
+Next smallest safe action:
+Production/merge/OTA action? (must state “No” unless explicitly approved):
+```
+
+### Work-session history
+
+#### 2026-11-29 — Initial findings consolidated
+
+- Reviewed baseline: `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`.
+- Reviewed Rider native PR #165 and CI evidence #72 / #856.
+- Confirmed core backend road-route/fare facts exist on current `main`.
+- Confirmed straight-line matching proximity is intentional and must not be indiscriminately replaced.
+- Identified route-geometry binding/snapshot as the key Rider-to-Driver continuity gap.
+- Identified Driver PWA active-trip and native Driver parity gaps.
+- Production routing-provider configuration and live service-area policy remain unverified.
+- No PR merge, production configuration change, deployment, or OTA publication was performed as part of this review.
+
+---
+
+## 17. Final definition of done
+
+AFCON360's Rider–Driver road-distance work is complete only when all the following are true:
+
+- [ ] The passenger fare is based on a valid GEO driving route, with no straight-line fallback.
+- [ ] The Rider sees the route, road distance, and passenger-trip duration that belong to the selected fare quote.
+- [ ] The accepted booking retains a verifiable reference to the exact route used for that quote.
+- [ ] The assigned Driver sees the same passenger-trip route identity/facts, subject to the correct trip phase.
+- [ ] Driver-to-pickup ETA is separate, current, and clearly labelled.
+- [ ] Straight-line distance is retained only for the intended proximity/matching uses and is covered by tests.
+- [ ] Service-area checks are active and enforced server-side in the intended operating area.
+- [ ] Rider website, native User APK, Driver PWA, and native Driver APK have each passed their applicable end-to-end scenarios.
+- [ ] Routing provider health and production behavior are proven in the actual target runtime.
+- [ ] All six closure gates are checked, evidence is recorded, and release actions have explicit approval.
+
+**Until these criteria are met, describe the work as “partially implemented / in progress,” not “fully complete.”**
