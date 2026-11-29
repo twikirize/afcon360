@@ -1,0 +1,61 @@
+name: Native Driver road-route contract
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "mobile/apps/driver/**"
+      - "mobile/scripts/check-driver-road-route-contract.mjs"
+      - "mobile/pnpm-lock.yaml"
+      - "mobile/package.json"
+      - "mobile/pnpm-workspace.yaml"
+      - ".github/workflows/native-driver-road-route.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches:
+      - chore/native-user-backend-main-alignment-20261129
+    paths:
+      - "mobile/apps/driver/**"
+      - "mobile/scripts/check-driver-road-route-contract.mjs"
+      - "mobile/pnpm-lock.yaml"
+      - "mobile/package.json"
+      - "mobile/pnpm-workspace.yaml"
+      - ".github/workflows/native-driver-road-route.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  native-driver-road-route:
+    name: Driver route contract, typecheck and Android bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Install locked mobile workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify Native Driver road-route contract
+        run: node scripts/check-driver-road-route-contract.mjs
+
+      - name: Type-check Native Driver
+        run: pnpm driver:typecheck
+
+      - name: Bundle Native Driver for Android
+        run: pnpm --filter @afcon360/driver-app exec expo export --platform android --output-dir /tmp/afcon360-driver-android
+
