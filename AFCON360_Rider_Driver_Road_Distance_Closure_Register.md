@@ -100,14 +100,14 @@ These measurements serve different purposes and must never be presented as if th
 
 ### 4.2 Fare quote integrity and booking persistence
 
-[/] Draft PR #167 upgrades the signed quote to v3 and binds route geometry plus a SHA-256 route identity; focused CI passed (499 tests on each of PostgreSQL 15/18), but the PR remains draft/unmerged.
+- [/] Draft PR #167 upgrades the signed quote to v3 and binds route geometry plus a SHA-256 route identity; focused CI passed (499 tests on each of PostgreSQL 15/18), but the PR remains draft/unmerged.
 - [x] `BookingService` and `RideRequestService` validate and consume signed quote facts rather than trusting client-supplied fare metrics.
 - [x] Reviewed booking/request persistence carries road distance, distance basis, duration, and provider facts.
-[/] Route geometry and identity are bound to quote v3 on PR #167; snapshot round-trip and changed-geometry identity tests passed on PostgreSQL 15/18. Review/merge acceptance remains open.
-[/] Implemented bounded precision-six encoded polyline (max 4,096 points / 65,536 encoded characters); long-term archive/retention policy still needs confirmation.
-[/] Quote signature and recomputed route identity bind endpoints, provider, distance, duration and encoded geometry; focused CI passed. Long-term archive/retention policy remains open.
-[/] Direct Booking/RideRequest snapshot, conversion, Rider response/quote parity and tamper tests passed in the selected PR #167 PostgreSQL 15/18 suite. PR remains draft/unmerged.
-[/] Snapshot is compact and bounded; existing Booking/RideRequest JSONB fields are used; no model/schema/migration changes. Retention review remains open.
+- [/] Route geometry and identity are bound to quote v3 on PR #167; snapshot round-trip and changed-geometry identity tests passed on PostgreSQL 15/18. Review/merge acceptance remains open.
+- [/] Implemented bounded precision-six encoded polyline (max 4,096 points / 65,536 encoded characters); long-term archive/retention policy still needs confirmation.
+- [/] Quote signature and recomputed route identity bind endpoints, provider, distance, duration and encoded geometry; focused CI passed. Long-term archive/retention policy remains open.
+- [/] Direct Booking/RideRequest snapshot, conversion, Rider response/quote parity and tamper tests passed in the selected PR #167 PostgreSQL 15/18 suite. PR remains draft/unmerged.
+- [/] Snapshot is compact and bounded; existing Booking/RideRequest JSONB fields are used; no model/schema/migration changes. Retention review remains open.
 
 **Important architecture decision:** The Driver should ideally see the same route geometry that informed the accepted Rider fare. Recalculating later may produce a different path after the routing provider's road graph changes.
 
@@ -147,12 +147,12 @@ These measurements serve different purposes and must never be presented as if th
 ### 4.5 Route preview and secure Driver route access
 
 - [x] Public rider route-preview endpoint exists at `POST /api/transport/route-preview`, with rate limiting, service-area checks, and fail-closed route serialization.
-[x] A separate authenticated API has been added in draft PR #167; the public preview is not used for Driver route retrieval.
-[x] Shared `DriverRouteService` filters by authenticated DriverProfile, booking reference, active status and non-deleted row; focused regression tests passed on PostgreSQL 15/18 in PR #167.
-[x] Session and native bearer endpoints call the same assigned-route response/service boundary; Native-auth PostgreSQL contract workflow 46301683827 passed.
-[x] API accepts a public booking reference only; driver identity comes from the authenticated profile; geometry is read from verified server metadata.
-[x] Active status and assignment are part of the database query; other/unassigned references return 404; cancelled/expired statuses are excluded.
-[x] Native bearer allow/deny/error and unauthenticated session checks passed in PR #167 Native-auth workflow 46301683827.
+- [x] A separate authenticated API has been added in draft PR #167; the public preview is not used for Driver route retrieval.
+- [x] Shared `DriverRouteService` filters by authenticated DriverProfile, booking reference, active status and non-deleted row; focused regression tests passed on PostgreSQL 15/18 in PR #167.
+- [x] Session and native bearer endpoints call the same assigned-route response/service boundary; Native-auth PostgreSQL contract workflow 46301683827 passed.
+- [x] API accepts a public booking reference only; driver identity comes from the authenticated profile; geometry is read from verified server metadata.
+- [x] Active status and assignment are part of the database query; other/unassigned references return 404; cancelled/expired statuses are excluded.
+- [x] Native bearer allow/deny/error and unauthenticated session checks passed in PR #167 Native-auth workflow 46301683827.
 
 **Source:** `app/transport/api/route_preview_routes.py`.
 
