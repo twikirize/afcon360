@@ -139,6 +139,33 @@ class TestOfferApiContract:
         assert offer["vehicle"]["license_plate"] is not None
         assert offer["vehicle"]["make"] == "Toyota"
 
+    def test_road_route_offer_never_falls_back_to_rounded_booking_column(
+            self, app, client, monkeypatch):
+        from app.transport.models import Booking
+
+        driver = _seed_driver(app)
+        vehicle_id = _make_ready(app, driver)
+        rider = _seed_driver(app)
+        _, ref = _make_rich_booking(app, rider.id)
+
+        with app.app_context():
+            booking = Booking.query.filter_by(
+                booking_reference=ref, is_deleted=False
+            ).one()
+            metadata = dict(booking.booking_metadata or {})
+            metadata.pop("distance_km", None)
+            booking.booking_metadata = metadata
+            db.session.commit()
+
+        _offer(app, monkeypatch, ref, driver.driver_profile_id, vehicle_id)
+        _login(client, driver)
+        response = client.get("/api/transport/drivers/me/offers")
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        offer = response.get_json()["data"]["offers"][0]
+        assert offer["distance_basis"] == "road_network"
+        assert offer["distance_km"] is None
+
     def test_internal_ids_not_exposed(self, app, client, monkeypatch):
         driver = _seed_driver(app)
         vehicle_id = _make_ready(app, driver)
