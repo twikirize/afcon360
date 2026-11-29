@@ -15,7 +15,7 @@ const template = fs.readFileSync(
 assert.match(template, /data-route-url="\/api\/transport\/drivers\/me\/trips\/\{\{ active_trip\.booking_reference \}\}\/route"/);
 assert.match(template, /id="driverPassengerRouteMap"/);
 assert.match(template, /Passenger trip route/);
-assert.match(template, /Driver-to-pickup navigation and live pickup ETA are separate/);
+assert.match(template, /Driver-to-pickup navigation and pickup ETA are separate/);
 assert.match(template, /driver-passenger-route\.js/);
 
 assert.match(script, /distance_basis !== 'road_network'/);
