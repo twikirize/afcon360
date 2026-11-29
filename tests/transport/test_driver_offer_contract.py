@@ -339,10 +339,12 @@ class TestOfferCardRenders:
         assert ref in body
         assert "2 pax" in body
         assert "Comfort" in body
-        assert "Fare estimate:" in body
-        assert "USD" in body
-        assert "150" in body
-        assert "Est. 7.5 km" in body
+        # Signed road-network values use explicit road-route labels; the
+        # approximate/planning labels are reserved for legacy estimates.
+        assert "Road-route fare: USD 150" in body
+        assert "Road route 7.5 km" in body
+        assert "Planning fare estimate" not in body
+        assert "Fare estimate — approx. distance" not in body
         assert "expires in" in body
         # The estimate must never read as earnings, payout or guarantee
         # (scoped to the offer card: the unrelated Earnings panel has
