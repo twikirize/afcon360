@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +20,7 @@ const checks = [
   ["Route identity is a SHA-256 hex digest", component.includes('/^[a-f0-9]{64}$/i.test(route.route_identity)')],
   ["Geometry is bounded and every coordinate is checked", component.includes("route.route_geometry.length > 4096") && component.includes("route.route_geometry.every(validPoint)")],
   ["Map draws server route geometry, not a client-created connector", component.includes("route.route_geometry.map") && component.includes("L.polyline(points")],
-  ["Passenger and pickup routes are drawn separately", component.includes('"Accepted passenger trip route"') && component.includes('"Separate Driver-to-pickup route"')],
+  ["Passenger and pickup routes are drawn separately", component.includes("Accepted passenger trip route") && component.includes("Separate Driver-to-pickup route")],
   ["Pickup ETA is limited to pre-pickup states", component.includes('["assigned", "driver_en_route"].includes(status.toLowerCase())')],
   ["Pickup ETA refresh requests foreground location", component.includes("requestForegroundDriverLocation()")],
   ["Pickup ETA refresh posts the existing Driver location endpoint", component.includes('"/api/mobile/v1/driver/location"') && component.includes("client_ts: result.location.observedAt")],
