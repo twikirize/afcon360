@@ -26,6 +26,8 @@ const checks = [
   ["Pickup ETA refresh posts the existing Driver location endpoint", component.includes('"/api/mobile/v1/driver/location"') && component.includes("client_ts: result.location.observedAt")],
   ["No background tracking is started by route panel", !component.includes("startLocationUpdatesAsync") && !component.includes("watchPositionAsync")],
   ["Route errors never produce straight-line fallback", component.includes("No straight-line route is shown") && component.includes("setPassengerRoute(null)") && component.includes("setPickupRoute(null)")],
+  ["Inline map WebView blocks non-about:blank top-level navigation", component.includes('onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}')],
+  ["Map WebView does not enable DOM storage", !component.includes("domStorageEnabled")],
   ["WebView dependency is declared in the Driver app", appPackage.dependencies?.["react-native-webview"] === "14.0.1"],
   ["WebView dependency is present in Driver lockfile importer", lockfile.includes("  apps/driver:") && lockfile.slice(lockfile.indexOf("  apps/driver:"), lockfile.indexOf("  apps/user:")).includes("      react-native-webview:")]
 ];
