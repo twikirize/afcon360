@@ -145,3 +145,136 @@ def test_driver_route_allows_only_booking_column_rounding_difference(app, monkey
         )
 
     assert result["distance_km"] == pytest.approx(8.754)
+
+
+def test_driver_to_pickup_route_uses_fresh_assigned_driver_location(app, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.transport.models import Booking, DriverProfile
+    from app.transport.services import road_distance_service
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    booking = _booking_with_signed_route()
+    query = _BookingQuery(booking)
+    driver = SimpleNamespace(
+        id=902,
+        is_deleted=False,
+        last_location={"latitude": 0.310000, "longitude": 32.570000},
+        location_updated_at=datetime.now(timezone.utc) - timedelta(seconds=20),
+    )
+
+    class _DriverQuery:
+        def filter(self, *criteria):
+            self.criteria = criteria
+            return self
+
+        def first(self):
+            return driver
+
+    monkeypatch.setattr(Booking, "query", query)
+    monkeypatch.setattr(DriverProfile, "query", _DriverQuery())
+    observed = {}
+
+    def _route(origin, destination):
+        observed["origin"] = origin
+        observed["destination"] = destination
+        return {
+            "distance_km": 2.345,
+            "duration_s": 420.0,
+            "provider": "test-routing-provider",
+            "geometry": [
+                {"latitude": 0.310000, "longitude": 32.570000},
+                {"latitude": 0.311000, "longitude": 32.575000},
+                {"latitude": 0.313600, "longitude": 32.581100},
+            ],
+            "distance_basis": "road_network",
+        }
+
+    monkeypatch.setattr(road_distance_service, "measure_road_route", _route)
+    with app.app_context():
+        result = DriverRouteService.get_driver_to_pickup_route(
+            902, "TR-ROUTE-ASSIGNED"
+        )
+
+    assert observed["origin"] == driver.last_location
+    assert observed["destination"] == PICKUP
+    assert result["route_type"] == "driver_to_pickup"
+    assert result["distance_basis"] == "driver_to_pickup_road_network"
+    assert result["distance_km"] == pytest.approx(2.345)
+    assert result["pickup_eta_seconds"] == pytest.approx(420.0)
+    assert result["pickup_eta_minutes"] == 7
+    assert result["route_duration_s"] == pytest.approx(420.0)
+    assert result["route_geometry"][0] == {"latitude": 0.31, "longitude": 32.57}
+    assert result["route_identity"]
+
+
+def test_driver_to_pickup_route_rejects_stale_server_location(app, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.transport.models import Booking, DriverProfile
+    from app.transport.services import road_distance_service
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    booking = _booking_with_signed_route()
+    monkeypatch.setattr(Booking, "query", _BookingQuery(booking))
+    driver = SimpleNamespace(
+        id=902,
+        is_deleted=False,
+        last_location={"latitude": 0.310000, "longitude": 32.570000},
+        location_updated_at=datetime.now(timezone.utc) - timedelta(minutes=6),
+    )
+
+    class _DriverQuery:
+        def filter(self, *criteria):
+            return self
+
+        def first(self):
+            return driver
+
+    monkeypatch.setattr(DriverProfile, "query", _DriverQuery())
+
+    def _must_not_route(*_args, **_kwargs):
+        pytest.fail("A stale Driver location must not reach the routing provider")
+
+    monkeypatch.setattr(road_distance_service, "measure_road_route", _must_not_route)
+    with app.app_context():
+        with pytest.raises(ServiceUnavailableError, match="stale"):
+            DriverRouteService.get_driver_to_pickup_route(
+                902, "TR-ROUTE-ASSIGNED"
+            )
+
+
+def test_driver_to_pickup_route_fails_closed_when_geo_provider_fails(app, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.transport.models import Booking, DriverProfile
+    from app.transport.services import road_distance_service
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    booking = _booking_with_signed_route()
+    monkeypatch.setattr(Booking, "query", _BookingQuery(booking))
+    driver = SimpleNamespace(
+        id=902,
+        is_deleted=False,
+        last_location={"latitude": 0.310000, "longitude": 32.570000},
+        location_updated_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+    )
+
+    class _DriverQuery:
+        def filter(self, *criteria):
+            return self
+
+        def first(self):
+            return driver
+
+    monkeypatch.setattr(DriverProfile, "query", _DriverQuery())
+
+    def _provider_fails(*_args, **_kwargs):
+        raise ServiceUnavailableError("routing provider unavailable")
+
+    monkeypatch.setattr(road_distance_service, "measure_road_route", _provider_fails)
+    with app.app_context():
+        with pytest.raises(ServiceUnavailableError, match="routing provider"):
+            DriverRouteService.get_driver_to_pickup_route(
+                902, "TR-ROUTE-ASSIGNED"
+            )
