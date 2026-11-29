@@ -757,6 +757,7 @@ jobs:
       AFCON360_E2E_USERNAME: native_e2e_user
       AFCON360_E2E_EMAIL: native-e2e@afcon360.test
       AFCON360_E2E_PASSWORD: NativeE2ePassword2026
+      AFCON360_E2E_GEO_FIXTURES: "1"
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
     steps:
@@ -1266,6 +1267,7 @@ jobs:
       AFCON360_E2E_USERNAME: native_e2e_user
       AFCON360_E2E_EMAIL: native-e2e@afcon360.test
       AFCON360_E2E_PASSWORD: NativeE2ePassword2026
+      AFCON360_E2E_GEO_FIXTURES: "1"
       AFCON360_E2E_EVIDENCE_DIR: android-compat-evidence/${{ matrix.android-label }}
       AFCON360_E2E_REQUEST_LOG: android-compat-evidence/${{ matrix.android-label }}/backend-requests.tsv
       AFCON360_USER_E2E_APK: mobile-e2e-artifact/user-e2e.apk
