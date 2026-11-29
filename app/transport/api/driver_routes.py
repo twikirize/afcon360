@@ -668,6 +668,47 @@ def _current_driver_profile():
     return profile, None, None
 
 
+def _driver_passenger_route_response(profile, booking_reference):
+    """Shared PWA-session and native-bearer response for the assigned route."""
+    from app.transport.services.driver_route_service import DriverRouteService
+    from app.utils.exceptions import ServiceUnavailableError
+
+    try:
+        route = DriverRouteService.get_assigned_passenger_route(
+            profile.id, booking_reference
+        )
+    except ServiceUnavailableError:
+        logger.warning(
+            "Assigned passenger route unavailable for booking %s",
+            booking_reference,
+            exc_info=True,
+        )
+        return {
+            "success": False,
+            "error": "The accepted passenger route is temporarily unavailable.",
+            "code": "ROUTE_SNAPSHOT_UNAVAILABLE",
+        }, 503
+
+    if route is None:
+        return {
+            "success": False,
+            "error": "No active assigned trip route was found.",
+            "code": "DRIVER_TRIP_ROUTE_NOT_FOUND",
+        }, 404
+    return {"success": True, "data": route}, 200
+
+
+class DriverTripRouteResource(Resource):
+    """GET /api/transport/drivers/me/trips/<booking_reference>/route."""
+
+    @login_required
+    def get(self, booking_reference):
+        profile, error, status = _current_driver_profile()
+        if error:
+            return error, status
+        return _driver_passenger_route_response(profile, booking_reference)
+
+
 class DriverOfferListResource(Resource):
     """GET /api/transport/drivers/me/offers — live transient offers (D2)."""
 
