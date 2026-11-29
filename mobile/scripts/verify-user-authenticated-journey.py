@@ -616,6 +616,47 @@ def tap_edit_field(label: str, attempts: int = 5) -> None:
     raise AssertionError(f"Android input focus verification failed: {last_state}")
 
 
+def tap_search_result(value: str, max_swipes: int = 4) -> None:
+    """Select a GEO suggestion, scrolling only the Rider's inner search panel.
+
+    The pickup/destination fields and their result cards live in a fixed-height
+    nested ScrollView. On compact Android layouts UIAutomator can expose the
+    suggestion text while clipping its clickable Pressable bounds. Reuse the
+    panel-specific scroll recovery used by tap_edit_field; never guess screen
+    coordinates or swipe the outer page/map.
+    """
+    if max_swipes < 0:
+        raise ValueError("max_swipes must be zero or greater")
+
+    last_error: AssertionError | None = None
+    for attempt in range(max_swipes + 1):
+        try:
+            tap_text(value, timeout=2)
+            print(
+                f"PASS: selected GEO suggestion after {attempt} inner-panel scroll(s): {value}",
+                flush=True,
+            )
+            return
+        except AssertionError as error:
+            last_error = error
+
+        if attempt >= max_swipes:
+            break
+
+        root = dump_tree()
+        if not scroll_input_container_into_view("place suggestion", root):
+            raise AssertionError(
+                f"Could not reveal GEO suggestion {value!r}: "
+                "the Rider search panel has no visible scroll container."
+            ) from last_error
+        time.sleep(0.5)
+
+    raise AssertionError(
+        f"Could not reveal and select GEO suggestion {value!r} "
+        f"after {max_swipes} inner search-panel scroll(s)."
+    ) from last_error
+
+
 def type_text(value: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9._@+-]+", value):
         raise ValueError("The synthetic CI test value contains unsupported input characters.")
@@ -1070,7 +1111,7 @@ def main() -> None:
         timeout=30,
         label="verified synthetic pickup candidate from Photon",
     )
-    tap_text("AFCON360 E2E Pickup, Kampala, Uganda")
+    tap_search_result("AFCON360 E2E Pickup, Kampala, Uganda")
     tap_edit_field("Destination")
     type_text("AFCON360E2EDestination")
     wait_for_text(
@@ -1078,7 +1119,7 @@ def main() -> None:
         timeout=30,
         label="verified synthetic destination candidate from Photon",
     )
-    tap_text("AFCON360 E2E Destination, Kampala, Uganda")
+    tap_search_result("AFCON360 E2E Destination, Kampala, Uganda")
     save_screen("07c-verified-road-trip-places")
 
     tap_text_scrolling("See Ride Options")
