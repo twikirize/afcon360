@@ -329,7 +329,7 @@ def issue_fare_quote(
         "fare_version": str(fare_version or ""),
         "pickup": _coords(pickup),
         "dropoff": _coords(dropoff),
-        "distance_km": distance,
+        "distance_km": snapshot["distance_km"],
         "route_duration_s": snapshot["route_duration_s"],
         "route_provider": snapshot["route_provider"],
         "route_geometry_polyline": snapshot["route_geometry_polyline"],
