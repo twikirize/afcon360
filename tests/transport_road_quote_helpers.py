@@ -1,8 +1,9 @@
 """Test helpers for issuing deterministic, signed road-distance quotes.
 
 Production never trusts test/client-supplied route measurements. These helpers
-create the same signed v2 token the real ride-options endpoint issues, using
-fixed GEO measurements so booking-service tests do not depend on live routing.
+create the same signed v3 route-bound token the real ride-options endpoint
+issues, using fixed GEO measurements so booking-service tests do not depend on
+live routing.
 """
 from datetime import datetime
 from decimal import Decimal
@@ -11,6 +12,11 @@ from decimal import Decimal
 TEST_ROUTE_DISTANCE_KM = 8.75
 TEST_ROUTE_DURATION_S = 1260.0
 TEST_ROUTE_PROVIDER = "test-routing-provider"
+TEST_ROUTE_GEOMETRY = [
+    {"latitude": 0.313600, "longitude": 32.581100},
+    {"latitude": 0.317000, "longitude": 32.586000},
+    {"latitude": 0.320000, "longitude": 32.590000},
+]
 
 
 def add_test_road_quote(payload, *, distance_km=TEST_ROUTE_DISTANCE_KM,
@@ -58,6 +64,7 @@ def add_test_road_quote(payload, *, distance_km=TEST_ROUTE_DISTANCE_KM,
         distance_km=distance_km,
         route_duration_s=duration_s,
         route_provider=provider,
+        route_geometry=TEST_ROUTE_GEOMETRY,
         quoted_at=quoted_at,
     )
     return payload
@@ -95,6 +102,7 @@ def add_test_ride_request_quote(payload, *, distance_km=TEST_ROUTE_DISTANCE_KM,
         distance_km=distance_km,
         route_duration_s=duration_s,
         route_provider=provider,
+        route_geometry=TEST_ROUTE_GEOMETRY,
         quoted_at=quoted_at,
     )
     return payload
