@@ -1930,11 +1930,7 @@
     .then(function(r){ return r.json(); })
     .then(function(d){
       if (!d || !d.success) {
-        return optionsError(
-          d && d.code === 'ROUTING_UNAVAILABLE'
-            ? (d.error || 'A road route is unavailable. Please try again.')
-            : null
-        );
+        return optionsError(d && d.error, d && d.code);
       }
       var data = d.data || {};
       var opts = data.options || [];
@@ -1980,17 +1976,22 @@
     tripMeta.textContent = note;
   }
 
-  function optionsError(message){
+  function optionsError(message, code){
     var errorText = (typeof message === 'string' && message.trim())
       ? message
       : 'We couldn\'t reach the ride service. Please retry.';
+    var retry = code === 'OUTSIDE_SERVICE_AREA' ? '' :
+      ' <button type="button" class="bolt-retry" id="retryBtn">Retry</button>';
     optionsBox.innerHTML =
-      '<div class="bolt-empty">' + esc(errorText) + ' ' +
-      '<button type="button" class="bolt-retry" id="retryBtn">Retry</button></div>';
+      '<div class="bolt-empty">' + esc(errorText) + retry + '</div>';
     var rb = document.getElementById('retryBtn');
     if (rb) rb.addEventListener('click', function(){ loadOptions(); });
     btnReview.disabled = true;
     hideFarePanel();
+    if (code === 'OUTSIDE_SERVICE_AREA') {
+      tripMeta.textContent = message ||
+        'This journey is outside Pamoja\'s active ride service areas.';
+    }
   }
   function optionsEmpty(){
     optionsBox.innerHTML =

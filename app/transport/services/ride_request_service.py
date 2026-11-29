@@ -281,6 +281,13 @@ class RideRequestService:
         pickup_snapshot = _resolve_snapshot(data, "pickup")
         dropoff_snapshot = _resolve_snapshot(data, "dropoff")
 
+        # The accepted request must still be inside the active service-area
+        # policy. Never rely on the earlier advisory search result.
+        from app.geo.service_areas import enforce_service_area_trip
+        enforce_service_area_trip(
+            pickup_snapshot, dropoff_snapshot, service="transport"
+        )
+
         # The signed quote is the route authority at commitment. Do not ask
         # GEO to route again: a provider/map-data change between review and
         # confirmation must not silently change the rider's accepted price.

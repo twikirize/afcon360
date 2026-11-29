@@ -127,6 +127,24 @@ class RideOptionsResource(Resource):
         quote_at = datetime.now().replace(microsecond=0)
         pickup = {"latitude": float(pickup_lat), "longitude": float(pickup_lng)}
         dropoff = {"latitude": float(dropoff_lat), "longitude": float(dropoff_lng)}
+
+        # Enforce owner-managed operating areas before spending a routing call
+        # or issuing fare options. The client-side search verdict is advisory.
+        from app.geo.service_areas import (
+            assess_service_area_trip,
+            service_area_error,
+        )
+        service_area = assess_service_area_trip(
+            pickup, dropoff, service="transport"
+        )
+        if not service_area.get("supported"):
+            return {
+                "success": False,
+                "error": service_area_error(service_area),
+                "code": "OUTSIDE_SERVICE_AREA",
+                "service_area": service_area,
+            }, 422
+
         from app.transport.services.road_distance_service import measure_road_route
         from app.utils.exceptions import ServiceUnavailableError
         try:

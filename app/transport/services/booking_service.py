@@ -563,6 +563,13 @@ class BookingService:
             _ensure_canonical_coords(pickup_snapshot, "pickup_location")
             _ensure_canonical_coords(dropoff_snapshot, "dropoff_location")
 
+            # Re-check the owner-managed service-area policy at the booking
+            # write boundary; client and quote-discovery checks are not trusted.
+            from app.geo.service_areas import enforce_service_area_trip
+            enforce_service_area_trip(
+                pickup_snapshot, dropoff_snapshot, service="transport"
+            )
+
             # A booking must consume the exact signed road measurement the
             # rider reviewed. Re-routing here could change distance/ETA after
             # acceptance; a missing/legacy straight-line quote is rejected.
