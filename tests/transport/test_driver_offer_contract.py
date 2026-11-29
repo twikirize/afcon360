@@ -339,7 +339,7 @@ class TestOfferCardRenders:
         assert ref in body
         assert "2 pax" in body
         assert "Comfort" in body
-        assert "Fare estimate:" in body
+        assert "Rider fare estimate:" in body
         assert "USD" in body
         assert "150" in body
         assert "Est. 7.5 km" in body
