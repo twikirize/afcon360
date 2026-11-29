@@ -7,10 +7,15 @@ It never targets the public AFCON360 deployment.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
+import threading
 import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(
     os.environ.get(
@@ -28,6 +33,152 @@ LOGOUT_TARGET = Path(os.environ.get("AFCON360_E2E_LOGOUT_TARGET", "/tmp/afcon360
 USERNAME = os.environ.get("AFCON360_E2E_USERNAME", "native_e2e_user")
 EMAIL = os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test")
 PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
+GEO_FIXTURES_ENABLED = os.environ.get("AFCON360_E2E_GEO_FIXTURES") == "1"
+GEO_FIXTURE_URL = "http://127.0.0.1:5101"
+
+
+def _encode_fixture_polyline(points: list[tuple[float, float]]) -> str:
+    """Encode latitude/longitude pairs using Valhalla's precision-6 polyline."""
+    result: list[str] = []
+    previous_latitude = 0
+    previous_longitude = 0
+    for latitude, longitude in points:
+        scaled_latitude = int(round(latitude * 1_000_000))
+        scaled_longitude = int(round(longitude * 1_000_000))
+        for delta in (
+            scaled_latitude - previous_latitude,
+            scaled_longitude - previous_longitude,
+        ):
+            value = ~(delta << 1) if delta < 0 else delta << 1
+            while value >= 0x20:
+                result.append(chr((0x20 | (value & 0x1F)) + 63))
+                value >>= 5
+            result.append(chr(value + 63))
+        previous_latitude = scaled_latitude
+        previous_longitude = scaled_longitude
+    return "".join(result)
+
+
+def _fixture_segment_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Haversine segment length for the deterministic local routing fixture."""
+    earth_radius_km = 6371.0088
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    delta_latitude = lat2 - lat1
+    delta_longitude = lon2 - lon1
+    haversine = (
+        math.sin(delta_latitude / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2)
+        * math.sin(delta_longitude / 2) ** 2
+    )
+    return 2 * earth_radius_km * math.asin(math.sqrt(haversine))
+
+
+def start_geo_fixture_server() -> ThreadingHTTPServer:
+    """Start disposable Photon/Valhalla protocol fixtures on loopback only."""
+    places = {
+        "pickup": {
+            "name": "AFCON360 E2E Pickup",
+            "city": "Kampala",
+            "country": "Uganda",
+            "osm_type": "node",
+            "osm_id": 92746001,
+            "latitude": 0.3136,
+            "longitude": 32.5811,
+        },
+        "destination": {
+            "name": "AFCON360 E2E Destination",
+            "city": "Kampala",
+            "country": "Uganda",
+            "osm_type": "node",
+            "osm_id": 92746002,
+            "latitude": 0.3476,
+            "longitude": 32.5825,
+        },
+    }
+
+    class FixtureHandler(BaseHTTPRequestHandler):
+        def log_message(self, _format: str, *_args) -> None:
+            # The fixture carries only synthetic search terms and coordinates.
+            return
+
+        def _json(self, status: int, payload: dict) -> None:
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api":
+                self._json(404, {"error": "fixture route not found"})
+                return
+            query = parse_qs(parsed.query).get("q", [""])[0].strip().lower()
+            selected = (
+                places["pickup"] if "afcon360e2epickup" in query
+                else places["destination"] if "afcon360e2edestination" in query
+                else None
+            )
+            features = []
+            if selected is not None:
+                properties = {
+                    key: selected[key]
+                    for key in ("name", "city", "country", "osm_type", "osm_id")
+                }
+                features.append({
+                    "type": "Feature",
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [selected["longitude"], selected["latitude"]],
+                    },
+                    "properties": properties,
+                })
+            self._json(200, {"type": "FeatureCollection", "features": features})
+
+        def do_POST(self) -> None:
+            if urlparse(self.path).path != "/route":
+                self._json(404, {"error": "fixture route not found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                locations = payload.get("locations")
+                origin = (float(locations[0]["lat"]), float(locations[0]["lon"]))
+                destination = (float(locations[1]["lat"]), float(locations[1]["lon"]))
+                midpoint = (
+                    (origin[0] + destination[0]) / 2 + 0.00045,
+                    (origin[1] + destination[1]) / 2 - 0.00035,
+                )
+                geometry = [origin, midpoint, destination]
+                distance_km = sum(
+                    _fixture_segment_km(geometry[index], geometry[index + 1])
+                    for index in range(len(geometry) - 1)
+                )
+                duration_seconds = max(90, round(distance_km / 24 * 3600))
+                shape = _encode_fixture_polyline(geometry)
+            except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
+                self._json(400, {"error": "invalid Valhalla fixture request"})
+                return
+            self._json(200, {
+                "trip": {
+                    "status": 0,
+                    "units": "kilometers",
+                    "summary": {
+                        "length": distance_km,
+                        "time": duration_seconds,
+                    },
+                    "legs": [{"shape": shape}],
+                },
+            })
+
+    server = ThreadingHTTPServer(("127.0.0.1", 5101), FixtureHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, name="afcon360-e2e-geo", daemon=True).start()
+    print("LOCAL_E2E_GEO_FIXTURES_READY on 127.0.0.1:5101", flush=True)
+    return server
 
 
 def build_app():
@@ -40,6 +191,14 @@ def build_app():
         TESTING=False, DEBUG=False, WTF_CSRF_ENABLED=False, RATELIMIT_ENABLED=False,
         SERVER_NAME=None, PREFERRED_URL_SCHEME="http", SESSION_TYPE="simple",
     )
+    if GEO_FIXTURES_ENABLED:
+        app.config["GEO"] = {
+            **(app.config.get("GEO") or {}),
+            "photon_url": GEO_FIXTURE_URL,
+            "photon_enabled": True,
+            "valhalla_url": GEO_FIXTURE_URL,
+            "valhalla_enabled": True,
+        }
 
     @app.after_request
     def record_e2e_request(response):
@@ -50,6 +209,97 @@ def build_app():
             handle.write(
                 f"{response.status_code}\t{request.method}\t{request.path}\t{time.time():.6f}\n"
             )
+
+        # Keep a sanitized copy of the server-signed route facts for the
+        # later PostgreSQL comparison. Never persist quote_token or request data.
+        if (
+            response.status_code == 200
+            and request.method == "POST"
+            and request.path == "/api/mobile/v1/transport/ride-options"
+        ):
+            payload = response.get_json(silent=True) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if payload.get("success") is True and isinstance(data, dict):
+                options = data.get("options") if isinstance(data.get("options"), list) else []
+                EVIDENCE.mkdir(parents=True, exist_ok=True)
+                (EVIDENCE / "ride-route-quote.json").write_text(
+                    json.dumps(
+                        {
+                            "distance_basis": data.get("distance_basis"),
+                            "distance_km": data.get("distance_km"),
+                            "duration_s": data.get("duration_s"),
+                            "route_provider": data.get("route_provider"),
+                            "route_geometry": data.get("route_geometry"),
+                            "route_identity": data.get("route_identity"),
+                            "options": [
+                                {
+                                    "vehicle_class": item.get("vehicle_class"),
+                                    "display_name": item.get("display_name"),
+                                    "fare_total": item.get("fare_total"),
+                                    "currency": item.get("currency"),
+                                }
+                                for item in options if isinstance(item, dict)
+                            ],
+                        },
+                        separators=(",", ":"),
+                    ),
+                    encoding="utf-8",
+                )
+
+        if (
+            response.status_code == 200
+            and request.method == "POST"
+            and request.path == "/api/mobile/v1/transport/payment-methods/options"
+        ):
+            payload = response.get_json(silent=True) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            methods = data.get("payment_methods") if isinstance(data, dict) else []
+            if payload.get("success") is True and isinstance(methods, list):
+                EVIDENCE.mkdir(parents=True, exist_ok=True)
+                (EVIDENCE / "ride-payment-options.json").write_text(
+                    json.dumps(
+                        {
+                            "currency": data.get("currency"),
+                            "methods": [
+                                {
+                                    "code": item.get("code"),
+                                    "label": item.get("label"),
+                                    "status": item.get("status"),
+                                }
+                                for item in methods if isinstance(item, dict)
+                            ],
+                        },
+                        separators=(",", ":"),
+                    ),
+                    encoding="utf-8",
+                )
+
+        if (
+            response.status_code in (200, 201)
+            and request.method == "POST"
+            and request.path == "/api/mobile/v1/transport/ride-requests"
+        ):
+            payload = response.get_json(silent=True) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            reference = (
+                payload.get("booking_reference")
+                if isinstance(payload, dict) else None
+            ) or (
+                data.get("request_id")
+                if isinstance(data, dict) else None
+            )
+            if payload.get("success") is True and reference:
+                EVIDENCE.mkdir(parents=True, exist_ok=True)
+                (EVIDENCE / "ride-request.json").write_text(
+                    json.dumps(
+                        {
+                            "request_reference": str(reference),
+                            "status": data.get("status") if isinstance(data, dict) else None,
+                        },
+                        separators=(",", ":"),
+                    ),
+                    encoding="utf-8",
+                )
 
         # Capture only the session IDs resolved from the logout bearer token.
         # Never write access tokens, refresh tokens, headers, or request bodies.
@@ -83,7 +333,10 @@ def build_app():
 
 def seed_user(app) -> None:
     from app.extensions import db
+    from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.user import User
+    from app.profile.models import UserProfile
+    from app.wallet.models.payment_method import PaymentMethodConfig
 
     with app.app_context():
         existing = User.query.filter(
@@ -92,14 +345,43 @@ def seed_user(app) -> None:
         if existing is not None:
             raise RuntimeError("The disposable CI database unexpectedly already contains the E2E user.")
 
+        now = datetime.now(timezone.utc)
         user = User(
-            username=USERNAME, email=EMAIL, is_verified=True, email_verified=True,
-            is_active=True, is_deleted=False, mfa_enabled=False,
+            username=USERNAME,
+            email=EMAIL,
+            phone="+256700000001",
+            phone_verified=True,
+            phone_verified_at=now,
+            is_verified=True,
+            email_verified=True,
+            is_active=True,
+            is_deleted=False,
+            mfa_enabled=False,
         )
         user.set_password(PASSWORD)
         db.session.add(user)
+        db.session.flush()
+
+        # The disposable account meets the same canonical profile and Tier-2
+        # KYC gates as a real rider. These are synthetic test facts only.
+        db.session.add(UserProfile(
+            user_id=str(user.public_id),
+            full_name="AFCON360 Native E2E Rider",
+            profile_completed=True,
+        ))
+        db.session.add(IndividualVerification(
+            user_id=user.id,
+            status="verified",
+            scope={"national_id": True, "biometric": True},
+            provider_id="afcon360-disposable-e2e",
+            decided_at=now,
+        ))
         db.session.commit()
-        print("MOBILE_E2E_SYNTHETIC_USER_SEEDED", flush=True)
+
+        # Use Wallet's real payment catalogue and eligibility service. Cash is
+        # available for pay-on-completion; no wallet balance is created/charged.
+        PaymentMethodConfig.initialize_defaults()
+        print("MOBILE_E2E_SYNTHETIC_USER_SEEDED_WITH_PROFILE_KYC_AND_CASH", flush=True)
 
 
 
@@ -303,6 +585,18 @@ def assert_evidence(app) -> None:
             for _, actual_method, actual_path, _ in records
         )
 
+    def read_evidence_file(name: str) -> dict:
+        path = EVIDENCE / name
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    route_quote = read_evidence_file("ride-route-quote.json")
+    payment_options = read_evidence_file("ride-payment-options.json")
+    ride_submission = read_evidence_file("ride-request.json")
+
     progress = {"completed_stages": []}
     progress_path = EVIDENCE / "journey-progress.json"
     if progress_path.is_file():
@@ -324,7 +618,28 @@ def assert_evidence(app) -> None:
         "POST", "/api/mobile/v1/auth/logout"
     )
     logout_succeeded = count_ok("POST", "/api/mobile/v1/auth/logout") >= 1
-
+    ride_expected = "native_ride_route_request_started" in stages
+    quote_geometry = route_quote.get("route_geometry")
+    quote_options = route_quote.get("options")
+    quote_is_road_network = (
+        count_ok("POST", "/api/mobile/v1/transport/ride-options") >= 1
+        and route_quote.get("distance_basis") == "road_network"
+        and isinstance(route_quote.get("distance_km"), (int, float))
+        and route_quote.get("distance_km", 0) > 0
+        and isinstance(route_quote.get("duration_s"), (int, float))
+        and route_quote.get("duration_s", 0) > 0
+        and bool(route_quote.get("route_identity"))
+        and isinstance(route_quote.get("route_provider"), str)
+        and bool(route_quote.get("route_provider"))
+        and isinstance(quote_geometry, list) and len(quote_geometry) >= 2
+        and isinstance(quote_options, list) and bool(quote_options)
+    )
+    cash_ready = any(
+        isinstance(method, dict)
+        and method.get("code") == "cash"
+        and method.get("status") == "ready"
+        for method in payment_options.get("methods", [])
+    )
     checks = {
         "successful password login": "PASS" if count_ok("POST", "/api/mobile/v1/auth/login") >= 1 else "FAIL",
         "identity endpoint after initial login": "PASS" if count_ok("GET", "/api/mobile/v1/auth/me") >= 1 else "FAIL",
@@ -362,12 +677,121 @@ def assert_evidence(app) -> None:
             ("PASS" if logout_succeeded else "FAIL")
             if logout_started else "NOT_EXERCISED"
         ),
+        "native Rider road-network fare quote": (
+            "PASS" if quote_is_road_network
+            else "FAIL" if ride_expected else "NOT_EXERCISED"
+        ),
+        "native Rider Wallet payment options include ready cash": (
+            "PASS" if cash_ready
+            else "FAIL" if ride_expected else "NOT_EXERCISED"
+        ),
+        "native Rider submitted a public ride-request reference": (
+            "PASS" if (
+                count_ok("POST", "/api/mobile/v1/transport/ride-requests") >= 1
+                and bool(ride_submission.get("request_reference"))
+            )
+            else "FAIL" if ride_expected else "NOT_EXERCISED"
+        ),
     }
 
+    route_persistence = {}
+    payment_obligation = {}
+    booking_count = None
+    ride_request_created = False
     with app.app_context():
         user = User.query.filter_by(username=USERNAME, email=EMAIL).one_or_none()
         if user is None:
             raise AssertionError("The synthetic E2E user disappeared from the disposable database.")
+
+        if ride_expected:
+            from app.transport.models import Booking, RideRequest
+            from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+            request_reference = str(ride_submission.get("request_reference") or "")
+            saved_request = (
+                RideRequest.query.filter_by(
+                    public_id=request_reference,
+                    user_id=user.id,
+                    is_deleted=False,
+                ).one_or_none()
+                if request_reference else None
+            )
+            ride_request_created = saved_request is not None
+            metadata = dict(saved_request.request_metadata or {}) if saved_request else {}
+            stored_identity = str(metadata.get("route_identity") or "")
+            quoted_identity = str(route_quote.get("route_identity") or "")
+            try:
+                stored_distance = float(metadata.get("distance_km"))
+                quoted_distance = float(route_quote.get("distance_km"))
+                distance_matches = math.isclose(
+                    stored_distance, quoted_distance, rel_tol=0, abs_tol=0.000001
+                )
+            except (TypeError, ValueError):
+                distance_matches = False
+            route_persistence = {
+                "request_reference_found_for_synthetic_user": ride_request_created,
+                "distance_basis": metadata.get("distance_basis"),
+                "route_provider": metadata.get("route_provider"),
+                "route_identity_matches_quote": bool(
+                    quoted_identity and stored_identity == quoted_identity
+                ),
+                "distance_km_matches_quote": distance_matches,
+                "route_geometry_polyline_present": bool(
+                    metadata.get("route_geometry_polyline")
+                ),
+            }
+            checks["Rider request persisted in PostgreSQL for the signed-in user"] = (
+                "PASS" if ride_request_created else "FAIL"
+            )
+            checks["persisted request uses the exact quoted route identity"] = (
+                "PASS" if (
+                    ride_request_created
+                    and metadata.get("distance_basis") == "road_network"
+                    and stored_identity
+                    and stored_identity == quoted_identity
+                    and distance_matches
+                    and metadata.get("route_provider") == route_quote.get("route_provider")
+                    and bool(metadata.get("route_geometry_polyline"))
+                ) else "FAIL"
+            )
+
+            booking_count = Booking.query.filter_by(
+                user_id=user.id, is_deleted=False
+            ).count()
+            checks["request-first confirmation does not create a Booking before driver acceptance"] = (
+                "PASS" if booking_count == 0 else "FAIL"
+            )
+
+            invoice = (
+                MarketplaceInvoiceService.find_invoice(
+                    "transport", request_reference
+                )
+                if saved_request else None
+            )
+            payment_obligation = {
+                "found": invoice is not None,
+                "payment_method": getattr(invoice, "payment_method", None),
+                "settlement_timing": getattr(invoice, "settlement_timing", None),
+                "status": getattr(invoice, "status", None),
+                "transaction_id_present": bool(getattr(invoice, "transaction_id", None)),
+            }
+            checks["cash ride creates only a pending Wallet invoice, with no transaction"] = (
+                "PASS" if (
+                    invoice is not None
+                    and invoice.payment_method == "cash"
+                    and invoice.settlement_timing == "pay_on_completion"
+                    and invoice.status == "pending"
+                    and invoice.transaction_id is None
+                ) else "FAIL"
+            )
+        else:
+            for name in (
+                "Rider request persisted in PostgreSQL for the signed-in user",
+                "persisted request uses the exact quoted route identity",
+                "request-first confirmation does not create a Booking before driver acceptance",
+                "cash ride creates only a pending Wallet invoice, with no transaction",
+            ):
+                checks[name] = "NOT_EXERCISED"
 
         if logout_succeeded:
             try:
@@ -455,6 +879,18 @@ def assert_evidence(app) -> None:
         "checks": checks,
         "journey_progress": progress,
         "native_service_api_requests": service_api_requests,
+        "ride_route_quote": route_quote,
+        "ride_payment_options": payment_options,
+        "ride_request": {
+            "request_reference": ride_submission.get("request_reference"),
+            "status": ride_submission.get("status"),
+            "persisted": ride_request_created,
+        },
+        "route_persistence": route_persistence,
+        "wallet_payment_obligation": payment_obligation,
+        "ride_requests_created": ride_request_created,
+        "bookings_created": bool(booking_count) if booking_count is not None else False,
+        "money_moved": bool(payment_obligation.get("transaction_id_present")),
         "backend_request_audit": [
             {"status": status, "method": method, "path": path, "timestamp": timestamp}
             for status, method, path, timestamp in records
@@ -480,6 +916,12 @@ def assert_evidence(app) -> None:
 
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
+    if GEO_FIXTURES_ENABLED and command in {"serve", "seed", "prebuild", "assert"}:
+        # These provider overrides exist only in the disposable E2E process.
+        os.environ["GEO_PHOTON_URL"] = GEO_FIXTURE_URL
+        os.environ["GEO_PHOTON_ENABLED"] = "true"
+        os.environ["GEO_VALHALLA_URL"] = GEO_FIXTURE_URL
+        os.environ["GEO_VALHALLA_ENABLED"] = "true"
     app = build_app()
 
     if command == "seed":
@@ -490,8 +932,21 @@ def main() -> None:
             REQUEST_LOG.unlink()
         if LOGOUT_TARGET.exists():
             LOGOUT_TARGET.unlink()
+        for evidence_name in (
+            "ride-route-quote.json",
+            "ride-payment-options.json",
+            "ride-request.json",
+        ):
+            evidence_path = EVIDENCE / evidence_name
+            if evidence_path.exists():
+                evidence_path.unlink()
+        fixture_server = start_geo_fixture_server() if GEO_FIXTURES_ENABLED else None
         print("MOBILE_E2E_BACKEND_STARTING on 0.0.0.0:5000", flush=True)
-        app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True)
+        try:
+            app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True)
+        finally:
+            if fixture_server is not None:
+                fixture_server.shutdown()
     elif command == "prebuild":
         if REQUEST_LOG.exists():
             REQUEST_LOG.unlink()
