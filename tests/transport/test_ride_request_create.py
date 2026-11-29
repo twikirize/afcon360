@@ -161,9 +161,10 @@ class TestRequestCreate:
             assert invoice.status == "pending"
             assert invoice.transaction_id is None
         # Safe serialization: opaque id only.
+        assert data["pickup_schedule"] is None
         assert set(data) <= {"request_id", "status", "cycle", "service_type",
                              "vehicle_class", "passenger_count", "pickup_time",
-                             "fare_estimate", "payment_method", "created_at"}
+                             "pickup_schedule", "fare_estimate", "payment_method", "created_at"}
         assert set(data["cycle"]) <= {"number", "status", "started_at", "deadline"}
         blob = resp.get_data(as_text=True).lower()
         assert "booking_reference" not in blob
