@@ -232,6 +232,8 @@ jobs:
 
       - name: Check approved website handoffs and native account deletion
         run: pnpm navigation:check
+      - name: Verify Android journey expectations match the current rider screen
+        run: node scripts/check-user-journey-ui-contracts.mjs
 
       - name: Parse Windows User App development helpers
         shell: pwsh

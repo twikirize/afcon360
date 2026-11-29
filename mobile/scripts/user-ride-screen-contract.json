@@ -1,0 +1,88 @@
+{
+  "screen": "AFCON360 native rider request screen",
+  "requiredVisibleText": [
+    {
+      "text": "AFCON360",
+      "source": "apps/user/src/components/ride/Afcon360Brand.tsx",
+      "sourceMarker": "accessibilityLabel=\"AFCON360\""
+    },
+    {
+      "text": "Pickup",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "label=\"Pickup\""
+    },
+    {
+      "text": "Search pickup",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "placeholder=\"Search pickup\""
+    },
+    {
+      "text": "Destination",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "label=\"Destination\""
+    },
+    {
+      "text": "Where to?",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "placeholder=\"Where to?\""
+    },
+    {
+      "text": "Swap pickup and destination",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "accessibilityLabel=\"Swap pickup and destination\""
+    },
+    {
+      "text": "Use my current location",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "\"Use my current location\""
+    },
+    {
+      "text": "Service type",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">Service type</Text>"
+    },
+    {
+      "text": "Quick",
+      "source": "apps/user/src/components/ride/ServiceTypeSelector.tsx",
+      "sourceMarker": "name: \"Quick\""
+    },
+    {
+      "text": "Airport",
+      "source": "apps/user/src/components/ride/ServiceTypeSelector.tsx",
+      "sourceMarker": "name: \"Airport\""
+    },
+    {
+      "text": "VIP",
+      "source": "apps/user/src/components/ride/ServiceTypeSelector.tsx",
+      "sourceMarker": "name: \"VIP\""
+    },
+    {
+      "text": "When do you need a ride?",
+      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
+      "sourceMarker": "When do you need a ride?"
+    },
+    {
+      "text": "Now",
+      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
+      "sourceMarker": "Now</Text>"
+    },
+    {
+      "text": "Later",
+      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
+      "sourceMarker": "Later</Text>"
+    },
+    {
+      "text": "Popular destinations",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">Popular destinations</Text>"
+    },
+    {
+      "text": "See Ride Options",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">See Ride Options</Text>"
+    }
+  ],
+  "removedLegacyText": [
+    "Where are you going?"
+  ]
+}

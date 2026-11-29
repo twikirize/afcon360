@@ -880,7 +880,30 @@ def main() -> None:
     mark_stage("explore_screen")
 
     tap_text("Book a ride")
-    wait_for_text("Where are you going?", "Pickup", timeout=25, label="native ride request screen")
+    ride_contract = json.loads(
+        Path(__file__).with_name("user-ride-screen-contract.json").read_text(encoding="utf-8")
+    )
+    required_ride_text = [
+        item["text"] for item in ride_contract.get("requiredVisibleText", [])
+        if isinstance(item, dict) and isinstance(item.get("text"), str)
+    ]
+    if not required_ride_text:
+        raise RuntimeError("The current rider-screen UI contract contains no required visible text.")
+
+    ride_screen_text = wait_for_text(
+        *required_ride_text,
+        timeout=35,
+        label="current AFCON360 rider request screen",
+    )
+    if "Map unavailable" in ride_screen_text:
+        # This is an intentional, recoverable state in the current UI. Keep
+        # the search/booking journey test running; the screen remains usable.
+        wait_for_text("Retry map", label="recoverable map-unavailable fallback")
+        print(
+            "WARN: map tiles were unavailable in the emulator; the current "
+            "screen's search and booking controls are still present.",
+            flush=True,
+        )
     save_screen("07-ride")
     mark_stage("ride_screen")
 
