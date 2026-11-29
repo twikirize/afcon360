@@ -1,4 +1,4 @@
-import type { Place, GeocodeCandidate, PlaceSearchState, PlaceSearchCacheEntry } from "./types";
+import type { Place, GeocodeCandidate, PlaceSearchState, PlaceSearchCacheEntry, RoadRoutePoint } from "./types";
 import {
   PLACE_SEARCH_CACHE_NEGATIVE_TTL_MS,
   PLACE_SEARCH_CACHE_POSITIVE_TTL_MS,
@@ -73,6 +73,21 @@ export function validCoordinate(place: Pick<Place, "latitude" | "longitude">): b
     Number.isFinite(place.longitude) &&
     place.latitude >= -90 && place.latitude <= 90 &&
     place.longitude >= -180 && place.longitude <= 180;
+}
+
+/** Validate provider-supplied driving geometry before it reaches the map. */
+export function validRoadRouteGeometry(value: unknown): value is RoadRoutePoint[] {
+  if (!Array.isArray(value) || value.length < 2) return false;
+  return value.every(point => {
+    if (!point || typeof point !== "object") return false;
+    const candidate = point as Partial<RoadRoutePoint>;
+    return typeof candidate.latitude === "number" &&
+      Number.isFinite(candidate.latitude) &&
+      candidate.latitude >= -90 && candidate.latitude <= 90 &&
+      typeof candidate.longitude === "number" &&
+      Number.isFinite(candidate.longitude) &&
+      candidate.longitude >= -180 && candidate.longitude <= 180;
+  });
 }
 
 export function distanceSquared(a: Place, latitude: number, longitude: number): number {
