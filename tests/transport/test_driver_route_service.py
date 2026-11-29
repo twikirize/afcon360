@@ -30,13 +30,13 @@ class _BookingQuery:
         return self.booking
 
 
-def _booking_with_signed_route():
+def _booking_with_signed_route(distance_km=8.75, stored_distance=None):
     from app.transport.services.fare_quote_service import build_route_snapshot
 
     snapshot = build_route_snapshot(
         pickup=PICKUP,
         dropoff=DROPOFF,
-        distance_km=8.75,
+        distance_km=distance_km,
         route_duration_s=1260.0,
         route_provider="test-routing-provider",
         route_geometry=GEOMETRY,
@@ -48,7 +48,7 @@ def _booking_with_signed_route():
         status=BookingStatus.ASSIGNED,
         pickup_location=PICKUP,
         dropoff_location=DROPOFF,
-        estimated_distance_km=8.75,
+        estimated_distance_km=(distance_km if stored_distance is None else stored_distance),
         estimated_duration_minutes=21,
         booking_metadata={
             "distance_basis": "road_network",
@@ -129,3 +129,19 @@ def test_missing_legacy_route_snapshot_fails_closed(app, monkeypatch):
             DriverRouteService.get_assigned_passenger_route(
                 902, "TR-ROUTE-ASSIGNED"
             )
+
+
+def test_driver_route_allows_only_booking_column_rounding_difference(app, monkeypatch):
+    from app.transport.models import Booking
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    # The JSONB snapshot is exact to six decimals; Booking.estimated_distance_km
+    # is NUMERIC(8, 2) and stores the rounded representation.
+    booking = _booking_with_signed_route(distance_km=8.754, stored_distance=8.75)
+    with app.app_context():
+        monkeypatch.setattr(Booking, "query", _BookingQuery(booking))
+        result = DriverRouteService.get_assigned_passenger_route(
+            902, "TR-ROUTE-ASSIGNED"
+        )
+
+    assert result["distance_km"] == pytest.approx(8.754)
