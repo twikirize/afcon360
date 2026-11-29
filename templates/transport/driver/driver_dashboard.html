@@ -384,7 +384,18 @@
     {% set trip_label = {'en_route': 'En route', 'arrive': 'Arrived at pickup', 'start': 'Start trip', 'complete': 'Complete trip'}.get(active_trip.next_action, 'Update trip') %}
   <div class="ck-focus ck-focus--trip">
     <div class="ck-focus-top">
-      <span class="ck-pill ck-pill--blue"><i class="fa-solid fa-circle-play"></i> Active Trip</span>
+      <span class="ck-pill ck-pill--blue">
+        <i class="fa-solid fa-circle-play"></i>
+        {% if active_trip.status in ['assigned', 'driver_en_route'] %}
+          Driver to pickup
+        {% elif active_trip.status == 'pickup_arrived' %}
+          At passenger pickup
+        {% elif active_trip.status == 'in_progress' %}
+          Passenger trip in progress
+        {% else %}
+          Active Trip
+        {% endif %}
+      </span>
       <span class="ck-focus-phase"><time
         data-afcon360-instant="{{ _pickup_schedule.get('utc_datetime') or (active_trip.pickup_time if active_trip.pickup_time is string else (active_trip.pickup_time.isoformat() if active_trip.pickup_time else '')) }}"
         data-afcon360-business-timezone="{{ _pickup_schedule.get('timezone_name') or '' }}"
@@ -402,9 +413,6 @@
       <span>{{ active_trip.passenger_count|default(1) }} pax</span>
       <span>·</span>
       <span>{{ (active_trip.service_type or 'trip')|replace('_',' ')|title }}</span>
-      {% if active_trip.estimated_distance_km %}
-      <span>·</span><span>{{ '%.1f'|format(active_trip.estimated_distance_km|float) }} km</span>
-      {% endif %}
       {% if active_trip.final_price is not none %}
       <span>·</span>
       <span style="color:var(--green);font-weight:600;">{{ (active_trip.currency.value if active_trip.currency.value is defined else active_trip.currency)|default('UGX', true) }} {{ '%.0f'|format(active_trip.final_price|float) }}</span>
@@ -463,6 +471,7 @@
       </p>
     </section>
 
+    {% if active_trip.status in ['assigned', 'driver_en_route'] %}
     <section class="driver-passenger-route"
              id="driverPickupRoute"
              data-driver-pickup-route
@@ -489,6 +498,7 @@
         Pickup ETA uses your latest server-recorded GPS location. A stale location or routing failure is shown as unavailable.
       </p>
     </section>
+    {% endif %}
   </div>
   {% elif offers %}
     {% set o0 = offers[0] %}
