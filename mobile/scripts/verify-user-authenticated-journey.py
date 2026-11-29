@@ -1052,6 +1052,72 @@ def main() -> None:
     save_screen("07b-explore-before-stays")
     mark_stage("explore_after_ride")
 
+    # Run one positive, authenticated Rider journey against the disposable
+    # local Photon/Valhalla fixtures. Place search, route quote, fare review,
+    # payment-method eligibility and request commitment all use native screens.
+    mark_stage("native_ride_route_request_started")
+    tap_text("Book a ride")
+    wait_for_text(
+        *required_ride_text,
+        timeout=35,
+        label="native Rider form before a real place search",
+    )
+
+    tap_edit_field("Pickup")
+    type_text("AFCON360E2EPickup")
+    wait_for_text(
+        "AFCON360 E2E Pickup, Kampala, Uganda",
+        timeout=30,
+        label="verified synthetic pickup candidate from Photon",
+    )
+    tap_text("AFCON360 E2E Pickup, Kampala, Uganda")
+    tap_edit_field("Destination")
+    type_text("AFCON360E2EDestination")
+    wait_for_text(
+        "AFCON360 E2E Destination, Kampala, Uganda",
+        timeout=30,
+        label="verified synthetic destination candidate from Photon",
+    )
+    tap_text("AFCON360 E2E Destination, Kampala, Uganda")
+    save_screen("07c-verified-road-trip-places")
+
+    tap_text_scrolling("See Ride Options")
+    wait_for_text(
+        "Choose a vehicle class",
+        "Driving route ·",
+        "Route provider: valhalla",
+        timeout=60,
+        label="native road-network fare options from Valhalla",
+    )
+    save_screen("07d-road-route-fare-options")
+    mark_stage("native_ride_road_fare_options")
+
+    tap_text_scrolling("Review Booking")
+    wait_for_text(
+        "Confirm your ride",
+        "How would you like to pay?",
+        timeout=35,
+        label="native fare review before request commitment",
+    )
+    wait_for_text("Cash", timeout=30, label="Wallet-certified cash-on-completion option")
+    save_screen("07e-fare-review-before-commit")
+    tap_text_scrolling("Cash")
+    mark_stage("native_ride_fare_review")
+    tap_text_scrolling("Confirm Fare & Request Ride")
+    wait_for_text(
+        "Your driver journey.",
+        timeout=60,
+        label="native ride request status screen",
+    )
+    wait_for_text(
+        "Request reference",
+        timeout=20,
+        label="public ride-request tracking reference",
+    )
+    save_screen("07f-ride-request-created")
+    mark_stage("native_ride_request_created")
+    return_to_explore()
+
     tap_text("Find and book a stay")
     time.sleep(2)
     save_screen("08-stays-navigation-attempt")
