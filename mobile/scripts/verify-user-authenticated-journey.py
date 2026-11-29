@@ -156,14 +156,99 @@ def wait_for_text(*needles: str, timeout: int = 35, label: str = "screen") -> st
     )
 
 
-def bounds_center(value: str) -> tuple[int, int] | None:
+def bounds_rect(value: str) -> tuple[int, int, int, int] | None:
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", value or "")
     if not match:
         return None
     left, top, right, bottom = map(int, match.groups())
     if right <= left or bottom <= top:
         return None
+    return left, top, right, bottom
+
+
+def bounds_center(value: str) -> tuple[int, int] | None:
+    rect = bounds_rect(value)
+    if not rect:
+        return None
+    left, top, right, bottom = rect
     return ((left + right) // 2, (top + bottom) // 2)
+
+
+def scroll_input_container_into_view(label: str, root: ET.Element) -> bool:
+    """Scroll the compact rider search panel when a later input is clipped.
+
+    A pickup GEO empty-state message can expand the first PlaceSearchField and
+    move Destination below the fixed-height search card's viewport. UIAutomator
+    then correctly omits that off-screen EditText. Scroll the smallest native
+    ScrollView containing the visible Pickup input, take a fresh hierarchy,
+    and let tap_edit_field resolve the destination's new coordinates.
+    """
+    pickup_node = None
+    for node in root.iter("node"):
+        description = node.attrib.get("content-desc", "").strip()
+        text_value = node.attrib.get("text", "").strip()
+        klass = node.attrib.get("class", "")
+        if "EditText" in klass and (
+            description == "Pickup" or text_value in {"Pickup", "Search pickup"}
+        ):
+            pickup_node = node
+            break
+
+    if pickup_node is None:
+        print(
+            f"ANDROID_EDIT_FIELD_SCROLL_SKIPPED: {label}; visible Pickup field is not available.",
+            flush=True,
+        )
+        return False
+
+    pickup_center = bounds_center(pickup_node.attrib.get("bounds", ""))
+    if pickup_center is None:
+        return False
+    pickup_x, pickup_y = pickup_center
+
+    containers = []
+    for node in root.iter("node"):
+        klass = node.attrib.get("class", "")
+        scrollable = node.attrib.get("scrollable", "").lower() == "true"
+        if not scrollable and "ScrollView" not in klass:
+            continue
+        rect = bounds_rect(node.attrib.get("bounds", ""))
+        if rect is None:
+            continue
+        left, top, right, bottom = rect
+        if left <= pickup_x <= right and top <= pickup_y <= bottom:
+            area = (right - left) * (bottom - top)
+            containers.append((area, rect, klass))
+
+    if not containers:
+        print(
+            f"ANDROID_EDIT_FIELD_SCROLL_SKIPPED: {label}; no scrollable parent contains Pickup.",
+            flush=True,
+        )
+        return False
+
+    _, (left, top, right, bottom), klass = min(containers, key=lambda item: item[0])
+    width = right - left
+    height = bottom - top
+    if width < 100 or height < 100:
+        return False
+
+    x = (left + right) // 2
+    start_y = top + int(height * 0.82)
+    end_y = top + int(height * 0.22)
+    print(
+        "ANDROID_EDIT_FIELD_SCROLL: "
+        f"label={label!r}, container={klass!r}, "
+        f"bounds=[{left},{top}][{right},{bottom}], "
+        f"gesture=({x},{start_y})->({x},{end_y})",
+        flush=True,
+    )
+    run_adb(
+        "shell", "input", "swipe",
+        str(x), str(start_y), str(x), str(end_y), "420",
+    )
+    time.sleep(0.5)
+    return True
 
 
 def tap_text(
@@ -465,13 +550,13 @@ def tap_text_scrolling(value: str, *, max_swipes: int = 6) -> None:
     ) from last_error
 
 
-def tap_edit_field(label: str, attempts: int = 3) -> None:
-    """Tap a freshly located text field and verify Android actually focused it.
+def tap_edit_field(label: str, attempts: int = 5) -> None:
+    """Reveal, tap and focus a native input using fresh Android hierarchies.
 
-    The keyboard can resize the scroll view after the first field is entered.
-    Never reuse the previous field's coordinates: take a new UI hierarchy for
-    each field and confirm the requested EditText owns input focus before
-    sending any characters.
+    Empty-state/help text can make the first search field taller and push the
+    next field below the fixed search card. If the requested EditText is not in
+    the visible tree, scroll the containing search panel and look again. Never
+    reuse coordinates from a previous layout or from before the swipe.
     """
     last_state = "field was not found"
     for attempt in range(1, attempts + 1):
@@ -485,8 +570,24 @@ def tap_edit_field(label: str, attempts: int = 3) -> None:
                 center = bounds_center(node.attrib.get("bounds", ""))
                 if center:
                     candidates.append((center, node.attrib.get("bounds", "")))
+
         if not candidates:
-            raise AssertionError(f"Could not locate native input field {label!r}")
+            last_state = (
+                f"field {label!r} is not currently visible in the Android hierarchy "
+                f"(attempt {attempt}/{attempts})"
+            )
+            if attempt < attempts and scroll_input_container_into_view(label, root):
+                continue
+            if attempt < attempts:
+                time.sleep(0.35)
+                continue
+            visible = "\n".join(
+                filter(None, (node_value(node) for node in root.iter("node")))
+            )
+            raise AssertionError(
+                f"Could not locate native input field {label!r} after scrolling the search panel. "
+                f"{last_state}. Last visible hierarchy:\n{visible[:6000]}"
+            )
 
         (x, y), bounds = candidates[0]
         print(

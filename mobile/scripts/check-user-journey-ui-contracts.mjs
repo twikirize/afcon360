@@ -45,6 +45,18 @@ if (
   missing.push("Android authenticated journey is not consuming the shared rider UI contract.");
 }
 
+if (
+  !journey.includes("def scroll_input_container_into_view(") ||
+  !journey.includes('node.attrib.get("scrollable", "").lower() == "true"') ||
+  !journey.includes('"shell", "input", "swipe"') ||
+  !journey.includes("if not candidates:") ||
+  !journey.includes("scroll_input_container_into_view(label, root)")
+) {
+  missing.push(
+    "Android journey must scroll the rider search panel and refresh the UI hierarchy when a later input is clipped."
+  );
+}
+
 for (const legacy of contract.removedLegacyText ?? []) {
   if (journey.includes(legacy)) {
     missing.push("Android journey still expects removed legacy text: " + legacy);

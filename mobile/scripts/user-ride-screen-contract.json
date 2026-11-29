@@ -84,5 +84,10 @@
   ],
   "removedLegacyText": [
     "Where are you going?"
-  ]
+  ],
+  "fieldVisibilityRecovery": {
+    "behavior": "When GEO empty-state text pushes a later input below the fixed-height search card, the Android journey scrolls the native ScrollView containing Pickup, takes a fresh UI hierarchy, then locates and focuses the requested input.",
+    "helper": "scroll_input_container_into_view",
+    "trigger": "The requested EditText is absent from the current visible UI hierarchy."
+  }
 }
