@@ -619,6 +619,12 @@ def assert_evidence(app) -> None:
     )
     logout_succeeded = count_ok("POST", "/api/mobile/v1/auth/logout") >= 1
     ride_expected = "native_ride_route_request_started" in stages
+    ride_request_succeeded = any(
+        status in (200, 201)
+        and method == "POST"
+        and path == "/api/mobile/v1/transport/ride-requests"
+        for status, method, path, _ in records
+    )
     quote_geometry = route_quote.get("route_geometry")
     quote_options = route_quote.get("options")
     quote_is_road_network = (
@@ -687,7 +693,7 @@ def assert_evidence(app) -> None:
         ),
         "native Rider submitted a public ride-request reference": (
             "PASS" if (
-                count_ok("POST", "/api/mobile/v1/transport/ride-requests") >= 1
+                ride_request_succeeded
                 and bool(ride_submission.get("request_reference"))
             )
             else "FAIL" if ride_expected else "NOT_EXERCISED"
@@ -896,8 +902,6 @@ def assert_evidence(app) -> None:
             for status, method, path, timestamp in records
         ],
         "production_backend_used": False,
-        "money_moved": False,
-        "bookings_created": False,
     }
     (EVIDENCE / "backend-e2e-report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
