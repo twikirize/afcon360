@@ -5,8 +5,15 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Optional
 
+from app.utils.enums import BookingStatus
 from app.utils.exceptions import ServiceUnavailableError
 from app.transport.services.assignment_service import ACTIVE_ASSIGNMENT_STATUSES
+
+
+DRIVER_TO_PICKUP_STATUSES = frozenset({
+    BookingStatus.ASSIGNED.value,
+    BookingStatus.DRIVER_EN_ROUTE.value,
+})
 
 
 class DriverRouteService:
@@ -122,7 +129,7 @@ class DriverRouteService:
             Booking.booking_reference == reference,
             Booking.assigned_driver_id == int(driver_profile_id),
             Booking.is_deleted.is_(False),
-            Booking.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+            Booking.status.in_(DRIVER_TO_PICKUP_STATUSES),
         ).first()
         if booking is None:
             return None
