@@ -232,6 +232,12 @@ jobs:
 
       - name: Check approved website handoffs and native account deletion
         run: pnpm navigation:check
+      - name: Verify Android journey expectations match the current rider screen
+        run: node scripts/check-user-journey-ui-contracts.mjs
+      - name: Test Android authenticated-journey field scrolling
+        run: |
+          python -m py_compile scripts/verify-user-authenticated-journey.py
+          python scripts/test-user-authenticated-journey.py
 
       - name: Parse Windows User App development helpers
         shell: pwsh
@@ -744,7 +750,7 @@ jobs:
       ANALYTICS_ENABLED: "false"
       EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
       MAIL_SUPPRESS_SEND: "true"
-      AFCON360_E2E_BACKEND_ROOT: ${{ github.workspace }}/backend-main
+      AFCON360_E2E_BACKEND_ROOT: ${{ github.workspace }}/backend-under-test
       AFCON360_E2E_USERNAME: native_e2e_user
       AFCON360_E2E_EMAIL: native-e2e@afcon360.test
       AFCON360_E2E_PASSWORD: NativeE2ePassword2026
@@ -754,17 +760,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Check out the PR backend revision for the test API
+      - name: Check out PR merge revision for the full E2E test API
         uses: actions/checkout@v7
         with:
-          # The native rider journey must exercise backend changes delivered
-          # with this same integration branch (including the GEO tile proxy).
-          # For push/manual runs, github.sha is the exact workflow revision.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          path: backend-main
+          # On pull_request, github.sha is the synthetic merge commit also used by the app checkout.
+          # On push/manual runs, it is the exact workflow source revision.
+          ref: ${{ github.sha }}
+          path: backend-under-test
 
-      - name: Record backend revision under test
-        working-directory: backend-main
+      - name: Record matching E2E backend revision
+        working-directory: backend-under-test
         run: |
           echo "Backend test source: $(git rev-parse HEAD)"
           echo "Backend branch: $(git branch --show-current)"
@@ -919,17 +924,17 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: backend-main/requirements.txt
+          cache-dependency-path: backend-under-test/requirements.txt
       - name: Install Flask backend dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r backend-main/requirements.txt
-      - name: Build a fresh disposable PostgreSQL schema from backend main
-        working-directory: backend-main
+          python -m pip install -r backend-under-test/requirements.txt
+      - name: Build disposable PostgreSQL schema from the matching E2E backend revision
+        working-directory: backend-under-test
         run: python -m flask --app 'app:create_app()' db upgrade
 
       - name: Ensure current SystemConfig model exists in disposable E2E schema
-        working-directory: backend-main
+        working-directory: backend-under-test
         run: |
           python - <<'PY'
           import os
@@ -940,7 +945,7 @@ jobs:
           from app.models.system_config import SystemConfig
 
           # create_app() reads SystemConfig during startup. The disposable
-          # migration-built test DB can lag backend main by this additive table,
+          # The disposable migration-built test DB may not yet include this additive table,
           # so create the model table BEFORE create_app() is allowed to query it.
           engine = create_engine(os.environ["DATABASE_URL"], future=True)
           try:
