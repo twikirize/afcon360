@@ -188,6 +188,9 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
         saved_profile = get_profile_by_user(rider)
         assert saved_profile is not None and saved_profile.profile_completed
         PaymentMethodConfig.initialize_defaults()
+        # Keep identity fields loaded before this app context closes. The
+        # bearer test principal is detached when the context is removed.
+        db.session.refresh(rider)
 
     # Use the real persisted User ORM object and its completed canonical
     # UserProfile. Only canonical KYC tier and the Wallet method catalogue are
