@@ -593,6 +593,10 @@ class OfferService:
                     metadata.get("route_provider")
                     if isinstance(metadata, dict) else None
                 )
+                detail["route_identity"] = (
+                    metadata.get("route_identity")
+                    if isinstance(metadata, dict) else None
+                )
 
             detail["vehicle"] = cls._offer_vehicle_or_none(
                 offer, booking, ref
