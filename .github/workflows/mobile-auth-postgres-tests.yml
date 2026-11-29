@@ -5,6 +5,7 @@ on:
     branches:
       - feat/native-mobile-apps-20261104
       - main
+      - fix/native-rider-road-backend-alignment-20261129
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
@@ -70,6 +71,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/native-user-app-integration-20261108
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
@@ -106,6 +108,7 @@ on:
       - "app/auth/services.py"
       - "tests/auth/test_mobile_registration_api.py"
       - "tests/auth/test_mobile_driver_core_parity_api.py"
+      - "tests/auth/test_mobile_transport_booking_parity_api.py"
       - "tests/auth/test_mobile_driver_trip_history_api.py"
       - "tests/auth/test_mobile_driver_demand_api.py"
       - "app/transport/services/driver_demand_service.py"
