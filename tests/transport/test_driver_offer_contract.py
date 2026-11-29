@@ -480,16 +480,15 @@ class TestOfferNotificationContract:
                 .first()
             )
             assert row is not None
-            # The internal integer id lives nowhere in the driver row:
-            # context carries the PUBLIC reference under its own key and
-            # NO booking_id key (1D contract — no ref string masquerading
-            # as an internal id, no Optional[Any]).
+            # The notification context carries the PUBLIC reference under
+            # its own key and no internal booking_id. A public reference may
+            # coincidentally contain the same digits as an internal id, so
+            # compare identity, not arbitrary string substrings.
             assert isinstance(internal_id, int)
-            assert (row.context or {}).get("booking_reference") == ref
-            assert "booking_id" not in (row.context or {})
-            assert str(internal_id) not in str(row.context or {})
-            assert "booking_id" not in (row.context or {}).get(
-                "booking_reference", "")
+            context = row.context or {}
+            assert context.get("booking_reference") == ref
+            assert "booking_id" not in context
+            assert ref != str(internal_id)
             # Still resolves to a driver-facing destination.
             assert row.link == "/transport/driver-dashboard"
             assert row.user_id == driver.id
