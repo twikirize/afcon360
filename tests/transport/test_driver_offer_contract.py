@@ -81,6 +81,7 @@ def _make_rich_booking(app, rider_id, *, ref=None, coords_only=False,
             booking_metadata={
                 "vehicle_class": "comfort",
                 "distance_basis": basis,
+                "route_identity": "a" * 64 if basis == "road_network" else None,
             },
         )
         db.session.add(booking)
@@ -127,6 +128,7 @@ class TestOfferApiContract:
         assert offer["passenger_count"] == 2
         assert offer["distance_km"] == pytest.approx(7.5)
         assert offer["distance_basis"] == "road_network"
+        assert offer["route_identity"] == "a" * 64
         assert offer["expires_at"] > int(time.time())
         assert 0 < offer["ttl_remaining"] <= 300
         assert offer["vehicle"]["license_plate"] is not None
