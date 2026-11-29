@@ -671,7 +671,9 @@ def test_driver_map_notifications_and_incident_routes_are_registered(app):
         "/api/mobile/v1/driver/notifications/read-all",
         "/api/mobile/v1/driver/incidents",
         "/api/mobile/v1/driver/trips/<string:booking_reference>/route",
+        "/api/mobile/v1/driver/trips/<string:booking_reference>/pickup-route",
         "/api/transport/drivers/me/trips/<string:booking_reference>/route",
+        "/api/transport/drivers/me/trips/<string:booking_reference>/pickup-route",
     }
     registered = {rule.rule for rule in app.url_map.iter_rules()}
     assert expected <= registered
@@ -1136,3 +1138,78 @@ def test_session_driver_route_requires_authenticated_session(client):
         "/api/transport/drivers/me/trips/TR-ASSIGNED-902/route"
     )
     assert response.status_code in (302, 401)
+
+
+def test_mobile_driver_pickup_route_uses_authenticated_profile_and_separate_eta(
+    client, monkeypatch
+):
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    profile = SimpleNamespace(id=902, user_id=451)
+    _authenticated_driver(monkeypatch, profile)
+    route = {
+        "booking_reference": "TR-ASSIGNED-902",
+        "route_type": "driver_to_pickup",
+        "distance_basis": "driver_to_pickup_road_network",
+        "distance_km": 2.345,
+        "pickup_eta_seconds": 420.0,
+        "pickup_eta_minutes": 7,
+        "route_duration_s": 420.0,
+        "route_provider": "test-routing-provider",
+        "route_geometry": [
+            {"latitude": 0.3100, "longitude": 32.5700},
+            {"latitude": 0.3136, "longitude": 32.5811},
+        ],
+        "route_identity": "b" * 64,
+    }
+    calls = {}
+    monkeypatch.setattr(
+        DriverRouteService,
+        "get_driver_to_pickup_route",
+        lambda driver_profile_id, booking_reference: (
+            calls.update(
+                driver_profile_id=driver_profile_id,
+                booking_reference=booking_reference,
+            ) or route
+        ),
+    )
+
+    response = client.get(
+        "/api/mobile/v1/driver/trips/TR-ASSIGNED-902/pickup-route",
+        headers={"Authorization": "Bearer synthetic-driver-access-token"},
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data == route
+    assert data["route_type"] == "driver_to_pickup"
+    assert data["pickup_eta_minutes"] == 7
+    assert "estimated_duration_minutes" not in data
+    assert calls == {
+        "driver_profile_id": 902,
+        "booking_reference": "TR-ASSIGNED-902",
+    }
+
+
+def test_mobile_driver_pickup_route_freshness_failure_is_not_replaced(
+    client, monkeypatch
+):
+    from app.transport.services.driver_route_service import DriverRouteService
+    from app.utils.exceptions import ServiceUnavailableError
+
+    _authenticated_driver(monkeypatch, SimpleNamespace(id=902, user_id=451))
+
+    def unavailable(_driver_profile_id, _booking_reference):
+        raise ServiceUnavailableError("stale Driver location")
+
+    monkeypatch.setattr(
+        DriverRouteService, "get_driver_to_pickup_route", unavailable
+    )
+    response = client.get(
+        "/api/mobile/v1/driver/trips/TR-ASSIGNED-902/pickup-route",
+        headers={"Authorization": "Bearer synthetic-driver-access-token"},
+    )
+
+    assert response.status_code == 503
+    assert response.get_json()["code"] == "PICKUP_ROUTE_UNAVAILABLE"
+    assert "route_geometry" not in response.get_data(as_text=True)
