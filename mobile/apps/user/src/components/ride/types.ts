@@ -1,5 +1,10 @@
 export type LocationSource = "search" | "gps" | "map";
 
+export type RoadRoutePoint = {
+  latitude: number;
+  longitude: number;
+};
+
 export type GeocodeCandidate = {
   label: string;
   latitude: number;
@@ -7,6 +12,14 @@ export type GeocodeCandidate = {
   provider: string;
   osm_type?: string;
   osm_id?: string | number;
+  service_area?: {
+    enabled: boolean;
+    supported: boolean;
+    reason?: string;
+    message?: string;
+    area_name?: string;
+    field?: string;
+  };
 };
 
 export type Place = GeocodeCandidate & {
