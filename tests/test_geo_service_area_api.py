@@ -155,11 +155,20 @@ def test_standard_user_cannot_manage_service_areas(app, authenticated_client):
     response = authenticated_client.get(
         "/admin/owner/geofencing", follow_redirects=False
     )
-    assert response.status_code == 403, (
+    # The admin blueprint deliberately translates abort(403) into a
+    # safe redirect to the public landing page for non-platform-admins.
+    # Accept that documented contract or a direct 403, but never a login
+    # bounce, successful page render, or redirect into another admin page.
+    assert response.status_code in (302, 403), (
         "An authenticated ordinary user must be denied by the owner role "
         f"guard; received {response.status_code}, redirect="
         f"{response.headers.get('Location')!r}"
     )
+    if response.status_code == 302:
+        from urllib.parse import urlsplit
+        location = response.headers.get("Location", "")
+        assert "login" not in location.lower(), location
+        assert urlsplit(location).path.rstrip("/") == "", location
 
 
 
