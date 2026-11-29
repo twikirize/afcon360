@@ -88,7 +88,8 @@ class RiderInputScrollTests(unittest.TestCase):
             ("shell", "input", "swipe", "540", "693", "540", "405", "420"),
             commands,
         )
-        self.assertIn(("shell", "input", "tap", "535", "550"), commands)
+        # Center is derived from the visible bounds [173,510][994,590].
+        self.assertIn(("shell", "input", "tap", "583", "550"), commands)
 
     def test_does_not_swipe_when_no_scrollable_parent_contains_pickup(self) -> None:
         root = ET.fromstring(
