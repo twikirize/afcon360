@@ -373,7 +373,9 @@ def seed_user(app) -> None:
             user_id=user.id,
             status="verified",
             scope={"national_id": True, "biometric": True},
-            provider_id="afcon360-disposable-e2e",
+            # provider_id is intentionally omitted: IDGuard treats populated
+            # *_id fields as UUID public identifiers. The disposable KYC
+            # fixture does not need an external verification-provider ID.
             decided_at=now,
         ))
         db.session.commit()
