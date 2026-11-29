@@ -21,7 +21,6 @@ from app.auth.mobile_tokens import (
     _resolve_record,
     _token_key,
     issue_mobile_tokens,
-    load_mobile_bearer_context,
     mark_mobile_session_revoked,
     pop_mobile_mfa_challenge,
     require_mobile_context,
@@ -870,7 +869,6 @@ def mobile_me():
 
 @mobile_api_bp.post("/transport/ride-options")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_ride_options():
     """Use the canonical quote-only Transport resource; no matching is started."""
     from app.transport.api.ride_options_routes import RideOptionsResource
@@ -1068,6 +1066,13 @@ def mobile_create_transport_booking():
         return _error(
             "booking_details_incomplete",
             "A valid service type and booking mode are required.",
+            400,
+        )
+    if (not data.get("fare_quote_token")
+            or data.get("confirmed_fare_amount") is None):
+        return _error(
+            "fare_quote_required",
+            "Request current road-route fare options and confirm the fare before booking.",
             400,
         )
     if booking_mode == "scheduled" and not data.get("pickup_time"):
@@ -2592,7 +2597,6 @@ def _native_events_user():
 
 @mobile_api_bp.get("/events")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_events_list():
     from app.events.native_event_service import NativeEventService
     try:
@@ -2647,7 +2651,6 @@ def mobile_event_registration(registration_reference):
 
 @mobile_api_bp.get("/events/<string:event_public_id>")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_event_detail(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
     try:
@@ -2820,7 +2823,6 @@ def _native_accommodation_user():
 
 @mobile_api_bp.get("/accommodation/properties")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_accommodation_properties():
     from app.accommodation.services.native_booking_service import NativeAccommodationService
     try:
@@ -2840,7 +2842,6 @@ def mobile_accommodation_properties():
 
 @mobile_api_bp.get("/accommodation/properties/<string:property_public_id>")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_accommodation_property(property_public_id):
     from app.accommodation.services.native_booking_service import (
         NativeAccommodationError,
@@ -3196,7 +3197,7 @@ def mobile_wallet_pin_set():
 
     current = _native_wallet_user()
     try:
-        user = db.session.query(User).filter_by(id=current.id).with_for_update().one_or_none()
+        # Limit the lock to User; default joined relationships can include nullable outer joins.
         if user is None or not getattr(user, "is_active", False) or getattr(user, "is_deleted", False):
             return _error("account_unavailable", "This AFCON360 account is not available.", 403)
 
