@@ -145,6 +145,171 @@ def test_native_ride_options_returns_the_same_geo_road_quote(client, monkeypatch
     assert route_facts["route_duration_s"] == pytest.approx(data["duration_s"])
 
 
+def test_native_quote_to_request_persists_the_exact_route_identity(
+    app, client, db_session, monkeypatch
+):
+    """Exercise native quote -> fare confirmation -> request using real DB services."""
+    import uuid
+
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.geo import service_areas
+    from app.geo.interfaces import GeoPoint, RouteResult
+    from app.transport.services import road_distance_service
+    from app.transport.services import ride_request_dispatch_service
+    from app.transport.models import Booking, RideRequest
+    from app.wallet.models.payment_method import PaymentMethodConfig
+    from app.transport.services.fare_quote_service import (
+        load_fare_quote,
+        road_measurements_from_quote,
+    )
+
+    suffix = uuid.uuid4().hex[:12]
+    with app.app_context():
+        rider = User(
+            username=f"native_route_{suffix}",
+            email=f"native_route_{suffix}@test.example.com",
+            is_active=True,
+            is_verified=True,
+        )
+        rider.set_password("TestPassword123!")
+        db.session.add(rider)
+        db.session.commit()
+        rider_id = rider.id
+        PaymentMethodConfig.initialize_defaults()
+
+    # The request must be tied to a real persisted user row. Authentication,
+    # eligibility and the payment-method catalogue are controlled test inputs;
+    # the ride-request, fare-quote and Wallet invoice services stay real.
+    auth_user = SimpleNamespace(id=rider_id)
+    _prepare_booking_gate(monkeypatch, auth_user)
+
+    monkeypatch.setattr(
+        service_areas,
+        "assess_service_area_trip",
+        lambda *_args, **_kwargs: {"supported": True},
+    )
+    monkeypatch.setattr(
+        service_areas,
+        "enforce_service_area_trip",
+        lambda *_args, **_kwargs: {"supported": True},
+    )
+
+    class _Provider:
+        def route(self, origin, destination, profile="auto"):
+            return RouteResult(
+                distance_m=18420.0,
+                duration_s=1681.0,
+                geometry=[
+                    GeoPoint(0.3136, 32.5811),
+                    GeoPoint(0.20, 32.52),
+                    GeoPoint(0.0464, 32.4435),
+                ],
+                provider="test-native-route-continuity-provider",
+                resolved=True,
+            )
+
+    monkeypatch.setattr(
+        road_distance_service, "get_routing_service", lambda: _Provider()
+    )
+    dispatched = []
+    monkeypatch.setattr(
+        ride_request_dispatch_service.RideRequestDispatchService,
+        "start_search",
+        lambda request_public_id: dispatched.append(request_public_id),
+    )
+
+    pickup = {
+        "latitude": 0.3136,
+        "longitude": 32.5811,
+        "address": "Kampala City",
+    }
+    dropoff = {
+        "latitude": 0.0464,
+        "longitude": 32.4435,
+        "address": "Entebbe Airport",
+    }
+
+    quote_response = client.post(
+        "/api/mobile/v1/transport/ride-options",
+        json={
+            "service_type": "on_demand",
+            "currency": "USD",
+            "pickup_latitude": pickup["latitude"],
+            "pickup_longitude": pickup["longitude"],
+            "dropoff_latitude": dropoff["latitude"],
+            "dropoff_longitude": dropoff["longitude"],
+        },
+    )
+    assert quote_response.status_code == 200, quote_response.get_data(as_text=True)
+    quote_body = quote_response.get_json()
+    assert quote_body["success"] is True
+    quote_data = quote_body["data"]
+    assert quote_data["distance_basis"] == "road_network"
+    assert quote_data["distance_km"] == pytest.approx(18.42)
+    assert quote_data["duration_s"] == pytest.approx(1681.0)
+    assert quote_data["route_provider"] == "test-native-route-continuity-provider"
+    assert len(quote_data["route_geometry"]) == 3
+    assert quote_data["route_identity"]
+
+    selected = next(
+        option for option in quote_data["options"]
+        if option["vehicle_class"] == "comfort"
+    )
+    with app.app_context():
+        quote_facts = road_measurements_from_quote(
+            load_fare_quote(selected["quote_token"])
+        )
+    assert quote_facts["route_identity"] == quote_data["route_identity"]
+    assert quote_facts["route_geometry"] == quote_data["route_geometry"]
+
+    idempotency_key = f"native-route-{uuid.uuid4().hex}"
+    request_response = client.post(
+        "/api/mobile/v1/transport/ride-requests",
+        headers={"Authorization": "Bearer native-test-token"},
+        json={
+            "idempotency_key": idempotency_key,
+            "pickup": pickup,
+            "dropoff": dropoff,
+            "pickup_source": "search",
+            "dropoff_source": "search",
+            "service_type": "on_demand",
+            "vehicle_class": selected["vehicle_class"],
+            "passenger_count": 1,
+            "booking_mode": "instant",
+            "payment_method": "cash",
+            "currency": selected["currency"],
+            "fare_quote_token": selected["quote_token"],
+            "confirmed_fare_amount": str(selected["fare_total"]),
+        },
+    )
+    assert request_response.status_code == 201, request_response.get_data(as_text=True)
+    request_body = request_response.get_json()
+    assert request_body["success"] is True
+    assert request_body["dispatch_pending"] is False
+    assert request_body["data"]["status"] == "searching"
+
+    with app.app_context():
+        saved_request = RideRequest.query.filter_by(
+            user_id=rider_id,
+            idempotency_key=idempotency_key,
+            is_deleted=False,
+        ).one()
+        metadata = saved_request.request_metadata or {}
+        assert request_body["data"]["request_id"] == saved_request.public_id
+        assert metadata["distance_basis"] == "road_network"
+        assert metadata["distance_km"] == pytest.approx(quote_facts["distance_km"])
+        assert metadata["route_duration_s"] == pytest.approx(quote_facts["route_duration_s"])
+        assert metadata["route_provider"] == quote_facts["route_provider"]
+        assert metadata["route_geometry_polyline"] == quote_facts["route_geometry_polyline"]
+        assert metadata["route_identity"] == quote_facts["route_identity"]
+        assert Booking.query.filter_by(
+            user_id=rider_id, is_deleted=False
+        ).count() == 0
+
+    assert dispatched == [saved_request.public_id]
+
+
 def test_native_scheduled_airport_booking_uses_booking_service_without_early_dispatch(
     client, monkeypatch
 ):
