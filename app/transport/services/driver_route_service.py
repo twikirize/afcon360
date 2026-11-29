@@ -98,3 +98,90 @@ class DriverRouteService:
             "route_geometry": snapshot["route_geometry"],
             "route_identity": snapshot["route_identity"],
         }
+
+
+    @classmethod
+    def get_driver_to_pickup_route(
+        cls,
+        driver_profile_id: int,
+        booking_reference: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Calculate a separate, fresh road route from this Driver to pickup."""
+        from datetime import datetime, timezone
+
+        from app.transport.models import Booking, DriverProfile
+        from app.transport.services.fare_quote_service import build_route_snapshot
+        from app.transport.services.road_distance_service import measure_road_route
+        from app.transport.services.tracking_service import TrackingService
+
+        reference = str(booking_reference or "").strip()
+        if not reference or not driver_profile_id:
+            return None
+
+        booking = Booking.query.filter(
+            Booking.booking_reference == reference,
+            Booking.assigned_driver_id == int(driver_profile_id),
+            Booking.is_deleted.is_(False),
+            Booking.status.in_(ACTIVE_ASSIGNMENT_STATUSES),
+        ).first()
+        if booking is None:
+            return None
+
+        driver = DriverProfile.query.filter(
+            DriverProfile.id == int(driver_profile_id),
+            DriverProfile.is_deleted.is_(False),
+        ).first()
+        if driver is None:
+            return None
+
+        observed_at = driver.location_updated_at
+        location = driver.last_location
+        if observed_at is None or not isinstance(location, dict):
+            raise ServiceUnavailableError(
+                "A fresh Driver location is required to calculate pickup navigation."
+            )
+
+        if observed_at.tzinfo is None:
+            observed_at = observed_at.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        age_seconds = (now - observed_at).total_seconds()
+        if (not math.isfinite(age_seconds)
+                or age_seconds < -30
+                or age_seconds > TrackingService.LOCATION_TTL_SECONDS):
+            raise ServiceUnavailableError(
+                "The Driver location is stale. Refresh location before navigating to pickup."
+            )
+
+        # The pickup navigation origin is the server-stored location of the
+        # authenticated, assigned Driver. No browser-supplied coordinate is
+        # accepted as a routing origin.
+        pickup = booking.pickup_location
+        if not isinstance(pickup, dict):
+            raise ServiceUnavailableError(
+                "The passenger pickup coordinates are unavailable."
+            )
+
+        route = measure_road_route(location, pickup)
+        snapshot = build_route_snapshot(
+            pickup=location,
+            dropoff=pickup,
+            distance_km=route["distance_km"],
+            route_duration_s=route["duration_s"],
+            route_provider=route["provider"],
+            route_geometry=route["geometry"],
+        )
+
+        return {
+            "booking_reference": booking.booking_reference,
+            "route_type": "driver_to_pickup",
+            "distance_basis": "driver_to_pickup_road_network",
+            "distance_km": snapshot["distance_km"],
+            "pickup_eta_seconds": snapshot["route_duration_s"],
+            "pickup_eta_minutes": int(math.ceil(snapshot["route_duration_s"] / 60.0)),
+            "route_duration_s": snapshot["route_duration_s"],
+            "route_provider": snapshot["route_provider"],
+            "route_geometry": snapshot["route_geometry"],
+            "route_identity": snapshot["route_identity"],
+            "driver_location_observed_at": observed_at.isoformat(),
+            "driver_location_age_seconds": max(0, int(age_seconds)),
+        }
