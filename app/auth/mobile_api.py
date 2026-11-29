@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 mobile_api_bp = Blueprint("mobile_api", __name__, url_prefix="/api/mobile/v1")
 
 
+# --- Helpers & Auth Guard ---
 def _error(code: str, message: str, status: int):
     return jsonify({"success": False, "code": code, "message": message}), status
 
@@ -254,6 +255,8 @@ def _bearer_required(expected_client: str | None = None):
     return decorate
 
 
+
+# --- Authentication & Account Session ---
 @mobile_api_bp.post("/auth/login")
 @limiter.limit("5 per minute", key_func=get_remote_address)
 def mobile_login():
@@ -867,6 +870,8 @@ def mobile_me():
     }), 200
 
 
+
+# --- Rider Transport & Activity ---
 @mobile_api_bp.post("/transport/ride-options")
 @limiter.limit("30 per minute", key_func=get_remote_address)
 def mobile_ride_options():
@@ -1362,6 +1367,8 @@ def mobile_settle_wallet(booking_reference):
     return RiderWalletSettlementResource().post(booking_reference)
 
 
+
+# --- Driver Operations, Fleet, Trips & Earnings ---
 def _current_driver():
     from app.transport.api.driver_routes import _current_driver_profile
     return _current_driver_profile()
@@ -2591,6 +2598,8 @@ def mobile_driver_cash_receipt(booking_reference):
 # Native Events and Tickets APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Events & Tickets ---
 def _native_events_user():
     return g._afcon360_mobile_auth_context["user"]
 
@@ -2686,6 +2695,11 @@ def mobile_event_register_free_ticket(event_public_id):
         db.session.rollback()
         logger.exception("Native event free-ticket registration failed")
         return _error("event_registration_unavailable", "AFCON360 could not complete this registration. Check your tickets before trying again.", 503)
+
+
+# ---------------------------------------------------------------------------
+# Native Accommodation APIs
+# ---------------------------------------------------------------------------
 
 
 @mobile_api_bp.post("/events/<string:event_public_id>/purchase")
@@ -2814,9 +2828,8 @@ def mobile_event_purchase_ticket(event_public_id):
 
 
 # ---------------------------------------------------------------------------
-# Native Accommodation APIs
-# ---------------------------------------------------------------------------
 
+# --- Accommodation & Stays ---
 def _native_accommodation_user():
     return g._afcon360_mobile_auth_context["user"]
 
@@ -2996,6 +3009,8 @@ def mobile_accommodation_cancel_booking(booking_reference):
 # Native Wallet APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Digital Wallet, Deposits & Withdrawals ---
 def _native_wallet_user():
     return g._afcon360_mobile_auth_context["user"]
 
@@ -3197,7 +3212,8 @@ def mobile_wallet_pin_set():
 
     current = _native_wallet_user()
     try:
-        # Use with_for_update(of=User) to avoid locking nullable joined relationships.
+        # Use with_for_update(of=User) to avoid "FOR UPDATE cannot be applied to the nullable side of an outer join"
+        # because User model has lazy="joined" relationships (default_org, roles, verifications)
         user = db.session.query(User).filter_by(id=current.id).with_for_update(of=User).one_or_none()
         if user is None or not getattr(user, "is_active", False) or getattr(user, "is_deleted", False):
             return _error("account_unavailable", "This AFCON360 account is not available.", 403)
