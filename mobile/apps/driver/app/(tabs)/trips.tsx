@@ -12,6 +12,7 @@ import {
 } from "@afcon360/mobile-ui";
 import { useFocusEffect } from "expo-router";
 import { authClient } from "../../src/services/api";
+import { DriverTripRoutePanel } from "../../src/map/DriverTripRoutePanel";
 
 type ActiveTrip = {
   booking_reference: string;
@@ -175,6 +176,7 @@ export default function Trips() {
               <View style={{ height: 1, backgroundColor: palette.border }} />
               <TripDetail label="Destination" value={trip.dropoff?.address ?? "Not provided"} />
             </View>
+            <DriverTripRoutePanel bookingReference={trip.booking_reference} status={trip.status} />
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
               <TripDetail
                 label="Fare"
