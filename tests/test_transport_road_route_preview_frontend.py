@@ -69,7 +69,11 @@ def test_ride_options_uses_server_road_measurement_for_signed_fare_quotes():
     ride_options = _read("app/transport/api/ride_options_routes.py")
     assert "measure_road_route(pickup, dropoff)" in ride_options
     assert 'distance_basis = route["distance_basis"]' in ride_options
+    assert "build_route_snapshot(" in ride_options
+    assert 'route_geometry=route["geometry"]' in ride_options
     assert "route_duration_s=route[\"duration_s\"]" in ride_options
-    assert "route_provider=route[\"provider\"]" in ride_options
+    assert 'route_provider=route_snapshot["route_provider"]' in ride_options
+    assert 'route_geometry=route_snapshot["route_geometry"]' in ride_options
+    assert '"route_identity": route_snapshot["route_identity"]' in ride_options
     assert "issue_fare_quote(" in ride_options
     assert "straight_line" not in ride_options
