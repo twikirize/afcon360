@@ -459,7 +459,34 @@
       </p>
       <div id="driverPassengerRouteMap" role="region" aria-label="Accepted passenger pickup-to-destination road route"></div>
       <p class="driver-passenger-route__note">
-        This is the passenger's trip route. Driver-to-pickup navigation and live pickup ETA are separate.
+        This is the passenger's trip route and estimated duration. Driver-to-pickup navigation and pickup ETA are separate.
+      </p>
+    </section>
+
+    <section class="driver-passenger-route"
+             id="driverPickupRoute"
+             data-driver-pickup-route
+             data-route-url="/api/transport/drivers/me/trips/{{ active_trip.booking_reference }}/pickup-route"
+             data-tile-url="{{ map_config.tile_url_template }}"
+             data-tile-attribution="{{ map_config.tile_attribution }}">
+      <div class="driver-passenger-route__top">
+        <div>
+          <h3 class="driver-passenger-route__title">Your road route to passenger pickup</h3>
+          <p class="driver-passenger-route__subtitle">
+            A separate route from your latest verified location to this passenger's pickup point.
+          </p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="driverPickupRouteRefresh">
+          <i class="fa-solid fa-rotate"></i> Refresh pickup route
+        </button>
+      </div>
+      <div class="driver-passenger-route__facts" id="driverPickupRouteFacts" aria-live="polite"></div>
+      <p class="driver-passenger-route__state" id="driverPickupRouteState" role="status" aria-live="polite">
+        Checking Driver location freshness and pickup route…
+      </p>
+      <div id="driverPickupRouteMap" role="region" aria-label="Driver current location to passenger pickup road route"></div>
+      <p class="driver-passenger-route__note">
+        Pickup ETA uses your latest server-recorded GPS location. A stale location or routing failure is shown as unavailable.
       </p>
     </section>
   </div>
@@ -1768,4 +1795,5 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/geo/geo-map.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/driver-dashboard-map.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/driver-passenger-route.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/driver-pickup-route.js') }}"></script>
 {% endblock %}
