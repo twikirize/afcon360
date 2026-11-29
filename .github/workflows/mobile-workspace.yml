@@ -754,13 +754,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Check out backend main for the test API
+      - name: Check out the PR backend revision for the test API
         uses: actions/checkout@v7
         with:
-          ref: main
+          # The native rider journey must exercise backend changes delivered
+          # with this same integration branch (including the GEO tile proxy).
+          # For push/manual runs, github.sha is the exact workflow revision.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: backend-main
 
-      - name: Record backend main revision
+      - name: Record backend revision under test
         working-directory: backend-main
         run: |
           echo "Backend test source: $(git rev-parse HEAD)"
