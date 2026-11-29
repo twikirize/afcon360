@@ -76,8 +76,12 @@ class DriverRouteService:
             )
 
             stored_distance = float(booking.estimated_distance_km)
+            # Booking.estimated_distance_km is NUMERIC(8, 2), while the
+            # signed route snapshot retains six decimal places in JSONB. Allow
+            # only that column's rounding error; the exact six-decimal value
+            # remains bound by the signed metadata route identity.
             if (not math.isfinite(stored_distance)
-                    or round(stored_distance, 6) != snapshot["distance_km"]):
+                    or abs(stored_distance - snapshot["distance_km"]) > 0.0051):
                 raise ValueError("Booking distance differs from its route snapshot")
 
             stored_identity = metadata.get("route_identity")
