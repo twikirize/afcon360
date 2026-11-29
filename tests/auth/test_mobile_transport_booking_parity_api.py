@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def _authenticated_mobile_user(monkeypatch, user):
     from app.auth import mobile_api
