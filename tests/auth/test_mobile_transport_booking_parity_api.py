@@ -184,14 +184,16 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
             profile_completed=True,
         ))
         db.session.commit()
+        from app.profile.models import get_profile_by_user
+        saved_profile = get_profile_by_user(rider)
+        assert saved_profile is not None and saved_profile.profile_completed
         PaymentMethodConfig.initialize_defaults()
 
-    # Use the real persisted, completed UserProfile and real profile lookup.
-    # Only bearer context, canonical KYC tier and the payment-method catalogue
-    # are controlled test inputs; quote signing, request persistence and Wallet
-    # invoice creation remain real.
-    auth_user = SimpleNamespace(id=rider_id, public_id=rider_public_id)
-    _authenticated_mobile_user(monkeypatch, auth_user)
+    # Use the real persisted User ORM object and its completed canonical
+    # UserProfile. Only canonical KYC tier and the Wallet method catalogue are
+    # controlled test inputs; bearer identity lookup, quote signing, request
+    # persistence and Wallet invoice creation remain real.
+    _authenticated_mobile_user(monkeypatch, rider)
     from app.auth import kyc_compliance
     monkeypatch.setattr(
         kyc_compliance,
