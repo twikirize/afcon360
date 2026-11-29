@@ -63,7 +63,7 @@ if (
 
 if (
   !journeyTests.includes("test_scroll_targets_inner_search_panel_not_outer_page") ||
-  !journeyTests.includes("test_missing_destination_is_revealed_before_it_is_tapped") ||
+  !journeyTests.includes("test_clipped_destination_is_revealed_before_it_is_tapped") ||
   !workflow.includes("python -m py_compile scripts/verify-user-authenticated-journey.py") ||
   !workflow.includes("python scripts/test-user-authenticated-journey.py")
 ) {
