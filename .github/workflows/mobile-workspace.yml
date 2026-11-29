@@ -1353,7 +1353,7 @@ jobs:
           ref: ${{ github.sha }}
           path: backend-under-test
 
-      - name: Record PR merge revision revision
+      - name: Record matching PR merge revision
         working-directory: backend-under-test
         run: |
           echo "Backend test source: $(git rev-parse HEAD)"
