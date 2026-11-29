@@ -183,6 +183,17 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
     # the ride-request, fare-quote and Wallet invoice services stay real.
     auth_user = SimpleNamespace(id=rider_id)
     _prepare_booking_gate(monkeypatch, auth_user)
+    from app.transport.services import payment_methods
+    monkeypatch.setattr(
+        payment_methods,
+        "get_available_transport_payment_methods",
+        lambda user_id, **_kwargs: [{
+            "code": "cash",
+            "label": "Cash",
+            "enabled": True,
+            "status": "ready",
+        }],
+    )
 
     monkeypatch.setattr(
         service_areas,
