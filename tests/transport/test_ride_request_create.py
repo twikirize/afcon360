@@ -147,6 +147,10 @@ class TestRequestCreate:
             assert route_meta["route_duration_s"] == pytest.approx(1260.0)
             assert route_meta["estimated_duration_minutes"] == 21
             assert route_meta["route_provider"] == "test-routing-provider"
+            assert route_meta["route_geometry_polyline"]
+            assert len(route_meta["route_identity"]) == 64
+            from app.transport.services.fare_quote_service import _decode_route_geometry
+            assert len(_decode_route_geometry(route_meta["route_geometry_polyline"])) == 3
         from app.wallet.models.marketplace_invoice import MarketplaceInvoice
         with app.app_context():
             invoice = MarketplaceInvoice.query.filter_by(
