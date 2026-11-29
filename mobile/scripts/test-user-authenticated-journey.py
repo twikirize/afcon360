@@ -50,6 +50,60 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class RiderSearchSuggestionTests(unittest.TestCase):
+    def test_clipped_suggestion_scrolls_inner_panel_then_retries(self) -> None:
+        # The live emulator exposed the destination result text but clipped
+        # its Pressable bounds. Selection must scroll the nested search panel,
+        # then re-resolve the exact target from a fresh accessibility tree.
+        root = make_ui_tree(destination_bounds="[173,690][994,682]")
+        label = "AFCON360 E2E Destination, Kampala, Uganda"
+        with (
+            patch.object(
+                journey, "tap_text",
+                side_effect=[AssertionError("suggestion is clipped"), None],
+            ) as tap,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_search_result(label, max_swipes=2)
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].args, (label,))
+        self.assertEqual(tap.call_args_list[1].args, (label,))
+        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 2})
+        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 2})
+        # [100,300][980,780] is the smallest ScrollView containing Pickup.
+        # Do not use a full-screen swipe or coordinates from clipped bounds.
+        adb.assert_called_once_with(
+            "shell", "input", "swipe", "540", "693", "540", "405", "420"
+        )
+
+    def test_search_suggestion_fails_closed_without_inner_scroll_container(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.EditText" '
+            'content-desc="Pickup" focused="false" bounds="[10,10][300,80]" />'
+            '</hierarchy>'
+        )
+        label = "AFCON360 E2E Destination, Kampala, Uganda"
+        with (
+            patch.object(
+                journey, "tap_text",
+                side_effect=AssertionError("suggestion is clipped"),
+            ) as tap,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                AssertionError, "no visible scroll container"
+            ):
+                journey.tap_search_result(label, max_swipes=2)
+
+        tap.assert_called_once_with(label, timeout=2)
+        adb.assert_not_called()
+
+
 class RiderInputScrollTests(unittest.TestCase):
     def test_scroll_targets_inner_search_panel_not_outer_page(self) -> None:
         root = make_ui_tree(destination_bounds="[173,690][994,682]")
