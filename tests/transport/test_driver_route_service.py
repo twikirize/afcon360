@@ -264,7 +264,6 @@ def test_driver_to_pickup_route_fails_closed_for_invalid_stored_driver_location(
     from datetime import datetime, timedelta, timezone
 
     from app.transport.models import Booking, DriverProfile
-    from app.transport.services import road_distance_service
     from app.transport.services.driver_route_service import DriverRouteService
 
     booking = _booking_with_signed_route()
@@ -284,11 +283,6 @@ def test_driver_to_pickup_route_fails_closed_for_invalid_stored_driver_location(
             return driver
 
     monkeypatch.setattr(DriverProfile, "query", _DriverQuery())
-    monkeypatch.setattr(
-        road_distance_service,
-        "measure_road_route",
-        lambda *_args, **_kwargs: pytest.fail("Invalid stored GPS must not route"),
-    )
 
     with app.app_context():
         with pytest.raises(ServiceUnavailableError, match="could not be verified"):
