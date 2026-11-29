@@ -50,6 +50,73 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class RiderBottomActionTests(unittest.TestCase):
+    def test_sticky_ride_action_can_be_tapped_above_system_navigation(self) -> None:
+        # The live emulator rendered See Ride Options at y=2291 on a 2400px
+        # screen. That is inside the app's bottom action area but above the
+        # protected system-navigation boundary at y=2304.
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'content-desc="See Ride Options" clickable="true" enabled="true" '
+            'bounds="[71,2227][1009,2355]">'
+            '<node class="android.widget.TextView" text="See Ride Options" '
+            'clickable="false" enabled="true" bounds="[377,2262][703,2319]" />'
+            '</node></hierarchy>'
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                side_effect=lambda *args: (
+                    "Physical size: 1080x2400" if args == ("shell", "wm", "size") else ""
+                ),
+            ) as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("See Ride Options", allow_bottom_action=True)
+
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "input", "tap", "540", "2291"),
+        )
+
+    def test_bottom_action_mode_never_taps_android_system_navigation(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'content-desc="See Ride Options" clickable="true" enabled="true" '
+            'bounds="[71,2308][1009,2390]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                return_value="Physical size: 1080x2400",
+            ) as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 13.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                AssertionError, "outside the allowed app area above system navigation"
+            ):
+                journey.tap_text(
+                    "See Ride Options",
+                    timeout=12,
+                    allow_bottom_action=True,
+                )
+
+        adb.assert_called_once_with("shell", "wm", "size")
+
+    def test_bottom_action_mode_rejects_unlisted_controls(self) -> None:
+        with patch.object(journey, "run_adb") as adb:
+            with self.assertRaisesRegex(ValueError, "not allowed"):
+                journey.tap_text("Delete account", allow_bottom_action=True)
+        adb.assert_not_called()
+
+
 class RiderSearchSuggestionTests(unittest.TestCase):
     def test_clipped_suggestion_scrolls_inner_panel_then_retries(self) -> None:
         # The live emulator exposed the destination result text but clipped
