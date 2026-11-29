@@ -81,6 +81,9 @@ def _make_rich_booking(app, rider_id, *, ref=None, coords_only=False,
             booking_metadata={
                 "vehicle_class": "comfort",
                 "distance_basis": basis,
+                "distance_km": 7.543 if basis == "road_network" else None,
+                "route_duration_s": 1260.0 if basis == "road_network" else None,
+                "route_provider": "test-routing-provider" if basis == "road_network" else None,
                 "route_identity": "a" * 64 if basis == "road_network" else None,
             },
         )
@@ -126,8 +129,10 @@ class TestOfferApiContract:
         assert offer["ride_class"] == "comfort"
         assert offer["service_type"] == "on_demand"
         assert offer["passenger_count"] == 2
-        assert offer["distance_km"] == pytest.approx(7.5)
+        assert offer["distance_km"] == pytest.approx(7.543)
         assert offer["distance_basis"] == "road_network"
+        assert offer["route_duration_s"] == pytest.approx(1260.0)
+        assert offer["route_provider"] == "test-routing-provider"
         assert offer["route_identity"] == "a" * 64
         assert offer["expires_at"] > int(time.time())
         assert 0 < offer["ttl_remaining"] <= 300
