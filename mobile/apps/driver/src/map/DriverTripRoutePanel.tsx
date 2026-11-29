@@ -321,11 +321,14 @@ export function DriverTripRoutePanel({
           </View>
         ) : (
           <WebView
+            // Inline HTML requires the wildcard origin whitelist; keep all
+            // subsequent top-level navigation inside the initial about:blank
+            // document. Leaflet CSS/JS and raster tiles are subresource loads.
             originWhitelist={["*"]}
             source={{ html:mapHtml }}
             javaScriptEnabled
-            domStorageEnabled
             setSupportMultipleWindows={false}
+            onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
             onError={() => setMapError("The route map could not be loaded. Verified route facts remain available.")}
           />
         )}
