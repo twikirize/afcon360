@@ -16,11 +16,11 @@ GEO owns the route provider and returns provider-independent \`RouteResult\` val
    - road distance, route duration and provider identity;
    - bounded precision-six encoded route geometry and SHA-256 route identity;
    - quote issue time.
-   - quote issue time.
 5. The rider UI displays the road distance and estimated driving duration and dispatches the exact response route to the map preview. This replaces the earlier provisional preview route, so map, distance, duration and displayed fare refer to the same provider result.
 6. On confirmation, both request-first \`RideRequestService\` and legacy/scheduled \`BookingService\` validate and consume the signed route measurements. Neither asks the provider for a second route nor accepts measurements supplied by the browser.
 7. The request/booking stores road distance, duration, encoded route snapshot and route identity in existing JSONB metadata. When a request becomes a Booking on driver acceptance, those exact snapshot values are copied to the Booking and driver offer presentation.
 8. The assigned Driver retrieves the same passenger-trip route from GET `/api/transport/drivers/me/trips/<booking_reference>/route` (PWA session) or GET `/api/mobile/v1/driver/trips/<booking_reference>/route` (native bearer). Both use the shared assignment-authorized route service. The API derives driver identity from authentication and filters the Booking by the active assigned profile; a different/unassigned driver receives 404. Missing or invalid stored snapshots fail closed with 503.
+9. Driver-to-pickup navigation is a separate calculation and contract. `GET /api/transport/drivers/me/trips/<booking_reference>/pickup-route` (PWA session) and `GET /api/mobile/v1/driver/trips/<booking_reference>/pickup-route` (native bearer) use the authenticated assigned Driver's latest server-recorded GPS location as origin and the persisted Booking pickup as destination. The route is available only before pickup (ASSIGNED or DRIVER_EN_ROUTE), requires a location no older than the existing 300-second TrackingService TTL, calls GEO for a separate driving route, and returns `pickup_eta_minutes` with `distance_basis="driver_to_pickup_road_network"`. It never reuses passenger-trip duration or straight-line matching proximity. Missing/stale location and provider failures return 503 without an ETA/geometry fallback.
 ## 3. Routing failure policy
 There is no Haversine/straight-line fallback for booking-bound fares.
 If GEO returns an unresolved route, malformed/non-finite measurements, missing geometry, or no provider identity, the quote endpoint returns \`503 ROUTING_UNAVAILABLE\`. No signed fare quote is issued, no request/booking is created, and no driver search begins. The rider is told the driving route is unavailable and can retry.
@@ -42,6 +42,7 @@ No database migration is required for the proposed snapshot: existing Booking di
 - quote tampering, expired tokens, changed endpoints, amount, fare version, geometry, or route identity are rejected;
 - the assigned Driver route API returns only the active assigned Driver's accepted passenger route for both session and bearer authentication;
 - an unassigned/other Driver cannot retrieve the passenger route; legacy/missing/corrupt route snapshots return an explicit failure and no fabricated geometry;
+- pickup-route ETA is calculated separately from a fresh assigned Driver GPS location, only before pickup; stale GPS/provider failures produce no ETA or geometry fallback;
 - request-first and Booking-first confirmation consume the exact signed facts;
 - driver acceptance preserves road distance/duration on the resulting Booking;
 - rider map, distance/duration summary and fare options use the same route response;
