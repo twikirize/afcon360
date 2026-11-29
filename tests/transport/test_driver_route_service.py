@@ -206,6 +206,17 @@ def test_driver_to_pickup_route_uses_fresh_assigned_driver_location(app, monkeyp
     assert result["route_duration_s"] == pytest.approx(420.0)
     assert result["route_geometry"][0] == {"latitude": 0.31, "longitude": 32.57}
     assert result["route_identity"]
+    status_params = [
+        params for criterion in query.criteria
+        for params in [criterion.compile().params]
+        if any("status" in key for key in params)
+    ]
+    assert status_params
+    status_values = {value for params in status_params for value in params.values()}
+    assert BookingStatus.ASSIGNED.value in status_values
+    assert BookingStatus.DRIVER_EN_ROUTE.value in status_values
+    assert BookingStatus.PICKUP_ARRIVED.value not in status_values
+    assert BookingStatus.IN_PROGRESS.value not in status_values
 
 
 def test_driver_to_pickup_route_rejects_stale_server_location(app, monkeypatch):
