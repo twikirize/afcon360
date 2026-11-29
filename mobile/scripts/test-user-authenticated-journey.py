@@ -2,11 +2,23 @@
 """Unit tests for the Android authenticated-journey input recovery helpers."""
 from __future__ import annotations
 
+import importlib.util
 import unittest
 import xml.etree.ElementTree as ET
-from unittest.mock import call, patch
+from pathlib import Path
+from unittest.mock import patch
 
-import verify_user_authenticated_journey as journey
+# The production script intentionally uses hyphens in its filename; load that
+# exact file path instead of importing a module name that does not exist.
+journey_path = Path(__file__).with_name("verify-user-authenticated-journey.py")
+spec = importlib.util.spec_from_file_location(
+    "verify_user_authenticated_journey",
+    journey_path,
+)
+if spec is None or spec.loader is None:
+    raise RuntimeError(f"Could not load Android journey helpers from {journey_path}")
+journey = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(journey)
 
 
 def make_ui_tree(*, destination_visible: bool, destination_focused: bool = False) -> ET.Element:
