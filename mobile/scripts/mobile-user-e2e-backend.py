@@ -378,9 +378,29 @@ def seed_user(app) -> None:
         ))
         db.session.commit()
 
-        # Use Wallet's real payment catalogue and eligibility service. Cash is
-        # available for pay-on-completion; no wallet balance is created/charged.
+        # Use Wallet's real payment catalogue and eligibility service. Make
+        # only the disposable database's Cash capability deterministic for
+        # the server-issued USD quote and pay-on-completion timing. This mirrors
+        # the existing Wallet invoice regression fixture; no live provider or
+        # rider wallet balance is created/charged.
         PaymentMethodConfig.initialize_defaults()
+        cash = PaymentMethodConfig.query.filter_by(method_id="cash").one_or_none()
+        if cash is None:
+            raise RuntimeError("Wallet did not initialize the Cash payment method for E2E.")
+        cash.is_enabled = True
+        cash.is_active = True
+        cash.marketplace_collection_implemented = True
+        supported_currencies = list(cash.supported_currencies or [])
+        if "USD" not in {str(value).upper() for value in supported_currencies}:
+            supported_currencies.append("USD")
+        cash.supported_currencies = supported_currencies
+        allowed_timings = list(cash.allowed_timings or [])
+        if "pay_on_completion" not in {
+            str(value).strip().lower() for value in allowed_timings
+        }:
+            allowed_timings.append("pay_on_completion")
+        cash.allowed_timings = allowed_timings
+        db.session.commit()
         print("MOBILE_E2E_SYNTHETIC_USER_SEEDED_WITH_PROFILE_KYC_AND_CASH", flush=True)
 
 
