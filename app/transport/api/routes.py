@@ -45,6 +45,7 @@ def register_api_resources(api):
         DriverTripResource,
         DriverTripReferenceResource,
         DriverTripRouteResource,
+        DriverTripPickupRouteResource,
         DriverTripPaymentResource,
         DriverStatusResource,
         DriverVehicleSwitchResource,
@@ -142,6 +143,11 @@ def register_api_resources(api):
         DriverTripRouteResource,
         "/drivers/me/trips/<string:booking_reference>/route",
         endpoint="driver_me_trip_route",
+    )
+    safe_add_resource(
+        DriverTripPickupRouteResource,
+        "/drivers/me/trips/<string:booking_reference>/pickup-route",
+        endpoint="driver_me_trip_pickup_route",
     )
     safe_add_resource(
         DriverTripPaymentResource,
