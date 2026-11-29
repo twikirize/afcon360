@@ -17,9 +17,10 @@ import { RideWhere } from "./RideWhere";
 import { RideChoose } from "./RideChoose";
 import { RideConfirm } from "./RideConfirm";
 import { RideMatch } from "./RideMatch";
-import type { Place, Quote, PaymentMethod, RideServiceType, Stage } from "./types";
+import type { Place, Quote, PaymentMethod, RideServiceType, RoadRoutePoint, Stage } from "./types";
 import {
   validCoordinate,
+  validRoadRouteGeometry,
   distanceSquared,
   friendlyError,
   validLocalSchedule,
@@ -61,6 +62,9 @@ export function RideScreen() {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
   const [distanceKm, setDistanceKm] = useState<number | null>(null);
+  const [durationSeconds, setDurationSeconds] = useState<number | null>(null);
+  const [routeGeometry, setRouteGeometry] = useState<RoadRoutePoint[] | null>(null);
+  const [routeProvider, setRouteProvider] = useState<string | null>(null);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
 
@@ -78,6 +82,9 @@ export function RideScreen() {
     setQuotes([]);
     setSelectedQuote(null);
     setDistanceKm(null);
+    setDurationSeconds(null);
+    setRouteGeometry(null);
+    setRouteProvider(null);
     setQuoteError(null);
     setPaymentMethods([]);
     setPaymentMethod("");
@@ -248,14 +255,44 @@ export function RideScreen() {
     setQuoteError(null);
     setQuotes([]);
     setSelectedQuote(null);
+    setDistanceKm(null);
+    setDurationSeconds(null);
+    setRouteGeometry(null);
+    setRouteProvider(null);
     setPaymentMethods([]);
     setPaymentMethod("");
     setPaymentError(null);
     setIdempotencyKey(newIdempotencyKey());
     try {
+      // Give GPS and map-pin selections the same fresh service-area check as
+      // search results. The fare endpoint repeats this check authoritatively.
+      const areaCheck = await authClient.request<{
+        success?: boolean;
+        data?: { supported?: boolean; message?: string };
+      }>("/geo/api/service-area/check", {
+        method: "POST",
+        body: {
+          service: "transport",
+          pickup: { latitude: pickup.latitude, longitude: pickup.longitude },
+          dropoff: { latitude: dropoff.latitude, longitude: dropoff.longitude }
+        }
+      });
+      if (areaCheck.success !== true || areaCheck.data?.supported !== true) {
+        throw new Error(areaCheck.data?.message ?? "This pickup and destination are outside an active Transport service area.");
+      }
+
       const response = await authClient.request<{
         success: boolean;
-        data?: { options?: Quote[]; distance_km?: number | null; note?: string; currency?: string };
+        data?: {
+          options?: Quote[];
+          distance_km?: number;
+          duration_s?: number;
+          route_provider?: string;
+          route_geometry?: RoadRoutePoint[];
+          distance_basis?: string;
+          note?: string;
+          currency?: string;
+        };
       }>("/api/mobile/v1/transport/ride-options", {
         method: "POST",
         body: {
@@ -267,13 +304,24 @@ export function RideScreen() {
           currency: "USD"
         }
       });
-      let options = response.data?.options ?? [];
+      const routeData = response.data;
+      if (response.success !== true || !routeData ||
+          routeData.distance_basis !== "road_network" ||
+          typeof routeData.distance_km !== "number" || !Number.isFinite(routeData.distance_km) ||
+          typeof routeData.duration_s !== "number" || !Number.isFinite(routeData.duration_s) ||
+          !validRoadRouteGeometry(routeData.route_geometry)) {
+        throw new Error("AFCON360 did not return a verified GEO driving route for this fare. Please retry; no straight-line fare is available.");
+      }
+      setDistanceKm(routeData.distance_km);
+      setDurationSeconds(routeData.duration_s);
+      setRouteGeometry(routeData.route_geometry);
+      setRouteProvider(typeof routeData.route_provider === "string" ? routeData.route_provider : null);
+      let options = routeData.options ?? [];
       if (vip) {
         options = options.filter(item =>
           item.vehicle_class === "premium" || item.vehicle_class === "luxury"
         );
       }
-      setDistanceKm(response.data?.distance_km ?? null);
       setQuotes(options);
       if (!options.length) {
         setQuoteError(vip
@@ -286,6 +334,12 @@ export function RideScreen() {
         : undefined;
       setSelectedQuote(preferred ?? options[0]);
     } catch (error) {
+      setQuotes([]);
+      setSelectedQuote(null);
+      setDistanceKm(null);
+      setDurationSeconds(null);
+      setRouteGeometry(null);
+      setRouteProvider(null);
       setQuoteError(friendlyError(error, "AFCON360 could not calculate fare options. Check your connection and try again."));
     } finally {
       setLoadingQuotes(false);
@@ -504,7 +558,12 @@ export function RideScreen() {
         <RideChoose
           quotes={quotes}
           selectedQuote={selectedQuote}
+          pickup={pickup}
+          dropoff={dropoff}
           distanceKm={distanceKm}
+          durationSeconds={durationSeconds}
+          routeGeometry={routeGeometry}
+          routeProvider={routeProvider}
           loadingQuotes={loadingQuotes}
           quoteError={quoteError}
           onQuoteSelect={quote => { setSelectedQuote(quote); setPaymentMethods([]); setPaymentMethod(""); setPaymentError(null); setIdempotencyKey(newIdempotencyKey()); }}
@@ -519,6 +578,7 @@ export function RideScreen() {
           dropoff={dropoff}
           selectedQuote={selectedQuote}
           distanceKm={distanceKm}
+          durationSeconds={durationSeconds}
           schedule={schedule}
           scheduledAt={scheduledAt}
           vip={vip}
