@@ -2,12 +2,15 @@
 
 > **Purpose:** This is the single working checklist for closing the road-distance, route display, fare, and driver journey across AFCON360. Every change, test, review, and deployment proof should be checked against this register. Do not mark an item complete without evidence.
 >
-> **Baseline reviewed:** 29 November 2026<br>
-> **Backend reference:** `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`<br>
-> **Native Rider work:** PR [#165](https://github.com/twikirize/afcon360/pull/165), head `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`<br>
-> **Native Rider integration base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`<br>
-> **Latest referenced CI run:** [Main workflow #856](https://github.com/twikirize/afcon360/actions/runs/46231855076)<br>
-> **Document status:** Initial register created from the findings reviewed on 29 November 2026. Update the status and evidence sections as work progresses.
+> **Baseline refreshed:** 29 November 2026, 17:00 EAT<br>
+> **Backend canonical branch:** `main` at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`<br>
+> **Merged backend PRs:** [#160](https://github.com/twikirize/afcon360/pull/160), [#161](https://github.com/twikirize/afcon360/pull/161), and [#166](https://github.com/twikirize/afcon360/pull/166)<br>
+> **Native User/Rider branch:** `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c`<br>
+> **Merged native PRs:** [#163](https://github.com/twikirize/afcon360/pull/163), [#164](https://github.com/twikirize/afcon360/pull/164), and [#165](https://github.com/twikirize/afcon360/pull/165)<br>
+> **Separate Native Driver reference branch:** `feat/native-driver-app-integration-20261108` at `0dc9172d87879efaf1f331c7829e1faea3058645` (divergent; not selected as the implementation base)<br>
+> **Native User vs backend divergence:** 445 commits ahead / 15 behind; merge base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`<br>
+> **Latest observed checks:** [backend main CodeQL run](https://github.com/twikirize/afcon360/actions/runs/46269774398), [Native User checks](https://github.com/twikirize/afcon360/actions/runs/46264207241)<br>
+> **Document status:** Current baseline refresh is recorded below. Earlier work-session entries remain historical; do not rely on their old PR states or SHAs.
 
 ---
 
@@ -45,7 +48,7 @@ A section is not closed because its code was written. It is closed when the acce
 | Experience | What must be proven | Baseline status |
 |---|---|---|
 | Rider website | Road distance, duration, and route geometry are used consistently for ride options, displayed fare, and commitment | **Implemented on reviewed `main`; runtime proof still required** |
-| Native User / Rider APK | Native Rider requests the canonical GEO road route, shows the same route and quote facts, and fails safely | **PR #165 implements much of this; merge-base/backend alignment and full ride-journey proof remain** |
+| Native User / Rider APK | Native Rider requests the canonical GEO road route, shows the same route and quote facts, and fails safely | **PR #165 is merged; the integration branch is still 15 backend commits behind and the full ride-journey proof remains** |
 | Driver PWA / web dashboard | Driver offer shows the passenger trip's road distance and duration; active trip provides a useful route experience | **Offer summary partly implemented; active-trip route experience remains incomplete** |
 | Native Driver APK | Driver offers and active trips show the relevant road facts and route/navigation information | **Not yet implemented/proven in the reviewed native Driver app** |
 
@@ -78,7 +81,7 @@ These measurements serve different purposes and must never be presented as if th
 
 ## 4. Shared backend and GEO checklist
 
-**Reviewed source baseline:** `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`.
+**Current reviewed source baseline:** backend `main` at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` (supersedes the initial `414ca37...` snapshot).
 
 ### 4.1 Road routing and ride-options contract
 
@@ -178,7 +181,7 @@ These measurements serve different purposes and must never be presented as if th
 **PR:** [#165 — feat(mobile): show GEO road routes in native ride flow](https://github.com/twikirize/afcon360/pull/165)<br>
 **Head:** `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`<br>
 **Base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`<br>
-**State at review:** Open, Ready for Review, mergeable. Not merged. Do not publish OTA or merge without approval.
+**Current state:** Merged into `feat/native-user-app-integration-20261108`; merge/head SHA `a715b8881dfb093b31f53d165984df47a1752a0c`. The merge does not establish full road-route journey completion. No OTA publication or release action is authorized.
 
 ### 6.1 Implementation reviewed in PR #165
 
@@ -209,10 +212,10 @@ These measurements serve different purposes and must never be presented as if th
 
 **Limit of this proof:** The successful Android journey was not a complete road-route ride-options → quote → confirmation → booking journey. The Android native compatibility matrix was skipped. No OTA was published.
 
-### 6.3 Outstanding PR #165 integration and journey proof
+### 6.3 Outstanding post-merge native integration and journey proof
 
-- [ ] Reconcile/update the PR branch against current `main` using a normal, non-force-push process.
-- [ ] Confirm the resulting PR merge revision includes the current backend GEO road-routing and service-area implementation.
+- [ ] Synchronize `feat/native-user-app-integration-20261108` with current backend `main` through a normal merge on a separate alignment branch; review the four overlapping files before proposing the merge.
+- [ ] Confirm the resulting native alignment PR merge revision includes current GEO road routing, fare/booking services, and service-area implementation.
 - [ ] Re-run the backend/client tests against the same merge revision; do not accept a mobile-only test against an obsolete backend.
 - [ ] Add/run an authenticated Android Rider journey that reaches ride options and verifies road distance, duration, provider/basis, and route geometry.
 - [ ] Verify fare selection and confirmation use the exact road facts returned by the server.
@@ -225,7 +228,7 @@ These measurements serve different purposes and must never be presented as if th
 
 ### 6.4 Important base-branch mismatch
 
-At the time of review, the native integration base was **14 commits behind current `main`**. On that base, the ride-options backend still used the older straight-line planner, and the newer `app/transport/services/road_distance_service.py` and `app/geo/service_areas.py` were not present. The mobile PR's own checks therefore could not, on their own, prove the Rider journey against the current backend implementation.
+The original review measured the native base 14 commits behind. The refreshed comparison now measures `feat/native-user-app-integration-20261108` as **445 commits ahead and 15 commits behind current backend `main`**, with merge base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`. Its native-side 445 commits must remain on the native branch. The backend-side 15 commits include the GEO service-area and road-distance implementations and the fare/booking changes. Four paths overlap and require review: `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py`, and `app/geo/routes.py`. The native branch's `app/transport/api/ride_options_routes.py` still uses `straight_line_planner`; `road_distance_service.py` and `app/geo/service_areas.py` are absent. The mobile PR's merge therefore does not prove compatibility with current backend `main`.
 
 **Required resolution:** test the actual PR merge revision, not only the mobile head or the stale base. The workflow was corrected to check out the PR merge revision for E2E; keep that behavior and confirm the merge revision truly contains the expected backend code.
 
@@ -418,7 +421,7 @@ All six gates must be satisfied before calling the Rider–Driver road-route exp
 - [ ] Failure, stale-selection, and service-area cases pass.
 - [ ] Release/build requirements are satisfied and approval obtained.
 
-**Baseline:** Most intended Rider implementation is in PR #165; it is open/unmerged and the full route journey is not yet proven.
+**Baseline refreshed 2026-11-29:** PR #165 is merged. Native UI implementation is present, but backend alignment and authenticated road-route ride-journey proof remain open.
 
 ### Gate G4 — Driver PWA
 
@@ -457,9 +460,17 @@ Add a row whenever a meaningful implementation or test is completed. Do not leav
 | Date | Item / scenario | Client / layer | Commit SHA / PR | Test command or workflow URL | Result | Evidence / notes |
 |---|---|---|---|---|---|---|
 | 2026-11-29 | Baseline code and architecture review | Shared backend + all four clients | `main` `414ca37cbb27fd8dbeca7e5b472f72d94c479220` | Review record summarized into this register | Reviewed | Rider backend road routing exists; geometry-to-Driver continuity, Driver client parity, and production runtime proof remain |
-| 2026-11-29 | Native Rider implementation | User APK | PR #165, head `3c88d52b9818f965631d0a473e9f59f4e4bb40ff` | PR #165 | Open / partially verified | Implementation reviewed; merge-base alignment and full road-route E2E remain |
+| 2026-11-29 | Native Rider implementation | User APK | PR #165 merged at `a715b8881dfb093b31f53d165984df47a1752a0c` | [PR #165](https://github.com/twikirize/afcon360/pull/165) | Merged / journey proof open | Rider route UI and static contract checks were merged; current native branch still lacks backend road-distance/service-area files until the 15-commit backend alignment is resolved |
 | 2026-11-29 | Workflow validation #72 | Mobile CI | Run `46231855073` | `https://github.com/twikirize/afcon360/actions/runs/46231855073` | Passed | Workflow validation |
 | 2026-11-29 | Main workflow #856 | Mobile CI / authenticated User journey | Run `46231855076` | `https://github.com/twikirize/afcon360/actions/runs/46231855076` | Passed with stated scope | Does not prove full road-route ride journey; Android native compatibility matrix skipped |
+| 2026-11-29 | PR #160 service-area enforcement | Backend | Merged at `414ca37cbb27fd8dbeca7e5b472f72d94c479220` | [PR #160](https://github.com/twikirize/afcon360/pull/160) | Merged | Owner-managed service-area code and ride geofence enforcement are on backend `main`; live production policy remains unverified |
+| 2026-11-29 | PR #161 road-distance fare and booking integration | Backend | Merged at `05d65a76719d72da8f587504f7dff5049762693b` | [PR #161](https://github.com/twikirize/afcon360/pull/161) | Merged | GEO road measurements used for fare quotes/bookings; does not close route-geometry snapshot or Driver API gaps |
+| 2026-11-29 | PR #166 document merge | Backend | Merged at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` | [PR #166](https://github.com/twikirize/afcon360/pull/166) | Merged | Closure register and implementation handoff are on backend `main` |
+| 2026-11-29 | PR #163 Native Rider E2E workflow alignment | Native User branch | Merged at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509` | [PR #163](https://github.com/twikirize/afcon360/pull/163) | Merged | E2E workflow corrected to use PR merge revision; current backend alignment still needs proof |
+| 2026-11-29 | PR #164 Native Rider integration | Native User branch | Merged at `64be41041dd4097f0bdc4850eb6cac477ae8681f` | [PR #164](https://github.com/twikirize/afcon360/pull/164) | Merged | Native integration changes are present on the Native User branch |
+| 2026-11-29 | PR #161 selected CI evidence | Backend regression | Merge SHA `05d65a76719d72da8f587504f7dff5049762693b` | [PostgreSQL regression run](https://github.com/twikirize/afcon360/actions/runs/46161594122) | Passed, limited scope | PostgreSQL 15/18 row-lock regression and PostgreSQL 15 native login/registration API contract jobs succeeded; this was not the complete road-route E2E suite |
+| 2026-11-29 | Current Native User checks | Native User APK / CI | Head `a715b8881dfb093b31f53d165984df47a1752a0c` | [Workflow run](https://github.com/twikirize/afcon360/actions/runs/46264207241) | Passed, limited scope | Expo dependency/TypeScript, pre-build backend/session-security, and APK login/protected journey/restore/logout jobs succeeded; authenticated-journey/Metro qualification jobs and OTA publication were skipped |
+| 2026-11-29 | Current backend main analysis | Backend CI | Head `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` | [CodeQL run](https://github.com/twikirize/afcon360/actions/runs/46269774398) | Passed, static analysis only | Python, JavaScript/TypeScript and Actions analysis succeeded; this is not a transport E2E test |
 | | | | | | | |
 
 ---
@@ -470,7 +481,7 @@ Keep this section current. Remove a blocker only when its resolution is evidence
 
 | ID | Blocker / decision | Impact | Resolution required | Status |
 |---|---|---|---|---|
-| B01 | Native Rider PR base is 14 commits behind current `main` | Mobile checks may not exercise the current road-routing backend | Reconcile branch; test the actual PR merge revision with current backend | [ ] Open |
+| B01 | Native User integration branch is 445 commits ahead and 15 behind current backend `main`; four paths overlap | The native ride-options backend remains on the straight-line implementation and lacks the current road-distance/service-area modules | Create a separate alignment branch from the native branch; merge current backend `main` normally, resolve/review `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py`, and `app/geo/routes.py`, then test the merge revision | [ ] Open |
 | B02 | Fare quote does not bind route geometry/hash | Driver may not be able to reproduce the exact route associated with the accepted Rider fare | Choose and implement signed route identity + bounded snapshot/server-owned reference | [ ] Open |
 | B03 | No assignment-authorized Driver active-trip route API established | Driver route display cannot safely rely on the public Rider preview | Add shared route service with PWA session and native bearer authorization | [ ] Open |
 | B04 | Driver PWA active-trip route experience is incomplete | Offer preview is not full Driver route parity | Add road facts and phase-specific route experience | [ ] Open |
@@ -479,6 +490,8 @@ Keep this section current. Remove a blocker only when its resolution is evidence
 | B07 | GEO Valhalla default is disabled; production configuration not checked | Road routing may not be active in production | Inspect/health-check runtime configuration with explicit approval for changes | [?] Needs runtime proof |
 | B08 | Service-area default policy has `enabled=False`; live policy not inspected | Service-area enforcement may not be active in production | Verify owner-managed policy/polygons and test live behavior | [?] Needs runtime proof |
 | B09 | Actual travelled distance is not part of the reviewed route-estimate scope | Do not confuse estimate with real trip mileage | Decide separately whether GPS trace/map-matching is required | [?] Product decision |
+| B10 | Separate `feat/native-driver-app-integration-20261108` branch is divergent (113 ahead / 34 behind backend `main`; 8 ahead / 359 behind Native User integration) | Blindly merging it would import a large unrelated history and its Driver map is not yet the passenger-route experience | Keep it as a reference; implement Native Driver work on the explicitly selected Native User integration base and port only reviewed, required pieces | [ ] Open |
+| B11 | Backend `main` branch-protection details could not be read (GitHub API returned 403); Native User/Driver branch metadata reports `protected=true` but embedded protection is disabled and required-check enforcement is off | Required review/check policy is not reliably established by the available API response | Owner to verify branch/ruleset protection in repository settings before merge; no PR will be merged in this work without explicit approval | [?] Needs verification |
 
 ### Decisions to record
 
@@ -518,6 +531,25 @@ Production/merge/OTA action? (must state “No” unless explicitly approved):
 ```
 
 ### Work-session history
+
+#### 2026-11-29 — Current baseline refresh and implementation map
+
+- Refreshed backend `main`: `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`; the supplied baseline SHA is still current.
+- Refreshed Native User integration: `a715b8881dfb093b31f53d165984df47a1752a0c`; PR #165 is merged, not open.
+- Confirmed backend PR #160, #161 and #166 merged; confirmed native PR #163, #164 and #165 merged.
+- Compared Native User integration with backend `main`: 445 commits ahead / 15 behind; merge base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`. Four overlapping paths require manual review: `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py`, and `app/geo/routes.py`.
+- Confirmed the Native User branch still has the old straight-line ride-options route and lacks `app/transport/services/road_distance_service.py` and `app/geo/service_areas.py`.
+- Reviewed the separate Native Driver branch at `0dc9172d87879efaf1f331c7829e1faea3058645`; it is substantially divergent and is retained as a reference only.
+- Confirmed current backend path: GEO road route and service-area checks feed ride-options; quote v2 signs route measurements but not geometry; Booking/request metadata preserves measurements but not geometry; offer projection returns passenger-trip road metrics; no assignment-authorized active-trip road-route API exists.
+- Confirmed website fare-options code replaces the preliminary route with the exact route geometry from ride-options; signed quote/booking route identity remains the backend continuity gap.
+- Confirmed Driver PWA active-trip presentation has no route view; Native Driver active-trip/offer contracts lack route geometry and road metrics.
+- Current CI evidence reviewed: PR #161 selected PostgreSQL 15/18 and native login/registration jobs passed; Native User Expo/typecheck, pre-build integration/session-security and APK login/protected-flow tests passed; native authenticated-journey and Metro qualification jobs were skipped; OTA publication was skipped. Backend main CodeQL analysis passed.
+- Test commands executed in this audit: none. Attempted `git ls-remote https://github.com/twikirize/afcon360.git refs/heads/main`; the command failed before repository access with `Could not resolve host: github.com`. This is an environment DNS/network blocker, not an application test failure.
+- Scenarios S01–S15 newly passed: **none**. All scenario matrix checkboxes remain unchecked; no scenario evidence was generated in this audit.
+- Gates G1–G6 newly satisfied: **none**. No closure-gate checkbox was advanced.
+- New implementation branch created from backend `main`: `feat/road-route-driver-api-closure-20261129`; this register-only baseline refresh is the first branch commit. No application source changes have been made yet.
+- No PR was opened, merged or force-pushed. No production DB/configuration, migration, deployment or OTA action was performed.
+- Next smallest safe action: inspect quote payload/metadata size and retention constraints, implement signed route snapshot identity and persistence with focused tests, then add the assigned-driver route service/API.
 
 #### 2026-11-29 — Initial findings consolidated
 
