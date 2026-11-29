@@ -407,6 +407,7 @@ jobs:
               tests/test_transport_booking_geocoding.py
               tests/test_transport_booking_route_path.py
               tests/test_transport_ride_options.py
+              tests/transport/test_road_distance_service.py
               tests/test_transport_road_route_preview_frontend.py
               tests/transport/test_ride_request_create.py
               tests/transport/test_driver_offer_contract.py
