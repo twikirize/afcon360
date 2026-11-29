@@ -2,11 +2,11 @@
 
 > **Purpose:** This is the single working checklist for closing the road-distance, route display, fare, and driver journey across AFCON360. Every change, test, review, and deployment proof should be checked against this register. Do not mark an item complete without evidence.
 >
-> **Baseline reviewed:** 29 November 2026  
-> **Backend reference:** `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`  
-> **Native Rider work:** PR [#165](https://github.com/twikirize/afcon360/pull/165), head `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`  
-> **Native Rider integration base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`  
-> **Latest referenced CI run:** [Main workflow #856](https://github.com/twikirize/afcon360/actions/runs/46231855076)  
+> **Baseline reviewed:** 29 November 2026<br>
+> **Backend reference:** `main` at `414ca37cbb27fd8dbeca7e5b472f72d94c479220`<br>
+> **Native Rider work:** PR [#165](https://github.com/twikirize/afcon360/pull/165), head `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`<br>
+> **Native Rider integration base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`<br>
+> **Latest referenced CI run:** [Main workflow #856](https://github.com/twikirize/afcon360/actions/runs/46231855076)<br>
 > **Document status:** Initial register created from the findings reviewed on 29 November 2026. Update the status and evidence sections as work progresses.
 
 ---
@@ -175,9 +175,9 @@ These measurements serve different purposes and must never be presented as if th
 
 ## 6. Native User / Rider APK checklist — PR #165
 
-**PR:** [#165 — feat(mobile): show GEO road routes in native ride flow](https://github.com/twikirize/afcon360/pull/165)  
-**Head:** `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`  
-**Base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`  
+**PR:** [#165 — feat(mobile): show GEO road routes in native ride flow](https://github.com/twikirize/afcon360/pull/165)<br>
+**Head:** `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`<br>
+**Base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`<br>
 **State at review:** Open, Ready for Review, mergeable. Not merged. Do not publish OTA or merge without approval.
 
 ### 6.1 Implementation reviewed in PR #165
