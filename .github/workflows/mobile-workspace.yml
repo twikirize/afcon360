@@ -8,6 +8,7 @@ on:
       - fix/user-release-engineering-20261115
       - feat/user-offline-first-foundation-20261117
       - reconcile/user-local-files-20261121
+      - fix/native-rider-road-backend-alignment-20261129
     paths:
       - "mobile/apps/user/**"
       - "mobile/packages/**"
