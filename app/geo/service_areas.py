@@ -14,6 +14,7 @@ import re
 from copy import deepcopy
 from typing import Any
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
@@ -93,6 +94,20 @@ def _read_legacy_service_area_config() -> dict:
     }
 
 
+def _relational_service_area_storage_available() -> bool:
+    """Return whether both GEO policy tables exist in the active database.
+
+    The owner runs Flask-Migrate autogeneration and applies the reviewed
+    migration. Before that migration exists, use the legacy SystemConfig
+    transition path without deliberately issuing SQL against absent tables.
+    """
+    inspector = sa_inspect(db.engine)
+    return (
+        inspector.has_table("geo_service_areas")
+        and inspector.has_table("geo_service_area_policies")
+    )
+
+
 def _is_missing_geofence_table(error: Exception) -> bool:
     message = str(error).lower()
     table_named = (
@@ -109,6 +124,9 @@ def _is_missing_geofence_table(error: Exception) -> bool:
 
 def get_service_area_config() -> dict:
     """Read current DB policy; safely fall back before the migration is applied."""
+    if not _relational_service_area_storage_available():
+        return _read_legacy_service_area_config()
+
     try:
         policy = GeoServiceAreaPolicy.query.filter_by(
             policy_key="default", is_deleted=False
@@ -605,6 +623,20 @@ def save_service_area_config(raw: dict, updated_by: int | None = None) -> dict:
     validated["version"] = max(
         current.get("version", 1), validated["version"]
     ) + 1
+
+    if not _relational_service_area_storage_available():
+        # Avoid expected PostgreSQL undefined-table errors during the
+        # owner-controlled migration handoff. This is the same temporary
+        # compatibility path used by reads until both tables are present.
+        SystemConfig.set(
+            SERVICE_AREA_CONFIG_KEY,
+            validated,
+            value_type="json",
+            category="geo",
+            description="Legacy transition for owner-managed service areas",
+            updated_by=updated_by,
+        )
+        return validated
 
     try:
         policy = GeoServiceAreaPolicy.query.filter_by(
