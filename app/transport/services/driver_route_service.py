@@ -6,7 +6,7 @@ import math
 from typing import Any, Dict, Optional
 
 from app.utils.enums import BookingStatus
-from app.utils.exceptions import ServiceUnavailableError
+from app.utils.exceptions import ServiceUnavailableError, ValidationError
 from app.transport.services.assignment_service import ACTIVE_ASSIGNMENT_STATUSES
 
 
@@ -168,15 +168,27 @@ class DriverRouteService:
                 "The passenger pickup coordinates are unavailable."
             )
 
-        route = measure_road_route(location, pickup)
-        snapshot = build_route_snapshot(
-            pickup=location,
-            dropoff=pickup,
-            distance_km=route["distance_km"],
-            route_duration_s=route["duration_s"],
-            route_provider=route["provider"],
-            route_geometry=route["geometry"],
-        )
+        try:
+            route = measure_road_route(location, pickup)
+            snapshot = build_route_snapshot(
+                pickup=location,
+                dropoff=pickup,
+                distance_km=route["distance_km"],
+                route_duration_s=route["duration_s"],
+                route_provider=route["provider"],
+                route_geometry=route["geometry"],
+            )
+        except ServiceUnavailableError:
+            raise
+        except ValidationError as exc:
+            # Invalid persisted GPS/pickup coordinates or a provider geometry
+            # outside the bounded route contract are unavailable navigation,
+            # not a client-side validation error.
+            raise ServiceUnavailableError(
+                "The Driver location or pickup route could not be verified.",
+                service_name="road_routing",
+                code="ROUTING_UNAVAILABLE",
+            ) from exc
 
         return {
             "booking_reference": booking.booking_reference,
