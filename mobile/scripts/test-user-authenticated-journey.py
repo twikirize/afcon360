@@ -100,7 +100,8 @@ class RiderBottomActionTests(unittest.TestCase):
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
-                AssertionError, "outside the allowed app area above system navigation"
+                AssertionError,
+                "no enabled clickable ancestor with valid bounds outside navigation area",
             ):
                 journey.tap_text(
                     "See Ride Options",
