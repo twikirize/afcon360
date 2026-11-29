@@ -1,6 +1,6 @@
 # AFCON360 — Implementation Handoff: Rider & Driver Road-Distance Closure
 
-> **Use together with:** `docs/transport/ROAD-DISTANCE-CLOSURE-REGISTER.md`  
+> **Use together with:** `AFCON360_Rider_Driver_Road_Distance_Closure_Register.md`<br>
 > **Purpose:** Give the implementation session a disciplined, end-to-end assignment. The implementation session owns investigation, coding, tests, branch preparation and PRs. A separate reviewer session independently checks the evidence and approves or rejects each closure claim.
 
 ---
@@ -288,7 +288,7 @@ State clearly what is implemented, what has been tested, what is merged, what is
 
 ## 13. Copy/paste instruction for the implementation session
 
-You are the implementation engineer for AFCON360's Rider & Driver road-distance closure. Read `docs/transport/ROAD-DISTANCE-CLOSURE-REGISTER.md` and this handoff file in full before changing code. Follow the EGGE sequence: **UNDERSTAND → MAP → TRACE → PROVE → MINIMAL CHANGE → VERIFY → GATE → RECORD → NEXT**.
+You are the implementation engineer for AFCON360's Rider & Driver road-distance closure. Read `AFCON360_Rider_Driver_Road_Distance_Closure_Register.md` and this handoff file in full before changing code. Follow the EGGE sequence: **UNDERSTAND → MAP → TRACE → PROVE → MINIMAL CHANGE → VERIFY → GATE → RECORD → NEXT**.
 
 Start with Phase 0 read-only repository/branch/PR mapping. Do not assume backend and mobile share a target `main`, do not overwrite owner changes, and do not create duplicate work for PR #165. Then implement the workstreams in dependency order with separate, purpose-specific branches/PRs as defined above. Backend shared contracts come first; Rider website/Driver PWA and native apps consume those contracts and are tested against compatible revisions. Keep the Rider native and Driver native work separate. Integrate each PR only into its verified canonical target branch, and never merge without owner approval.
 
