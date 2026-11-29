@@ -21,6 +21,7 @@ another driver's offer on the same booking (offer-collision); it is still
 ``offered`` -> ``accepted`` (via atomic Lua CAS only).
 """
 import logging
+import math
 import time
 from typing import Any, Dict, List, Optional
 
@@ -562,20 +563,29 @@ class OfferService:
             if passenger_first_name:
                 detail["passenger"] = {"first_name": passenger_first_name}
 
-            distance = getattr(booking, "estimated_distance_km", None)
             basis = (
                 metadata.get("distance_basis")
                 if isinstance(metadata, dict)
                 else None
             )
-            if basis in ("road_network", "straight_line_planner") and distance is not None:
-                try:
-                    detail["distance_km"] = float(distance)
-                    detail["distance_basis"] = basis
-                except (TypeError, ValueError):
-                    detail["distance_km"] = None
-                    detail["distance_basis"] = None
+            # The Booking summary column is NUMERIC(8, 2). Road-route offer
+            # distance must come from the exact persisted quote measurement in
+            # JSONB, not that rounded display/storage column. Legacy explicitly
+            # labelled planning values retain their separate legacy projection.
+            if basis == "road_network":
+                distance = metadata.get("distance_km")
+            elif basis == "straight_line_planner":
+                distance = getattr(booking, "estimated_distance_km", None)
             else:
+                distance = None
+
+            try:
+                parsed_distance = float(distance)
+                if not math.isfinite(parsed_distance) or parsed_distance < 0:
+                    raise ValueError("invalid distance")
+                detail["distance_km"] = parsed_distance
+                detail["distance_basis"] = basis
+            except (TypeError, ValueError, OverflowError):
                 detail["distance_km"] = None
                 detail["distance_basis"] = basis
             # Only a signed road-route booking carries an authoritative
@@ -591,6 +601,10 @@ class OfferService:
                 )
                 detail["route_provider"] = (
                     metadata.get("route_provider")
+                    if isinstance(metadata, dict) else None
+                )
+                detail["route_identity"] = (
+                    metadata.get("route_identity")
                     if isinstance(metadata, dict) else None
                 )
 

@@ -74,7 +74,7 @@ def _trip_hash(service_type: str, vehicle_class: str, passenger_count: int,
                pickup_time_fp: str, requested_currency: Optional[str],
                accepted_fare_amount: Decimal, fare_version: str,
                distance_km: float, route_duration_s: float,
-               route_provider: str) -> str:
+               route_provider: str, route_identity: str) -> str:
     """Stable fingerprint of the trip requirements a key was first used for.
 
     Coordinates are rounded to 6dp so float-encoding noise does not split
@@ -106,6 +106,7 @@ def _trip_hash(service_type: str, vehicle_class: str, passenger_count: int,
         "distance_km": round(float(distance_km), 6),
         "route_duration_s": round(float(route_duration_s), 3),
         "route_provider": str(route_provider or "").strip()[:64],
+        "route_identity": str(route_identity or ""),
     }
     return hashlib.sha256(
         json.dumps(canonical, sort_keys=True).encode("utf-8")).hexdigest()
@@ -297,6 +298,8 @@ class RideRequestService:
         measured_km = route_facts["distance_km"]
         route_duration_s = route_facts["route_duration_s"]
         route_provider = route_facts["route_provider"]
+        route_geometry_polyline = route_facts["route_geometry_polyline"]
+        route_identity = route_facts["route_identity"]
         try:
             quoted_at = datetime.fromisoformat(str(fare_quote.get("quoted_at")))
             if quoted_at.tzinfo is not None:
@@ -439,7 +442,8 @@ class RideRequestService:
                                dropoff_snapshot, payment_method, currency_code,
                                pickup_time_fp, requested_currency,
                                accepted_fare_amount, str(estimate.get("version") or ""),
-                               measured_km, route_duration_s, route_provider)
+                               measured_km, route_duration_s, route_provider,
+                               route_identity)
 
         # Deferred model import (see module note): resolves at call time.
         from app.transport.models import RideRequest, SearchCycle
@@ -494,6 +498,8 @@ class RideRequestService:
                         math.ceil(route_duration_s / 60.0)
                     ),
                     "route_provider": route_provider,
+                    "route_geometry_polyline": route_geometry_polyline,
+                    "route_identity": route_identity,
                     "created_via": "ride_request_api",
                     "created_at": now.isoformat(),
                     "booking_mode": booking_mode,

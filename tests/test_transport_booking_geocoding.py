@@ -130,6 +130,11 @@ def test_signed_road_distance_prices_booking(app):
     assert booking.booking_metadata["distance_km"] == pytest.approx(expected_km)
     assert booking.booking_metadata["route_duration_s"] == 1260.0
     assert booking.booking_metadata["route_provider"] == "test-routing-provider"
+    assert booking.booking_metadata["route_geometry_polyline"]
+    assert len(booking.booking_metadata["route_identity"]) == 64
+    from app.transport.services.fare_quote_service import _decode_route_geometry
+    assert len(_decode_route_geometry(
+        booking.booking_metadata["route_geometry_polyline"])) == 3
     assert booking.estimated_duration_minutes == 21
     assert booking.booking_metadata["fare_version"] >= 1
     # Same canonical engine: (10 + km*2.5) * 1.2 [* surge].

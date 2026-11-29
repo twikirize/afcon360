@@ -122,7 +122,7 @@ class TestRequestCreate:
         _promote_to_tier2(app, rider_id)
         _login_as(app, client, rider_id)
 
-        body = _payload(app)
+        body = _payload(app, booking_mode="instant")
         resp = client.post(URL, json=body)
         assert resp.status_code == 201, resp.get_data(as_text=True)
         data = resp.get_json()["data"]
@@ -147,6 +147,10 @@ class TestRequestCreate:
             assert route_meta["route_duration_s"] == pytest.approx(1260.0)
             assert route_meta["estimated_duration_minutes"] == 21
             assert route_meta["route_provider"] == "test-routing-provider"
+            assert route_meta["route_geometry_polyline"]
+            assert len(route_meta["route_identity"]) == 64
+            from app.transport.services.fare_quote_service import _decode_route_geometry
+            assert len(_decode_route_geometry(route_meta["route_geometry_polyline"])) == 3
         from app.wallet.models.marketplace_invoice import MarketplaceInvoice
         with app.app_context():
             invoice = MarketplaceInvoice.query.filter_by(
@@ -156,9 +160,11 @@ class TestRequestCreate:
             assert invoice.payer_user_id == rider_id
             assert invoice.status == "pending"
             assert invoice.transaction_id is None
-        # Safe serialization: opaque id only.
+        # Safe serialization: opaque public id and nullable pickup schedule.
+        # Instant rides explicitly carry no future pickup schedule.
+        assert data["pickup_schedule"] is None
         assert set(data) <= {"request_id", "status", "cycle", "service_type",
-                             "vehicle_class", "passenger_count", "pickup_time",
+                             "vehicle_class", "passenger_count", "pickup_time", "pickup_schedule",
                              "fare_estimate", "payment_method", "created_at"}
         assert set(data["cycle"]) <= {"number", "status", "started_at", "deadline"}
         blob = resp.get_data(as_text=True).lower()

@@ -790,6 +790,8 @@ class BookingService:
                     "distance_basis": distance_basis,
                     "route_duration_s": route_duration_s,
                     "route_provider": route_provider,
+                    "route_geometry_polyline": route_facts["route_geometry_polyline"],
+                    "route_identity": route_facts["route_identity"],
                     "booking_mode": booking_mode,  # 'instant' | 'scheduled'
                     "pickup_schedule": pickup_schedule_metadata,
                     "trip_fingerprint": _trip_fingerprint(sanitized_data),

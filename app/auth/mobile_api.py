@@ -2438,6 +2438,34 @@ def mobile_driver_active_trip():
     }), 200
 
 
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/route")
+@_bearer_required("driver")
+def mobile_driver_trip_route(booking_reference):
+    """Return only the accepted passenger route for this assigned driver."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_passenger_route_response
+    payload, response_status = _driver_passenger_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/pickup-route")
+@_bearer_required("driver")
+def mobile_driver_trip_pickup_route(booking_reference):
+    """Return the separate road route/ETA from Driver's fresh location to pickup."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_pickup_route_response
+    payload, response_status = _driver_pickup_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
 @mobile_api_bp.get("/driver/trips")
 @_bearer_required("driver")
 def mobile_driver_trips():

@@ -81,6 +81,10 @@ def _make_rich_booking(app, rider_id, *, ref=None, coords_only=False,
             booking_metadata={
                 "vehicle_class": "comfort",
                 "distance_basis": basis,
+                "distance_km": 7.543 if basis == "road_network" else None,
+                "route_duration_s": 1260.0 if basis == "road_network" else None,
+                "route_provider": "test-routing-provider" if basis == "road_network" else None,
+                "route_identity": "a" * 64 if basis == "road_network" else None,
             },
         )
         db.session.add(booking)
@@ -125,12 +129,42 @@ class TestOfferApiContract:
         assert offer["ride_class"] == "comfort"
         assert offer["service_type"] == "on_demand"
         assert offer["passenger_count"] == 2
-        assert offer["distance_km"] == pytest.approx(7.5)
+        assert offer["distance_km"] == pytest.approx(7.543)
         assert offer["distance_basis"] == "road_network"
+        assert offer["route_duration_s"] == pytest.approx(1260.0)
+        assert offer["route_provider"] == "test-routing-provider"
+        assert offer["route_identity"] == "a" * 64
         assert offer["expires_at"] > int(time.time())
         assert 0 < offer["ttl_remaining"] <= 300
         assert offer["vehicle"]["license_plate"] is not None
         assert offer["vehicle"]["make"] == "Toyota"
+
+    def test_road_route_offer_never_falls_back_to_rounded_booking_column(
+            self, app, client, monkeypatch):
+        from app.transport.models import Booking
+
+        driver = _seed_driver(app)
+        vehicle_id = _make_ready(app, driver)
+        rider = _seed_driver(app)
+        _, ref = _make_rich_booking(app, rider.id)
+
+        with app.app_context():
+            booking = Booking.query.filter_by(
+                booking_reference=ref, is_deleted=False
+            ).one()
+            metadata = dict(booking.booking_metadata or {})
+            metadata.pop("distance_km", None)
+            booking.booking_metadata = metadata
+            db.session.commit()
+
+        _offer(app, monkeypatch, ref, driver.driver_profile_id, vehicle_id)
+        _login(client, driver)
+        response = client.get("/api/transport/drivers/me/offers")
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        offer = response.get_json()["data"]["offers"][0]
+        assert offer["distance_basis"] == "road_network"
+        assert offer["distance_km"] is None
 
     def test_internal_ids_not_exposed(self, app, client, monkeypatch):
         driver = _seed_driver(app)
@@ -305,10 +339,12 @@ class TestOfferCardRenders:
         assert ref in body
         assert "2 pax" in body
         assert "Comfort" in body
-        assert "Fare estimate:" in body
-        assert "USD" in body
-        assert "150" in body
-        assert "Est. 7.5 km" in body
+        # Signed road-network values use explicit road-route labels; the
+        # approximate/planning labels are reserved for legacy estimates.
+        assert "Road-route fare: USD 150" in body
+        assert "Road route 7.5 km" in body
+        assert "Planning fare estimate" not in body
+        assert "Fare estimate — approx. distance" not in body
         assert "expires in" in body
         # The estimate must never read as earnings, payout or guarantee
         # (scoped to the offer card: the unrelated Earnings panel has

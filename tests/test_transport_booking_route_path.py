@@ -546,6 +546,10 @@ class TestRealRideTransactionPath:
             assert booking.status == BookingStatus.ASSIGNED.value
             assert booking.assigned_driver_id == driver_id
             assert booking.assigned_vehicle_id == vehicle_id
+            request_meta = request_row.request_metadata or {}
+            booking_meta = booking.booking_metadata or {}
+            assert booking_meta["route_identity"] == request_meta["route_identity"]
+            assert booking_meta["route_geometry_polyline"] == request_meta["route_geometry_polyline"]
             assert booking.payment_method == "cash"
             assert booking.payment_status == PaymentStatus.PENDING.value
             payment_row = BookingPayment.query.filter_by(

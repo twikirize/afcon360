@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def _authenticated_mobile_user(monkeypatch, user):
     from app.auth import mobile_api
@@ -130,6 +132,17 @@ def test_native_ride_options_returns_the_same_geo_road_quote(client, monkeypatch
     quote = data["options"][0]["quote_token"]
     assert isinstance(quote, str) and quote
     assert data["options"][0]["fare_total"] > 0
+
+    from app.transport.services.fare_quote_service import (
+        load_fare_quote,
+        road_measurements_from_quote,
+    )
+    with client.application.app_context():
+        route_facts = road_measurements_from_quote(load_fare_quote(quote))
+    assert route_facts["route_identity"] == data["route_identity"]
+    assert route_facts["route_geometry"] == data["route_geometry"]
+    assert route_facts["distance_km"] == pytest.approx(data["distance_km"])
+    assert route_facts["route_duration_s"] == pytest.approx(data["duration_s"])
 
 
 def test_native_scheduled_airport_booking_uses_booking_service_without_early_dispatch(
