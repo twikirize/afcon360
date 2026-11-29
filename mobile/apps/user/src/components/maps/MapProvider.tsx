@@ -2,7 +2,7 @@ import React from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { colors, radii, spacing } from "../../theme/tokens";
 import { getMapOrigin, tileUrlTemplateFor } from "../../services/mapTiles";
-import type { Place } from "../ride/types";
+import type { Place, RoadRoutePoint } from "../ride/types";
 
 // Map provider type - can be extended when native maps are available
 export type MapProviderType = "webview" | "native";
@@ -17,6 +17,7 @@ export interface MapProviderInterface {
   onMapMessage: (message: any) => void;
   pickup: Place | null;
   dropoff: Place | null;
+  routeGeometry?: RoadRoutePoint[] | null;
 }
 
 // Props for the map component
@@ -85,17 +86,37 @@ html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
     }
   });
   tiles.addTo(map);
-  var pins={pickup:null,dropoff:null},line=null;
+  var pins={pickup:null,dropoff:null},roadLine=null;
   function icon(side){return L.divIcon({className:'',html:'<div class="pin '+side+'"></div>',iconSize:[22,22],iconAnchor:[11,11]});}
   function refresh(){
-    if(line){map.removeLayer(line);line=null;}
     var p=pins.pickup,d=pins.dropoff;
-    if(p&&d){
-      line=L.polyline([[p.lat,p.lng],[d.lat,d.lng]],{color:'#0E5B36',weight:4,dashArray:'8 8',opacity:.9}).addTo(map);
-      map.fitBounds(line.getBounds(),{padding:[34,34],maxZoom:15});
+    if(roadLine){
+      var bounds=roadLine.getBounds();
+      if(p)bounds.extend(p.getLatLng());
+      if(d)bounds.extend(d.getLatLng());
+      map.fitBounds(bounds,{padding:[34,34],maxZoom:15});
+    } else if(p&&d){
+      map.fitBounds(L.latLngBounds([p.getLatLng(),d.getLatLng()]),{padding:[34,34],maxZoom:15});
     } else if(p){map.setView([p.lat,p.lng],15);}
     else if(d){map.setView([d.lat,d.lng],15);}
   }
+  window.__afconSetRoadRoute=function(geometry){
+    if(roadLine){map.removeLayer(roadLine);roadLine=null;}
+    if(Array.isArray(geometry)&&geometry.length>=2){
+      var points=[];
+      for(var i=0;i<geometry.length;i++){
+        var point=geometry[i];
+        if(!point||!Number.isFinite(Number(point.latitude))||!Number.isFinite(Number(point.longitude))||
+           Number(point.latitude)<-90||Number(point.latitude)>90||
+           Number(point.longitude)<-180||Number(point.longitude)>180){points=[];break;}
+        points.push([Number(point.latitude),Number(point.longitude)]);
+      }
+      if(points.length>=2){
+        roadLine=L.polyline(points,{color:'#0E6B4F',weight:6,opacity:.96,lineCap:'round',lineJoin:'round'}).addTo(map);
+      }
+    }
+    refresh();
+  };
   window.__afconSetPin=function(payload){
     var side=payload.side;if(!side)return;
     if(!payload.value){
@@ -120,7 +141,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
 const MAP_HTML = buildMapHtml();
 
 // WebView-based map (current implementation)
-export function WebViewMap({ pickup, dropoff, onMapReady, onMapError, onMapMessage, style }: MapComponentProps) {
+export function WebViewMap({ pickup, dropoff, routeGeometry, onMapReady, onMapError, onMapMessage, style }: MapComponentProps) {
   // Dynamic import to avoid bundling react-native-webview when using native maps
   const WebView = require("react-native-webview").default;
 
@@ -154,6 +175,14 @@ export function WebViewMap({ pickup, dropoff, onMapReady, onMapError, onMapMessa
     updatePin("pickup", pickup);
     updatePin("dropoff", dropoff);
   }, [pickup, dropoff, origin]);
+
+  React.useEffect(() => {
+    const geometry = Array.isArray(routeGeometry) ? routeGeometry : null;
+    const payload = JSON.stringify(geometry);
+    mapRef.current?.injectJavaScript(
+      "window.__afconSetRoadRoute&&window.__afconSetRoadRoute(" + payload + ");true;"
+    );
+  }, [routeGeometry, origin]);
 
   // The WebView posts JSON strings; handing React Native's raw event object
   // to the caller silently dropped every map tap and pin drag.
@@ -192,6 +221,20 @@ export function WebViewMap({ pickup, dropoff, onMapReady, onMapError, onMapMessa
       scrollEnabled={false}
       nestedScrollEnabled={false}
       onMessage={handleMessage}
+      onLoadEnd={() => {
+        const pickupPayload = JSON.stringify({ side: "pickup", value: pickup ? {
+          label: pickup.label, latitude: pickup.latitude, longitude: pickup.longitude, source: pickup.source
+        } : null });
+        const dropoffPayload = JSON.stringify({ side: "dropoff", value: dropoff ? {
+          label: dropoff.label, latitude: dropoff.latitude, longitude: dropoff.longitude, source: dropoff.source
+        } : null });
+        const routePayload = JSON.stringify(Array.isArray(routeGeometry) ? routeGeometry : null);
+        mapRef.current?.injectJavaScript(
+          "window.__afconSetPin&&window.__afconSetPin(" + pickupPayload + ");" +
+          "window.__afconSetPin&&window.__afconSetPin(" + dropoffPayload + ");" +
+          "window.__afconSetRoadRoute&&window.__afconSetRoadRoute(" + routePayload + ");true;"
+        );
+      }}
       onError={() => onMapError(MAP_TILE_ERROR_MESSAGE)}
       style={[styles.fill, style]}
     />
@@ -199,19 +242,19 @@ export function WebViewMap({ pickup, dropoff, onMapReady, onMapError, onMapMessa
 }
 
 // Native map placeholder (to be implemented with react-native-maps)
-export function NativeMap({ pickup, dropoff, onMapReady, onMapError, onMapMessage, style }: MapComponentProps) {
+export function NativeMap({ pickup, dropoff, routeGeometry, onMapReady, onMapError, onMapMessage, style }: MapComponentProps) {
   // TODO: Implement with react-native-maps when native rebuild is scheduled
   // Fallback to WebView for now
   console.warn("NativeMap not yet implemented, falling back to WebViewMap");
-  return <WebViewMap pickup={pickup} dropoff={dropoff} onMapReady={onMapReady} onMapError={onMapError} onMapMessage={onMapMessage} style={style} />;
+  return <WebViewMap pickup={pickup} dropoff={dropoff} routeGeometry={routeGeometry} onMapReady={onMapReady} onMapError={onMapError} onMapMessage={onMapMessage} style={style} />;
 }
 
 // Main Map component that selects the provider based on configuration
-export function Map({ pickup, dropoff, onMapReady, onMapError, onMapMessage, style, testID }: MapComponentProps) {
+export function Map({ pickup, dropoff, routeGeometry, onMapReady, onMapError, onMapMessage, style, testID }: MapComponentProps) {
   if (MAP_PROVIDER === "native") {
-    return <NativeMap pickup={pickup} dropoff={dropoff} onMapReady={onMapReady} onMapError={onMapError} onMapMessage={onMapMessage} style={style} testID={testID} />;
+    return <NativeMap pickup={pickup} dropoff={dropoff} routeGeometry={routeGeometry} onMapReady={onMapReady} onMapError={onMapError} onMapMessage={onMapMessage} style={style} testID={testID} />;
   }
-  return <WebViewMap pickup={pickup} dropoff={dropoff} onMapReady={onMapReady} onMapError={onMapError} onMapMessage={onMapMessage} style={style} testID={testID} />;
+  return <WebViewMap pickup={pickup} dropoff={dropoff} routeGeometry={routeGeometry} onMapReady={onMapReady} onMapError={onMapError} onMapMessage={onMapMessage} style={style} testID={testID} />;
 }
 
 // Hook for managing map state (can be used by screens)
