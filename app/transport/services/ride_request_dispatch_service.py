@@ -325,6 +325,7 @@ class RideRequestDispatchService:
                 ).get("estimated_duration_minutes"),
                 "route_duration_s": (request.request_metadata or {}).get("route_duration_s"),
                 "route_provider": (request.request_metadata or {}).get("route_provider"),
+                "route_identity": (request.request_metadata or {}).get("route_identity"),
             })
         return offers
 
@@ -782,6 +783,8 @@ class RideRequestDispatchService:
                 "distance_basis": metadata.get("distance_basis"),
                 "route_duration_s": metadata.get("route_duration_s"),
                 "route_provider": metadata.get("route_provider"),
+                "route_geometry_polyline": metadata.get("route_geometry_polyline"),
+                "route_identity": metadata.get("route_identity"),
                 "trip_fingerprint": metadata.get("trip_hash"),
                 "payment_timing": "pay_on_completion",
                 "ride_request_public_id": request.public_id,
