@@ -3197,7 +3197,8 @@ def mobile_wallet_pin_set():
 
     current = _native_wallet_user()
     try:
-        # Limit the lock to User; default joined relationships can include nullable outer joins.
+        # Use with_for_update(of=User) to avoid locking nullable joined relationships.
+        user = db.session.query(User).filter_by(id=current.id).with_for_update(of=User).one_or_none()
         if user is None or not getattr(user, "is_active", False) or getattr(user, "is_deleted", False):
             return _error("account_unavailable", "This AFCON360 account is not available.", 403)
 
