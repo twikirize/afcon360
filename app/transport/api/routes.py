@@ -44,6 +44,7 @@ def register_api_resources(api):
         DriverOfferDeclineResource,
         DriverTripResource,
         DriverTripReferenceResource,
+        DriverTripRouteResource,
         DriverTripPaymentResource,
         DriverStatusResource,
         DriverVehicleSwitchResource,
@@ -137,6 +138,11 @@ def register_api_resources(api):
     safe_add_resource(DriverTripReferenceResource,
                      "/drivers/me/trips/<string:booking_reference>/status",
                      endpoint="driver_me_trip_status_ref")
+    safe_add_resource(
+        DriverTripRouteResource,
+        "/drivers/me/trips/<string:booking_reference>/route",
+        endpoint="driver_me_trip_route",
+    )
     safe_add_resource(
         DriverTripPaymentResource,
         "/drivers/me/trips/<string:booking_reference>/payment/confirm-cash",
