@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
   roadRouteCard: { marginTop: spacing.sm, marginBottom: spacing.sm, padding: spacing.sm, borderRadius: radii.lg, backgroundColor: colors.surface.canvas, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   roadRouteMap: { position: "relative", height: 190, overflow: "hidden", borderRadius: radii.md, backgroundColor: colors.surface.canvas },
   roadRouteMapSurface: { flex: 1 },
-  roadRouteMapUnavailable: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", padding: spacing.lg, backgroundColor: "rgba(248,250,248,0.94)" },
+  roadRouteMapUnavailable: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", padding: spacing.lg, backgroundColor: "rgba(248,250,248,0.94)" },
   roadRouteMapUnavailableText: { color: colors.text.ink, fontSize: 12, fontWeight: "700", textAlign: "center" },
   roadRouteTitle: { color: colors.text.ink, fontSize: 14, fontWeight: "900" },
   centered: { alignSelf: "center", marginVertical: spacing.lg },
