@@ -260,6 +260,85 @@ def test_driver_to_pickup_route_rejects_stale_server_location(app, monkeypatch):
             )
 
 
+def test_driver_to_pickup_route_fails_closed_for_invalid_stored_driver_location(app, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.transport.models import Booking, DriverProfile
+    from app.transport.services import road_distance_service
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    booking = _booking_with_signed_route()
+    monkeypatch.setattr(Booking, "query", _BookingQuery(booking))
+    driver = SimpleNamespace(
+        id=902,
+        is_deleted=False,
+        last_location={"latitude": None, "longitude": 32.570000},
+        location_updated_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+    )
+
+    class _DriverQuery:
+        def filter(self, *criteria):
+            return self
+
+        def first(self):
+            return driver
+
+    monkeypatch.setattr(DriverProfile, "query", _DriverQuery())
+    monkeypatch.setattr(
+        road_distance_service,
+        "measure_road_route",
+        lambda *_args, **_kwargs: pytest.fail("Invalid stored GPS must not route"),
+    )
+
+    with app.app_context():
+        with pytest.raises(ServiceUnavailableError, match="could not be verified"):
+            DriverRouteService.get_driver_to_pickup_route(
+                902, "TR-ROUTE-ASSIGNED"
+            )
+
+
+def test_driver_to_pickup_route_fails_closed_for_unbounded_provider_geometry(app, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from app.transport.models import Booking, DriverProfile
+    from app.transport.services import road_distance_service
+    from app.transport.services.driver_route_service import DriverRouteService
+
+    booking = _booking_with_signed_route()
+    monkeypatch.setattr(Booking, "query", _BookingQuery(booking))
+    driver = SimpleNamespace(
+        id=902,
+        is_deleted=False,
+        last_location={"latitude": 0.310000, "longitude": 32.570000},
+        location_updated_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+    )
+
+    class _DriverQuery:
+        def filter(self, *criteria):
+            return self
+
+        def first(self):
+            return driver
+
+    monkeypatch.setattr(DriverProfile, "query", _DriverQuery())
+    monkeypatch.setattr(
+        road_distance_service,
+        "measure_road_route",
+        lambda *_args, **_kwargs: {
+            "distance_km": 2.345,
+            "duration_s": 420.0,
+            "provider": "test-routing-provider",
+            "geometry": [{"latitude": 0.31, "longitude": 32.57}],
+        },
+    )
+
+    with app.app_context():
+        with pytest.raises(ServiceUnavailableError, match="could not be verified"):
+            DriverRouteService.get_driver_to_pickup_route(
+                902, "TR-ROUTE-ASSIGNED"
+            )
+
+
 def test_driver_to_pickup_route_fails_closed_when_geo_provider_fails(app, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
