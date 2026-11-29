@@ -139,8 +139,27 @@ def test_owner_can_manage_and_toggle_service_area_enforcement(
 
 
 def test_standard_user_cannot_manage_service_areas(app, authenticated_client):
-    response = authenticated_client.get("/admin/owner/geofencing")
-    assert response.status_code == 403
+    # Prove the fixture represents an authenticated ordinary account before
+    # exercising the owner-only route. A redirect here would mean the request
+    # never reached the role boundary and would make the 403 assertion opaque.
+    account_response = authenticated_client.get(
+        "/account", follow_redirects=False
+    )
+    assert account_response.status_code == 200, (
+        "The standard-user fixture must be authenticated before checking "
+        "owner authorization; received "
+        f"{account_response.status_code}, redirect="
+        f"{account_response.headers.get('Location')!r}"
+    )
+
+    response = authenticated_client.get(
+        "/admin/owner/geofencing", follow_redirects=False
+    )
+    assert response.status_code == 403, (
+        "An authenticated ordinary user must be denied by the owner role "
+        f"guard; received {response.status_code}, redirect="
+        f"{response.headers.get('Location')!r}"
+    )
 
 
 
