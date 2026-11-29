@@ -21,15 +21,19 @@ journey = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journey)
 
 
-def make_ui_tree(*, destination_visible: bool, destination_focused: bool = False) -> ET.Element:
-    """Build the relevant part of a native UIAutomator hierarchy."""
+def make_ui_tree(
+    *,
+    destination_bounds: str | None = None,
+    destination_focused: bool = False,
+) -> ET.Element:
+    """Build the rider search hierarchy, including UIAutomator clipped bounds."""
     destination = ""
-    if destination_visible:
+    if destination_bounds is not None:
         destination = (
-            '<node class="android.widget.EditText" text="" '
+            '<node class="android.widget.EditText" text="Where to?" '
             'content-desc="Destination" focused="'
             + ("true" if destination_focused else "false")
-            + '" bounds="[170,510][900,590]" />'
+            + '" bounds="' + destination_bounds + '" />'
         )
 
     xml = (
@@ -48,7 +52,7 @@ def make_ui_tree(*, destination_visible: bool, destination_focused: bool = False
 
 class RiderInputScrollTests(unittest.TestCase):
     def test_scroll_targets_inner_search_panel_not_outer_page(self) -> None:
-        root = make_ui_tree(destination_visible=False)
+        root = make_ui_tree(destination_bounds="[173,690][994,682]")
         with (
             patch.object(journey, "run_adb") as adb,
             patch.object(journey.time, "sleep"),
@@ -61,11 +65,13 @@ class RiderInputScrollTests(unittest.TestCase):
             "shell", "input", "swipe", "540", "693", "540", "405", "420"
         )
 
-    def test_missing_destination_is_revealed_before_it_is_tapped(self) -> None:
-        before_scroll = make_ui_tree(destination_visible=False)
-        after_scroll = make_ui_tree(destination_visible=True)
+    def test_clipped_destination_is_revealed_before_it_is_tapped(self) -> None:
+        # The failed emulator's actual UIAutomator tree contained Destination,
+        # but clipping produced bottom < top so the field had no valid center.
+        before_scroll = make_ui_tree(destination_bounds="[173,690][994,682]")
+        after_scroll = make_ui_tree(destination_bounds="[173,510][994,590]")
         focused = make_ui_tree(
-            destination_visible=True,
+            destination_bounds="[173,510][994,590]",
             destination_focused=True,
         )
         tree_sequence = [before_scroll, after_scroll, focused]
