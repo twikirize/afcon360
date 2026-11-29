@@ -153,6 +153,7 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
 
     from app.extensions import db
     from app.identity.models.user import User
+    from app.profile.models import UserProfile
     from app.geo import service_areas
     from app.geo.interfaces import GeoPoint, RouteResult
     from app.transport.services import road_distance_service
@@ -174,15 +175,29 @@ def test_native_quote_to_request_persists_the_exact_route_identity(
         )
         rider.set_password("TestPassword123!")
         db.session.add(rider)
-        db.session.commit()
+        db.session.flush()
         rider_id = rider.id
+        rider_public_id = str(rider.public_id)
+        db.session.add(UserProfile(
+            user_id=rider_public_id,
+            full_name="Native Route Test Rider",
+            profile_completed=True,
+        ))
+        db.session.commit()
         PaymentMethodConfig.initialize_defaults()
 
-    # The request must be tied to a real persisted user row. Authentication,
-    # eligibility and the payment-method catalogue are controlled test inputs;
-    # the ride-request, fare-quote and Wallet invoice services stay real.
-    auth_user = SimpleNamespace(id=rider_id)
-    _prepare_booking_gate(monkeypatch, auth_user)
+    # Use the real persisted, completed UserProfile and real profile lookup.
+    # Only bearer context, canonical KYC tier and the payment-method catalogue
+    # are controlled test inputs; quote signing, request persistence and Wallet
+    # invoice creation remain real.
+    auth_user = SimpleNamespace(id=rider_id, public_id=rider_public_id)
+    _authenticated_mobile_user(monkeypatch, auth_user)
+    from app.auth import kyc_compliance
+    monkeypatch.setattr(
+        kyc_compliance,
+        "calculate_kyc_tier",
+        lambda _user_id: {"tier": 2, "missing_requirements": []},
+    )
     from app.transport.services import payment_methods
     monkeypatch.setattr(
         payment_methods,
