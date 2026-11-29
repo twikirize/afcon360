@@ -31,4 +31,28 @@ assert.match(script, /response\.status === 503/);
 assert.match(script, /No substitute route was drawn/);
 assert.doesNotMatch(script, /straight[_ -]?line|haversine|OSRM|route preview fallback/i);
 
-console.log('Driver passenger-route frontend contract checks passed.');
+
+
+const pickupScript = fs.readFileSync(
+  'static/js/modules/transport/driver-pickup-route.js',
+  'utf8'
+);
+assert.match(template, /data-route-url="\/api\/transport\/drivers\/me\/trips\/\{\{ active_trip\.booking_reference \}\}\/pickup-route"/);
+assert.match(template, /id="driverPickupRouteMap"/);
+assert.match(template, /Your road route to passenger pickup/);
+assert.match(template, /Driver-to-pickup navigation and pickup ETA are separate/);
+assert.match(template, /driver-pickup-route\.js/);
+
+assert.match(pickupScript, /route_type !== 'driver_to_pickup'/);
+assert.match(pickupScript, /driver_to_pickup_road_network/);
+assert.match(pickupScript, /pickup_eta_minutes/);
+assert.match(pickupScript, /driver_location_age_seconds/);
+assert.match(pickupScript, /window\.GeoMap\.init/);
+assert.match(pickupScript, /window\.L\.polyline/);
+assert.match(pickupScript, /credentials: 'same-origin'/);
+assert.match(pickupScript, /cache: 'no-store'/);
+assert.match(pickupScript, /response\.status === 503/);
+assert.match(pickupScript, /No substitute ETA was used/);
+assert.doesNotMatch(pickupScript, /straight[_ -]?line|haversine|OSRM|route preview fallback/i);
+
+console.log('Driver passenger-route and separate pickup-ETA frontend contract checks passed.');
