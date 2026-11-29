@@ -100,14 +100,14 @@ These measurements serve different purposes and must never be presented as if th
 
 ### 4.2 Fare quote integrity and booking persistence
 
-- [x] `app/transport/services/fare_quote_service.py` signs the core route/fare facts in quote v2, including road-network basis, coordinates, road distance, duration, and provider.
+[/] Draft PR #167 upgrades the signed quote to v3 and binds route geometry plus a SHA-256 route identity; CI is pending.
 - [x] `BookingService` and `RideRequestService` validate and consume signed quote facts rather than trusting client-supplied fare metrics.
 - [x] Reviewed booking/request persistence carries road distance, distance basis, duration, and provider facts.
-- [ ] Close the route-geometry continuity gap: the signed fare quote currently does **not** bind the route geometry or a geometry hash/identity.
-- [ ] Decide the bounded route-snapshot format and retention policy (for example, compact encoded polyline in existing metadata where safe and appropriate).
-- [ ] Ensure the route snapshot is tied to the exact accepted quote and cannot be replaced by client-supplied geometry.
-- [ ] Add tests proving the accepted booking/request retains the exact route identity associated with the fare quote.
-- [ ] Review payload size, JSONB/metadata limits, privacy implications, and retention before choosing persistence. Avoid a DB migration unless the existing schema is genuinely insufficient.
+[/] Route geometry and identity are bound to quote v3 on PR #167; not yet accepted until focused CI passes.
+[/] Implemented bounded precision-six encoded polyline (max 4,096 points / 65,536 encoded characters); long-term archive/retention policy still needs confirmation.
+[/] Quote signature and recomputed route identity bind endpoints, provider, distance, duration and encoded geometry; test evidence pending.
+[/] Tests added for direct Booking, RideRequest, request conversion, Rider response/quote parity and tamper handling; CI pending.
+[/] Snapshot is compact and bounded; existing Booking/RideRequest JSONB fields are used; no model/schema/migration changes. Retention review remains open.
 
 **Important architecture decision:** The Driver should ideally see the same route geometry that informed the accepted Rider fare. Recalculating later may produce a different path after the routing provider's road graph changes.
 
@@ -147,12 +147,12 @@ These measurements serve different purposes and must never be presented as if th
 ### 4.5 Route preview and secure Driver route access
 
 - [x] Public rider route-preview endpoint exists at `POST /api/transport/route-preview`, with rate limiting, service-area checks, and fail-closed route serialization.
-- [ ] Do not use the public Rider route-preview endpoint as a substitute for an authenticated, assignment-authorized Driver active-trip route API.
-- [ ] Design a Driver route API that proves the authenticated driver is assigned/authorized for the booking before returning route facts or geometry.
-- [ ] Provide compatible session-authenticated access for Driver PWA and bearer-authenticated access for native Driver, using shared business/service logic.
-- [ ] Never trust client-supplied booking IDs, driver IDs, or route geometry as authorization evidence.
-- [ ] Ensure unassigned drivers, other drivers, cancelled/expired assignments, and unrelated users cannot retrieve the route.
-- [ ] Add API authorization tests for both PWA and native bearer-auth flows.
+[x] A separate authenticated API has been added in draft PR #167; the public preview is not used for Driver route retrieval.
+[/] Shared `DriverRouteService` filters by authenticated DriverProfile, booking reference, active status and non-deleted row; CI pending.
+[/] Session and native bearer endpoints call the same assigned-route response/service boundary; CI pending.
+[/] API accepts a public booking reference only; driver identity comes from the authenticated profile; geometry is read from verified server metadata.
+[/] Active status and assignment are part of the database query; other/unassigned references return 404; cancelled/expired statuses are excluded.
+[/] Native bearer allow/deny/error and unauthenticated session checks added; CI pending.
 
 **Source:** `app/transport/api/route_preview_routes.py`.
 
@@ -459,7 +459,7 @@ Add a row whenever a meaningful implementation or test is completed. Do not leav
 
 | Date | Item / scenario | Client / layer | Commit SHA / PR | Test command or workflow URL | Result | Evidence / notes |
 |---|---|---|---|---|---|---|
-| 2026-11-29 | Baseline code and architecture review | Shared backend + all four clients | `main` `414ca37cbb27fd8dbeca7e5b472f72d94c479220` | Review record summarized into this register | Reviewed | Rider backend road routing exists; geometry-to-Driver continuity, Driver client parity, and production runtime proof remain |
+| 2026-11-29 | Baseline code and architecture review | Shared backend + all four clients | `main` `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` | Review record summarized into this register | Reviewed | Rider backend road routing exists; geometry-to-Driver continuity, Driver client parity, and production runtime proof remain |
 | 2026-11-29 | Native Rider implementation | User APK | PR #165 merged at `a715b8881dfb093b31f53d165984df47a1752a0c` | [PR #165](https://github.com/twikirize/afcon360/pull/165) | Merged / journey proof open | Rider route UI and static contract checks were merged; current native branch still lacks backend road-distance/service-area files until the 15-commit backend alignment is resolved |
 | 2026-11-29 | Workflow validation #72 | Mobile CI | Run `46231855073` | `https://github.com/twikirize/afcon360/actions/runs/46231855073` | Passed | Workflow validation |
 | 2026-11-29 | Main workflow #856 | Mobile CI / authenticated User journey | Run `46231855076` | `https://github.com/twikirize/afcon360/actions/runs/46231855076` | Passed with stated scope | Does not prove full road-route ride journey; Android native compatibility matrix skipped |
@@ -471,6 +471,7 @@ Add a row whenever a meaningful implementation or test is completed. Do not leav
 | 2026-11-29 | PR #161 selected CI evidence | Backend regression | Merge SHA `05d65a76719d72da8f587504f7dff5049762693b` | [PostgreSQL regression run](https://github.com/twikirize/afcon360/actions/runs/46161594122) | Passed, limited scope | PostgreSQL 15/18 row-lock regression and PostgreSQL 15 native login/registration API contract jobs succeeded; this was not the complete road-route E2E suite |
 | 2026-11-29 | Current Native User checks | Native User APK / CI | Head `a715b8881dfb093b31f53d165984df47a1752a0c` | [Workflow run](https://github.com/twikirize/afcon360/actions/runs/46264207241) | Passed, limited scope | Expo dependency/TypeScript, pre-build backend/session-security, and APK login/protected journey/restore/logout jobs succeeded; authenticated-journey/Metro qualification jobs and OTA publication were skipped |
 | 2026-11-29 | Current backend main analysis | Backend CI | Head `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` | [CodeQL run](https://github.com/twikirize/afcon360/actions/runs/46269774398) | Passed, static analysis only | Python, JavaScript/TypeScript and Actions analysis succeeded; this is not a transport E2E test |
+| 2026-11-29 | PR #167 route-bound quote and authorized Driver route API | Backend | Head `2ecc273d382b62c1b615cb2771aca2f6b4740c19` | [Draft PR #167](https://github.com/twikirize/afcon360/pull/167); [CodeQL #157](https://github.com/twikirize/afcon360/actions/runs/46272506409); [Transport PostgreSQL #970](https://github.com/twikirize/afcon360/actions/runs/46272509047); [Native auth #314](https://github.com/twikirize/afcon360/actions/runs/46272508987); [branch boundary #591](https://github.com/twikirize/afcon360/actions/runs/46272509066) | In progress / no result yet | At first inspection, PostgreSQL 15/18 transport regression, native auth contract, branch-boundary and CodeQL checks were queued/running. No check conclusion or local test run is claimed |
 | | | | | | | |
 
 ---
@@ -482,8 +483,8 @@ Keep this section current. Remove a blocker only when its resolution is evidence
 | ID | Blocker / decision | Impact | Resolution required | Status |
 |---|---|---|---|---|
 | B01 | Native User integration branch is 445 commits ahead and 15 behind current backend `main`; four paths overlap | The native ride-options backend remains on the straight-line implementation and lacks the current road-distance/service-area modules | Create a separate alignment branch from the native branch; merge current backend `main` normally, resolve/review `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py`, and `app/geo/routes.py`, then test the merge revision | [ ] Open |
-| B02 | Fare quote does not bind route geometry/hash | Driver may not be able to reproduce the exact route associated with the accepted Rider fare | Choose and implement signed route identity + bounded snapshot/server-owned reference | [ ] Open |
-| B03 | No assignment-authorized Driver active-trip route API established | Driver route display cannot safely rely on the public Rider preview | Add shared route service with PWA session and native bearer authorization | [ ] Open |
+| B02 | Quote geometry/identity continuity was missing on backend main | Driver could not reliably reproduce the exact route associated with the accepted Rider fare | Implemented in draft PR #167 as quote v3 and persisted snapshot; keep open until CI/review acceptance | [/] In progress |
+| B03 | No assignment-authorized Driver active-trip route API established on main | Driver route display cannot safely rely on the public Rider preview | Added shared active-assignment-scoped service plus PWA session and native bearer endpoints in draft PR #167; keep open until CI/review acceptance | [/] In progress |
 | B04 | Driver PWA active-trip route experience is incomplete | Offer preview is not full Driver route parity | Add road facts and phase-specific route experience | [ ] Open |
 | B05 | Native Driver omits road facts and route experience | Driver APK does not have road-route parity | Implement offer and active-trip UI/API contract, plus test/build gates | [ ] Open |
 | B06 | Passenger trip duration and driver pickup ETA are distinct but pickup ETA flow is not proven | Driver may see a misleading estimate | Implement and label separate live pickup ETA | [ ] Open |
@@ -495,8 +496,8 @@ Keep this section current. Remove a blocker only when its resolution is evidence
 
 ### Decisions to record
 
-- **Route snapshot format:** ______________________________________________
-- **Snapshot storage / retention approach:** _______________________________
+- **Route snapshot format:** precision-six encoded polyline, 2–4,096 points, max 65,536 encoded characters; signed quote v3 with SHA-256 route identity (draft PR #167).
+- **Snapshot storage / retention approach:** existing Booking/RideRequest JSONB metadata; no model/schema/migration change. Long-term archive/retention period still requires confirmation.
 - **Driver navigation approach (embedded map vs handoff):** ________________
 - **Pickup ETA source and refresh rule:** __________________________________
 - **Actual travelled-distance scope (yes/no/later):** _______________________
@@ -550,6 +551,22 @@ Production/merge/OTA action? (must state “No” unless explicitly approved):
 - New implementation branch created from backend `main`: `feat/road-route-driver-api-closure-20261129`; this register-only baseline refresh is the first branch commit. No application source changes have been made yet.
 - No PR was opened, merged or force-pushed. No production DB/configuration, migration, deployment or OTA action was performed.
 - Next smallest safe action: inspect quote payload/metadata size and retention constraints, implement signed route snapshot identity and persistence with focused tests, then add the assigned-driver route service/API.
+
+#### 2026-11-29 — Backend route-continuity and Driver API implementation checkpoint
+
+- Created backend work branch `feat/road-route-driver-api-closure-20261129` from verified `main` `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`; latest submitted implementation head at this checkpoint: `2ecc273d382b62c1b615cb2771aca2f6b4740c19`.
+- Added quote v3 route snapshot encoding/decoding and route identity digest; ride-options returns canonical quote-bound geometry and identity; Booking-first and RideRequest-first metadata retain the encoded snapshot; request-to-Booking conversion copies the same geometry/identity.
+- Driver offer projection includes route identity in addition to existing passenger-trip road distance and estimated trip duration. No Driver-to-pickup ETA is added or conflated with passenger-trip duration.
+- Added `DriverRouteService` with assignment-scoped query (authenticated DriverProfile + booking reference + active status + non-deleted row), snapshot integrity validation, and 404/503 fail-closed behavior. Session PWA and bearer native endpoints share the same response/service boundary.
+- Added focused tests for v3 quote round-trip, geometry tampering, point/payload bounds, Rider response/quote parity, direct Booking persistence, RideRequest persistence, request conversion, offer identity, assigned-driver query scoping, corrupt/legacy snapshot failures, and mobile/session auth boundaries.
+- Updated `docs/transport/nodes/ROAD-DISTANCE-FARE-02-contract.md` to reflect the draft v3 route snapshot and the two Driver endpoints.
+- Opened draft [PR #167](https://github.com/twikirize/afcon360/pull/167), targeting backend `main`; 23 files changed. No merge performed.
+- Current head checks started: [CodeQL #157](https://github.com/twikirize/afcon360/actions/runs/46272506409), [Transport PostgreSQL #970](https://github.com/twikirize/afcon360/actions/runs/46272509047), [Native auth #314](https://github.com/twikirize/afcon360/actions/runs/46272508987), and [branch boundary #591](https://github.com/twikirize/afcon360/actions/runs/46272509066). At latest inspection they were queued/running; no final conclusion or test pass recorded.
+- Local test commands executed: none. The shell Git remote attempt remains blocked by DNS (`Could not resolve host: github.com`); this is not a product test failure.
+- S01–S15 remain unpassed; no scenario is checked off. G1–G6 remain unsatisfied; no closure gate is checked off.
+- No schema or migration file/model changes, database writes, production configuration updates, deployment, OTA publication, branch rewrite or merge were performed.
+- Remaining blockers: observe new CI outcomes and fix the first actual failing command; complete PWA route UI, web Rider integration, native branch alignment, Native Rider E2E, Native Driver APK UI/build validation, separate driver-to-pickup road ETA, production GEO/service-area runtime proof and senior architect review.
+- Next smallest safe action: inspect the first completed PR #167 check and its logs; do not alter tests until the original failing command and first error are understood.
 
 #### 2026-11-29 — Initial findings consolidated
 
