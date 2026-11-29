@@ -5,8 +5,9 @@ on:
     branches:
       - fix/workspace-deep-links-test-baseline-20261102
       - test/wallet-transaction-integrity-pg15-pg18-20261106
+      - fix/native-rider-road-backend-alignment-20261129
   pull_request:
-    branches: [main]
+    branches: [main, feat/native-user-app-integration-20261108]
     paths:
       - "app/transport/**"
       - "app/auth/mobile_api.py"
