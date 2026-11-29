@@ -135,7 +135,7 @@ def test_native_ride_options_returns_the_same_geo_road_quote(client, monkeypatch
         load_fare_quote,
         road_measurements_from_quote,
     )
-    with app.app_context():
+    with client.application.app_context():
         route_facts = road_measurements_from_quote(load_fare_quote(quote))
     assert route_facts["route_identity"] == data["route_identity"]
     assert route_facts["route_geometry"] == data["route_geometry"]
