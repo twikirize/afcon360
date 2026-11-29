@@ -212,7 +212,12 @@ def test_driver_to_pickup_route_uses_fresh_assigned_driver_location(app, monkeyp
         if any("status" in key for key in params)
     ]
     assert status_params
-    status_values = {value for params in status_params for value in params.values()}
+    status_values = {
+        item
+        for params in status_params
+        for value in params.values()
+        for item in (value if isinstance(value, (list, tuple, set)) else [value])
+    }
     assert BookingStatus.ASSIGNED.value in status_values
     assert BookingStatus.DRIVER_EN_ROUTE.value in status_values
     assert BookingStatus.PICKUP_ARRIVED.value not in status_values
