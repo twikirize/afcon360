@@ -77,6 +77,103 @@ def _freshness_cutoff() -> datetime:
     )
 
 
+def vehicle_source_is_authorized(
+    driver_id: int,
+    vehicle_id: int,
+    service_type: str,
+    *,
+    lock: bool = False,
+) -> bool:
+    """Revalidate the legal vehicle source at the final atomic claim boundary.
+
+    Discovery excludes invalid source relationships; this second check closes
+    the offer/acceptance race if a fleet membership or marketplace contract
+    is revoked after the offer was created.
+    """
+    from app.transport.models import (
+        ContractStatus,
+        OrganisationTransportProfile,
+        VehicleContract,
+        organisation_drivers,
+    )
+
+    driver = db.session.get(DriverProfile, driver_id)
+    if driver is None or driver.is_deleted:
+        return False
+
+    vehicle_query = Vehicle.query.filter_by(id=vehicle_id, is_deleted=False)
+    if lock:
+        vehicle_query = vehicle_query.with_for_update()
+    vehicle = vehicle_query.first()
+    if vehicle is None or str(vehicle.status).lower() != "active":
+        return False
+
+    owner_type = str(vehicle.owner_type or "").strip().lower()
+    owner_id = int(vehicle.owner_id)
+    if owner_type == "driver":
+        return owner_id == int(driver.id)
+    if owner_type == "user" and owner_id == int(driver.user_id):
+        return True
+
+    service_key = str(getattr(service_type, "value", service_type) or "").lower()
+    capability_field = {
+        "on_demand": "can_provide_on_demand",
+        "airport_arrival": "can_provide_airport_transfers",
+        "airport_departure": "can_provide_airport_transfers",
+        "stadium_shuttle": "can_provide_stadium_shuttles",
+        "hotel_transfer": "can_provide_hotel_transfers",
+        "city_tour": "can_provide_city_tours",
+        "custom_tour": "can_provide_city_tours",
+    }.get(service_key)
+
+    if owner_type == "organisation" and capability_field:
+        org_query = OrganisationTransportProfile.query.filter_by(
+            organisation_id=owner_id,
+            is_deleted=False,
+            accepts_bookings=True,
+            is_suspended=False,
+            compliance_status=CentralComplianceStatus.APPROVED,
+        )
+        if lock:
+            org_query = org_query.with_for_update()
+        org = org_query.first()
+        if org is None or not bool(getattr(org, capability_field, False)):
+            return False
+
+        membership_stmt = (
+            db.session.query(organisation_drivers.c.id)
+            .filter(
+                organisation_drivers.c.organisation_id == org.id,
+                organisation_drivers.c.driver_id == driver.id,
+                organisation_drivers.c.is_active.is_(True),
+                organisation_drivers.c.left_at.is_(None),
+            )
+        )
+        if lock:
+            membership_stmt = membership_stmt.with_for_update()
+        return membership_stmt.first() is not None
+
+    if owner_type == "user":
+        contract_stmt = VehicleContract.query.filter(
+            VehicleContract.vehicle_id == vehicle.id,
+            VehicleContract.driver_id == driver.id,
+            VehicleContract.owner_id == owner_id,
+            VehicleContract.status == ContractStatus.ACTIVE,
+            VehicleContract.is_deleted.is_(False),
+            VehicleContract.start_date <= datetime.now(timezone.utc),
+            or_(
+                VehicleContract.end_date.is_(None),
+                VehicleContract.end_date > datetime.now(timezone.utc),
+            ),
+            VehicleContract.actual_end_date.is_(None),
+        )
+        if lock:
+            contract_stmt = contract_stmt.with_for_update()
+        return contract_stmt.first() is not None
+
+    return False
+
+
 def available_candidates(
     *,
     service_type: str = "on_demand",
