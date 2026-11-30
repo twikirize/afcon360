@@ -214,6 +214,14 @@ def _create_vehicle(app, driver_id, label="v"):
             passenger_capacity=4, status="active", is_available=True,
         )
         db.session.add(v)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver_id,
+            vehicle_id=v.id,
+            assignment_reason="test_assignment_claim",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
         db.session.commit()
         return v.id
 
@@ -272,6 +280,15 @@ def _delete(app, *ids_and_types):
             authorize_deletion(db.session, actor="test-helper-cleanup")
 
         for model, oid in ids_and_types:
+            if model is DriverProfile:
+                DriverVehicleHistory.query.filter_by(driver_id=oid).delete(
+                    synchronize_session=False
+                )
+            elif model is Vehicle:
+                DriverVehicleHistory.query.filter_by(vehicle_id=oid).delete(
+                    synchronize_session=False
+                )
+        for model, oid in ids_and_types:
             obj = db.session.get(model, oid)
             if obj:
                 db.session.delete(obj)
@@ -279,6 +296,51 @@ def _delete(app, *ids_and_types):
 
 
 # =====================================================================
+
+
+# =====================================================================
+# Assignment source invariant: claim must match the current vehicle row
+# =====================================================================
+
+def test_claim_rejects_vehicle_without_active_driver_assignment(app):
+    passenger = _create_user(app, "unassigned_pax")
+    _driver_user, driver_id = _create_driver(app, "unassigned_driver")
+    assigned_vehicle_id = _create_vehicle(app, driver_id, "assigned")
+    with app.app_context():
+        unassigned = Vehicle(
+            owner_type="driver",
+            owner_id=driver_id,
+            license_plate=f"UG-NOASSIGN-{uuid.uuid4().hex[:6].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class=VehicleClass.COMFORT,
+            passenger_capacity=4,
+            status="active",
+            is_available=True,
+        )
+        db.session.add(unassigned)
+        db.session.commit()
+        unassigned_vehicle_id = unassigned.id
+    booking_id, booking_ref = _create_booking(app, passenger, "unassigned")
+
+    try:
+        with app.app_context():
+            with pytest.raises(DispatchClaimError) as caught:
+                AssignmentService.claim(booking_ref, driver_id, unassigned_vehicle_id)
+            assert caught.value.kind == "vehicle_unavailable"
+            assert _bk_field(app, booking_id, "status") == BookingStatus.CONFIRMED
+    finally:
+        _delete(
+            app,
+            (Booking, booking_id),
+            (DriverProfile, driver_id),
+            (Vehicle, assigned_vehicle_id),
+            (Vehicle, unassigned_vehicle_id),
+        )
+
+
 # T1: Two drivers race for one CONFIRMED booking
 # =====================================================================
 
