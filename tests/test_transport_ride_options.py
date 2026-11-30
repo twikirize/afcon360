@@ -94,7 +94,8 @@ def _seed_driver(db_session, *, vehicle_class="comfort",
 
 
 def _seed_vehicle(db_session, driver_id, *, vehicle_class="comfort",
-                  status="active", current_location=None):
+                  status="active", current_location=None,
+                  is_reserved=False, passenger_capacity=4):
     v = Vehicle(
         owner_type="driver",
         owner_id=driver_id,
@@ -104,9 +105,10 @@ def _seed_vehicle(db_session, driver_id, *, vehicle_class="comfort",
         year=2023,
         vehicle_type="Sedan",
         vehicle_class=vehicle_class,
-        passenger_capacity=4,
+        passenger_capacity=passenger_capacity,
         luggage_capacity=2,
         is_available=True,
+        is_reserved=is_reserved,
         status=status,
         current_location=current_location,
     )
@@ -125,7 +127,8 @@ def _seed_vehicle(db_session, driver_id, *, vehicle_class="comfort",
     return v.id
 
 
-def _seed_matchable_pair(db_session, *, vehicle_class="comfort", passenger_count=1):
+def _seed_matchable_pair(db_session, *, vehicle_class="comfort", passenger_count=1,
+                         is_reserved=False, vehicle_passenger_capacity=4):
     """Create one fresh, online, approved Driver with its actual assigned car."""
     location = {"latitude": 0.3136, "longitude": 32.5811}
     driver_id = _seed_driver(
@@ -138,6 +141,8 @@ def _seed_matchable_pair(db_session, *, vehicle_class="comfort", passenger_count
         driver_id,
         vehicle_class=vehicle_class,
         current_location=location,
+        is_reserved=is_reserved,
+        passenger_capacity=vehicle_passenger_capacity,
     )
     return driver_id, vehicle_id
 
@@ -286,6 +291,82 @@ def test_ride_options_returns_only_matchable_class_and_group(
     assert quote["route_provider"] == "test-routing-provider"
     blob = __import__("json").dumps(data)
     assert "driver_id" not in blob and "vehicle_id" not in blob
+
+
+def test_ride_options_excludes_reserved_vehicle(app, anonymous_client, db_session):
+    driver_id, _vehicle_id = _seed_matchable_pair(
+        db_session, is_reserved=True
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        response = anonymous_client.post(
+            "/api/transport/ride-options",
+            json={
+                "service_type": "on_demand",
+                "passenger_count": 1,
+                "pickup_latitude": 0.3136,
+                "pickup_longitude": 32.5811,
+                "dropoff_latitude": 0.32,
+                "dropoff_longitude": 32.59,
+            },
+        )
+        assert response.status_code == 409
+        assert response.get_json()["code"] == "NO_SUPPLY"
+    finally:
+        isolation.restore()
+
+
+def test_ride_options_excludes_vehicle_class_not_allowed_by_driver_profile(
+        app, anonymous_client, db_session):
+    location = {"latitude": 0.3136, "longitude": 32.5811}
+    driver_id = _seed_driver(
+        db_session, vehicle_class="comfort", driver_location=location
+    )
+    _seed_vehicle(
+        db_session, driver_id, vehicle_class="premium",
+        current_location=location,
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        response = anonymous_client.post(
+            "/api/transport/ride-options",
+            json={
+                "service_type": "on_demand",
+                "passenger_count": 1,
+                "pickup_latitude": 0.3136,
+                "pickup_longitude": 32.5811,
+                "dropoff_latitude": 0.32,
+                "dropoff_longitude": 32.59,
+            },
+        )
+        assert response.status_code == 409
+        assert response.get_json()["code"] == "NO_SUPPLY"
+    finally:
+        isolation.restore()
+
+
+def test_ride_options_excludes_party_larger_than_real_vehicle_capacity(
+        app, anonymous_client, db_session):
+    driver_id, _vehicle_id = _seed_matchable_pair(
+        db_session, vehicle_passenger_capacity=4
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        response = anonymous_client.post(
+            "/api/transport/ride-options",
+            json={
+                "service_type": "on_demand",
+                "passenger_count": 5,
+                "pickup_latitude": 0.3136,
+                "pickup_longitude": 32.5811,
+                "dropoff_latitude": 0.32,
+                "dropoff_longitude": 32.59,
+            },
+        )
+        assert response.status_code == 409
+        assert response.get_json()["code"] == "NO_SUPPLY"
+    finally:
+        isolation.restore()
 
 
 def test_ride_options_fails_closed_when_road_routing_is_unavailable(
