@@ -380,6 +380,86 @@ def seed_user(app) -> None:
         ))
         db.session.commit()
 
+        # The new Rider fare-options contract advertises only vehicle classes
+        # that the shared dispatch pipeline can currently match. Seed one
+        # synthetic, fully eligible Driver + assigned Vehicle in this
+        # disposable E2E database so the native journey can exercise a real
+        # road quote and post-confirmation request. This never touches a
+        # production account, supply pool, or database.
+        import uuid
+        from app.transport.models import (
+            ComplianceStatus,
+            DriverProfile,
+            DriverVehicleHistory,
+            Vehicle,
+            VehicleClass,
+            VerificationTier,
+        )
+        from app.transport.services.tracking_service import TrackingService
+
+        driver_user = User(
+            username=f"{USERNAME}_driver",
+            email=f"driver+{EMAIL}",
+            phone="+256700000002",
+            phone_verified=True,
+            phone_verified_at=now,
+            is_verified=True,
+            email_verified=True,
+            is_active=True,
+            is_deleted=False,
+            mfa_enabled=False,
+        )
+        driver_user.set_password("NativeE2eDriverPassword2026")
+        db.session.add(driver_user)
+        db.session.flush()
+
+        driver = DriverProfile(
+            user_id=driver_user.id,
+            driver_code=f"NATIVE-E2E-{uuid.uuid4().hex[:8].upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        db.session.add(driver)
+        db.session.flush()
+        TrackingService.update_location(
+            "driver",
+            driver.id,
+            {"latitude": 0.3136, "longitude": 32.5811, "accuracy": 5.0},
+        )
+
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=driver.id,
+            license_plate=f"UGE2E{uuid.uuid4().hex[:8].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class=VehicleClass.COMFORT,
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver.id,
+            vehicle_id=vehicle.id,
+            assignment_reason="native_user_e2e_matchable_supply",
+            started_at=now,
+            ended_at=None,
+        ))
+        db.session.commit()
+        print("MOBILE_E2E_MATCHABLE_DRIVER_AND_VEHICLE_SEEDED", flush=True)
+
         # Use Wallet's real payment catalogue and eligibility service. Make
         # only the disposable database's Cash capability deterministic for
         # the server-issued USD quote and pay-on-completion timing. This mirrors
