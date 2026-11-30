@@ -200,15 +200,25 @@ def available_candidates(
     candidates: List[Dict[str, Any]] = []
     for driver, vehicle in rows:
         actual_class = str(getattr(vehicle.vehicle_class, "value", vehicle.vehicle_class)).lower()
+        driver_classes = [
+            str(getattr(item, "value", item)).strip().lower()
+            for item in (driver.vehicle_classes or [])
+        ]
+        driver_services = [
+            str(getattr(item, "value", item)).strip().lower()
+            for item in (driver.service_types or [])
+        ]
+        # Driver vehicle-class preferences are an additional eligibility
+        # gate, not a replacement for the actual active vehicle class.
+        if actual_class not in driver_classes or service_key not in driver_services:
+            continue
         updated_at = driver.location_updated_at
         candidates.append({
             "driver_id": int(driver.id),
             "vehicle_id": int(vehicle.id),
             "vehicle_class": actual_class,
-            # The matcher consumes these fields. Keep the declared class
-            # constrained to the currently assigned physical vehicle.
-            "vehicle_classes": [actual_class],
-            "service_types": [service_key],
+            "vehicle_classes": driver_classes,
+            "service_types": driver_services,
             "current_location": driver.last_location,
             "location_updated_at": (
                 updated_at.isoformat() if hasattr(updated_at, "isoformat")
