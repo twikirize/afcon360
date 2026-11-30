@@ -145,6 +145,8 @@ class RideOptionsResource(Resource):
             if isinstance(raw_passengers, bool):
                 raise ValueError
             passenger_count = int(raw_passengers)
+            if float(raw_passengers) != float(passenger_count):
+                raise ValueError
             if passenger_count < 1 or passenger_count > 100:
                 raise ValueError
         except (TypeError, ValueError):
