@@ -114,6 +114,7 @@ def _seed_current_matchable_supply(app, db_session):
             ended_at=None,
         ))
         db.session.commit()
+        return profile.id
 
 
 def _promote_to_tier2(app, user_id):
@@ -232,6 +233,39 @@ class TestRequestCreate:
 
         requests, cycles, bookings = _counts(app, rider_id)
         assert (requests, cycles, bookings) == (1, 1, 0)
+
+    def test_supply_disappearing_before_confirmation_creates_nothing(
+            self, app, client, _seed_current_matchable_supply):
+        from app.transport.models import DriverProfile, RideRequest, SearchCycle, Booking
+        from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+
+        driver_id = _seed_current_matchable_supply
+        rider_id = _seed_rider(app, "no_supply_confirm")
+        _promote_to_tier2(app, rider_id)
+        _login_as(app, client, rider_id)
+        body = _payload(app, booking_mode="instant")
+
+        # The quote is already signed; the selected class goes unavailable
+        # before the Rider confirms it.
+        with app.app_context():
+            driver = db.session.get(DriverProfile, driver_id)
+            driver.is_online = False
+            db.session.commit()
+
+        response = client.post(URL, json=body)
+        assert response.status_code == 409, response.get_data(as_text=True)
+        assert response.get_json()["code"] == "NO_SUPPLY"
+        with app.app_context():
+            assert RideRequest.query.filter_by(
+                user_id=rider_id, is_deleted=False
+            ).count() == 0
+            assert SearchCycle.query.count() == 0
+            assert Booking.query.filter_by(
+                user_id=rider_id, is_deleted=False
+            ).count() == 0
+            assert MarketplaceInvoice.query.filter_by(
+                service_code="transport"
+            ).count() == 0
 
     def test_zero_booking_rows_and_no_reference(self, app, client):
         from app.transport.models import Booking
