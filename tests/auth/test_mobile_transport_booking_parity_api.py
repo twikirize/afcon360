@@ -62,11 +62,20 @@ def _prepare_booking_gate(monkeypatch, user):
     from app.transport.services import payment_methods
 
     _authenticated_mobile_user(monkeypatch, user)
+    # Flask-Login reloads the bearer-authenticated User from the database, so
+    # the request can carry a distinct Python object for the same persisted user.
+    expected_user_id = getattr(user, "id", None)
     monkeypatch.setattr(
         profile_models,
         "get_profile_by_user",
         lambda authenticated_user: SimpleNamespace(profile_completed=True)
-        if authenticated_user is user else None,
+        if (
+            authenticated_user is user
+            or (
+                expected_user_id is not None
+                and getattr(authenticated_user, "id", None) == expected_user_id
+            )
+        ) else None,
     )
     monkeypatch.setattr(
         kyc_compliance,
