@@ -2,16 +2,20 @@
 
 ## Reconciliation snapshot — 30 November 2026
 
-**Overall status: partially implemented; backend contracts and the Native Rider quote-to-request journey are now evidenced. The four-client release closure is not complete.**
+**Overall status: partially implemented. Backend/API contracts and a Native Rider quote-to-request journey passed on code head `6f866c4`; a later Rider source change on `877b206` is being retested. The four-client release closure is not complete.**
 
-### Closed on the tested PR #172 integration revision
+### Proven on the last fully passed code revision (`6f866c4`)
 
 - Backend road routing and quote/booking tests: **476 passed / 0 failed on PostgreSQL 15 and 476 passed / 0 failed on PostgreSQL 18** — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
 - Signed quote v3, bounded route geometry and route identity; direct Booking/RideRequest persistence and request-to-Booking conversion; tampered quote and invalid geometry rejection.
 - Assignment-authorized Driver passenger-route API and separate Driver-to-pickup road ETA API; authorization, stale location, corrupt snapshot and fail-closed tests.
 - GEO/service-area and matching-proximity tests, including unsupported area rejection, stale/invalid Driver location exclusion and route-provider failure handling.
-- Native Rider authenticated Android path: Valhalla road quote → fare review → Cash → request confirmation → public request reference. Server evidence confirms the RideRequest retained the exact selected quote route identity, no Booking was created before Driver acceptance, Cash produced a pending invoice only/no transaction, and logout revoked server/device/Redis sessions — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- Native Rider authenticated Android path on `6f866c4`: Valhalla road quote → fare review → Cash → request confirmation → public request reference. Server evidence confirms exact route identity persisted, no Booking before Driver acceptance, pending invoice only/no Wallet transaction and session revocation — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627). This is the prior passing run; retest after the newer Rider source change is in progress.
 - Native auth/row-lock regression and workflow validation passed — [#46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621), [#46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640).
+
+### Newer Rider source change awaiting retest
+
+Commit `877b2064a619a3e84519517723ac00c1a59d7c52` changes `RideScreen.tsx` to remove a duplicate client-side service-area preflight and rely on the backend ride-options endpoint as the authoritative service-area check. It also maps `OUTSIDE_SERVICE_AREA` and `ROUTING_UNAVAILABLE` to clear Rider messages. The static contract now asserts backend service-area enforcement occurs before route measurement. The earlier PG15/18 and Android results predate this change; latest-head validation is running in [Transport #46373685474](https://github.com/twikirize/afcon360/actions/runs/46373685474), [Native auth #46373685417](https://github.com/twikirize/afcon360/actions/runs/46373685417), and [Mobile workspace #46373685398](https://github.com/twikirize/afcon360/actions/runs/46373685398). Workflow validation [#46373685372](https://github.com/twikirize/afcon360/actions/runs/46373685372) passed.
 
 ### Implemented, but client acceptance is still open
 
@@ -37,9 +41,10 @@
 > **Reconciled:** 30 November 2026, EAT<br>
 > **Backend canonical branch:** `main` at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` (unchanged)<br>
 > **Native User target:** `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c` (unchanged)<br>
-> **Current Native Rider integration:** [PR #172](https://github.com/twikirize/afcon360/pull/172), branch `fix/native-rider-road-backend-alignment-20261129`, head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa`, 37 commits ahead / 0 behind target; open, draft, mergeable, unmerged.<br>
+> **Current Native Rider integration:** [PR #172](https://github.com/twikirize/afcon360/pull/172), branch `fix/native-rider-road-backend-alignment-20261129`, latest code-bearing commit `877b2064a619a3e84519517723ac00c1a59d7c52`; the reconciliation document itself is an additional docs-only commit on that branch. PR remains open, draft, mergeable and unmerged.<br>
 > **Related client workstreams:** [Driver PWA PR #168](https://github.com/twikirize/afcon360/pull/168) and [Native Driver PR #170](https://github.com/twikirize/afcon360/pull/170), both draft/unmerged. Backend quote/route API work remains in draft [PR #167](https://github.com/twikirize/afcon360/pull/167).<br>
-> **Current-head CI:** [Transport PostgreSQL #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639), [Native auth #46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621), [workflow validation #46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640), [Mobile workspace and authenticated Android journey #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).<br>
+> **Latest fully passed code-head CI (`6f866c4`):** [Transport PostgreSQL #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639), [Native auth #46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621), [workflow validation #46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640), [Mobile workspace/E2E #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).<br>
+> **Retest after code commit `877b206`:** [Transport #46373685474](https://github.com/twikirize/afcon360/actions/runs/46373685474), [Native auth #46373685417](https://github.com/twikirize/afcon360/actions/runs/46373685417), [Mobile workspace #46373685398](https://github.com/twikirize/afcon360/actions/runs/46373685398) in progress/queued; [workflow validation #46373685372](https://github.com/twikirize/afcon360/actions/runs/46373685372) passed.<br>
 > **Document status:** Reconciled on the PR #172 work branch only. Backend `main` and the protected Native User target remain unchanged; no merge, production change, public OTA, APK publication or deployment was performed.
 
 ---
@@ -257,7 +262,7 @@ These measurements serve different purposes and must never be presented as if th
 - [x] Review/reconcile the four overlapping files: `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py` and `app/geo/routes.py`; retain Native-only tile proxy and paid-ticket purchase behavior.
 - [x] Confirm the PR #172 merge revision contains GEO road routing, service-area checks, signed quote v3, route snapshot persistence and assigned-Driver route APIs.
 - [x] Run backend/client checks against the same PR merge revision; mobile E2E explicitly checks out the PR merge revision rather than only the head SHA.
-- [x] Authenticated Android journey reached Valhalla quote → fare review → Cash → Confirm Fare & Request Ride → public request reference.
+- [/] Authenticated Android journey passed on code head `6f866c4`; latest rerun after `877b206` is in progress in [Mobile workspace #46373685398](https://github.com/twikirize/afcon360/actions/runs/46373685398).
 - [x] Backend proof confirms the persisted RideRequest uses the exact quoted route identity; request-first flow creates no Booking before Driver acceptance; Cash generates a pending invoice only and no Wallet transaction.
 - [ ] Exercise pickup/destination edits after quote load on-device and verify stale route/quote is cleared and fresh server validation is required.
 - [ ] Exercise unsupported service-area and routing-provider failure states in the Native Rider UI; backend failure tests alone do not close this.
@@ -384,7 +389,7 @@ Use these scenarios as the shared test suite across clients. Record which client
 
 | ID | Scenario | Expected result | Rider web | User APK | Driver PWA | Driver APK | Backend/API |
 |---|---|---|---|---|---|---|---|
-| S01 | Normal supported-area ride | Road distance, passenger-trip duration, route geometry, fare, and provider are consistent | [ ] | [x] | [ ] | [ ] | [x] |
+| S01 | Normal supported-area ride | Road distance, passenger-trip duration, route geometry, fare, and provider are consistent | [ ] | [/] | [ ] | [ ] | [x] |
 | S02 | Route is materially longer than straight line | Fare/UI use road distance, not Haversine | [ ] | [ ] | [ ] | [ ] | [ ] |
 | S03 | Routing provider unavailable | Clear failure; no straight-line fare/navigation fallback | [ ] | [ ] | [ ] | [ ] | [x] |
 | S04 | Provider returns malformed geometry or invalid metrics | Response rejected; no misleading route or quote | [ ] | [ ] | [ ] | [ ] | [x] |
@@ -411,7 +416,7 @@ Use these scenarios as the shared test suite across clients. Record which client
 - [x] Focused Rider website frontend/API route-preview contracts ran in the selected regression suite; this is not a browser-driven website journey.
 - [x] Native auth/bearer/session/row-lock jobs passed — [run #46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621).
 - [x] User TypeScript, Android/iOS bundle exports, mobile GEO route contracts and offline/session checks passed — [Mobile workspace #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
-- [x] Authenticated Native Rider Android quote → fare review → Cash → request journey and server persistence assertions passed on the current PR merge revision — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- [/] Authenticated Native Rider Android journey and server persistence assertions passed on prior code head `6f866c4` — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627); latest Rider source change `877b206` is being retested in [run #46373685398](https://github.com/twikirize/afcon360/actions/runs/46373685398).
 - [x] Driver PWA route-panel contract and PostgreSQL route/API regression passed in PR #168 — [contract #46302283268](https://github.com/twikirize/afcon360/actions/runs/46302283268), [PostgreSQL #46302283324](https://github.com/twikirize/afcon360/actions/runs/46302283324). Browser E2E remains open.
 - [x] Native Driver route contract, TypeScript and Android JavaScript bundle/export passed — [workflow #46285627704](https://github.com/twikirize/afcon360/actions/runs/46285627704). APK build/install and assigned-trip journey remain open.
 - [x] Workflow syntax validation passed — [run #46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640).
@@ -427,7 +432,7 @@ Use these scenarios as the shared test suite across clients. Record which client
 ## 12. Recommended implementation order and current status
 
 1. [x] **Prepare isolated Native Rider/backend integration branch.** PR #172 targets the canonical Native User branch and carries reviewed backend work without importing unrelated Native User history into backend `main`.
-2. [x] **Prove Native Rider quote journey.** Current PR merge-revision Android run reached Valhalla road quote → fare review → Cash → RideRequest and verified persisted quote identity.
+2. [/] **Prove Native Rider quote journey on latest source.** The journey passed on `6f866c4`; re-run after the `877b206` service-area/error-handling change is currently in progress.
 3. [x] **Implement/test route snapshot integrity.** Quote v3, bounded geometry/hash, Booking/RideRequest persistence and request conversion passed PostgreSQL regression tests.
 4. [x] **Implement/test assignment-authorized Driver route APIs.** Shared session/bearer service, assignment isolation, invalid snapshots, stale location and separate pickup ETA contracts passed backend tests.
 5. [/] **Complete Driver PWA offer and active-trip experience.** PR #168 presentation and route-panel contracts are present; browser-driven journey remains.
@@ -462,7 +467,7 @@ All six gates must be satisfied before calling the Rider–Driver road-route exp
 ### Gate G3 — Native User / Rider APK
 
 - [x] Native Rider integration branch includes current GEO/backend route implementation and the PR merge revision is what the E2E workflow tests.
-- [x] Native road-route quote → fare review → Cash selection → RideRequest confirmation passed, with persisted route identity matching the selected signed quote.
+- [/] Native road-route quote → fare review → Cash selection → RideRequest confirmation passed on `6f866c4`; rerun after `877b206` is required and in progress.
 - [ ] Native failure, changed-pickup/stale-selection, unsupported-area, provider-failure and map-tile-failure scenarios pass on-device.
 - [ ] Fresh APK/native compatibility requirements and owner release approval are satisfied; current E2E reused a cached APK and skipped Android compatibility matrix.
 
@@ -748,7 +753,7 @@ Production/merge/OTA action? (must state “No” unless explicitly approved):
 #### 2026-11-30 — Register reconciled against current PR heads and completed CI
 
 - Re-read the working register and compared its statuses with current PR metadata, exact tested commit, individual workflow job conclusions, PostgreSQL logs and Android journey/server evidence.
-- Current Native Rider integration PR #172: head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa`, target `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c`; 37 commits ahead / 0 behind. PR remains open, draft, mergeable and unmerged. Backend `main` remains at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`.
+- Current Native Rider integration PR #172 has latest code-bearing commit `877b2064a619a3e84519517723ac00c1a59d7c52`, on the Native User target `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c`. The register update is documentation-only. PR remains open, draft, mergeable and unmerged. Backend `main` remains at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`.
 - Transport route/quote/booking regression [#46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639) passed: 476 passed / 0 failed on PostgreSQL 15 and 476 passed / 0 failed on PostgreSQL 18. Route snapshot/hash, Booking/RideRequest persistence, conversion, tamper handling, Driver offer, assigned-Driver route API, fresh/stale pickup ETA, service-area, matching proximity and Rider frontend route-preview tests passed. Redis session, Socket.IO cross-instance and Celery broker smoke checks passed.
 - Native auth/row-lock workflow [#46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621) passed: 163 native auth tests; bearer lifecycle passed; row-lock tests passed, including 12 on PG15 and 12 on PG18. Workflow validation [#46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640) passed.
 - Mobile workspace [#46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627) passed User TypeScript, Android/iOS bundle exports, road-route/offline/session contracts, disposable backend integration and authenticated Android E2E on the PR merge revision. Android reached Valhalla road quote → fare review → Cash → request confirmation → public reference. Server evidence proves exact quote route identity on the persisted RideRequest, no Booking before Driver acceptance, pending Cash invoice only/no Wallet transaction, and server/device/Redis session plus token revocation on logout.
