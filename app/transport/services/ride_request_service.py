@@ -466,6 +466,28 @@ class RideRequestService:
 
         from app.transport.services.matching_service import MatchingService
 
+        # Supply is a live snapshot, never a reservation. Revalidate the exact
+        # signed class before creating the request, invoice or search cycle.
+        # Idempotent replays returned above remain read-only and do not depend
+        # on today's supply state.
+        if booking_mode == "instant":
+            matchable = MatchingService.matchable_candidates_for_trip(
+                pickup_location=pickup_snapshot,
+                service_type=service_type,
+                vehicle_class=vehicle_class,
+                passenger_count=passenger_count,
+            )
+            if not matchable:
+                raise ValidationError(
+                    message=(
+                        "The selected vehicle option is no longer available "
+                        "for this pickup and passenger count. Review the ride "
+                        "options and choose an available class."
+                    ),
+                    field="vehicle_class",
+                    code="NO_SUPPLY",
+                )
+
         now = datetime.now(timezone.utc)
         window = MatchingService._matching_window_seconds()
         try:
