@@ -305,11 +305,11 @@ This guarantee applies to Rider fare discovery and the Driver candidate pool use
 
 ## 5. Marketplace pool predicate
 
-### 5.1 Status: **NOT IMPLEMENTED — design item**
+### 5.1 Status: separate Driver-facing acquisition inventory
 
-There is no marketplace supply pool in the codebase. Confirmed by exhaustive read of `VehicleMarketplaceService` (`app/transport/services/marketplace_service.py:36-957`): every method is either listing management (`create_listing` `:43`, `update_listing` `:116`, `pause_listing` `:151`, `reactivate_listing` `:164`, `close_listing` `:177`), driver-side **discovery** (`search_listings` `:743`, `get_recommended_listings` `:789`, `get_listing_details` `:836`), or contract lifecycle (`submit_application` `:234`, `approve_application` `:460`, `accept_contract_terms` `:669`, `terminate_contract` `:584`).
+The marketplace listing and application flow remains a separate **Driver-facing vehicle-acquisition pool**. Listing discovery does not itself make a vehicle available to Riders. After a Driver accepts the contract, the vehicle must be attached to that Driver through the single active `DriverVehicleHistory` row; only then can it enter the Rider dispatch pool under §4, and only while the ACTIVE contract remains current.
 
-None of them read `Vehicle.is_available` or `DriverProfile.is_online`. The direction is listing → driver, never vehicle → rider supply.
+The Rider source predicate is implemented in `availability_service.available_candidates` and its final acceptance recheck in `vehicle_source_is_authorized`. A listing, application, pending signature, failed assignment, suspended contract, expired contract or terminated contract never qualifies as Rider supply by itself.
 
 ### 5.2 Intended predicate (design only — NOT a specification of current behaviour)
 
@@ -567,7 +567,7 @@ Constitutional boundary (AGENTS.md §17): a module MUST NOT become owner of anot
 | `tests/transport/test_assignment_release_supply_invariant.py` | `:65`, `:94` | I-2 on `release`; `Vehicle.is_available` busy flag toggled by claim |
 | `tests/test_transport_concurrent_claim.py` | `:253`, `:297`, `:339`, `:382`, `:400`, `:438`, `:488`, `:502`, `:522`, `:539`, `:869`, `:891`, `:909`, `:930` | I-4 under concurrency; late-release protection; `force` authorization; soft-delete |
 
-### 10.2 Tests that MUST exist to protect the invariants
+### 10.3 Tests that MUST exist to protect the invariants
 
 Each row is a named requirement, not an example. A node may not close a listed invariant without its case.
 
@@ -617,7 +617,7 @@ Each row is a named requirement, not an example. A node may not close a listed i
 4. Audit row persists with actor, timestamp, reason. *(T13.)*
 5. Authorization: non-admin refused. *(T14, T15.)*
 
-### 10.3 Test rules
+### 10.4 Test rules
 
 - No test may be weakened to accommodate a behaviour change; behaviour changes come with their own node.
 - Every gap in §7.6 needs either a pinning test (characterising current behaviour) or a fix test, **decided explicitly** — silence is not acceptable.
