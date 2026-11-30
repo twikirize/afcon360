@@ -266,28 +266,14 @@ export function RideScreen() {
     try {
       // A background/resume network interruption can leave an authenticated
       // account in offline-read-only mode even after connectivity returns.
-      // Revalidate signed-in riders before live service-area and fare discovery;
+      // Revalidate signed-in riders before live fare discovery;
       // getMe() clears the guard only after the server confirms the session.
       // Anonymous pre-booking fare discovery remains supported.
       if (user) await authClient.getMe();
 
-      // Give GPS and map-pin selections the same fresh service-area check as
-      // search results. The fare endpoint repeats this check authoritatively.
-      const areaCheck = await authClient.request<{
-        success?: boolean;
-        data?: { supported?: boolean; message?: string };
-      }>("/geo/api/service-area/check", {
-        method: "POST",
-        body: {
-          service: "transport",
-          pickup: { latitude: pickup.latitude, longitude: pickup.longitude },
-          dropoff: { latitude: dropoff.latitude, longitude: dropoff.longitude }
-        }
-      });
-      if (areaCheck.success !== true || areaCheck.data?.supported !== true) {
-        throw new Error(areaCheck.data?.message ?? "This pickup and destination are outside an active Transport service area.");
-      }
-
+      // Search suggestions carry fresh transport-area annotations. GPS and
+      // map pins are checked authoritatively by ride-options before routing;
+      // do not issue a duplicate client-side service-area request.
       const response = await authClient.request<{
         success: boolean;
         data?: {
@@ -347,7 +333,12 @@ export function RideScreen() {
       setDurationSeconds(null);
       setRouteGeometry(null);
       setRouteProvider(null);
-      setQuoteError(friendlyError(error, "AFCON360 could not calculate fare options. Check your connection and try again."));
+      const quoteErrorCode = error instanceof MobileAuthError ? error.code : null;
+      setQuoteError(quoteErrorCode === "OUTSIDE_SERVICE_AREA"
+        ? "This pickup and destination are outside an active Transport service area."
+        : quoteErrorCode === "ROUTING_UNAVAILABLE"
+          ? "AFCON360 road routing is temporarily unavailable. Please retry; no straight-line fare is available."
+          : friendlyError(error, "AFCON360 could not calculate fare options. Check your connection and try again."));
     } finally {
       setLoadingQuotes(false);
     }

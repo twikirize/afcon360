@@ -10,14 +10,34 @@ const map = read("apps/user/src/components/maps/MapProvider.tsx");
 const search = read("apps/user/src/components/ride/PlaceSearchField.tsx");
 const where = read("apps/user/src/components/ride/RideWhere.tsx");
 const confirm = read("apps/user/src/components/ride/RideConfirm.tsx");
+const readRepository = relative => fs.readFileSync(path.resolve(root, "..", relative), "utf8");
+const rideOptionsBackend = readRepository("app/transport/api/ride_options_routes.py");
 
 const checks = [
   ["native fare response requires GEO road-network distance", screen.includes('routeData.distance_basis !== "road_network"')],
   ["native fare response validates real route geometry", screen.includes("validRoadRouteGeometry(routeData.route_geometry)")],
-  ["GPS/map selections receive a fresh Transport-area check", screen.includes('"/geo/api/service-area/check"') && screen.includes('service: "transport"')],
-  ["authenticated fare discovery revalidates a live session before service-area and quote requests",
-    screen.includes("if (user) await authClient.getMe();") &&
-    screen.indexOf("await authClient.getMe();") < screen.indexOf('"/geo/api/service-area/check"')],
+  ["GPS/map selections do not issue a duplicate service-area preflight",
+    !screen.includes('"/geo/api/service-area/check"')],
+  ["authenticated fare discovery revalidates the session before its single quote request",
+    (() => {
+      const sessionCheck = screen.indexOf("if (user) await authClient.getMe();");
+      const quoteRequest = screen.indexOf('"/api/mobile/v1/transport/ride-options"');
+      return sessionCheck >= 0 && quoteRequest > sessionCheck;
+    })()],
+  ["ride-options backend enforces Transport service area before road measurement",
+    (() => {
+      const areaCheck = rideOptionsBackend.indexOf("assess_service_area_trip(");
+      const unsupportedCheck = rideOptionsBackend.indexOf('if not service_area.get("supported")');
+      const routeMeasurement = rideOptionsBackend.indexOf("measure_road_route(pickup, dropoff)");
+      return areaCheck >= 0 && areaCheck < unsupportedCheck && unsupportedCheck < routeMeasurement &&
+        rideOptionsBackend.includes('service="transport"');
+    })()],
+  ["server service-area refusal remains understandable to Native Rider",
+    screen.includes('quoteErrorCode === "OUTSIDE_SERVICE_AREA"') &&
+    screen.includes("This pickup and destination are outside an active Transport service area.")],
+  ["server routing failure remains explicit to Native Rider",
+    screen.includes('quoteErrorCode === "ROUTING_UNAVAILABLE"') &&
+    screen.includes("no straight-line fare is available")],
   ["ride commitment revalidates a live session before the booking/request POST",
     (() => {
       const start = screen.indexOf("const requestRide");
