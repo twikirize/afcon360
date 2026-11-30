@@ -118,6 +118,84 @@ class RiderBottomActionTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+class RiderVerifiedTypingTests(unittest.TestCase):
+    @staticmethod
+    def _field_tree(value: str, *, focused: bool = True) -> ET.Element:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.EditText" '
+            'content-desc="Pickup" focused="'
+            + ("true" if focused else "false")
+            + '" text="' + value + '" bounds="[173,390][884,492]" />'
+            '</hierarchy>'
+        )
+        return root
+
+    def test_truncated_adb_input_appends_only_the_missing_suffix(self) -> None:
+        expected = "AFCON360E2EPickup"
+        snapshots = [
+            self._field_tree("Search pickup"),
+            self._field_tree("AFCON360E2EPick"),
+            self._field_tree(expected),
+        ]
+        with (
+            patch.object(journey, "dump_tree", side_effect=snapshots),
+            patch.object(journey, "type_text") as type_text,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.type_text_verified("Pickup", expected)
+
+        self.assertEqual(
+            [entry.args[0] for entry in type_text.call_args_list],
+            [expected, "up"],
+        )
+
+    def test_verified_typing_returns_without_duplicate_input_when_value_is_complete(self) -> None:
+        expected = "AFCON360E2EPickup"
+        with (
+            patch.object(
+                journey, "dump_tree",
+                return_value=self._field_tree(expected),
+            ),
+            patch.object(journey, "type_text") as type_text,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.type_text_verified("Pickup", expected)
+
+        type_text.assert_not_called()
+
+    def test_verified_typing_fails_closed_on_unexpected_text(self) -> None:
+        with (
+            patch.object(
+                journey, "dump_tree",
+                return_value=self._field_tree("AFCON360E2EDestination"),
+            ),
+            patch.object(journey, "type_text") as type_text,
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                AssertionError, "Refusing to overwrite unexpected"
+            ):
+                journey.type_text_verified("Pickup", "AFCON360E2EPickup")
+
+        type_text.assert_not_called()
+
+    def test_verified_typing_fails_closed_if_focus_is_lost(self) -> None:
+        with (
+            patch.object(
+                journey, "dump_tree",
+                return_value=self._field_tree("AFCON360E2EPick", focused=False),
+            ),
+            patch.object(journey, "type_text") as type_text,
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                AssertionError, "input is no longer focused"
+            ):
+                journey.type_text_verified("Pickup", "AFCON360E2EPickup")
+
+        type_text.assert_not_called()
+
+
 class RiderSearchSuggestionTests(unittest.TestCase):
     def test_clipped_suggestion_scrolls_inner_panel_then_retries(self) -> None:
         # The live emulator exposed the destination result text but clipped
