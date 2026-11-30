@@ -198,8 +198,17 @@ def _create_driver(app, label="drv"):
             compliance_status=ComplianceStatus.APPROVED,
             is_active=True, is_online=True, is_available=True,
             max_passenger_capacity=4, vehicle_classes=["comfort"],
+            service_types=["on_demand"],
         )
         db.session.add(dp)
+        db.session.flush()
+        # Normal offer acceptance now re-runs the canonical matchability
+        # gate, which requires a fresh canonical Driver location.
+        from app.transport.services.tracking_service import TrackingService
+        TrackingService.update_location(
+            "driver", dp.id,
+            {"latitude": 0.3476, "longitude": 32.5825},
+        )
         db.session.commit()
         return user_id, dp.id
 
