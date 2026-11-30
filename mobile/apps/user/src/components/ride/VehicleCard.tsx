@@ -28,11 +28,22 @@ export function VehicleCard({ quote, selected, onPress }: VehicleCardProps) {
       <View style={styles.vehicleHeader}>
         <View style={styles.vehicleIcon}><Text style={styles.vehicleIconText}>🚘</Text></View>
         <View style={styles.vehicleCopy}>
-          <Text style={styles.vehicleName}>{quote.display_name}</Text>
+          <Text style={styles.vehicleName}>
+            {(quote.vehicle_group_label ? quote.vehicle_group_label + " · " : "") + quote.display_name}
+          </Text>
           <Text style={styles.helperText}>{quote.vehicle_class.replace(/_/g, " ")}</Text>
         </View>
         <Text style={styles.vehiclePrice}>{formatMoney(Number(amount), cur)}</Text>
       </View>
+      <Text style={styles.vehicleSub}>
+        {Number(quote.available_count || 0)} eligible {Number(quote.available_count || 0) === 1 ? "driver" : "drivers"}
+        {quote.capacity && quote.capacity.max > 0
+          ? " · fits up to " + quote.capacity.max + " passengers"
+          : ""}
+        {quote.luggage && quote.luggage.max > 0
+          ? " · luggage up to " + quote.luggage.max
+          : ""}
+      </Text>
       <Text style={styles.vehicleSub}>
         {quote.display_is_approximate
           ? "Indicative home-currency display · fare is " + formatMoney(quote.fare_total, quote.currency)
