@@ -303,6 +303,14 @@ def test_accept_offer_assigns_booking(app, client, db_session, monkeypatch):
         profile = db.session.get(DriverProfile, driver.driver_profile_id)
         profile.is_online = True
         profile.is_available = True
+        # The dispatch eligibility contract requires fresh server-recorded
+        # GPS, not merely an online flag and an assigned vehicle.
+        from app.transport.services.tracking_service import TrackingService
+        TrackingService.update_location(
+            "driver",
+            profile.id,
+            {"latitude": 0.3136, "longitude": 32.5811, "accuracy": 5.0},
+        )
         db.session.commit()
         OfferService.create_offer(ref, profile.id, vehicle_id)
 
