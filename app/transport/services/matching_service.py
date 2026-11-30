@@ -148,11 +148,7 @@ class MatchingService:
         vehicle_class: str,
         passenger_count: int = 1,
     ) -> List[Dict[str, Any]]:
-        """Use the exact dispatch pool and ranker for a pre-request trip quote.
-
-        This is read-only: no request, search cycle, offer, notification,
-        reservation or driver contact is created here.
-        """
+        """Use the exact dispatch pool and ranker for one requested class."""
         booking_view = SimpleNamespace(
             pickup_location=pickup_location,
             service_type=service_type,
@@ -160,6 +156,49 @@ class MatchingService:
             booking_metadata={"vehicle_class": vehicle_class},
         )
         return MatchingService._ranked_candidates(booking_view)[1]
+
+    @staticmethod
+    def matchable_candidates_by_class_for_trip(
+        pickup_location: Dict[str, Any],
+        service_type: Any,
+        passenger_count: int = 1,
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """Rank one supply snapshot by actual assigned vehicle class.
+
+        One database read discovers the supply pool. Each class is then
+        passed through the exact dispatch ranker. This avoids repeating the
+        candidate SQL query for every priced class during fare discovery.
+        """
+        from app.transport.services.availability_service import available_candidates
+
+        service_key = str(getattr(service_type, "value", service_type) or "").lower()
+        zone = pickup_location.get("zone") if isinstance(pickup_location, dict) else None
+        pool = available_candidates(
+            service_type=service_key,
+            passenger_count=passenger_count,
+            zone=zone,
+        )
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for candidate in pool:
+            class_value = str(candidate.get("vehicle_class") or "").strip().lower()
+            if class_value:
+                grouped.setdefault(class_value, []).append(candidate)
+
+        result: Dict[str, List[Dict[str, Any]]] = {}
+        for class_value, class_pool in grouped.items():
+            booking_view = SimpleNamespace(
+                pickup_location=pickup_location,
+                service_type=service_type,
+                passenger_count=passenger_count,
+                booking_metadata={"vehicle_class": class_value},
+            )
+            ranked = MatchingService._rank_drivers_for_booking(
+                drivers=class_pool,
+                booking=booking_view,
+            )
+            if ranked:
+                result[class_value] = ranked
+        return result
 
     @staticmethod
     @monitor_endpoint("find_driver_for_booking")
@@ -535,7 +574,15 @@ class MatchingService:
             # dispatchable.
             if requested_class and actual_class != str(requested_class).lower():
                 continue
-            if not actual_class or service_value not in service_types:
+            profile_classes = [
+                str(getattr(item, "value", item)).strip().lower()
+                for item in (driver.get("vehicle_classes") or [])
+            ]
+            if (
+                not actual_class
+                or service_value not in service_types
+                or actual_class not in profile_classes
+            ):
                 continue
             if passenger_count > int(driver.get("passenger_capacity") or 0):
                 continue
