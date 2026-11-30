@@ -18,6 +18,17 @@ const checks = [
   ["authenticated fare discovery revalidates a live session before service-area and quote requests",
     screen.includes("if (user) await authClient.getMe();") &&
     screen.indexOf("await authClient.getMe();") < screen.indexOf('"/geo/api/service-area/check"')],
+  ["ride commitment revalidates a live session before the booking/request POST",
+    (() => {
+      const start = screen.indexOf("const requestRide");
+      const end = screen.indexOf("// The picker is a full screen", start);
+      const handler = start >= 0 && end > start ? screen.slice(start, end) : "";
+      return (
+        handler.includes("await authClient.getMe();") &&
+        handler.indexOf("await authClient.getMe();") < handler.indexOf("authClient.request<") &&
+        handler.indexOf("await authClient.getMe();") < handler.indexOf('setStage("match")')
+      );
+    })()],
   ["native place search requests fresh Transport annotations", search.includes("/geo/api/geocode?service=transport&q=")],
   ["unsupported search results cannot be selected", search.includes("isUnavailableForTransport(candidate)") && search.includes("disabled={isUnavailableForTransport(place)}")],
   ["native quote screen displays the provider road geometry", choose.includes('testID="ride-road-route-map"') && choose.includes("routeGeometry={routeGeometry}")],
