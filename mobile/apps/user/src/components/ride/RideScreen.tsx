@@ -264,6 +264,13 @@ export function RideScreen() {
     setPaymentError(null);
     setIdempotencyKey(newIdempotencyKey());
     try {
+      // A background/resume network interruption can leave an authenticated
+      // account in offline-read-only mode even after connectivity returns.
+      // Revalidate signed-in riders before live service-area and fare discovery;
+      // getMe() clears the guard only after the server confirms the session.
+      // Anonymous pre-booking fare discovery remains supported.
+      if (user) await authClient.getMe();
+
       // Give GPS and map-pin selections the same fresh service-area check as
       // search results. The fare endpoint repeats this check authoritatively.
       const areaCheck = await authClient.request<{
@@ -344,7 +351,7 @@ export function RideScreen() {
     } finally {
       setLoadingQuotes(false);
     }
-  }, [pickup, dropoff, serviceType, vip]);
+  }, [pickup, dropoff, serviceType, vip, user]);
 
   const continueToOptions = useCallback(() => {
     if (!pickup || !dropoff) {
