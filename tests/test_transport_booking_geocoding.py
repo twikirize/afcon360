@@ -40,7 +40,9 @@ def _attach_vehicle(app, driver_id, label="geo"):
         vehicle = Vehicle(
             owner_type="driver",
             owner_id=driver_id,
-            license_plate=f"UG-GEO-{label}-{uuid.uuid4().hex[:6].upper()}",
+            # The production column is VARCHAR(20); keep the test plate
+            # valid regardless of the descriptive fixture label's length.
+            license_plate=f"UGGEO{uuid.uuid4().hex[:12].upper()}",
             make="Toyota",
             model="Corolla",
             year=2022,

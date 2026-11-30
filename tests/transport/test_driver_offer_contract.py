@@ -587,6 +587,24 @@ class TestLocationEndToEnd:
         """Coordinates passed via form fields (pickup_latitude, etc.) are preserved."""
         from app.transport.models import Booking
 
+        # Booking confirmation now revalidates the same live supply
+        # contract used by fare discovery. Seed an actual assigned vehicle,
+        # online Driver, and fresh server-side GPS before creating the booking.
+        driver = _seed_driver(app)
+        vehicle_id = _make_ready(app, driver)
+        from app.transport.models import DriverProfile
+        from app.transport.services.tracking_service import TrackingService
+        with app.app_context():
+            profile = db.session.get(DriverProfile, driver.driver_profile_id)
+            profile.is_online = True
+            profile.is_available = True
+            TrackingService.update_location(
+                "driver",
+                profile.id,
+                {"latitude": 0.3476, "longitude": 32.5825, "accuracy": 5.0},
+            )
+            db.session.commit()
+
         rider = _seed_driver(app)
         result = self._create_via_service(app, rider.id, {
             "pickup_location": "Kampala Serena",
@@ -599,6 +617,7 @@ class TestLocationEndToEnd:
             "pickup_time": (
                 datetime.now(timezone.utc) + timedelta(hours=3)).isoformat(),
             "service_type": "on_demand",
+            "vehicle_class": "comfort",
         })
         assert result["success"] is True, result
         ref = result["data"]["booking_reference"]
@@ -613,8 +632,6 @@ class TestLocationEndToEnd:
             assert "address" not in stored.pickup_location
             assert stored.pickup_location["latitude"] == pytest.approx(0.3476)
 
-        driver = _seed_driver(app)
-        vehicle_id = _make_ready(app, driver)
         _offer(app, monkeypatch, ref, driver.driver_profile_id, vehicle_id)
         _login(client, driver)
 

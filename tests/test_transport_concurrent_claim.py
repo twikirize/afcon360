@@ -840,14 +840,19 @@ def _make_matchable_driver(app, label="mch"):
             'updated_at': datetime.now(timezone.utc).isoformat(),
         }
         driver.location_updated_at = datetime.now(timezone.utc)
-        history = DriverVehicleHistory(
+        # _create_vehicle already creates the unique active assignment.
+        # Reuse that canonical row instead of inserting a duplicate history
+        # record for the same driver/vehicle pair.
+        history = DriverVehicleHistory.query.filter_by(
             driver_id=driver_id,
             vehicle_id=veh_id,
-            assignment_reason="test_dispatch",
-            started_at=datetime.now(timezone.utc),
             ended_at=None,
-        )
-        db.session.add(history)
+            is_deleted=False,
+        ).one_or_none()
+        if history is None:
+            raise AssertionError(
+                "The matchable-driver fixture must have one active vehicle assignment."
+            )
         db.session.commit()
         hist_id = history.id
     return user_id, driver_id, veh_id, hist_id
