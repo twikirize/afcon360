@@ -140,6 +140,7 @@ class AssignmentService:
                 Booking.__table__.c.id,
                 Booking.__table__.c.user_id,
                 Booking.__table__.c.booking_reference,
+                Booking.__table__.c.service_type,
             ).where(Booking.__table__.c.booking_reference == booking_ref)
         ).first()
         if booking_row is None:
@@ -195,6 +196,24 @@ class AssignmentService:
             raise DispatchClaimError(
                 "vehicle_unavailable",
                 "vehicle is not the Driver's current active assignment",
+                driver_id=driver_id,
+                vehicle_id=vehicle_id,
+                booking_ref=booking_ref,
+            )
+
+        from app.transport.services.availability_service import (
+            vehicle_source_is_authorized,
+        )
+        if not vehicle_source_is_authorized(
+            driver_id=driver_id,
+            vehicle_id=vehicle_id,
+            service_type=booking_row.service_type,
+            lock=True,
+        ):
+            db.session.rollback()
+            raise DispatchClaimError(
+                "vehicle_unavailable",
+                "vehicle source or driver authorization is no longer active",
                 driver_id=driver_id,
                 vehicle_id=vehicle_id,
                 booking_ref=booking_ref,
