@@ -170,17 +170,27 @@ class AssignmentService:
         # The Driver must still hold this exact active vehicle assignment.
         # Lock the history row so an assignment change cannot race between
         # offer acceptance and the subsequent vehicle claim.
-        active_assignment = db.session.execute(
-            sa.select(DriverVehicleHistory.__table__.c.id)
+        active_assignments = db.session.execute(
+            sa.select(
+                DriverVehicleHistory.__table__.c.id,
+                DriverVehicleHistory.__table__.c.driver_id,
+                DriverVehicleHistory.__table__.c.vehicle_id,
+            )
             .where(
-                DriverVehicleHistory.__table__.c.driver_id == driver_id,
-                DriverVehicleHistory.__table__.c.vehicle_id == vehicle_id,
+                sa.or_(
+                    DriverVehicleHistory.__table__.c.driver_id == driver_id,
+                    DriverVehicleHistory.__table__.c.vehicle_id == vehicle_id,
+                ),
                 DriverVehicleHistory.__table__.c.ended_at.is_(None),
                 DriverVehicleHistory.__table__.c.is_deleted.is_(False),
             )
             .with_for_update()
-        ).first()
-        if active_assignment is None:
+        ).all()
+        if (
+            len(active_assignments) != 1
+            or int(active_assignments[0].driver_id) != int(driver_id)
+            or int(active_assignments[0].vehicle_id) != int(vehicle_id)
+        ):
             db.session.rollback()
             raise DispatchClaimError(
                 "vehicle_unavailable",
