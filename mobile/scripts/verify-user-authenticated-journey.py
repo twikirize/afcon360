@@ -701,6 +701,81 @@ def type_text(value: str) -> None:
     time.sleep(0.25)
 
 
+def type_text_verified(label: str, value: str, attempts: int = 4) -> None:
+    """Enter a complete value and verify Android retained every character.
+
+    Android's shell input command can occasionally lose trailing key events
+    while a controlled React Native TextInput is triggering its debounced GEO
+    search. Read the live EditText value after each injection and append only
+    the missing suffix. Never clear, replace, or type into an unexpected or
+    unfocused field.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9._@+-]+", value):
+        raise ValueError("The synthetic CI test value contains unsupported input characters.")
+    if attempts < 1:
+        raise ValueError("attempts must be at least one")
+
+    placeholder_by_label = {
+        "Pickup": "Search pickup",
+        "Destination": "Where to?",
+    }
+    last_value = ""
+    for attempt in range(1, attempts + 1):
+        root = dump_tree()
+        field = next(
+            (
+                node for node in root.iter("node")
+                if "EditText" in node.attrib.get("class", "")
+                and node.attrib.get("content-desc", "").strip() == label
+            ),
+            None,
+        )
+        if field is None:
+            raise AssertionError(
+                f"Cannot verify typed value: native {label!r} EditText is absent."
+            )
+        if field.attrib.get("focused", "").lower() != "true":
+            raise AssertionError(
+                f"Cannot continue typing {label!r}: the native input is no longer focused."
+            )
+
+        current = field.attrib.get("text", "")
+        last_value = current
+        if current == value:
+            print(
+                f"PASS: verified complete native {label} input ({len(value)} characters).",
+                flush=True,
+            )
+            return
+        if current == placeholder_by_label.get(label, ""):
+            current = ""
+        if not value.startswith(current):
+            raise AssertionError(
+                f"Refusing to overwrite unexpected {label!r} text. "
+                f"Expected a prefix of {value!r}, found {last_value!r}."
+            )
+
+        missing = value[len(current):]
+        if not missing:
+            raise AssertionError(
+                f"Native {label!r} input verification stalled at {last_value!r}."
+            )
+        print(
+            f"ANDROID_INPUT_RETRY: {label} retained {len(current)}/{len(value)} "
+            f"characters; appending only the missing {len(missing)}.",
+            flush=True,
+        )
+        type_text(missing)
+        # Allow the TextInput value and its debounced search state to settle
+        # before taking a fresh accessibility snapshot.
+        time.sleep(0.45)
+
+    raise AssertionError(
+        f"Native {label!r} input remained incomplete after {attempts} verified "
+        f"attempts: expected {value!r}, last observed {last_value!r}."
+    )
+
+
 def dismiss_aosp_keyboard_contacts_prompt(timeout: int = 5) -> bool:
     """Deny the optional AOSP keyboard contacts prompt used by older AVD images.
 
@@ -1090,7 +1165,7 @@ def main() -> None:
     # and display its truthful empty state when a deliberately unique query
     # has no provider match. This does not create a booking or touch Wallet.
     tap_edit_field("Pickup")
-    type_text("AFCON360E2ENoSuchPickup92746215")
+    type_text_verified("Pickup", "AFCON360E2ENoSuchPickup92746215")
     wait_for_text(
         "No matching places were found.",
         timeout=30,
@@ -1102,7 +1177,7 @@ def main() -> None:
     # compact emulators the keyboard can cover the destination input.
     run_adb("shell", "input", "keyevent", "4")
     tap_edit_field("Destination")
-    type_text("AFCON360E2ENoSuchDestination92746215")
+    type_text_verified("Destination", "AFCON360E2ENoSuchDestination92746215")
     deadline = time.monotonic() + 30
     last_visible = ""
     while time.monotonic() < deadline:
@@ -1142,7 +1217,7 @@ def main() -> None:
     )
 
     tap_edit_field("Pickup")
-    type_text("AFCON360E2EPickup")
+    type_text_verified("Pickup", "AFCON360E2EPickup")
     wait_for_text(
         "AFCON360 E2E Pickup, Kampala, Uganda",
         timeout=30,
@@ -1150,7 +1225,7 @@ def main() -> None:
     )
     tap_search_result("AFCON360 E2E Pickup, Kampala, Uganda")
     tap_edit_field("Destination")
-    type_text("AFCON360E2EDestination")
+    type_text_verified("Destination", "AFCON360E2EDestination")
     wait_for_text(
         "AFCON360 E2E Destination, Kampala, Uganda",
         timeout=30,
