@@ -1897,7 +1897,9 @@
       document.getElementById('dropoff_latitude').value,
       document.getElementById('dropoff_longitude').value,
       state.svcType || 'on_demand',
-      state.vip ? 'vip' : 'standard'
+      state.vip ? 'vip' : 'standard',
+      document.getElementById('hPassengerCount').value || '1',
+      document.getElementById('hBookingMode').value || 'instant'
     ].join('|');
   }
 
@@ -1931,6 +1933,8 @@
     var body = {
       service_type: state.svcType || 'on_demand',
       currency: 'USD',
+      passenger_count: Number(document.getElementById('hPassengerCount').value || 1),
+      booking_mode: document.getElementById('hBookingMode').value || 'instant',
       pickup_latitude:  numOrNull('pickup_latitude'),
       pickup_longitude: numOrNull('pickup_longitude'),
       dropoff_latitude: numOrNull('dropoff_latitude'),
@@ -1968,10 +1972,14 @@
       }));
       if (state.vip) {
         opts = opts.filter(function(o){
-          return o.vehicle_class === 'premium' || o.vehicle_class === 'luxury';
+          return o.vehicle_group === 'vip';
         });
       }
-      if (!opts.length) return optionsEmpty();
+      if (!opts.length) {
+        return state.vip
+          ? optionsError('No VIP vehicle is currently matchable at this pickup. Try the Ordinary options or another pickup.', 'NO_SUPPLY')
+          : optionsEmpty();
+      }
       renderOptions(opts, data.currency || 'USD');
     })
     .catch(function(error){
@@ -1984,12 +1992,15 @@
   }
 
   function renderTripNote(data){
-    var note = 'Fare quote only. Driver matching has not started.';
+    var note = 'Only vehicle classes with currently matchable Drivers and active assigned vehicles are shown. Supply is a snapshot, not a reservation; it is checked again when you confirm.';
     if (data && data.distance_basis === 'road_network' &&
         data.distance_km != null && data.duration_minutes != null) {
       note = 'Road route: ' + Number(data.distance_km).toFixed(1) +
         ' km · approx. ' + Number(data.duration_minutes) +
-        ' min. Fare options use this same road distance; no driver has been contacted yet.';
+        ' min. Prices use this same road distance. Only classes with currently matchable supply are shown; no Driver has been contacted, and supply is checked again at confirmation.';
+    }
+    if (data && data.booking_mode === 'scheduled') {
+      note += ' Scheduled rides are checked again near the pickup window.';
     }
     if (data && data.home_currency && data.display_currency === data.home_currency &&
         data.display_currency !== data.currency) {
@@ -2002,9 +2013,12 @@
   }
 
   function optionsError(message, code){
-    var errorText = (typeof message === 'string' && message.trim())
-      ? message
-      : 'We couldn\'t reach the ride service. Please retry.';
+    var errorText = code === 'NO_SUPPLY'
+      ? ((typeof message === 'string' && message.trim()) ? message :
+        'No eligible vehicle is currently available for this pickup. Try another pickup or check again shortly.')
+      : ((typeof message === 'string' && message.trim())
+        ? message
+        : 'We couldn\'t reach the ride service. Please retry.');
     var retry = code === 'OUTSIDE_SERVICE_AREA' ? '' :
       ' <button type="button" class="bolt-retry" id="retryBtn">Retry</button>';
     optionsBox.innerHTML =
@@ -2037,6 +2051,11 @@
           esc(fmtCur(o.fare_total, currency)) + '</span>'
         : '<span class="bolt-veh-sub">Authoritative fare ' +
           esc(fmtCur(o.fare_total, currency)) + '</span>';
+      var cap = o.capacity && Number(o.capacity.max) > 0
+        ? ' · fits up to ' + Number(o.capacity.max) + ' passengers'
+        : '';
+      var supply = Number(o.available_count || 0);
+      var supplyLabel = supply + ' eligible ' + (supply === 1 ? 'driver' : 'drivers') + cap;
       return '<button type="button" class="bolt-veh" ' +
         'data-class="' + esc(o.vehicle_class) + '" ' +
         'data-fare="' + esc(o.fare_total) + '" ' +
@@ -2052,9 +2071,9 @@
         'data-distance="' + esc(state.distanceKm != null ? state.distanceKm : '') + '" ' +
         'data-currency="' + esc(currency) + '">' +
         '<span class="bolt-veh-ico"><i class="fas ' + vehicleIcon(o.vehicle_class) + '"></i></span>' +
-        '<span class="bolt-veh-name">' + esc(o.display_name) + '</span>' +
+        '<span class="bolt-veh-name">' + esc((o.vehicle_group_label ? o.vehicle_group_label + ' · ' : '') + o.display_name) + '</span>' +
         '<span class="bolt-veh-price">' + esc(fmtCur(displayAmount, displayCurrency)) + '</span>' +
-        '<span class="bolt-veh-eta">Estimated fare</span>' +
+        '<span class="bolt-veh-eta">' + esc(supplyLabel) + '</span>' +
         priceSub +
         '</button>';
     }).join('') + '</div>';
