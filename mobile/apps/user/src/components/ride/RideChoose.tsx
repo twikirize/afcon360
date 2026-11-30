@@ -82,7 +82,10 @@ export function RideChoose({
         {routeProvider ? <Text style={styles.helperText}>Route provider: {routeProvider}</Text> : null}
         <Text style={styles.helperText}>This map displays the road geometry returned with the signed fare options. No straight-line distance is used for pricing.</Text>
       </View>
-      <Text style={styles.helperText}>Fare estimates only. Driver matching has not started.</Text>
+      <Text style={styles.helperText}>
+        Only vehicle classes with currently matchable online Drivers and active assigned vehicles are shown.
+        Availability is a snapshot, not a reservation; the selected class is checked again when you confirm.
+      </Text>
       {loadingQuotes && <ActivityIndicator color={colors.brand.green} size="large" style={styles.centered} />}
       {quoteError && <Text style={styles.errorText}>{quoteError}</Text>}
       {quotes.map(quote => (
@@ -96,7 +99,10 @@ export function RideChoose({
       {!loadingQuotes && !quoteError && quotes.length === 0 && (
         <Text style={styles.helperText}>No fare options are available yet for this route.</Text>
       )}
-      <Text style={styles.helperText}>These are signed server quotes, not driver availability or a reservation. You will review and accept the fare before any driver is contacted.</Text>
+      <Text style={styles.helperText}>
+        These signed quotes use the same road route shown above. No Driver has been contacted and no search has started.
+        Confirmation rechecks the selected class before creating your ride. Scheduled pickups are checked again near the pickup window.
+      </Text>
       <ActionButton
         label="Review Booking"
         disabled={!selectedQuote || loadingQuotes}
