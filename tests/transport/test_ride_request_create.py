@@ -58,6 +58,64 @@ def _seed_rider(app, label="rrc"):
         return user.id
 
 
+@pytest.fixture(autouse=True)
+def _seed_current_matchable_supply(app, db_session):
+    """Positive request journeys must have real current supply behind them."""
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        DriverVehicleHistory,
+        Vehicle,
+        VerificationTier,
+    )
+    from app.transport.services.tracking_service import TrackingService
+    driver_user_id = _seed_rider(app, "dispatch_supply")
+    with app.app_context():
+        profile = DriverProfile(
+            user_id=driver_user_id,
+            driver_code=f"REQ-{uuid.uuid4().hex[:8].upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        db.session.add(profile)
+        db.session.flush()
+        TrackingService.update_location(
+            "driver", profile.id,
+            {"latitude": PICKUP["latitude"], "longitude": PICKUP["longitude"]},
+        )
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=profile.id,
+            license_plate=f"UG-REQ-{uuid.uuid4().hex[:6].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class="comfort",
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=profile.id,
+            vehicle_id=vehicle.id,
+            assignment_reason="test_request_matchable_supply",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
+        db.session.commit()
+
+
 def _promote_to_tier2(app, user_id):
     """Canonical tier-2 state through the real KYC authority (no mocks)."""
     from app.identity.individuals.individual_verification import (
