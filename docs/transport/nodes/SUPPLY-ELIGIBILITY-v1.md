@@ -254,7 +254,7 @@ The shared read-only candidate source is `app/transport/services/availability_se
 
 1. Exactly one active, non-deleted `DriverVehicleHistory` row for the Driver, and exactly one active Driver assignment for the physical Vehicle.
 2. Driver profile exists and is not deleted; `is_online=True`, `is_available=True`, and `compliance_status=APPROVED`. An Admin online override does not bypass APPROVED for Rider supply.
-3. Physical Vehicle exists, is not deleted, has `status='active'`, and `is_available=True`.
+3. Physical Vehicle exists, is not deleted, has `status='active'`, `is_available=True`, and `is_reserved=False`.
 4. Vehicle source is legitimate at discovery and is revalidated at claim:
    - **Driver-owned:** `owner_type='driver'` and `owner_id=DriverProfile.id`.
    - **Driver's own User-owned vehicle:** `owner_type='user'` and `owner_id=DriverProfile.user_id`.
