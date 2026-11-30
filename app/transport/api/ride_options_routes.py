@@ -188,19 +188,16 @@ class RideOptionsResource(Resource):
             (active_tables.get("class_multipliers") or {}).keys()
         )
         from app.transport.services.matching_service import MatchingService
-        matchable_by_class = {}
-        for vc in VehicleClass:
-            class_value = str(getattr(vc, "value", vc)).lower()
-            if class_value not in explicitly_priced_classes:
-                continue
-            candidates = MatchingService.matchable_candidates_for_trip(
-                pickup_location=pickup,
-                service_type=service_type,
-                vehicle_class=class_value,
-                passenger_count=passenger_count,
-            )
-            if candidates:
-                matchable_by_class[class_value] = candidates
+        supply_by_class = MatchingService.matchable_candidates_by_class_for_trip(
+            pickup_location=pickup,
+            service_type=service_type,
+            passenger_count=passenger_count,
+        )
+        matchable_by_class = {
+            class_value: candidates
+            for class_value, candidates in supply_by_class.items()
+            if class_value in explicitly_priced_classes and candidates
+        }
 
         if not matchable_by_class:
             return {
