@@ -156,6 +156,30 @@ These measurements serve different purposes and must never be presented as if th
 
 **Source:** `app/transport/api/route_preview_routes.py`.
 
+### 4.6 Supply-aware vehicle options and confirmation contract (2026-11-30)
+
+- [x] Ride-options reads the canonical available Driver + physical Vehicle pool and applies the same pickup-area, fresh-location, exact vehicle-class, service-type, passenger-capacity and dispatch-rank eligibility used by matching. It does not treat a profile-only class or an online flag as sufficient supply.
+- [x] Fare options are grouped by the backend tier mapping (Economy/Comfort → Ordinary; Premium/Luxury → VIP; Van → Group; Bus → Bus) and returned only for classes with at least one currently matchable candidate. No eligible supply returns typed `NO_SUPPLY`; no fare is manufactured for an unavailable class.
+- [x] The options response includes aggregated eligible-driver count and capacity/luggage ranges, without exposing Driver or Vehicle identifiers.
+- [x] One authoritative road route is measured for the quote response. If no eligible class exists, the request fails before road measurement; no straight-line fare fallback is permitted.
+- [x] Quote discovery is read-only: it creates no RideRequest, SearchCycle, Booking, invoice, Driver offer, notification, reservation or matching activity.
+- [x] Both RideRequest-first and Booking-first confirmation recheck the exact selected class before persistence. A vanished class produces a typed `NO_SUPPLY` conflict (HTTP 409) and no new request/booking/invoice/search cycle.
+- [x] Dispatch starts only after successful explicit Rider confirmation. The dispatch service re-runs the matching pipeline and atomically claims the actual Driver/Vehicle; quote-time supply is a snapshot, not a reservation.
+- [x] Website and Native Rider source render backend-returned group labels and eligible-driver counts/capacities. VIP presentation filters by backend `vehicle_group`, not a separate client-side class-to-tier rule.
+- [/] Scheduled quotes currently expose a current supply snapshot; future supply is not guaranteed by that snapshot. Scheduled dispatch must recheck supply in its lead window and the Rider copy must continue to avoid implying an actual future reservation.
+- [/] Backend regression on PR #167 corrective head `f4833d06218a1ed14fa97d84f8f52db2c998e7c4`: PostgreSQL 15 and 18 each passed **505 tests, 0 failures**; Native login/registration and row-lock workflow passed all three jobs. The same implementation and test repairs have been ported to Native Rider PR #172 head `f130cdb0275f79138f67c820d06a24db501dd437`; its own PostgreSQL, auth and mobile-workspace runs are still pending/in progress.
+- [ ] Complete the Native Android route → class/fare selection → review/payment → confirmation → request journey with synthetic eligible supply on PR #172's exact latest head.
+- [ ] Complete the Rider website browser journey and failure-state proof for zero supply, stale supply at confirmation, class mismatch, service-area rejection and routing failure.
+
+**Source files:**
+- `app/transport/api/ride_options_routes.py`
+- `app/transport/services/availability_service.py`
+- `app/transport/services/matching_service.py`
+- `app/transport/services/ride_request_service.py`
+- `app/transport/services/booking_service.py`
+- `app/transport/services/ride_request_dispatch_service.py`
+- `mobile/apps/user/src/components/ride/VehicleCard.tsx`
+
 ---
 
 ## 5. Rider website checklist
@@ -712,6 +736,20 @@ Production/merge/OTA action? (must state “No” unless explicitly approved):
 - PR #172 Android E2E uses disposable loopback-only Photon/Valhalla fixtures and a synthetic Tier-2/Cash rider. No live provider, wallet funds, payment transaction or production configuration is involved. First Android attempt failed on a clipped destination suggestion; `tap_search_result` now scrolls only the nested Rider search panel and retries the exact result. Second attempt selected both places but the test helper rejected the valid sticky “See Ride Options” CTA at y=2291 on a 2400px screen (system-navigation boundary y=2304). Latest helper adds an allowlist for four Rider bottom actions while retaining the system-navigation cutoff, with unit tests for allowed, disallowed and system-navigation targets. The latest Mobile run is pending; no ride quote or RideRequest has yet been proven by the emulator.
 - S01–S15 and G1–G6 remain open. Live service-area policy, production Valhalla configuration/health, website browser journey, native fare/confirmation flow, route invalidation/failure cases, native Driver device proof and production monitoring/release approvals remain outstanding.
 - No PR was merged. No production database/configuration write, migration, deployment, APK/OTA publication or production provider configuration change was performed.
+
+#### 2026-11-30 — Supply-aware Rider fare options and confirmation revalidation
+
+- Corrected the Rider booking contract: the backend advertises and prices only vehicle classes for which the canonical dispatch candidate pipeline has at least one matchable Driver and active assigned physical Vehicle at the selected pickup, service type and passenger count. It uses the same candidate pool and ranker as dispatch; online/profile-only presence is not sufficient.
+- Backend tier grouping is authoritative: Economy/Comfort → Ordinary; Premium/Luxury → VIP; Van → Group; Bus → Bus. Responses include only available classes and aggregate eligible-driver count plus capacity/luggage ranges. The Rider clients render the backend group metadata and do not define their own eligibility tiers.
+- Confirmed read-only boundary: quote discovery creates no request, search cycle, booking, invoice, offer, notification or reservation. A single road route is measured for eligible options; zero supply returns `NO_SUPPLY` without manufacturing fares.
+- RideRequest-first and Booking-first confirmation recheck the exact selected class before persistence. The shared session API now preserves the typed `NO_SUPPLY` code and returns 409; the Native bearer endpoint already maps the same conflict. Dispatch starts only after successful confirmation, then performs its own current eligibility/assignment checks.
+- PR #167 backend test corrections: fixed a duplicate-active-vehicle test fixture, added missing fresh GPS/vehicle/capacity facts to matching/driver tests, bounded the synthetic licence-plate fixture to the database column, and corrected the shared RideRequest conflict response. Latest transport PostgreSQL run [#46415337183](https://github.com/twikirize/afcon360/actions/runs/46415337183) passed **505 tests / 0 failures on PostgreSQL 15** and **505 / 0 on PostgreSQL 18**. Native-auth run [#46415337218](https://github.com/twikirize/afcon360/actions/runs/46415337218) passed PostgreSQL 15 login/registration and PostgreSQL 15/18 row-lock jobs.
+- Ported the shared API/test corrections to Native Rider PR #172 and updated its disposable Android E2E seed with one synthetic approved/online Driver, fresh location, active assigned Comfort Vehicle and history row. This lets the UI test exercise only a legitimately matchable class in the isolated test database. The Native Rider's exact-head PostgreSQL, native-auth and mobile-workspace CI are not yet final; do not count the Android fare → request journey as passed until evidence arrives.
+- Reviewed Rider presentation: website code on PR #167 renders backend group labels, eligible-driver count and capacity; Native `VehicleCard` renders the same group/count/capacity/luggage facts. VIP selection uses backend `vehicle_group`. Both branches remain draft/unmerged.
+- Scheduled ride qualification: visible availability is explicitly a current supply snapshot, not a reservation or promise of future supply; scheduled dispatch checks again in its lead window. Do not report future availability as guaranteed.
+- No PR merge, production DB/configuration write, migration, deployment, APK build/release, OTA publication, branch rewrite or force-push performed.
+
+---
 
 #### 2026-11-30 — Remove duplicate Rider route and service-area requests
 
