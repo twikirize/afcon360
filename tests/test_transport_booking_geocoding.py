@@ -32,6 +32,68 @@ def _user(app, tag="geo"):
         return user.id
 
 
+def _attach_vehicle(app, driver_id, label="geo"):
+    from app.extensions import db
+    from app.transport.models import DriverVehicleHistory, Vehicle
+    from app.utils.enums import VehicleClass
+    with app.app_context():
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=driver_id,
+            license_plate=f"UG-GEO-{label}-{uuid.uuid4().hex[:6].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class=VehicleClass.COMFORT,
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver_id,
+            vehicle_id=vehicle.id,
+            assignment_reason="test_geo_matchable_supply",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
+        db.session.commit()
+        return vehicle.id
+
+
+def _seed_matchable_driver(app, label="geo"):
+    from app.transport.services.tracking_service import TrackingService
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
+
+    driver_uid = _user(app, f"drv_{label}")
+    with app.app_context():
+        profile = DriverProfile(
+            user_id=driver_uid,
+            driver_code=f"GEO-{uuid.uuid4().hex[:8].upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        from app.extensions import db
+        db.session.add(profile)
+        db.session.commit()
+        driver_id = profile.id
+        TrackingService.update_location("driver", driver_id, {
+            "latitude": LAT_A, "longitude": LNG_A,
+        })
+    _attach_vehicle(app, driver_id, label)
+    return driver_id
+
+
 def _payload(**over):
     data = {
         "pickup_location": "Nile Stadium, Kampala",
@@ -70,6 +132,7 @@ def _booking(app, booking_id):
 # --- canonical assembly -----------------------------------------------------------------
 
 def test_pin_coordinates_become_canonical_endpoints(app):
+    _seed_matchable_driver(app, "pin")
     user_id = _user(app)
     booking_id = _create(
         app, user_id, pickup_latitude=LAT_A, pickup_longitude=LNG_A,
@@ -118,6 +181,7 @@ def test_out_of_range_coordinates_rejected(app):
 # --- signed road distance --------------------------------------------------------------------
 
 def test_signed_road_distance_prices_booking(app):
+    _seed_matchable_driver(app, "roadfare")
     user_id = _user(app)
     booking_id = _create(
         app, user_id, pickup_latitude=LAT_A, pickup_longitude=LNG_A,
@@ -174,6 +238,7 @@ def test_coordinate_booking_is_matchable_text_is_not(app):
         driver_id = profile.id
         TrackingService.update_location("driver", driver_id, {
             "latitude": LAT_A, "longitude": LNG_A})
+    _attach_vehicle(app, driver_id, "coordinate")
     user_id = _user(app, "pax")
     coord_id = _create(
         app, user_id, pickup_latitude=LAT_A, pickup_longitude=LNG_A,
