@@ -1,9 +1,10 @@
 # Supply Eligibility Contract v1
 
 **Node:** SUPPLY-ELIGIBILITY-V1
-**Status:** DRAFT — awaiting human review. Policy sections (§8) are open.
-**Scope of this file:** specification only. No code was changed to produce it.
-**Evidence basis:** repository source at commit-time of writing. Every claim in §1–§7, §9–§12 carries a `file:line` citation in §12.
+**Status:** APPROVED FOR RIDER DISPATCH SUPPLY — 2026-11-30.
+**Approval:** Product owner authorized implementation of the Rider matchable-supply contract and its required regression coverage.
+**Scope:** Rider-facing immediate and scheduled Transport quote/confirmation/dispatch. This does not approve unrelated Admin override, stale-online write policy, or marketplace listing-to-driver discovery changes.
+**Evidence basis:** implementation and tests recorded on the Rider website/backend and Native Rider PR branches. The implementation remains gated on CI and end-to-end verification; this approval is not a claim that those gates have passed.
 
 ---
 
@@ -17,20 +18,22 @@ This contract defines **who can be ONLINE** and **who can be MATCHABLE**, unifor
 2. **Fleet / organisation** — vehicle registered with `owner_type='organisation'` (`app/transport/models.py:667`, `:762-770`)
 3. **Marketplace** — vehicle listed on `VehicleMarketplaceListing` and driven under a `VehicleContract` (`app/transport/models.py:2956`, `:3100`)
 
-It exists because those three paths were built independently and today reach supply eligibility by **different predicates**. This contract states the single canonical predicate, separates what is **already true in code** from what is **not yet implemented**, and names the decisions only the control session can make.
+It exists because those three paths were built independently and reached supply eligibility by different predicates. The approved Rider contract below converges eligible vehicles from these sources into one canonical candidate query and the same pickup-area/ranking rules used by Driver dispatch. It distinguishes the Rider dispatch contract from marketplace listings that are available only for Drivers to apply to.
 
 ### 0.2 In scope
 
 - Driver online/available/qualification state and its writers
 - The dispatch supply pool predicate (rider-facing)
-- The marketplace supply pool predicate (owner-facing) — design only
+- Rider-facing matchable supply, vehicle-class grouping, quote discovery and confirmation revalidation
+- Driver-owned, approved fleet and active marketplace-contract vehicle sourcing after assignment
 - Vehicle-sourcing convergence onto `DriverVehicleHistory`
-- The admin online override capability contract
-- The test contract protecting these invariants
+- The atomic assignment-claim and subsequent-offer freshness boundaries
+- The existing admin online override as a non-bypassable approval boundary for Rider supply
+- The regression contract protecting these invariants
 
 ### 0.3 Out of scope (non-goals — see §11)
 
-Trip status machine, fare, wallet, payment, notifications, rider UI copy, admin UI styling, and every unrelated register item.
+Trip status transitions, fare calculation policy and currency conversion, Wallet/payment execution, notification delivery reliability, marketplace listing-to-driver discovery, Admin override expiry, stale-online write policy, dashboards, and every unrelated register item.
 
 ### 0.4 Vocabulary — the two flags that were historically inverted
 
@@ -239,41 +242,66 @@ Distance uses canonical GEO haversine, converted to km to preserve Transport's k
 
 ## 4. Rider dispatch pool predicate
 
-### 4.1 The predicate as implemented
+### 4.1 Approved outcome
 
-| File | Function | Predicate |
-|------|----------|-----------|
-| `app/transport/services/provider_service.py:1743` | `get_available_drivers` | `is_deleted == False AND is_online == True AND is_available == True AND compliance_status == APPROVED` (`:1782-1787`), optional `operational_zones.contains([zone])` (`:1789-1792`), optional `vehicle_classes.contains([vehicle_class])` (`:1794-1797`), `LIMIT 50` default (`:1745`, `:1799`) |
-| `app/transport/services/matching_service.py:344` | `_rank_drivers_for_booking` | + fresh canonical location (`:357-372`) + `score ≥ 40` (`:418`) |
-| `app/transport/services/availability_service.py:76` | `_available_vehicle_ids` | + active `DriverVehicleHistory` (`:86-93`) + driver approved (`:101`) + fresh (`:102-103`) + `NOT` driver engaged (`:104`) + `NOT` vehicle engaged (`:105`) — **no caller; dead code** |
-| `app/transport/services/availability_service.py:115` | `available_by_class` | same as above, grouped by `vehicle_class` (`:141-153`) |
-| `app/transport/services/availability_service.py:177` | `nearest_eta_minutes_for_class` | same, plus `vehicle_class` equality and non-null `last_location` (`:211-224`) |
+Rider options are the intersection of **explicitly priced vehicle classes** and the classes for which the same dispatch pipeline returns at least one eligible Driver/vehicle candidate for this exact pickup, service type and passenger count.
 
-### 4.2 What the contract requires vs. where each conjunct actually lives
+The Rider must not receive a VIP, Ordinary, Group or other fare merely because a class has a configured multiplier. A class without an eligible candidate is not an available option and must not be priced or displayed.
 
-Required: `is_online AND is_available AND NOT engaged`.
+### 4.2 Canonical supply predicate
 
-| Conjunct | In the pool selector? | Where it is actually enforced |
-|-----------|------------------------|------------------------------|
-| `is_online` | **Yes** — `provider_service.py:1784` | — |
-| `is_available` | **Yes** — `provider_service.py:1785` | — |
-| `NOT engaged` | **No** | Split across two later stages: **claim** re-reads engagement under `SELECT ... FOR UPDATE` for the driver (`assignment_service.py:183-208`) and the vehicle (`:221-242`); the **availability** read paths apply it as `NOT EXISTS` (`availability_service.py:104-105`, `:150-151`, `:222-223`) |
+The shared read-only candidate source is `app/transport/services/availability_service.py:available_candidates`, grouped and passed through `MatchingService`'s pickup-area and ranking rules. A candidate must satisfy **all** of the following:
 
-The ranking pool is deliberately a **superset**: `get_available_drivers`'s own docstring says "THIS METHOD IS A POOL SELECTOR, NOT A RANKER" and requires `limit` to be large enough that truncation is unlikely to bias the ranker (`app/transport/services/provider_service.py:1746-1761`). It explicitly forbids `ORDER BY` (`:1762-1765`) and caching (`:1767-1777`).
+1. Exactly one active, non-deleted `DriverVehicleHistory` row for the Driver, and exactly one active Driver assignment for the physical Vehicle.
+2. Driver profile exists and is not deleted; `is_online=True`, `is_available=True`, and `compliance_status=APPROVED`. An Admin online override does not bypass APPROVED for Rider supply.
+3. Physical Vehicle exists, is not deleted, has `status='active'`, and `is_available=True`.
+4. Vehicle source is legitimate at discovery and is revalidated at claim:
+   - **Driver-owned:** `owner_type='driver'` and `owner_id=DriverProfile.id`.
+   - **Driver's own User-owned vehicle:** `owner_type='user'` and `owner_id=DriverProfile.user_id`.
+   - **Fleet-owned:** the organisation's transport profile is active, not deleted/suspended, APPROVED, accepts bookings, has the capability for the requested service, and the Driver is an active organisation member (`organisation_drivers.is_active=True`, `left_at IS NULL`).
+   - **Marketplace-owned:** a current, non-deleted ACTIVE `VehicleContract` exists for this exact Driver, Vehicle and owner; `start_date` has arrived, `end_date` has not passed, and `actual_end_date` is null.
+   - An unassigned marketplace listing, pending/suspended/expired contract, or an ownership/assignment mismatch is not Rider supply.
+5. Driver has opted into the requested service type and the assigned Vehicle's actual class is also present in the Driver's declared vehicle-class capabilities.
+6. Both the Driver's maximum passenger capacity and the physical Vehicle's passenger capacity meet the requested party size. The response's luggage/capacity summary comes from eligible physical vehicles only.
+7. Driver location is canonical, valid and fresh within `TrackingService.LOCATION_TTL_SECONDS = 300` seconds.
+8. Neither Driver nor Vehicle is engaged on another booking whose status is in `ACTIVE_ASSIGNMENT_STATUSES`.
+9. The Driver passes the owner-managed pickup service-area check and the current dispatch ranker threshold (`match_score >= 40`).
 
-### 4.3 Consequences of the split (all current, all real)
+The candidate query returns an internal Driver/Vehicle pair to backend dispatch only. Rider-facing options contain aggregated counts, capacity ranges, the vehicle class/group, signed fare and supply-check timestamp; they never contain Driver IDs, Vehicle IDs, names, phone numbers or precise Driver locations.
 
-1. **Engaged drivers are offered work.** A driver on an active trip passes the pool selector and can be ranked and sent an offer. Refusal happens only at accept-time claim (`:459-465`). Register row C6 / MATCH-01 unaffected but operationally noisy.
-2. **Vehicle-less drivers receive un-acceptable offers.** The pool applies no vehicle predicate, so it can return drivers with `vehicle_id: None` (`app/transport/services/provider_service.py:1813`). `DriverOfferAcceptResource` refuses such an accept with HTTP 400 (`app/transport/api/driver_routes.py:433-438`). A non-`on_demand` driver can reach ONLINE with no vehicle — `service_requires_own_vehicle` returns `False` for them (`app/transport/services/go_live_service.py:76-95`, `:189-193`) — and then be ranked into **on-demand** offers, because the ranker scores `booking.service_type` against `driver.service_types` but does not require it (`app/transport/services/matching_service.py:407-409`).
-3. **Four divergent supply predicates exist.** `get_available_drivers`, `availability_service` (three near-identical copies), and `tracking_service.get_nearby_drivers` each encode a different subset. `get_nearby_drivers` filters only `is_online + is_available + fresh` — **no** `is_deleted`, **no** `compliance_status`, **no** engagement, **no** vehicle (`app/transport/services/tracking_service.py:448-456`), and hard-caps at 50 (`:451`).
-4. **Dashboard counters are a fifth definition.** `count_active_drivers` = `is_online AND is_available AND not deleted` (`app/transport/services/provider_service.py:357-367`); `count_available_vehicles` = `Vehicle.is_available AND not deleted` (`:369-378`); `count_org_active_drivers` adds the `organisation_drivers.is_active` participation filter (`:444-456`). The transport dashboard uses its own filters again (`app/transport/api/dashboard_routes.py:52`, `:56`, `:70`), and analytics likewise (`app/transport/api/analytic_routes.py:101`, `:111`). Admin driver listing can filter on `is_online` alone (`app/transport/api/organisation_routes.py:278`).
-5. **Scheduled-route assignment ignores online state entirely.** `ScheduledRouteAssignmentResource.post` selects a driver with `is_deleted=False, is_available=True` only — no `is_online`, no compliance (`app/transport/api/route_routes.py:293-302`).
+### 4.3 Quote and confirmation behaviour
 
-### 4.4 Guarantee
+- Validate the trip and Transport service area before any routing work.
+- Read one current supply snapshot and rank each physical vehicle class using the dispatch matcher.
+- If no priced class has a matchable candidate, return typed `NO_SUPPLY`; do not call the road-routing provider or issue a fare quote.
+- If supply exists, measure the road route once. Every returned class quote is signed against that same route identity, distance and duration.
+- Return a fare only for a class that is both explicitly priced and matchable for this pickup/service/passenger count.
+- Quote discovery is read-only. It creates no RideRequest, Booking, SearchCycle, OfferAttempt, reservation, Driver notification or Driver contact.
+- When the Rider confirms, recheck current supply for the exact selected class, service and party size immediately before request/booking persistence. If supply has disappeared, return `NO_SUPPLY` and do not create the ride or start dispatch.
+- The quote-time and confirmation-time supply readings are snapshots, not reservations. A Driver can go offline, move, become engaged or decline immediately afterward; the atomic offer/claim path remains authoritative.
+- Only after successful confirmation and persistence does the existing request/booking dispatch path create its search and send offers. Before each subsequent RideRequest offer, refresh the candidate pool; do not issue another offer using a stale Driver/Vehicle snapshot.
+- At acceptance, the atomic claim rechecks the exact active Driver–Vehicle assignment and its source authorization, then applies the existing booking/Driver/Vehicle guarded writes and engagement checks.
 
-A rider-facing supply answer may only come from the availability predicate in `app/transport/services/availability_service.py`. Any surface needing a supply count must read that predicate or a named projection of it — never re-derive it.
+### 4.4 Rider-facing class groups
 
----
+The current backend presentation mapping is:
+
+| Physical class | Rider group | Label |
+|---|---|---|
+| `economy`, `comfort` | `ordinary` | Ordinary |
+| `premium`, `luxury` | `vip` | VIP |
+| `van` | `group` | Group |
+| `bus` | `bus` | Bus |
+
+The class remains the fare-engine and dispatch key. The group is only the Rider-facing family. The website and Native Rider consume this backend mapping; neither client invents availability or maps a class to VIP independently. Product changes to these families must be made centrally and covered by contract tests.
+
+### 4.5 Scheduled pickup rule
+
+A scheduled quote and its confirmation can show only a current supply snapshot. Current online supply does **not** prove that a Driver will be available at a future pickup time. Confirmation rechecks the current snapshot, and scheduled dispatch still enters the existing scheduled lead window and re-evaluates live candidates then. The UI and API must not describe current counts as future reservations or guaranteed future availability.
+
+### 4.6 Scope boundaries and known divergences
+
+This guarantee applies to Rider fare discovery and the Driver candidate pool used by the on-demand dispatch path. It does not silently redefine Admin dashboard counters, analytics, nearby-driver maps or the marketplace's driver-facing listing search. Those projections may be consolidated in their own workstream, but they must not be used as substitutes for Rider matchability.
 
 ## 5. Marketplace pool predicate
 
@@ -456,60 +484,44 @@ These are **new findings**, not present in the register. Recorded, not fixed (OS
 
 ---
 
-## 8. Policy decisions still required
+## 8. Control-session decisions and implementation disposition
 
-**The control session owns these. The agent does not.**
+The following Rider dispatch decisions are approved and implemented on the backend/website and Native Rider PR branches. Remaining questions are explicitly out of this Rider contract.
 
-### 8.1 Pilot scope — driver-owned / + fleet / + marketplace / all
+### 8.1 Vehicle sourcing for Rider supply — APPROVED
 
-Blocks the priority order of SUPPLY-02 and SUPPLY-03 (register "Unresolved Control-Session Decisions" row 2).
+**Decision:** Driver-owned vehicles, legitimate active fleet assignments, and legitimate active marketplace contracts are all eligible sources after the vehicle is assigned to the Driver through exactly one active `DriverVehicleHistory` row.
 
-The scope choice determines:
+- Fleet eligibility requires an active membership, approved organisation, booking acceptance, and service capability.
+- Marketplace eligibility requires a current ACTIVE contract for the same Driver/Vehicle/owner, within its contract date window, plus the active assignment row.
+- Unassigned marketplace listings remain Driver-facing acquisition inventory; they are not Rider-facing vehicles.
+- Invalid, inactive, expired, suspended, unassigned or ambiguous sources are excluded.
 
-- whether `can_provide_on_demand` and `organisation_drivers.is_active` must enter the dispatch predicate (SUPPLY-02)
-- whether `VehicleContract` date windows must enter it (SUPPLY-03)
-- whether §5's two-pool marketplace model is built at all
+### 8.2 Engagement and concurrency — APPROVED
 
-Dependency note: §5.2 as designed requires marketplace to be **out** of the rider dispatch pool by construction (`NOT is_online`). If marketplace is in scope, that design must be settled before any predicate work, not after.
+**Decision:** A Driver or physical Vehicle already engaged in any status from `ACTIVE_ASSIGNMENT_STATUSES` is excluded before dispatch ranking and offers. Rider supply is one concurrent trip per Driver/Vehicle for this dispatch path. `max_concurrent_bookings` does not expand Rider supply or weaken the engagement predicate.
 
-### 8.2 Auto-expire for the admin override
+At final acceptance, the claim locks and verifies the one-to-one active assignment and revalidates the vehicle source. The existing guarded Booking, Driver and Vehicle writes remain the ownership authority. No database migration is authorized by this node.
 
-Currently the override is indefinite — the metadata shape has no TTL (`app/transport/services/provider_service.py:1489-1494`), and nothing re-evaluates it. Decisions required:
+### 8.3 Matching score and service area — APPROVED
 
-- Does an override expire automatically after a fixed period?
-- Does expiry require a human to clear it (safer) or self-clear (prevents forgotten live bypasses)?
-- On expiry, does the driver follow the §6.5 return path (forced offline if no longer eligible)?
-- Is a per-driver max duration required before enabling?
+**Decision:** The current ranker's canonical pickup-area validation, fresh canonical location requirement and `score >= 40` threshold determine whether a candidate can be advertised. The Rider discovery path and Driver dispatch must call the same candidate source and ranker; an online flag alone is never sufficient.
 
-Interaction to decide: GAP-02. If the override does not reach the pool, auto-expiry changes nothing about supply; the gate stays shut either way.
+### 8.4 Admin override — NOT EXTENDED BY THIS APPROVAL
 
-### 8.3 Stale-online auto-offline policy (D8)
+The existing override may continue to affect the Go-Live checklist as currently implemented, but an override does not bypass `compliance_status=APPROVED` in Rider supply or atomic claim. This approval does not change who may use force-claim, any Admin authorization, the override audit policy, or override expiry.
 
-Register C7 requires stale-online to be a **read-only projection**; D8 defers the write policy.
+### 8.5 Stale-online policy — READ-ONLY
 
-Current state: `is_online` is never cleared by staleness (GAP-04). Freshness is enforced only at the read boundary (`app/transport/services/availability_service.py:102-103`; `app/transport/services/matching_service.py:349`, `:362-372`) and never at the write boundary (`app/transport/services/provider_service.py:1350-1420`).
+A Driver with stale GPS is excluded from matchable supply after the 300-second TTL. This node does not automatically write `is_online=False` or otherwise mutate Driver state when GPS becomes stale. Offline-state cleanup remains a separate approved policy decision.
 
-Decisions required:
+### 8.6 Still outside this node
 
-- Does staleness clear `is_online`, or does it only remove the driver from supply?
-- If it clears it, is the write synchronous (on read) or a Celery sweep (`app/tasks/` already holds transport recovery jobs, `app/tasks/transport_recovery.py`)?
-- What happens to an in-progress trip when the driver's location goes stale — must the trip be protected from any auto-offline?
-- Does the 300 s TTL apply to `last_seen_at` as well as `location_updated_at`?
-
-Consequence of not deciding: a driver whose phone dies stays `is_online=True` in storage and in every dashboard counter (`app/transport/services/provider_service.py:357-367`), while correctly absent from real supply. Admin views and reality diverge.
-
-### 8.4 Additional decisions this contract surfaces
-
-| # | Decision | Blocks |
-|---|----------|--------|
-| 4 | GAP-02 disposition: should the admin override reach the dispatch pool and the claim? | override usefulness; §6.2 |
-| 5 | §4.3 item 1: should the pool exclude engaged drivers, or is accept-time refusal acceptable operationally? | register C6 |
-| 6 | §5.2: is the two-pool marketplace model accepted, and which `listing_status` values expose supply? | §5 |
-| 7 | `max_concurrent_bookings`: honoured, or removed as a stale setting (GAP in §7.5)? | §7.5 |
-| 8 | `score ≥ 40` threshold ownership: product rule or engineering constant? | `app/transport/services/matching_service.py:418` |
-| 9 | Whether the five divergent supply predicates (§4.3 item 4) consolidate onto `availability_service`, and in which node | §4.4 |
-
----
+1. Admin online-override expiry and whether the override can ever reach production supply.
+2. Whether stale GPS should cause an automatic offline write or remain a read-only supply exclusion.
+3. Dashboard, analytics and nearby-driver projection consolidation.
+4. Marketplace listing-status policy and driver-facing marketplace acquisition.
+5. Organisation fleet onboarding, contract activation rollback and database uniqueness for active Driver assignments. The Rider candidate query fails closed on ambiguous assignments; it does not repair historical rows or add a schema constraint.
 
 ## 9. Ownership map
 
@@ -533,7 +545,21 @@ Constitutional boundary (AGENTS.md §17): a module MUST NOT become owner of anot
 
 ## 10. Test contract
 
-### 10.1 What exists today
+### 10.1 Rider quote and supply tests added for this contract
+
+`tests/test_transport_ride_options.py` now protects these Rider outcomes:
+
+1. No matchable supply returns HTTP 409 `NO_SUPPLY` and road routing is not called.
+2. Only the class with a current matchable Driver/Vehicle pair receives a signed fare; a missing VIP supply class is omitted when only Ordinary supply exists.
+3. Returned class group, aggregate eligible count, passenger capacity and luggage capacity come from the physical matchable supply.
+4. Fare discovery creates no Booking, RideRequest, SearchCycle or OfferAttempt.
+5. The public response contains no Driver or Vehicle identifiers.
+6. Road distance/duration/provider/route identity remain bound to the signed quote; one supply snapshot is grouped by class before route measurement.
+7. Fleet membership, marketplace contract, class/service capability, location freshness, engagement and assignment ambiguity are part of the shared candidate predicate and must retain dedicated positive/negative cases as the transport source contract expands.
+
+`tests/test_transport_concurrent_claim.py` now protects exact active Driver–Vehicle assignment at claim, including rejecting a vehicle that is owned by the Driver but is not the Driver's current assigned vehicle. The request/booking confirmation service tests must also preserve the typed no-supply behavior if supply disappears before persistence, and RideRequest dispatch tests must preserve refreshed eligibility before each later offer.
+
+### 10.2 What exists today
 
 | File | Tests | Protects |
 |------|-------|----------|
@@ -606,13 +632,13 @@ This contract does **not** cover, and must not be read as covering:
 1. **Booking status machine** — `BookingStatus`, `STATUS_TRANSITIONS`, the `no_match` CHECK (`app/transport/models.py:1016-1021`). Register MATCH-01 owns it.
 2. **Matching quality** — the score weights, the 40-point threshold, the proximity bands. §3.4 records them; it does not govern them.
 3. **Fare, wallet, payment, settlement** — register workstream H. Out of bounds per AGENTS.md §18.1.
-4. **No-supply UX and empty states** — register C1–C3, MATCH-01-D.
+4. **No-supply UX beyond Rider fare discovery/confirmation** — other surfaces remain under register C1–C3 and MATCH-01-D.
 5. **Location publishing reliability** — register D1–D3, D9–D11. §1 I-3 fixes only the TTL authority, not the heartbeat.
 6. **Trip lifecycle timestamps and timeline** — register A5, A12.
 7. **Route/scheduled assignment semantics** — noted as GAP-10 only; the route model is not a supply-predicate concern until a decision says it is.
 8. **Notifications, dashboards, analytics presentation** — noted in §4.3 item 4 as divergence evidence; redesigning them is a separate node.
 9. **Marketplace earnings and settlement** — `calculate_driver_earnings` (`app/transport/services/marketplace_service.py:871`), `process_settlement` (`:894`).
-10. **Any code change.** This document changes nothing.
+10. **Database/source-data repair.** This contract does not repair ambiguous historical DriverVehicleHistory rows, normalize stale marketplace/fleet records, or add schema constraints; those require their own audited work and migration approval.
 
 ---
 
