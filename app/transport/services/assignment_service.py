@@ -304,6 +304,7 @@ class AssignmentService:
                 Vehicle.__table__.c.id == vehicle_id,
                 Vehicle.__table__.c.is_deleted.is_(False),
                 Vehicle.__table__.c.status == VEHICLE_ACTIVE_STATUS,
+                Vehicle.__table__.c.is_reserved.is_(False),
                 sa.or_(Vehicle.__table__.c.is_available.is_(True), forced),
                 ~vehicle_engaged_other,
             )
