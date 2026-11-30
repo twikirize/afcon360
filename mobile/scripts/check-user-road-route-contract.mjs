@@ -15,6 +15,9 @@ const checks = [
   ["native fare response requires GEO road-network distance", screen.includes('routeData.distance_basis !== "road_network"')],
   ["native fare response validates real route geometry", screen.includes("validRoadRouteGeometry(routeData.route_geometry)")],
   ["GPS/map selections receive a fresh Transport-area check", screen.includes('"/geo/api/service-area/check"') && screen.includes('service: "transport"')],
+  ["authenticated fare discovery revalidates a live session before service-area and quote requests",
+    screen.includes("if (user) await authClient.getMe();") &&
+    screen.indexOf("await authClient.getMe();") < screen.indexOf('"/geo/api/service-area/check"')],
   ["native place search requests fresh Transport annotations", search.includes("/geo/api/geocode?service=transport&q=")],
   ["unsupported search results cannot be selected", search.includes("isUnavailableForTransport(candidate)") && search.includes("disabled={isUnavailableForTransport(place)}")],
   ["native quote screen displays the provider road geometry", choose.includes('testID="ride-road-route-map"') && choose.includes("routeGeometry={routeGeometry}")],
