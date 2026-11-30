@@ -22,7 +22,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, false, func, or_, select
 
 from app.extensions import db
 from app.transport.models import (
@@ -146,6 +146,90 @@ def available_candidates(
     )
 
     fresh = _freshness_cutoff()
+    source_now = datetime.now(timezone.utc)
+    from app.transport.models import (
+        ContractStatus,
+        OrganisationTransportProfile,
+        VehicleContract,
+        organisation_drivers,
+    )
+
+    # Vehicle assignment alone is not sufficient to prove commercial
+    # authority. Validate the owner/source path as well:
+    # - driver-owned (including a Driver's own User-owned vehicle);
+    # - fleet-owned with approved, active organisation capability and active
+    #   Driver membership;
+    # - marketplace-owned by a User with a live ACTIVE contract for this
+    #   exact Driver/vehicle pair.
+    capability_field = {
+        "on_demand": "can_provide_on_demand",
+        "airport_arrival": "can_provide_airport_transfers",
+        "airport_departure": "can_provide_airport_transfers",
+        "stadium_shuttle": "can_provide_stadium_shuttles",
+        "hotel_transfer": "can_provide_hotel_transfers",
+        "city_tour": "can_provide_city_tours",
+        "custom_tour": "can_provide_city_tours",
+    }.get(service_key)
+
+    if capability_field:
+        org_capability = getattr(OrganisationTransportProfile, capability_field)
+        org_source_eligible = exists(
+            select(OrganisationTransportProfile.id)
+            .select_from(OrganisationTransportProfile)
+            .join(
+                organisation_drivers,
+                organisation_drivers.c.organisation_id == OrganisationTransportProfile.id,
+            )
+            .where(
+                OrganisationTransportProfile.organisation_id == Vehicle.owner_id,
+                OrganisationTransportProfile.is_deleted.is_(False),
+                OrganisationTransportProfile.compliance_status == CentralComplianceStatus.APPROVED,
+                OrganisationTransportProfile.accepts_bookings.is_(True),
+                OrganisationTransportProfile.is_suspended.is_(False),
+                org_capability.is_(True),
+                organisation_drivers.c.driver_id == DriverProfile.id,
+                organisation_drivers.c.is_active.is_(True),
+                organisation_drivers.c.left_at.is_(None),
+            )
+        )
+    else:
+        org_source_eligible = false()
+
+    marketplace_contract_eligible = exists(
+        select(VehicleContract.id).where(
+            VehicleContract.vehicle_id == Vehicle.id,
+            VehicleContract.driver_id == DriverProfile.id,
+            VehicleContract.owner_id == Vehicle.owner_id,
+            VehicleContract.status == ContractStatus.ACTIVE,
+            VehicleContract.is_deleted.is_(False),
+            VehicleContract.start_date <= source_now,
+            or_(
+                VehicleContract.end_date.is_(None),
+                VehicleContract.end_date > source_now,
+            ),
+            VehicleContract.actual_end_date.is_(None),
+        )
+    )
+
+    source_eligible = or_(
+        and_(
+            Vehicle.owner_type == "driver",
+            Vehicle.owner_id == DriverProfile.id,
+        ),
+        and_(
+            Vehicle.owner_type == "user",
+            Vehicle.owner_id == DriverProfile.user_id,
+        ),
+        and_(
+            Vehicle.owner_type == "organisation",
+            org_source_eligible,
+        ),
+        and_(
+            Vehicle.owner_type == "user",
+            marketplace_contract_eligible,
+        ),
+    )
+
     stmt = (
         select(DriverProfile, Vehicle)
         .join(
@@ -184,6 +268,7 @@ def available_candidates(
             DriverProfile.service_types.contains([service_key]),
             DriverProfile.max_passenger_capacity >= requested_passengers,
             Vehicle.passenger_capacity >= requested_passengers,
+            source_eligible,
             ~_driver_engaged_elsewhere(),
             ~_vehicle_engaged_elsewhere(),
         )
