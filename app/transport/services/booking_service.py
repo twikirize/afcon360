@@ -749,11 +749,10 @@ class BookingService:
                 # 5-minute grace absorbs this call's own processing latency.
                 pickup_time = datetime.now(timezone.utc)
 
-            # An immediate Booking-first service must still have a
-            # dispatchable Driver/vehicle for the exact class at confirmation.
-            # Scheduled rides are different: current online supply cannot
-            # certify a future pickup, so dispatch rechecks them in their
-            # scheduled lead window instead.
+            # Every quote-bound Booking-first confirmation must still
+            # have a currently dispatchable Driver/vehicle for the exact class.
+            # For scheduled rides this is only a present-day snapshot, not a
+            # promise of future supply; dispatch checks again in its lead window.
             from app.transport.services.matching_service import MatchingService
             matchable = MatchingService.matchable_candidates_for_trip(
                 pickup_location=pickup_snapshot,
