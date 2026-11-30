@@ -1,16 +1,46 @@
 # AFCON360 — Rider & Driver Road-Distance Closure Register
 
+## Reconciliation snapshot — 30 November 2026
+
+**Overall status: partially implemented; backend contracts and the Native Rider quote-to-request journey are now evidenced. The four-client release closure is not complete.**
+
+### Closed on the tested PR #172 integration revision
+
+- Backend road routing and quote/booking tests: **476 passed / 0 failed on PostgreSQL 15 and 476 passed / 0 failed on PostgreSQL 18** — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- Signed quote v3, bounded route geometry and route identity; direct Booking/RideRequest persistence and request-to-Booking conversion; tampered quote and invalid geometry rejection.
+- Assignment-authorized Driver passenger-route API and separate Driver-to-pickup road ETA API; authorization, stale location, corrupt snapshot and fail-closed tests.
+- GEO/service-area and matching-proximity tests, including unsupported area rejection, stale/invalid Driver location exclusion and route-provider failure handling.
+- Native Rider authenticated Android path: Valhalla road quote → fare review → Cash → request confirmation → public request reference. Server evidence confirms the RideRequest retained the exact selected quote route identity, no Booking was created before Driver acceptance, Cash produced a pending invoice only/no transaction, and logout revoked server/device/Redis sessions — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- Native auth/row-lock regression and workflow validation passed — [#46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621), [#46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640).
+
+### Implemented, but client acceptance is still open
+
+- Rider website route-preview UI exists and frontend/API contracts pass; a browser-driven Rider journey and failure-state screenshots remain.
+- Driver PWA passenger-route and separate pickup ETA panels exist in draft PR #168; contract/PostgreSQL tests pass, but browser login → offer → accept → active-trip proof remains.
+- Native Driver passenger-route and pickup ETA UI exists in draft PR #170; contract, TypeScript and Android JS export pass, but no APK build/install or authenticated assigned-trip device journey has been run.
+
+### Still open / not proven
+
+- Native Rider pickup/destination change, stale-quote, unsupported-service-area, provider-failure and map-tile-failure UI scenarios.
+- Rider website and Driver PWA browser E2E; Native Driver APK/device E2E and offer road-fact UI.
+- Production Valhalla endpoint/configuration/health and live owner-managed service-area policy/polygons.
+- Dedicated route-provider timeout proof, and long-term route-snapshot retention policy.
+- Product decision on actual travelled kilometres/GPS trace-map matching and Driver turn-by-turn navigation handoff.
+- Owner review/approval and merge of PRs #167/#168/#170/#172; no merge or release is implied here.
+
+**Important build/release qualification:** Current Native Rider E2E reused a fingerprint-matched cached APK. It did not build a fresh APK. The isolated E2E JavaScript update passed, but the public User Preview OTA step and Android compatibility matrix were skipped. No public OTA or APK release occurred.
+
+---
+
 > **Purpose:** This is the single working checklist for closing the road-distance, route display, fare, and driver journey across AFCON360. Every change, test, review, and deployment proof should be checked against this register. Do not mark an item complete without evidence.
 >
-> **Baseline refreshed:** 29 November 2026, 17:00 EAT<br>
-> **Backend canonical branch:** `main` at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`<br>
-> **Merged backend PRs:** [#160](https://github.com/twikirize/afcon360/pull/160), [#161](https://github.com/twikirize/afcon360/pull/161), and [#166](https://github.com/twikirize/afcon360/pull/166)<br>
-> **Native User/Rider branch:** `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c`<br>
-> **Merged native PRs:** [#163](https://github.com/twikirize/afcon360/pull/163), [#164](https://github.com/twikirize/afcon360/pull/164), and [#165](https://github.com/twikirize/afcon360/pull/165)<br>
-> **Separate Native Driver reference branch:** `feat/native-driver-app-integration-20261108` at `0dc9172d87879efaf1f331c7829e1faea3058645` (divergent; not selected as the implementation base)<br>
-> **Native User vs backend divergence:** 445 commits ahead / 15 behind; merge base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`<br>
-> **Latest observed checks:** [backend main CodeQL run](https://github.com/twikirize/afcon360/actions/runs/46269774398), [Native User checks](https://github.com/twikirize/afcon360/actions/runs/46264207241)<br>
-> **Document status:** Current baseline refresh is recorded below. Earlier work-session entries remain historical; do not rely on their old PR states or SHAs.
+> **Reconciled:** 30 November 2026, EAT<br>
+> **Backend canonical branch:** `main` at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e` (unchanged)<br>
+> **Native User target:** `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c` (unchanged)<br>
+> **Current Native Rider integration:** [PR #172](https://github.com/twikirize/afcon360/pull/172), branch `fix/native-rider-road-backend-alignment-20261129`, head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa`, 37 commits ahead / 0 behind target; open, draft, mergeable, unmerged.<br>
+> **Related client workstreams:** [Driver PWA PR #168](https://github.com/twikirize/afcon360/pull/168) and [Native Driver PR #170](https://github.com/twikirize/afcon360/pull/170), both draft/unmerged. Backend quote/route API work remains in draft [PR #167](https://github.com/twikirize/afcon360/pull/167).<br>
+> **Current-head CI:** [Transport PostgreSQL #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639), [Native auth #46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621), [workflow validation #46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640), [Mobile workspace and authenticated Android journey #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).<br>
+> **Document status:** Reconciled on the PR #172 work branch only. Backend `main` and the protected Native User target remain unchanged; no merge, production change, public OTA, APK publication or deployment was performed.
 
 ---
 
@@ -47,10 +77,10 @@ A section is not closed because its code was written. It is closed when the acce
 
 | Experience | What must be proven | Baseline status |
 |---|---|---|
-| Rider website | Road distance, duration, and route geometry are used consistently for ride options, displayed fare, and commitment | **Implemented on reviewed `main`; runtime proof still required** |
-| Native User / Rider APK | Native Rider requests the canonical GEO road route, shows the same route and quote facts, and fails safely | **PR #165 is merged; the integration branch is still 15 backend commits behind and the full ride-journey proof remains** |
-| Driver PWA / web dashboard | Driver offer shows the passenger trip's road distance and duration; active trip provides a useful route experience | **Offer summary partly implemented; active-trip route experience remains incomplete** |
-| Native Driver APK | Driver offers and active trips show the relevant road facts and route/navigation information | **Not yet implemented/proven in the reviewed native Driver app** |
+| Rider website | Road distance, duration, and route geometry are used consistently for ride options, displayed fare, and commitment | **Backend/frontend contracts pass; browser-driven successful and failure-state proof remains open** |
+| Native User / Rider APK | Native Rider requests the canonical GEO road route, shows the same route and quote facts, and fails safely | **Authenticated Android Valhalla quote → fare review → Cash → RideRequest journey passed on PR #172's tested merge revision; negative/stale-state cases and release approval remain open** |
+| Driver PWA / web dashboard | Driver offer shows passenger-trip road facts; active trip provides route and pickup-ETA experience | **Offer facts and separate passenger/pickup route panels implemented in draft PR #168; route/API tests pass; browser journey remains open** |
+| Native Driver APK | Driver offers and active trips show road facts and route/navigation information | **Passenger-route and pickup-ETA UI implemented in draft PR #170; static contract, TypeScript and Android JS export pass; APK/device proof remains open** |
 
 **Important:** A successful Rider login test is not a successful route-quote test. A successful Rider test does not close Driver work. A route displayed on a fare-options screen does not by itself prove the driver receives and follows the same route.
 
@@ -89,8 +119,9 @@ These measurements serve different purposes and must never be presented as if th
 - [x] Ride-options uses the shared `measure_road_route` service and returns road distance, `distance_basis`, duration, route provider, and route geometry.
 - [x] `app/transport/services/road_distance_service.py` validates route resolution, distance/duration, provider, and geometry.
 - [x] Routing errors are explicit (`ROUTING_UNAVAILABLE`); the reviewed service does not silently replace an unavailable driving route with Haversine distance.
-- [ ] Run and record focused backend tests for success, provider failure, invalid geometry, invalid distance/duration, and route-service timeout/unavailability.
-- [ ] Verify the API response contract in an integrated test using the same backend revision as the mobile/client journey.
+- [x] Focused backend route/quote tests passed on PR #172 head: PostgreSQL 15 and PostgreSQL 18 each reported 476 passed / 0 failed. Coverage includes valid routes, provider exception/unavailability, malformed geometry/results, fail-closed ride-options, GEO service-area and matching contracts — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- [ ] Add or record a dedicated route-provider timeout assertion; provider exception/unavailable and malformed-result behavior are tested, but I did not find a separately named timeout test.
+- [x] Native ride-options and authenticated Android quote-to-request journey were run against the PR merge revision containing the integrated backend — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
 
 **Source files:**
 - `app/transport/api/ride_options_routes.py`
@@ -100,14 +131,17 @@ These measurements serve different purposes and must never be presented as if th
 
 ### 4.2 Fare quote integrity and booking persistence
 
-[/] Draft PR #167 upgrades the signed quote to v3 and binds route geometry plus a SHA-256 route identity; CI is pending.
+- [x] Native Rider integration PR #172 carries signed fare quote v3: the token binds endpoints, service/vehicle/currency/fare version, road distance, duration, provider, bounded encoded route geometry and SHA-256 route identity.
 - [x] `BookingService` and `RideRequestService` validate and consume signed quote facts rather than trusting client-supplied fare metrics.
-- [x] Reviewed booking/request persistence carries road distance, distance basis, duration, and provider facts.
-[/] Route geometry and identity are bound to quote v3 on PR #167; not yet accepted until focused CI passes.
-[/] Implemented bounded precision-six encoded polyline (max 4,096 points / 65,536 encoded characters); long-term archive/retention policy still needs confirmation.
-[/] Quote signature and recomputed route identity bind endpoints, provider, distance, duration and encoded geometry; test evidence pending.
-[/] Tests added for direct Booking, RideRequest, request conversion, Rider response/quote parity and tamper handling; CI pending.
-[/] Snapshot is compact and bounded; existing Booking/RideRequest JSONB fields are used; no model/schema/migration changes. Retention review remains open.
+- [x] Booking/RideRequest persistence and request-to-Booking conversion preserve road distance, basis, duration, provider, encoded geometry and route identity in existing JSONB metadata.
+- [x] Encoded route bounds are enforced: precision six, 2–4,096 points and no more than 65,536 encoded characters.
+- [x] Quote round-trip, changed geometry, invalid geometry, point-limit overflow, mismatched identity, direct Booking, RideRequest-first and request conversion tests passed in the current PG15/18 run.
+- [x] Native Rider API quote-to-request parity passed; the current Android E2E separately confirmed the persisted RideRequest identity exactly matched the selected quote.
+- [ ] Confirm long-term route-snapshot archive/retention policy and cleanup requirements.
+
+**Evidence:** [PR #172](https://github.com/twikirize/afcon360/pull/172), [PostgreSQL 15/18 regression #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639), and [authenticated Native Rider journey #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627). The request-first flow did not create a Booking before Driver acceptance. The Cash path created a pending Wallet invoice only, with no Wallet transaction.
+
+**Storage:** Existing Booking/RideRequest JSONB metadata is used; no model/schema alteration or Alembic migration was added on this workstream. The PR remains draft/unmerged.
 
 **Important architecture decision:** The Driver should ideally see the same route geometry that informed the accepted Rider fare. Recalculating later may produce a different path after the routing provider's road graph changes.
 
@@ -125,8 +159,9 @@ These measurements serve different purposes and must never be presented as if th
 - [ ] Verify the active owner-managed service-area policy and configured polygons in the target runtime/database.
 - [ ] Confirm whether the legacy `SystemConfig` fallback or owner-managed configuration is authoritative in each environment.
 - [ ] Confirm service-area policy is enabled for the intended operating area; the reviewed default configuration has `enabled=False`.
-- [ ] Prove server-side rejection for pickup outside service area, destination outside service area, and a policy change between search and commitment.
-- [ ] Confirm the frontend's displayed service-area result never overrides the server's final decision.
+- [x] PG15/18 tests prove server-side rejection for unsupported pickup/destination and route checks against active transport areas — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- [ ] Add a dedicated test for a service-area policy change between initial search and final commitment.
+- [ ] Verify in browser/device E2E that displayed service-area results never override the server's final decision.
 
 **Not yet proven:** The existence of service-area code does not prove that the live production geofence is enabled or configured correctly.
 
@@ -139,22 +174,23 @@ These measurements serve different purposes and must never be presented as if th
 
 - [x] Reviewed `matching_service.py` uses `straight_line_distance_m` from GEO for driver proximity/ranking.
 - [x] GEO routing contract distinguishes route distance from straight-line proximity helpers; proximity/radius/bounding-box use is not to be converted indiscriminately to road distance.
-- [ ] Add/confirm tests that matching proximity remains correct and is not accidentally coupled to fare-route distance.
-- [ ] Add/confirm tests that a driver with stale/missing/invalid canonical location is not treated as a valid nearby candidate.
+- [x] Matching regression confirms straight-line proximity ranking stays distinct from road-route fare distance; includes close-vs-far ranking and canonical GEO delegation — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- [x] Matching regression excludes stale/invalid driver locations and applies service-area filtering before candidate selection — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
 
 **Source:** `app/transport/services/matching_service.py` and `docs/geo/nodes/ROUTING-01-contract.md`.
 
 ### 4.5 Route preview and secure Driver route access
 
-- [x] Public rider route-preview endpoint exists at `POST /api/transport/route-preview`, with rate limiting, service-area checks, and fail-closed route serialization.
-[x] A separate authenticated API has been added in draft PR #167; the public preview is not used for Driver route retrieval.
-[/] Shared `DriverRouteService` filters by authenticated DriverProfile, booking reference, active status and non-deleted row; CI pending.
-[/] Session and native bearer endpoints call the same assigned-route response/service boundary; CI pending.
-[/] API accepts a public booking reference only; driver identity comes from the authenticated profile; geometry is read from verified server metadata.
-[/] Active status and assignment are part of the database query; other/unassigned references return 404; cancelled/expired statuses are excluded.
-[/] Native bearer allow/deny/error and unauthenticated session checks added; CI pending.
+- [x] Public Rider route-preview endpoint exists at `POST /api/transport/route-preview`, with rate limiting, service-area checks and fail-closed route serialization.
+- [x] Separate authenticated assigned-Driver route APIs are implemented on the PR #172 integration branch; public Rider preview is not used for Driver route retrieval.
+- [x] Shared `DriverRouteService` scopes retrieval to the authenticated DriverProfile, booking reference, active assignment and non-deleted row.
+- [x] PWA session and native bearer endpoints use the same assigned-route service boundary.
+- [x] Client submits only a public booking reference; Driver identity is derived from authentication and route geometry comes from verified server metadata.
+- [x] Unassigned/other-Driver requests are denied without disclosing the trip; missing/corrupt snapshots and stale/invalid pickup locations fail closed. Current PG15/18 assignment, bearer/session and freshness tests passed — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
 
-**Source:** `app/transport/api/route_preview_routes.py`.
+**Limit:** Backend authorization/API contracts pass; no live Driver PWA or Native Driver authenticated journey has yet proven the complete client experience.
+
+**Source:** `app/transport/api/route_preview_routes.py` and `app/transport/services/driver_route_service.py`.
 
 ---
 
@@ -172,7 +208,7 @@ These measurements serve different purposes and must never be presented as if th
 - [ ] Verify service-area errors are clear and prevent ride commitment.
 - [ ] Capture browser screenshots or E2E evidence for a successful ride-options journey and the important failure states.
 
-**Gate status:** `[/]` Backend capability reviewed; current website UI/runtime proof should be recorded before declaring full Rider website closure.
+**Gate status:** `[/]` Backend ride-options and Rider website frontend/API route-preview contract tests pass in the selected PG15/18 suite. No browser-driven Rider website journey or screenshot evidence was recorded in this reconciliation; G2 remains open.
 
 ---
 
@@ -181,7 +217,7 @@ These measurements serve different purposes and must never be presented as if th
 **PR:** [#165 — feat(mobile): show GEO road routes in native ride flow](https://github.com/twikirize/afcon360/pull/165)<br>
 **Head:** `3c88d52b9818f965631d0a473e9f59f4e4bb40ff`<br>
 **Base:** `feat/native-user-app-integration-20261108` at `a8aa1fb32ebe74879861ed4b1ad6cc9714884509`<br>
-**Current state:** Merged into `feat/native-user-app-integration-20261108`; merge/head SHA `a715b8881dfb093b31f53d165984df47a1752a0c`. The merge does not establish full road-route journey completion. No OTA publication or release action is authorized.
+**Current state:** PR #165 remains merged into the canonical Native User base at `a715b8881dfb093b31f53d165984df47a1752a0c`. The additional backend GEO/road-route integration is on draft PR #172, head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa`, 37 commits ahead / 0 behind its Native User target. PR #172 is not merged; the canonical target remains unchanged.
 
 ### 6.1 Implementation reviewed in PR #165
 
@@ -208,35 +244,43 @@ These measurements serve different purposes and must never be presented as if th
 - [x] Strict `pnpm user:typecheck` passed.
 - [x] Android and iOS Expo bundle exports passed.
 - [x] Prebuild integration session-security tests passed.
-- [x] Authenticated Android journey passed for login, protected flows, session restore/logout, and application of an updated JS bundle on an isolated preview OTA channel using a cached APK.
+- [x] Earlier authenticated Android login/protected-flow/session-restore/logout journey passed using a cached APK and isolated test OTA channel.
+- [x] On current PR #172 head `6f866c4`, authenticated Android E2E obtained GEO pickup/destination suggestions in Kampala, displayed a Valhalla road-network quote, opened fare review, selected Wallet-certified Cash, confirmed the ride request and reached the public request-reference screen.
+- [x] Server evidence from that same run proves the signed-in Rider's RideRequest persisted in PostgreSQL with the exact selected quote route identity; no Booking was created before Driver acceptance; Cash created a pending Wallet invoice only, with no Wallet transaction.
+- [x] Logout evidence confirms server session, device session, Redis mobile session and exact access token were revoked.
 
-**Limit of this proof:** The successful Android journey was not a complete road-route ride-options → quote → confirmation → booking journey. The Android native compatibility matrix was skipped. No OTA was published.
+**Limit of this proof:** This proves the Native Rider quote-to-request flow, not a Driver-accepted Booking journey or all negative scenarios. The workflow reused a cached native-fingerprint APK; no fresh Gradle/APK build was performed. Its JavaScript bundle was sent only to an isolated E2E channel; public User Preview OTA publication and new APK build steps were skipped. The Android compatibility matrix was skipped. This does not prove website, Driver PWA, Native Driver or production readiness.
 
-### 6.3 Outstanding post-merge native integration and journey proof
+### 6.3 Reconciled Native Rider integration and remaining proof
 
-- [ ] Synchronize `feat/native-user-app-integration-20261108` with current backend `main` through a normal merge on a separate alignment branch; review the four overlapping files before proposing the merge.
-- [ ] Confirm the resulting native alignment PR merge revision includes current GEO road routing, fare/booking services, and service-area implementation.
-- [ ] Re-run the backend/client tests against the same merge revision; do not accept a mobile-only test against an obsolete backend.
-- [ ] Add/run an authenticated Android Rider journey that reaches ride options and verifies road distance, duration, provider/basis, and route geometry.
-- [ ] Verify fare selection and confirmation use the exact road facts returned by the server.
-- [ ] Verify changing pickup/destination clears route and quote and forces fresh server validation.
-- [ ] Verify unsupported service area and route-provider failure are handled safely in the native app.
-- [ ] Verify map tile failure does not invalidate the quote and does not draw an invented straight route.
-- [ ] Record iOS/native bundle proof as required by the release gate; distinguish bundle export from runtime device/simulator proof.
-- [ ] Review the skipped Android native compatibility matrix and decide whether any compatibility proof is required before release.
-- [ ] Obtain explicit approval before PR merge or OTA publication.
+- [x] Prepare a separate Native Rider alignment branch from the canonical Native User baseline and port reviewed backend GEO/transport changes without importing the Native User branch's unrelated history.
+- [x] Review/reconcile the four overlapping files: `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py` and `app/geo/routes.py`; retain Native-only tile proxy and paid-ticket purchase behavior.
+- [x] Confirm the PR #172 merge revision contains GEO road routing, service-area checks, signed quote v3, route snapshot persistence and assigned-Driver route APIs.
+- [x] Run backend/client checks against the same PR merge revision; mobile E2E explicitly checks out the PR merge revision rather than only the head SHA.
+- [x] Authenticated Android journey reached Valhalla quote → fare review → Cash → Confirm Fare & Request Ride → public request reference.
+- [x] Backend proof confirms the persisted RideRequest uses the exact quoted route identity; request-first flow creates no Booking before Driver acceptance; Cash generates a pending invoice only and no Wallet transaction.
+- [ ] Exercise pickup/destination edits after quote load on-device and verify stale route/quote is cleared and fresh server validation is required.
+- [ ] Exercise unsupported service-area and routing-provider failure states in the Native Rider UI; backend failure tests alone do not close this.
+- [ ] Exercise map-tile failure in the Native Rider app and confirm it does not invalidate fare facts or draw a fabricated route.
+- [x] Current workspace run passed User TypeScript and Android/iOS bundle exports; these are bundle checks, not iOS device/simulator proof.
+- [ ] Review the skipped Android compatibility matrix and decide whether additional Android-version coverage is required before release.
+- [ ] Obtain owner approval before PR #172 merge or any User Preview/production OTA publication.
 
-### 6.4 Important base-branch mismatch
+**Current evidence:** [Mobile workspace / authenticated Android E2E #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627). The APK was reused from cache; public Preview OTA and fresh APK build steps were skipped.
 
-The original review measured the native base 14 commits behind. The refreshed comparison now measures `feat/native-user-app-integration-20261108` as **445 commits ahead and 15 commits behind current backend `main`**, with merge base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`. Its native-side 445 commits must remain on the native branch. The backend-side 15 commits include the GEO service-area and road-distance implementations and the fare/booking changes. Four paths overlap and require review: `AGENTS_BRANCH_RULES.md`, `HANDOVER.md`, `app/auth/mobile_api.py`, and `app/geo/routes.py`. The native branch's `app/transport/api/ride_options_routes.py` still uses `straight_line_planner`; `road_distance_service.py` and `app/geo/service_areas.py` are absent. The mobile PR's merge therefore does not prove compatibility with current backend `main`.
+### 6.4 Branch topology and integration status
 
-**Required resolution:** test the actual PR merge revision, not only the mobile head or the stale base. The workflow was corrected to check out the PR merge revision for E2E; keep that behavior and confirm the merge revision truly contains the expected backend code.
+The canonical Native User branch remains at `a715b8881dfb093b31f53d165984df47a1752a0c`; backend `main` remains at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`. Their historical divergence is 445 Native User commits ahead / 15 backend-main commits ahead from common base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`.
 
-**CI failure diagnostic note:** Earlier Android emulator logs showed a shell exit code around emulator termination, a disabled-snapshot notice, and shutdown wait/kill messages. Those cleanup messages alone do not identify the first failing command. For any recurrence, inspect the first non-zero command, test report, and logcat before changing code, tests, or timeout settings.
+That history is not being merged directly. PR #172 is a separate Native User-targeted integration branch carrying reviewed backend-main GEO/transport changes as normal commits and reconciling the four overlapping paths. Current head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa` compares 37 commits ahead / 0 behind the target. It remains open, draft, mergeable and unmerged.
+
+**Important:** Passing CI proves the proposed branch and PR merge revision only. It does not move backend `main` or the protected Native User target. PR #172 still requires owner review and explicit merge approval. PR #169 remains review-only/non-mergeable by design; PR #170 remains a separate Native Driver workstream.
 
 ---
 
 ## 7. Driver PWA / web dashboard checklist
+
+**Current workstream:** Draft [PR #168](https://github.com/twikirize/afcon360/pull/168), head `7e8235b311e0e4b5ed96dd2a783e68fbfec5b686`. It adds accepted passenger-route and separate Driver-to-pickup route/ETA panels using the existing Leaflet/GeoMap renderer. PWA route-panel contract and PostgreSQL route/API regressions passed; no live browser journey has been recorded.
 
 ### 7.1 Offer summary — partial implementation already present
 
@@ -244,7 +288,8 @@ The original review measured the native base 14 commits behind. The refreshed co
 - [x] Driver PWA offer summary displays road-route distance and approximate driving minutes when the booking has road-network facts.
 - [x] Offer UI labels the road-route fare/distance context.
 - [x] Existing comments distinguish full passenger-trip driving duration from live driver pickup ETA.
-- [ ] Verify the actual offer JSON delivered to the PWA contains the expected route facts for a real road-based booking.
+- [x] Driver offer API contract verifies enriched passenger road distance, basis, duration/provider and route-identity fields on the current backend regression — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- [ ] Verify the live PWA browser consumes and renders those fields for an actual road-based booking.
 - [ ] Verify the PWA renders sensible behavior for older bookings that lack road-route facts; do not mislabel missing data as road distance.
 - [ ] Verify a driver cannot accept an offer using stale or altered client-side fare/distance facts.
 
@@ -253,23 +298,25 @@ The original review measured the native base 14 commits behind. The refreshed co
 ### 7.2 Active trip — outstanding
 
 - [x] Active Trip focus card currently displays an estimated distance field.
-- [ ] Update active trip summary to explicitly label the passenger trip's road distance and estimated duration when present.
-- [ ] Display a clear fallback state for legacy bookings without road-route data; do not invent route facts.
-- [ ] Add active-trip map/route presentation using the authorized route snapshot/API, not a straight line.
-- [ ] Show the correct trip phase: driver-to-pickup before pickup; pickup-to-destination after passenger pickup.
-- [ ] Provide a separate live pickup ETA when the driver is approaching the Rider; do not reuse passenger-trip duration.
-- [ ] Provide safe map/provider error handling and an appropriate navigation handoff if in-app navigation is not available.
-- [ ] Prove only the assigned driver can access the active-trip route.
+- [/] PR #168 implements a separate passenger-route panel with road-distance/duration context; browser rendering evidence remains open.
+- [/] PR #168 implements explicit unavailable/legacy route handling rather than fabricating a route; browser failure-state proof remains open.
+- [/] PR #168 adds the active-trip route panel using the authorized route snapshot API; backend assignment tests pass, but browser E2E remains open.
+- [ ] Prove phase transitions across Driver-to-pickup and passenger pickup-to-destination route views in a live browser journey.
+- [/] A distinct Driver-to-pickup route/ETA panel is implemented; live refresh and stale-location behavior in browser remain unproven.
+- [/] Explicit route/provider/map error states are implemented; browser network/tile-failure evidence remains open.
+- [x] Backend route access is assignment-authorized; session and bearer authorization tests passed on PG15/18 — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
 
 ### 7.3 Driver map distinction
 
 - [x] Existing `static/js/modules/transport/driver-dashboard-map.js` is a driver-location/demand map, not a passenger active-trip navigation map.
-- [ ] Do not treat the demand map as proof of active-trip route support.
-- [ ] Add/extend the active-trip route workspace separately, respecting assignment authorization and route-snapshot integrity.
+- [x] Demand map is recorded separately and is not used as proof of active-trip route support.
+- [/] PR #168 adds a separate assignment-authorized active-trip route workspace; browser E2E remains open.
 
 ---
 
 ## 8. Native Driver APK checklist
+
+**Current workstream:** Draft [PR #170](https://github.com/twikirize/afcon360/pull/170), head `5b899d9ccd7d6cb5cb30853453dbafb0dbd5f64a`. It adds accepted passenger-route and separate pre-pickup route/ETA panels, foreground location refresh, and WebView top-level navigation restrictions. Route contract, TypeScript and Android JavaScript bundle/export passed. No Native Driver APK build/install or authenticated assigned-trip device journey is evidenced.
 
 **Baseline finding:** The reviewed native Driver app does not yet display road-route facts or route geometry. This work is separate from PR #165, which concerns the native User/Rider app.
 
@@ -284,19 +331,20 @@ The original review measured the native base 14 commits behind. The refreshed co
 
 ### 8.2 Active trips
 
-- [ ] Extend the native active-trip response with authorized route facts and route access appropriate to the assigned driver.
-- [ ] Add a route view for the correct journey phase: driver → pickup before pickup, pickup → destination after pickup.
-- [ ] Show passenger trip road distance/duration only as the passenger-leg estimate.
-- [ ] Add separate pickup ETA/route behavior based on the driver's fresh location.
-- [ ] Handle missing/invalid route, tile/network errors, revoked assignment, cancellation, and trip completion safely.
-- [ ] Ensure only the assigned driver can retrieve the route.
+- [/] PR #172 adds authorized session/bearer passenger-route and pickup-route APIs; PR #170 consumes these endpoint contracts, but the two PRs are not yet integrated on one merged target.
+- [/] PR #170 adds a passenger route view and separate pre-pickup Driver-to-pickup route/ETA panel; authenticated device proof remains open.
+- [/] Native UI distinguishes passenger-trip road facts from pickup ETA in its route panel contract; device proof remains open.
+- [/] Pickup ETA uses a GEO road route from the assigned Driver's server-recorded location; PG tests enforce the 300-second freshness boundary.
+- [ ] Complete native UI proof for missing/corrupt snapshots, tile/network failure, revoked assignment, cancellation and trip completion.
+- [x] Backend route APIs restrict access to the assigned Driver; native bearer/session authorization contracts passed on PG15/18 — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
 
 ### 8.3 Native implementation / build impact
 
-- [ ] Inspect existing `mobile/apps/driver` dependencies and workspace conventions before selecting a map implementation.
-- [ ] Do not casually add a native maps dependency. Determine whether a WebView/shared map approach is viable and whether the chosen change requires a new APK build.
+- [x] Existing `mobile/apps/driver` workspace dependencies and User WebView conventions were inspected.
+- [x] WebView/Leaflet was selected; User already uses `react-native-webview@14.0.1`, and the Driver map restricts top-level navigation.
 - [ ] If a native dependency or native configuration changes, update the correct build profile and verify the resulting APK; a JavaScript bundle check alone is insufficient.
-- [ ] Add Driver-specific typecheck, unit/contract tests, Android bundle/build checks, and an authenticated Driver journey.
+- [x] Native Driver route contract, TypeScript check and Android JavaScript bundle/export passed — [workflow #46285627704](https://github.com/twikirize/afcon360/actions/runs/46285627704).
+- [ ] Build/install the Native Driver APK and run an authenticated assigned-trip journey against the integrated backend/API revision.
 - [ ] Add iOS checks if/when the Driver iOS target is supported and part of the release scope.
 
 ### 8.4 Known reviewed baseline details
@@ -310,22 +358,25 @@ The original review measured the native base 14 commits behind. The refreshed co
 
 ## 9. Routing provider and production readiness checklist
 
-**Critical:** GEO Valhalla was disabled by default in the reviewed configuration. Code support does not mean production route requests are currently being served by a healthy routing provider.
+**Important distinction:** CI and isolated Android E2E prove that the test environment can obtain a Valhalla route and that route failures are handled safely. They do not prove production endpoint configuration, provider health or active service-area policy.
 
-- [ ] Identify the actual routing provider and endpoint configured for each runtime serving Transport requests.
-- [ ] Confirm the required secure configuration, including `GEO_VALHALLA_ENABLED=true` and `GEO_VALHALLA_URL=...` where Valhalla is the intended provider.
-- [ ] Confirm credentials/secrets are not committed or exposed in logs.
-- [ ] Confirm routing provider health from every relevant runtime/network location (web app, mobile API/backend, worker if it performs routing).
-- [ ] Confirm timeouts, retry policy, connection failure behavior, and bounded response sizes.
-- [ ] Prove a successful route returns valid distance, duration, provider identity, and geometry.
-- [ ] Prove provider unavailable/timeout/invalid response fails closed and does not fall back to Haversine for fare or navigation.
-- [ ] Confirm provider health monitoring/alerts and useful operational logs exist.
-- [ ] Confirm service-area policy and provider availability are checked in the actual production environment before opening ride booking.
-- [ ] Record production proof (timestamp, environment, provider health result, sanitized response evidence, and responsible approval).
+### CI / integration behavior proven
 
-**No production configuration has been inspected or changed as part of the baseline review recorded here.** Do not assume production routing is enabled.
+- [x] Current Native Rider merge-revision E2E obtained a Valhalla road-network quote with provider identity — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- [x] PG15/18 tests prove unavailable/provider-exception and malformed route results do not produce fabricated route measurements or Haversine fare fallback — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- [x] Route/quote/service-area suite passed 476 tests on PostgreSQL 15 and 476 tests on PostgreSQL 18.
 
----
+### Production/runtime proof still open
+
+- [ ] Identify the actual routing provider and endpoint configured for each production runtime serving Transport requests.
+- [ ] Confirm secure production configuration, including `GEO_VALHALLA_ENABLED=true` and `GEO_VALHALLA_URL=...` where Valhalla is intended; verify secrets remain outside source/logs.
+- [ ] Confirm provider health from every relevant production runtime/network location (web, mobile API/backend and any worker that performs routing).
+- [ ] Confirm production timeout, retry, connection-failure and bounded-response behavior; add a dedicated provider-timeout test if not already covered.
+- [ ] Confirm provider health monitoring, alerts, sanitized operational logs and incident response.
+- [ ] Confirm the live owner-managed service-area policy, polygons, operating areas and provider readiness before opening rides.
+- [ ] Record production proof (timestamp, environment, provider health, sanitized response evidence and approval).
+
+**No production configuration has been inspected or changed as part of this reconciliation. Do not assume road routing or service-area enforcement is enabled in production.**
 
 ## 10. End-to-end scenario test matrix
 
@@ -333,18 +384,18 @@ Use these scenarios as the shared test suite across clients. Record which client
 
 | ID | Scenario | Expected result | Rider web | User APK | Driver PWA | Driver APK | Backend/API |
 |---|---|---|---|---|---|---|---|
-| S01 | Normal supported-area ride | Road distance, passenger-trip duration, route geometry, fare, and provider are consistent | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S01 | Normal supported-area ride | Road distance, passenger-trip duration, route geometry, fare, and provider are consistent | [ ] | [x] | [ ] | [ ] | [x] |
 | S02 | Route is materially longer than straight line | Fare/UI use road distance, not Haversine | [ ] | [ ] | [ ] | [ ] | [ ] |
-| S03 | Routing provider unavailable | Clear failure; no straight-line fare/navigation fallback | [ ] | [ ] | [ ] | [ ] | [ ] |
-| S04 | Provider returns malformed geometry or invalid metrics | Response rejected; no misleading route or quote | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S03 | Routing provider unavailable | Clear failure; no straight-line fare/navigation fallback | [ ] | [ ] | [ ] | [ ] | [x] |
+| S04 | Provider returns malformed geometry or invalid metrics | Response rejected; no misleading route or quote | [ ] | [ ] | [ ] | [ ] | [x] |
 | S05 | Rider changes pickup or destination after route loads | Old geometry and old quote are cleared; new server validation required | [ ] | [ ] | N/A | N/A | [ ] |
-| S06 | Quote expires or client tampers with route/fare facts | Server rejects invalid quote/claims; client cannot set fare distance | [ ] | [ ] | [ ] | [ ] | [ ] |
-| S07 | Pickup/destination outside configured service area | Server rejects request/commitment with clear reason | [ ] | [ ] | [ ] | [ ] | [ ] |
+| S06 | Quote expires or client tampers with route/fare facts | Server rejects invalid quote/claims; client cannot set fare distance | [ ] | [ ] | [ ] | [ ] | [x] |
+| S07 | Pickup/destination outside configured service area | Server rejects request/commitment with clear reason | [ ] | [ ] | [ ] | [ ] | [x] |
 | S08 | Service-area policy changes between search and commitment | Server rechecks current policy and rejects if now unsupported | [ ] | [ ] | [ ] | [ ] | [ ] |
-| S09 | Driver matching with nearby/far-away drivers | Straight-line proximity remains a matching signal; valid area/location rules apply | N/A | N/A | [ ] | [ ] | [ ] |
-| S10 | Driver receives a road-based offer | Passenger trip road distance/duration/basis are correct and clearly labelled | N/A | N/A | [ ] | [ ] | [ ] |
-| S11 | Driver approaches pickup | Driver-to-pickup ETA is separate and refreshes; it is not passenger trip duration | N/A | N/A | [ ] | [ ] | [ ] |
-| S12 | Driver starts passenger trip | Driver sees the accepted passenger route snapshot or its verified equivalent | N/A | N/A | [ ] | [ ] | [ ] |
+| S09 | Driver matching with nearby/far-away drivers | Straight-line proximity remains a matching signal; valid area/location rules apply | N/A | N/A | [ ] | [ ] | [x] |
+| S10 | Driver receives a road-based offer | Passenger trip road distance/duration/basis are correct and clearly labelled | N/A | N/A | [ ] | [ ] | [x] |
+| S11 | Driver approaches pickup | Driver-to-pickup ETA is separate and refreshes; it is not passenger trip duration | N/A | N/A | [ ] | [ ] | [x] |
+| S12 | Driver starts passenger trip | Driver sees the accepted passenger route snapshot or its verified equivalent | N/A | N/A | [ ] | [ ] | [x] |
 | S13 | Map tiles/network fail while route facts are valid | Route/fare facts remain accurate; UI does not invent a straight line | [ ] | [ ] | [ ] | [ ] | [ ] |
 | S14 | Trip completes | Quoted road estimate remains distinct from actual travelled distance; actual km only shown if separately measured | [ ] | [ ] | [ ] | [ ] | [ ] |
 | S15 | Cross-client parity | Same accepted quote facts and route identity are represented consistently across Rider and assigned Driver clients | [ ] | [ ] | [ ] | [ ] | [ ] |
@@ -355,42 +406,36 @@ Use these scenarios as the shared test suite across clients. Record which client
 
 ## 11. CI and release verification checklist
 
-- [x] Mobile workspace workflow was corrected to check out the PR merge revision for E2E rather than testing only `head.sha`.
-- [x] Main workflow run #856 succeeded for the checks described in the previous review.
-- [ ] Keep merge-revision checkout for PR E2E and verify the tested merge revision includes backend commits required by the client.
-- [ ] Run focused backend routing/quote/booking/service-area tests.
-- [ ] Run focused Rider website tests for route display, quote integrity, and failure states.
-- [ ] Run Rider native typecheck/contract/unit tests and complete ride journey on a matching backend.
-- [ ] Run Driver PWA tests for offer facts, active trip, pickup ETA separation, and route authorization.
-- [ ] Run native Driver typecheck/contract/unit tests and authenticated journey.
-- [ ] Run required Android build/device/emulator compatibility tests for each app whose native code/dependencies changed.
-- [ ] Run iOS bundle/build or simulator proof where included in the supported release target.
-- [ ] For any emulator failure, record the first non-zero command, test report, and logcat; do not diagnose from emulator cleanup text alone.
-- [ ] Verify CI does not rely on a missing Redis/Socket.IO service if the test actually requires those services; classify environment failures separately from product failures.
-- [ ] Record exact commit SHAs and workflow URLs in the evidence register.
+- [x] Mobile workspace workflow checks out the PR merge revision for E2E rather than testing only `head.sha`; current evidence is [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- [x] Focused route/quote/booking/service-area regression passed: 476 passed / 0 failed on PostgreSQL 15 and 476 passed / 0 failed on PostgreSQL 18 — [run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639).
+- [x] Focused Rider website frontend/API route-preview contracts ran in the selected regression suite; this is not a browser-driven website journey.
+- [x] Native auth/bearer/session/row-lock jobs passed — [run #46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621).
+- [x] User TypeScript, Android/iOS bundle exports, mobile GEO route contracts and offline/session checks passed — [Mobile workspace #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- [x] Authenticated Native Rider Android quote → fare review → Cash → request journey and server persistence assertions passed on the current PR merge revision — [run #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627).
+- [x] Driver PWA route-panel contract and PostgreSQL route/API regression passed in PR #168 — [contract #46302283268](https://github.com/twikirize/afcon360/actions/runs/46302283268), [PostgreSQL #46302283324](https://github.com/twikirize/afcon360/actions/runs/46302283324). Browser E2E remains open.
+- [x] Native Driver route contract, TypeScript and Android JavaScript bundle/export passed — [workflow #46285627704](https://github.com/twikirize/afcon360/actions/runs/46285627704). APK build/install and assigned-trip journey remain open.
+- [x] Workflow syntax validation passed — [run #46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640).
+- [x] Redis-backed sessions, cross-instance Socket.IO fan-out and Celery broker smoke checks passed on both PostgreSQL matrix jobs.
+- [ ] Build/install a Native Driver APK and run an authenticated assigned-trip journey against the integrated backend/API revision.
+- [ ] Run iOS simulator/device proof if required by the supported release target; User iOS bundle export alone is not a device test.
+- [ ] Run Rider website and Driver PWA browser journeys, including service-area, stale-selection, provider and map/tile failure cases.
+- [ ] Review skipped Android compatibility coverage and decide whether extra Android-version proof is required before release.
+- [x] Record exact tested PR head and current workflow URLs in the Evidence register.
 
-**Existing CI links:**
-- Workflow validation #72: `https://github.com/twikirize/afcon360/actions/runs/46231855073`
-- Main workflow #856: `https://github.com/twikirize/afcon360/actions/runs/46231855076`
+**APK/OTA qualification:** Current User Android E2E reused a fingerprint-matched cached APK. Fresh APK build steps and public User Preview OTA publication were skipped. Only the isolated E2E JavaScript update step ran; it is not a public release.
 
----
+## 12. Recommended implementation order and current status
 
-## 12. Recommended implementation order
-
-Use this order to avoid polishing a client against an outdated API or implementing duplicate route logic.
-
-1. [ ] **Synchronize native Rider PR #165 with current `main`.** Preserve the PR merge-revision E2E behavior; no force push.
-2. [ ] **Prove the Rider quote journey end to end.** Use the same backend revision as the mobile merge revision; prove road facts, route geometry, quote, confirmation, and failure behavior.
-3. [ ] **Close route snapshot integrity.** Bind the accepted route geometry/identity to the signed quote and persist a bounded snapshot or equivalent server-owned reference.
-4. [ ] **Add an assignment-authorized Driver route API.** Share business logic across PWA session auth and native bearer auth; prove authorization boundaries.
-5. [ ] **Complete Driver PWA offer and active-trip experience.** Add road facts to active trip and correct phase-specific route/ETA behavior.
-6. [ ] **Complete native Driver offer and active-trip experience.** Inspect map dependencies first; identify APK rebuild implications.
-7. [ ] **Add distinct driver-to-pickup ETA.** Do not repurpose passenger-trip duration.
-8. [ ] **Verify service-area policy and routing provider in runtime.** Code defaults are not production proof.
-9. [ ] **Run the cross-client scenario matrix and close all gates.** Record all evidence against this register.
-10. [ ] **Only after approval, merge/release/deploy.** No merge, production config change, deployment, or OTA publication is implied by this checklist.
-
----
+1. [x] **Prepare isolated Native Rider/backend integration branch.** PR #172 targets the canonical Native User branch and carries reviewed backend work without importing unrelated Native User history into backend `main`.
+2. [x] **Prove Native Rider quote journey.** Current PR merge-revision Android run reached Valhalla road quote → fare review → Cash → RideRequest and verified persisted quote identity.
+3. [x] **Implement/test route snapshot integrity.** Quote v3, bounded geometry/hash, Booking/RideRequest persistence and request conversion passed PostgreSQL regression tests.
+4. [x] **Implement/test assignment-authorized Driver route APIs.** Shared session/bearer service, assignment isolation, invalid snapshots, stale location and separate pickup ETA contracts passed backend tests.
+5. [/] **Complete Driver PWA offer and active-trip experience.** PR #168 presentation and route-panel contracts are present; browser-driven journey remains.
+6. [/] **Complete Native Driver route experience.** PR #170 route/ETA UI, contract, TypeScript and Android JS export pass; Native Driver offer facts, APK build/install and authenticated assigned-trip journey remain.
+7. [/] **Prove distinct Driver-to-pickup ETA refresh.** API/freshness behavior passes; PWA and Native Driver live client refresh proof remains.
+8. [ ] **Verify production service-area policy and routing provider.** No production configuration or runtime inspection was performed.
+9. [ ] **Run/close cross-client scenarios S01–S15 and gates G1–G6.** Website and Driver browser/device journeys remain open.
+10. [ ] **Only after explicit approval, merge/release/deploy.** No merge, production config change, deployment, public OTA or APK publication is implied by this register update.
 
 ## 13. Closure gates
 
@@ -398,60 +443,58 @@ All six gates must be satisfied before calling the Rider–Driver road-route exp
 
 ### Gate G1 — Shared backend / fare integrity
 
-- [ ] GEO route service is the single authority for passenger fare distance and duration.
-- [ ] Quote is signed, validated, and consumed without trusting client metrics.
-- [ ] Route identity/geometry is preserved for the accepted booking.
-- [ ] Routing/provider failure is fail-closed; no Haversine fallback for fare/navigation.
-- [ ] Matching proximity remains separately tested and intentionally straight-line where appropriate.
+- [x] GEO road-route service is the server authority for passenger fare distance and duration in the integrated PR #172 path.
+- [x] Quote is signed, validated and consumed without trusting client metrics; tampered-token and malformed-snapshot tests pass.
+- [x] Route identity/geometry is preserved through quote, RideRequest/Booking persistence and request conversion; current Android E2E verified exact identity on persisted RideRequest.
+- [x] Provider failure is fail-closed; tests cover unresolved/malformed results and ride-options issues no Haversine fare fallback.
+- [x] Matching proximity remains separately straight-line and is covered by matching tests, including ordering, stale/invalid location exclusion and service-area filtering.
 
-**Baseline:** Core road-distance and quote implementation exists on reviewed `main`; geometry binding/snapshot and full proof remain open.
+**Gate status:** `[/]` All five implementation/test checks are evidenced on current draft PR #172. Backend review and merge into the canonical release path remain required before production acceptance.
 
 ### Gate G2 — Rider website
 
-- [ ] Website shows the road route, road distance, and passenger-trip duration associated with the current fare quote.
-- [ ] Route/quote invalidation, service-area, and routing-failure states pass.
-- [ ] End-to-end evidence recorded.
+- [ ] Website shows the road route, road distance and passenger-trip duration associated with the current fare quote in a browser-driven journey.
+- [ ] Route/quote invalidation, service-area and routing-failure states pass in browser.
+- [ ] End-to-end screenshots/evidence are recorded.
 
-**Baseline:** Backend capability reviewed; current end-to-end UI/runtime evidence must be recorded.
+**Gate status:** `[ ]` Backend/frontend contracts pass, but browser acceptance is not yet proven.
 
 ### Gate G3 — Native User / Rider APK
 
-- [ ] PR #165 is aligned to current backend and merge revision is tested.
-- [ ] Native route/fare/confirmation journey passes.
-- [ ] Failure, stale-selection, and service-area cases pass.
-- [ ] Release/build requirements are satisfied and approval obtained.
+- [x] Native Rider integration branch includes current GEO/backend route implementation and the PR merge revision is what the E2E workflow tests.
+- [x] Native road-route quote → fare review → Cash selection → RideRequest confirmation passed, with persisted route identity matching the selected signed quote.
+- [ ] Native failure, changed-pickup/stale-selection, unsupported-area, provider-failure and map-tile-failure scenarios pass on-device.
+- [ ] Fresh APK/native compatibility requirements and owner release approval are satisfied; current E2E reused a cached APK and skipped Android compatibility matrix.
 
-**Baseline refreshed 2026-11-29:** PR #165 is merged. Native UI implementation is present, but backend alignment and authenticated road-route ride-journey proof remain open.
+**Gate status:** `[/]` Primary authenticated quote-to-request journey is proven. Negative/stale-state cases, fresh build/compatibility decision and owner approval remain.
 
 ### Gate G4 — Driver PWA
 
-- [ ] Offers show the correct passenger trip road distance and duration.
-- [ ] Active trip shows the relevant route facts and route view.
-- [ ] Pickup ETA is separate from passenger trip duration.
-- [ ] Driver route access is assignment-authorized.
+- [/] Offer API provides passenger-trip road distance/duration/provider/route identity and backend offer regression passes; live PWA browser rendering remains open.
+- [/] Active-trip passenger route panel and authorized route API are implemented; contract/API checks pass, browser E2E remains open.
+- [/] Separate Driver-to-pickup route/ETA is implemented and freshness tests pass; live browser refresh remains open.
+- [x] Backend route access is assignment-authorized for authenticated Driver; session/bearer authorization tests pass.
 
-**Baseline:** Offer summary is partly implemented; active-trip route experience and authorization proof remain.
+**Gate status:** `[/]` Implementation and API/contract checks exist in draft PRs #167/#168/#172. Browser E2E, live provider behavior and phase-transition proof remain.
 
 ### Gate G5 — Native Driver APK
 
-- [ ] Offers show correct passenger road facts.
-- [ ] Active trip shows the authorized route in the correct trip phase.
-- [ ] Pickup ETA remains separate.
-- [ ] Native map/build requirements and authenticated Driver E2E pass.
+- [ ] Native Driver offer model/UI shows the expected passenger-trip road facts; this work is not yet complete.
+- [/] Passenger-route and separate pickup-ETA panels are implemented in PR #170; static route contract, TypeScript and Android JS export pass, but no Driver APK/device journey is proven.
+- [/] Pickup ETA has a separate API contract and freshness enforcement; live on-device refresh remains open.
+- [ ] Native APK build/install, route rendering, assignment/revocation, map failure and authenticated assigned-trip E2E pass.
 
-**Baseline:** Not yet implemented/proven in the reviewed native Driver client.
+**Gate status:** `[/]` UI work and static validation exist. Native runtime/device acceptance is outstanding.
 
 ### Gate G6 — Production/runtime proof
 
-- [ ] Routing provider is enabled/configured and healthy in the target runtime.
+- [ ] Routing provider is enabled/configured and healthy in the target production runtime.
 - [ ] Service-area policy is active and correct for the intended operating area.
 - [ ] Production route success and safe failure are proven.
-- [ ] Monitoring, logs, and operational response are adequate.
+- [ ] Monitoring, logs and operational response are adequate.
 - [ ] Release is approved and evidence is recorded.
 
-**Baseline:** Not proven. The reviewed GEO Valhalla default was disabled; production configuration was not inspected or changed in the baseline review.
-
----
+**Gate status:** `[ ]` Not inspected or proven. CI/isolated Valhalla evidence does not satisfy production gate.
 
 ## 14. Evidence register
 
@@ -477,40 +520,44 @@ Add a row whenever a meaningful implementation or test is completed. Do not leav
 | 2026-11-29 | Native Rider road-route UI/backend contract inspection | Native User APK + backend PR #167 | Native branch `a715b8881dfb093b31f53d165984df47a1752a0c`; backend PR #167 head `71f3c13f2254037de1a7cffb72a600c8c7e74840` | Source inspection: `mobile/apps/user/src/components/ride/RideScreen.tsx`, `RideChoose.tsx`, `RideConfirm.tsx`, `MapProvider.tsx`; [draft PR #167](https://github.com/twikirize/afcon360/pull/167) | Contract fields align; runtime proof open | Rider UI requires `distance_basis=road_network`, finite distance/duration, valid route geometry; draws provider polyline; displays distance/duration; submits selected `quote_token` and confirmed fare amount. Backend PR #167 returns the expected fields plus route identity. This is source inspection only; no native device or authenticated ride journey was run in this session. |
 | 2026-11-29 | Native User/backend alignment review | Native User integration staging | Staging branch `chore/native-user-backend-main-alignment-20261129`, latest known commit `e66f32917b4a6bc52ee36ab0e8a797278578b129`; [draft PR #169](https://github.com/twikirize/afcon360/pull/169) | Four-file source reconciliation and invariant checks | Partially reconciled; GitHub reports non-mergeable | Staging keeps backend-main GEO/service-area behavior and mobile auth/quote contract while preserving native-only `/geo/api/tiles/...` and paid-ticket purchase route; it also contains the Native Driver route panel work now isolated for review in PR #170. The original Native User integration branch is unchanged. PR #169 remains draft/non-mergeable; no merge or integrated backend/native CI proof. |
 | 2026-11-29 | PR #168 Driver PWA route panels | Driver PWA | Head `28124d4123a8db6d10c4b1985aae6a3e1fb9fead` | [PWA route contract #46274519731](https://github.com/twikirize/afcon360/actions/runs/46274519731); [PostgreSQL 15/18 #46274519727](https://github.com/twikirize/afcon360/actions/runs/46274519727); [draft PR #168](https://github.com/twikirize/afcon360/pull/168) | Passed, limited scope | Session endpoints are rendered separately for accepted passenger route and driver-to-pickup route/ETA. Node route contract and PostgreSQL lifecycle regression passed. Browser-driven journey and live provider test remain open. |
-| 2026-11-29 | PR #170 Native Driver road-route panel | Native Driver app | Tested head `4c9746d5bec6db85e2afb40cfc1860c642a4a814` | [Draft PR #170](https://github.com/twikirize/afcon360/pull/170); [Native Driver workflow #46278457274](https://github.com/twikirize/afcon360/actions/runs/46278457274) | Passed: contract, TypeScript and Android JS bundle | Trips screen renders accepted passenger geometry and separate pre-pickup Driver road ETA; foreground location refresh is explicit. No APK or OTA was produced; backend API dependency remains PR #167 and authenticated device E2E remains open. |
+| 2026-11-29 | PR #170 Native Driver road-route panel | Native Driver app | Tested head `4c9746d5bec6db85e2afb40cfc1860c642a4a814` | [Draft PR #170](https://github.com/twikirize/afcon360/pull/170); [Native Driver workflow #46278457274](https://github.com/twikirize/afcon360/actions/runs/46278457274) | Passed: contract, TypeScript and Android JS bundle | Trips screen renders accepted passenger geometry and separate pre-pickup Driver road ETA; foreground location refresh is explicit. No APK or OTA was produced; authenticated device E2E remains open. |
+| 2026-11-30 | PR #172 transport route/quote regression on current head | Backend/API + PostgreSQL 15/18 | Head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa` | [Run #46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639) | **476 passed / 0 failed on PG15 and 476 passed / 0 failed on PG18** | Quote-v3 snapshot/hash, Booking/RideRequest paths, tamper handling, Driver offer projection, assignment authorization, pickup ETA freshness, GEO/service-area and Rider frontend contracts. Redis session, Socket.IO cross-instance and Celery broker smoke checks passed. |
+| 2026-11-30 | PR #172 native auth and row-lock regression | Native auth / PostgreSQL | Head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa` | [Run #46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621) | Passed | 163 native auth tests; focused bearer lifecycle 1 passed / 26 deselected; row-lock checks passed, including 12 on PostgreSQL 15 and 12 on PostgreSQL 18. |
+| 2026-11-30 | PR #172 authenticated Native Rider quote-to-request Android journey | Native User APK + matching PR merge-revision API | Head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa` | [Mobile workspace / E2E #46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627); evidence artifact `afcon360-user-android-e2e-evidence` ID `15352678820` | **Passed** | UI reached Valhalla road quote → fare review → Cash → request confirmation → public request reference. Backend proved RideRequest persisted with exact quote route identity, no Booking before Driver acceptance, pending Cash invoice only/no Wallet transaction, and session/device/Redis revocation on logout. Cached APK reused; no fresh APK build or public Preview OTA. |
+| 2026-11-30 | PR #172 mobile workflow validation | GitHub Actions | Head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa` | [Run #46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640) | Passed | Mobile workflow syntax and job graph validated. |
+| 2026-11-30 | Driver PWA route-panel contract and PostgreSQL regression | Driver PWA | Head `7e8235b311e0e4b5ed96dd2a783e68fbfec5b686` | [PWA contract #46302283268](https://github.com/twikirize/afcon360/actions/runs/46302283268); [PostgreSQL #46302283324](https://github.com/twikirize/afcon360/actions/runs/46302283324); [PR #168](https://github.com/twikirize/afcon360/pull/168) | Passed, limited contract/regression scope | Passenger route and separate pickup ETA panels use existing Leaflet/GeoMap; browser-driven journey remains open. |
+| 2026-11-30 | Native Driver route UI contract/typecheck/Android JS bundle | Native Driver app | Head `5b899d9ccd7d6cb5cb30853453dbafb0dbd5f64a` | [Native Driver workflow #46285627704](https://github.com/twikirize/afcon360/actions/runs/46285627704); [PR #170](https://github.com/twikirize/afcon360/pull/170) | Passed, limited scope | UI contract, TypeScript and Android JS export passed. No Gradle APK build/install or authenticated assigned-trip device test. |
 
 ---
 
 ## 15. Current blockers and decisions
 
-Keep this section current. Remove a blocker only when its resolution is evidenced.
+Keep blockers open until the listed client/runtime acceptance proof exists.
 
 | ID | Blocker / decision | Impact | Resolution required | Status |
 |---|---|---|---|---|
-| B01 | Protected Native User branch is 445 commits ahead / 15 behind backend main; common merge base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11` | Native Rider must be aligned on its own protected-target work branch; do not import the Native User branch's 445 unique commits into backend main | Backend `main`: `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`; protected Native User: `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c`. PR #169 remains a review-only `main` → isolated staging comparison and is intentionally non-mergeable. Dedicated Native Rider branch `fix/native-rider-road-backend-alignment-20261129` targets the protected Native User branch. Initial normal single-parent backend alignment commit: `abe79c97d0aa076c507a911127607023553b6cde`; latest route-snapshot / Driver API port commit: `4781b01af7c8996f0d22dc851af7f55aa11908a0`. PR #172 is draft, mergeable, 6 commits ahead / 0 behind, 87 paths changed, latest head `4781b01...`. It contains GEO road routing/service-area enforcement plus quote-v3 route geometry identity, Booking/RideRequest persistence, assignment-authorized session/bearer Driver routes and separate fresh-GPS pickup ETA. Native-only tile proxy and paid-ticket purchase remain preserved. Protected Native User branch remains unchanged; no PR merge | [/] In progress |
-| B02 | Quote geometry/identity continuity was missing on backend main | Driver could not reliably reproduce the exact route associated with the accepted Rider fare | Implemented in draft PR #167 as quote v3 and persisted snapshot; keep open until CI/review acceptance | [/] In progress |
-| B03 | No assignment-authorized Driver active-trip route API established on main | Driver route display cannot safely rely on the public Rider preview | Added shared active-assignment-scoped passenger-route API plus separate pre-pickup Driver-to-pickup route/ETA API, both with session and native bearer adapters, in draft PR #167; keep open until CI/review acceptance | [/] In progress |
-| B04 | Driver PWA active-trip route experience is incomplete on main | Driver has offer measurements but no passenger-trip or pickup-navigation map | Added separate passenger-trip route and Driver-to-pickup route/ETA panels in draft PR #168 using existing Leaflet/GeoMap; PWA Node contract and PostgreSQL 15/18 regression passed; browser E2E, live provider proof, and backend PR #167 acceptance remain | [/] In progress |
-| B05 | Native Driver road-route experience | UI, API and native runtime must be proven together | Draft PR #170 (`feat/native-driver-road-route-ui-20261129`) targets the protected Native User branch. At `5b899d9ccd7d6cb5cb30853453dbafb0dbd5f64a`, adds accepted passenger route and distinct pre-pickup ETA, foreground location refresh only, and WebView top-level-navigation restriction. Focused workflow [#46285627704](https://github.com/twikirize/afcon360/actions/runs/46285627704) passed route contract, Native Driver TypeScript and Android JS export. Expo WebView `14.0.1` is already used by Native User. The required session/bearer APIs and route-identity service are now present on the separate Native Rider integration PR #172, not yet in the protected base; Driver APK build/install and authenticated assigned-trip/device proof remain outstanding | [/] In progress |
-| B06 | Passenger trip duration and Driver pickup ETA are distinct but pickup ETA flow is not yet end-to-end proven | Driver may see a misleading or stale estimate | Added separate GEO route from authenticated Driver persisted location to pickup, only in ASSIGNED/DRIVER_EN_ROUTE and requiring location age <=300 seconds; PWA panel in PR #168 and Native Driver panel in PR #170 show it separately; both client contracts are implemented, but live refresh E2E on the integrated backend remains open | [/] In progress |
-| B07 | GEO Valhalla default is disabled; production configuration not checked | Road routing may not be active in production | Inspect/health-check runtime configuration with explicit approval for changes | [?] Needs runtime proof |
-| B08 | Service-area default policy has `enabled=False`; live policy not inspected | Service-area enforcement may not be active in production | Verify owner-managed policy/polygons and test live behavior | [?] Needs runtime proof |
-| B09 | Actual travelled distance is not part of the reviewed route-estimate scope | Do not confuse estimate with real trip mileage | Decide separately whether GPS trace/map-matching is required | [?] Product decision |
-| B10 | Separate `feat/native-driver-app-integration-20261108` branch is divergent (113 ahead / 34 behind backend `main`; 8 ahead / 359 behind Native User integration) | Blindly merging it would import a large unrelated history and its Driver map is not yet the passenger-route experience | Keep it as a reference; implement Native Driver work on the explicitly selected Native User integration base and port only reviewed, required pieces | [ ] Open |
-| B11 | Backend `main` branch-protection details could not be read (GitHub API returned 403); Native User/Driver branch metadata reports `protected=true` but embedded protection is disabled and required-check enforcement is off | Required review/check policy is not reliably established by the available API response | Owner to verify branch/ruleset protection in repository settings before merge; no PR will be merged in this work without explicit approval | [?] Needs verification |
-| B12 | Existing backend regression assertions fail independently of the route changes | They block a clean broad PostgreSQL test result if treated as feature regressions | Record and triage separately: `tests/transport/test_ride_request_create.py` response allowlist omits existing `pickup_schedule`; `tests/transport/test_driver_offer_contract.py` expects `Fare estimate:` while unchanged dashboard says `Rider fare estimate:`. Do not change these assertions or copy as a drive-by feature patch | [?] Baseline debt / separate owner decision |
+| B01 | Native User and backend `main` retain divergent histories (445 Native User commits / 15 backend-main commits from common base `2f6f05d6e5c80c7a172ec90232bdc120b97fca11`); do not directly merge histories | Direct history merge risks importing unrelated native-only commits into backend `main` | Resolved implementation strategy: dedicated PR #172 branches from Native User target and ports reviewed backend changes as normal commits. Current head `6f866c4...` is 37 ahead / 0 behind its Native User base. PR #169 remains review-only. Owner review/merge pending | [/] Integration branch validated; canonical merge pending |
+| B02 | Quote geometry/identity continuity was missing from backend main | Driver could not reproduce exact route associated with accepted Rider fare | Quote v3 and bounded route snapshot are implemented/tested in PR #167 and ported to #172; current PG15/18 snapshot, persistence, conversion and Native Rider API tests pass. PRs remain draft/unmerged; retention policy remains open | [/] Code/tests pass; owner review/merge pending |
+| B03 | Assignment-authorized Driver route API was missing from backend main | Driver route must not rely on public Rider preview | Shared service and session/native-bearer adapters are implemented in #167 and ported to #172; assignment isolation, corrupt snapshots, fresh/stale location and authorization contracts pass current PG15/18 tests. Driver client journeys remain open | [/] Backend/API tests pass; client E2E pending |
+| B04 | Driver PWA live route journey remains unproven | Route panels alone do not prove a working browser journey | PR #168 adds passenger route and separate pickup ETA panels with passing contract/PostgreSQL checks. Complete browser login → offer → accept → active trip → route → pickup ETA journey and error states remain | [/] In progress |
+| B05 | Native Driver runtime/device acceptance remains open | Static bundle checks do not prove native map behavior on an installed Driver APK | PR #170 implements route/ETA UI and passes contract, TypeScript and Android JS export. Native Driver offer facts, APK build/install and authenticated assigned-trip device journey remain | [/] In progress |
+| B06 | Driver pickup ETA client refresh is not end-to-end proven | Driver may see stale or misleading pickup estimate | Backend uses assigned Driver stored location with 300-second freshness and separate route; API tests pass. PWA/Native Driver live refresh journey remains open | [/] In progress |
+| B07 | Production GEO provider endpoint, enabled state and health are unknown | CI Valhalla does not prove production routing is live | Verify production runtime/provider health with explicit owner approval; do not change production config under this register task | [?] Needs production proof |
+| B08 | Production owner-managed service-area policy/polygons are unknown | Backend defaults do not prove an active operating geofence | Inspect live policy and test supported/unsupported operating areas with owner approval | [?] Needs production proof |
+| B09 | Actual travelled distance is outside current route-estimate implementation | Do not present quote estimate as odometer distance | Product decision required on validated GPS trace/map matching and actual-km reporting | [?] Product decision |
+| B10 | Legacy `feat/native-driver-app-integration-20261108` branch is divergent | Direct merge would import unrelated history | Intentionally excluded; Native Driver route work is isolated in PR #170 on selected Native User base | [x] Resolved by workstream selection |
+| B11 | Required branch/ruleset protection could not be confirmed by available GitHub metadata | Merge governance requirements may not be enforced as expected | Owner to verify repository branch/ruleset settings before merge; no merge is performed by this work | [?] Needs owner verification |
+| B12 | Earlier selected backend tests reported two legacy assertion mismatches | Could create false regression signal on older PR #167 snapshots | Both tests passed on current PR #172 head within the 476-test PG15/18 suite; old mismatches do not reproduce on this tested revision. Reopen only if they recur | [x] Resolved on current tested head |
 
 ### Decisions to record
 
-- **Route snapshot format:** precision-six encoded polyline, 2–4,096 points, max 65,536 encoded characters; signed quote v3 with SHA-256 route identity (draft PR #167).
-- **Snapshot storage / retention approach:** existing Booking/RideRequest JSONB metadata; no model/schema/migration change. Long-term archive/retention period still requires confirmation.
-- **Driver navigation approach (embedded map vs handoff):** ________________
-- **Pickup ETA source and refresh rule:** __________________________________
-- **Actual travelled-distance scope (yes/no/later):** _______________________
-- **Production route provider and owner:** ________________________________
-- **Release approval reference:** _________________________________________
-
----
+- **Route snapshot format:** Precision-six encoded polyline, 2–4,096 points, maximum 65,536 encoded characters; signed quote v3 with SHA-256 route identity.
+- **Snapshot storage / retention approach:** Existing Booking/RideRequest JSONB metadata, no model/schema/migration change. Long-term retention/cleanup period still needs agreement.
+- **Driver navigation approach (embedded map vs handoff):** PWA uses existing Leaflet/GeoMap; Native Driver PR #170 uses an embedded Leaflet WebView. Turn-by-turn navigation/handoff remains a product decision.
+- **Pickup ETA source and refresh rule:** GEO road route from assigned Driver's latest server-recorded location to pickup; reject location older than 300 seconds. Client refresh cadence/live lifecycle remains unproven.
+- **Actual travelled-distance scope (yes/no/later):** Not implemented in this route-estimate scope; product decision required before GPS trace/map matching or actual-km reporting is added.
+- **Production route provider and owner:** Valhalla is observed in CI/integrated test only; production endpoint, enabled state, health and accountable owner remain unverified.
+- **Release approval reference:** Pending owner review/approval of PRs #167/#168/#170/#172; no merge or release approval is implied by this register update.
 
 ## 16. Work log — append an entry after each work session
 
@@ -698,19 +745,36 @@ Production/merge/OTA action? (must state “No” unless explicitly approved):
 - No PR merged. No protected branch changed. No production DB/configuration write, migration generation/execution, routing configuration change, deployment, OTA or APK publication. All S01–S15 checkboxes remain unchecked and all G1–G6 gates remain open.
 - Next smallest safe action: wait for current PR #172 PG15/18, Native auth/row-lock and mobile-workspace checks to conclude; fix only the first real application/test failure, if any. Then add/run a Native Rider authenticated quote → select → confirm → request/booking journey against this exact PR merge revision and prove the same route identity on the assigned Driver API/client. Keep all PR merges under owner control.
 
+#### 2026-11-30 — Register reconciled against current PR heads and completed CI
+
+- Re-read the working register and compared its statuses with current PR metadata, exact tested commit, individual workflow job conclusions, PostgreSQL logs and Android journey/server evidence.
+- Current Native Rider integration PR #172: head `6f866c4b0b18cdd5e10e2a2b1908ac0e09d75efa`, target `feat/native-user-app-integration-20261108` at `a715b8881dfb093b31f53d165984df47a1752a0c`; 37 commits ahead / 0 behind. PR remains open, draft, mergeable and unmerged. Backend `main` remains at `d0a1f76b59bb4aa191a72e5f6c82b764b4b1859e`.
+- Transport route/quote/booking regression [#46363590639](https://github.com/twikirize/afcon360/actions/runs/46363590639) passed: 476 passed / 0 failed on PostgreSQL 15 and 476 passed / 0 failed on PostgreSQL 18. Route snapshot/hash, Booking/RideRequest persistence, conversion, tamper handling, Driver offer, assigned-Driver route API, fresh/stale pickup ETA, service-area, matching proximity and Rider frontend route-preview tests passed. Redis session, Socket.IO cross-instance and Celery broker smoke checks passed.
+- Native auth/row-lock workflow [#46363590621](https://github.com/twikirize/afcon360/actions/runs/46363590621) passed: 163 native auth tests; bearer lifecycle passed; row-lock tests passed, including 12 on PG15 and 12 on PG18. Workflow validation [#46363590640](https://github.com/twikirize/afcon360/actions/runs/46363590640) passed.
+- Mobile workspace [#46363590627](https://github.com/twikirize/afcon360/actions/runs/46363590627) passed User TypeScript, Android/iOS bundle exports, road-route/offline/session contracts, disposable backend integration and authenticated Android E2E on the PR merge revision. Android reached Valhalla road quote → fare review → Cash → request confirmation → public reference. Server evidence proves exact quote route identity on the persisted RideRequest, no Booking before Driver acceptance, pending Cash invoice only/no Wallet transaction, and server/device/Redis session plus token revocation on logout.
+- Native Rider E2E reused a fingerprint-matched cached APK; no fresh APK/Gradle build was run. The isolated E2E JavaScript update step passed, but public User Preview OTA and new APK build steps were skipped. Android compatibility matrix was skipped. Transient ADB/UI hierarchy retries recovered and final journey assertions passed.
+- Driver PWA PR #168 remains draft; PWA contract [#46302283268](https://github.com/twikirize/afcon360/actions/runs/46302283268) and PostgreSQL regression [#46302283324](https://github.com/twikirize/afcon360/actions/runs/46302283324) passed; no browser-driven journey is evidenced.
+- Native Driver PR #170 remains draft; route UI contract, TypeScript and Android JS export [#46285627704](https://github.com/twikirize/afcon360/actions/runs/46285627704) passed; no APK build/install or authenticated assigned-trip device journey is evidenced.
+- Previous B12 `pickup_schedule` and offer-label assertion failures passed on the exact current PR #172 regression matrix; they are not blockers on this tested head. Historical failures remain in previous work-log entries for traceability.
+- Website browser E2E, Driver PWA browser E2E, Native Driver APK/device journey, Native Rider negative/stale-state UI tests, production provider/service-area proof, actual-distance product decision, long-term snapshot retention and owner review/merge/release remain open.
+- No PR was merged; backend `main` and the protected Native User base were not changed. No production database/configuration write, migration, deployment, public OTA, fresh APK publication, force push or branch rewrite was performed.
+- Next smallest safe action: complete the Driver PWA browser journey against an integrated backend revision, then complete Native Driver APK/device proof. Keep production and merge/release actions under explicit owner approval.
+
+---
+
 ## 17. Final definition of done
 
 AFCON360's Rider–Driver road-distance work is complete only when all the following are true:
 
-- [ ] The passenger fare is based on a valid GEO driving route, with no straight-line fallback.
-- [ ] The Rider sees the route, road distance, and passenger-trip duration that belong to the selected fare quote.
-- [ ] The accepted booking retains a verifiable reference to the exact route used for that quote.
-- [ ] The assigned Driver sees the same passenger-trip route identity/facts, subject to the correct trip phase.
-- [ ] Driver-to-pickup ETA is separate, current, and clearly labelled.
-- [ ] Straight-line distance is retained only for the intended proximity/matching uses and is covered by tests.
-- [ ] Service-area checks are active and enforced server-side in the intended operating area.
-- [ ] Rider website, native User APK, Driver PWA, and native Driver APK have each passed their applicable end-to-end scenarios.
-- [ ] Routing provider health and production behavior are proven in the actual target runtime.
-- [ ] All six closure gates are checked, evidence is recorded, and release actions have explicit approval.
+- [x] The integrated, tested passenger fare path uses a valid GEO driving route and fails closed rather than substituting straight-line fare/navigation distance.
+- [/] Native Rider receives and presents a Valhalla road-network quote and the quote-to-request journey passes; complete proof for all route metrics, stale-selection and failure states remains.
+- [x] Signed route identity/geometry is preserved through tested Booking/RideRequest persistence and request-to-Booking conversion; current Android E2E independently verified the exact RideRequest identity.
+- [ ] The assigned Driver client has not yet passed an authenticated journey proving it displays the same accepted passenger-trip route identity.
+- [ ] Driver-to-pickup ETA is separated in API/UI implementations and stale-location tests pass, but live client refresh/phase behavior is not yet proven.
+- [x] Straight-line distance remains separately used for proximity/matching; tests cover ordering, invalid/stale locations and service-area filtering. It is not a fare/navigation fallback.
+- [ ] Service-area code and backend rejection tests pass, but the active production owner-managed policy/polygons have not been inspected or proven.
+- [ ] Rider website browser E2E, Driver PWA browser E2E and Native Driver APK/device E2E have not all passed.
+- [ ] Routing provider health and production behavior are not proven in the actual target runtime.
+- [ ] All six closure gates are not yet closed; PR review/merge and release actions still require explicit owner approval.
 
 **Until these criteria are met, describe the work as “partially implemented / in progress,” not “fully complete.”**
