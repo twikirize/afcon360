@@ -1888,7 +1888,25 @@
       '<span class="sk sk-price"></span></div></div>';
   }
 
+  var rideOptionsRequestSequence = 0;
+
+  function currentRideOptionsInputKey(){
+    return [
+      document.getElementById('pickup_latitude').value,
+      document.getElementById('pickup_longitude').value,
+      document.getElementById('dropoff_latitude').value,
+      document.getElementById('dropoff_longitude').value,
+      state.svcType || 'on_demand',
+      state.vip ? 'vip' : 'standard'
+    ].join('|');
+  }
+
   function loadOptions(){
+    // Each response is bound to the exact endpoints and service selection
+    // that initiated it. A late response must never redraw a stale route.
+    var requestSequence = ++rideOptionsRequestSequence;
+    var requestInputKey = currentRideOptionsInputKey();
+
     // Guard: only request options when both endpoints have coordinates
     var pickupLat = document.getElementById('pickup_latitude').value;
     var pickupLng = document.getElementById('pickup_longitude').value;
@@ -1926,6 +1944,10 @@
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
+      if (requestSequence !== rideOptionsRequestSequence ||
+          requestInputKey !== currentRideOptionsInputKey()) {
+        return;
+      }
       if (!d || !d.success) {
         return optionsError(d && d.error, d && d.code);
       }
@@ -1952,7 +1974,13 @@
       if (!opts.length) return optionsEmpty();
       renderOptions(opts, data.currency || 'USD');
     })
-    .catch(optionsError);
+    .catch(function(error){
+      if (requestSequence !== rideOptionsRequestSequence ||
+          requestInputKey !== currentRideOptionsInputKey()) {
+        return;
+      }
+      optionsError(error);
+    });
   }
 
   function renderTripNote(data){

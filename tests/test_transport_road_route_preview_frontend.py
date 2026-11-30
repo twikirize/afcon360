@@ -86,3 +86,15 @@ def test_ride_options_enforces_service_area_and_uses_one_server_road_measurement
     assert '"route_identity": route_snapshot["route_identity"]' in ride_options
     assert "issue_fare_quote(" in ride_options
     assert "straight_line" not in ride_options
+
+
+
+def test_website_ignores_late_quote_responses_for_changed_ride_inputs():
+    template = _read("templates/transport/new_home.html")
+    assert "var rideOptionsRequestSequence = 0;" in template
+    assert "function currentRideOptionsInputKey()" in template
+    assert "state.svcType || 'on_demand'" in template
+    assert "state.vip ? 'vip' : 'standard'" in template
+    assert "requestSequence !== rideOptionsRequestSequence" in template
+    assert "requestInputKey !== currentRideOptionsInputKey()" in template
+    assert "document.dispatchEvent(new CustomEvent('afcon360:fare-route-resolved'" in template
