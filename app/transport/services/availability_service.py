@@ -131,6 +131,19 @@ def available_candidates(
         .having(func.count(DriverVehicleHistory.id) == 1)
         .subquery()
     )
+    single_active_vehicle_assignment = (
+        select(
+            DriverVehicleHistory.vehicle_id.label("vehicle_id"),
+            func.count(DriverVehicleHistory.id).label("active_assignment_count"),
+        )
+        .where(
+            DriverVehicleHistory.ended_at.is_(None),
+            DriverVehicleHistory.is_deleted.is_(False),
+        )
+        .group_by(DriverVehicleHistory.vehicle_id)
+        .having(func.count(DriverVehicleHistory.id) == 1)
+        .subquery()
+    )
 
     fresh = _freshness_cutoff()
     stmt = (
@@ -146,6 +159,10 @@ def available_candidates(
                 DriverVehicleHistory.ended_at.is_(None),
                 DriverVehicleHistory.is_deleted.is_(False),
             ),
+        )
+        .join(
+            single_active_vehicle_assignment,
+            single_active_vehicle_assignment.c.vehicle_id == DriverVehicleHistory.vehicle_id,
         )
         .join(
             Vehicle,
