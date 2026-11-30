@@ -197,6 +197,22 @@ These measurements serve different purposes and must never be presented as if th
 
 **Source:** `app/transport/api/route_preview_routes.py` and `app/transport/services/driver_route_service.py`.
 
+### 4.6 Supply-aware vehicle options and confirmation contract (2026-11-30)
+
+- [x] Ride-options obtains candidates from the canonical availability pool and runs the same pickup-area, GPS freshness, exact assigned-vehicle class, service-type, passenger-capacity and match-score rules as dispatch. A profile-class or online flag alone is not enough.
+- [x] Backend-owned groups are Ordinary (Economy/Comfort), VIP (Premium/Luxury), Group (Van) and Bus. Only classes with at least one matchable candidate receive a signed fare; no-supply returns typed `NO_SUPPLY` instead of quoting unavailable categories.
+- [x] Options include aggregated eligible-driver counts and capacity/luggage ranges, without disclosing driver/vehicle IDs. Native `VehicleCard` shows the group label, eligible driver count, capacity and luggage; VIP selection uses the backend `vehicle_group` field.
+- [x] One authoritative GEO road route is calculated for the eligible options. If no eligible class exists, the endpoint returns before route calculation; no straight-line fare fallback is used.
+- [x] Discovery remains read-only: no RideRequest, SearchCycle, Booking, invoice, offer, notification, reservation or matching is created by ride-options.
+- [x] RideRequest-first and Booking-first confirmation recheck the exact selected class before persistence. A disappeared class returns `NO_SUPPLY`/HTTP 409 with no new request/booking/invoice/search cycle.
+- [x] Matching/dispatch begins only after successful explicit Rider confirmation; dispatch rechecks eligibility and claims the actual assigned Driver/Vehicle.
+- [/] Scheduled options are a current supply snapshot, not a promise/reservation of future supply; scheduled dispatch must recheck near the pickup window and client language must not imply guaranteed future availability.
+- [/] Backend PR #167 transport workflow [#46415337183](https://github.com/twikirize/afcon360/actions/runs/46415337183) passed 505/505 on PostgreSQL 15 and 505/505 on PostgreSQL 18; Native-auth [#46415337218](https://github.com/twikirize/afcon360/actions/runs/46415337218) passed all three jobs. Native Rider PR #172 current head `f130cdb0275f79138f67c820d06a24db501dd437` has Transport workflow [#46415595162](https://github.com/twikirize/afcon360/actions/runs/46415595162) passed 480/480 on PostgreSQL 15 and 480/480 on PostgreSQL 18, and workflow lint [#46415595019](https://github.com/twikirize/afcon360/actions/runs/46415595019) passed. Native-auth [#46415595029](https://github.com/twikirize/afcon360/actions/runs/46415595029) remains in progress; Mobile workspace/E2E [#46415595159](https://github.com/twikirize/afcon360/actions/runs/46415595159) is pending with no jobs started.
+- [ ] Complete the Native Android route → options → class selection → payment review → confirmation → request journey using the new synthetic eligible-supply seed on the exact current PR #172 head.
+- [ ] Complete Rider website browser E2E for available categories, zero supply, supply disappearing at confirmation, class mismatch, service-area rejection and routing failure.
+
+**Source files:** `app/transport/api/ride_options_routes.py`, `app/transport/services/availability_service.py`, `app/transport/services/matching_service.py`, `app/transport/services/ride_request_service.py`, `app/transport/services/booking_service.py`, `app/transport/services/ride_request_dispatch_service.py`, and `mobile/apps/user/src/components/ride/VehicleCard.tsx`.
+
 ---
 
 ## 5. Rider website checklist
@@ -764,6 +780,20 @@ Production/merge/OTA action? (must state “No” unless explicitly approved):
 - Website browser E2E, Driver PWA browser E2E, Native Driver APK/device journey, Native Rider negative/stale-state UI tests, production provider/service-area proof, actual-distance product decision, long-term snapshot retention and owner review/merge/release remain open.
 - No PR was merged; backend `main` and the protected Native User base were not changed. No production database/configuration write, migration, deployment, public OTA, fresh APK publication, force push or branch rewrite was performed.
 - Next smallest safe action: complete the Driver PWA browser journey against an integrated backend revision, then complete Native Driver APK/device proof. Keep production and merge/release actions under explicit owner approval.
+
+---
+
+#### 2026-11-30 — Supply-aware Rider options and confirmation revalidation
+
+- Corrected the backend and Native Rider contract so a fare is returned only for a vehicle class with at least one candidate that passes the exact dispatch candidate pipeline for the pickup, requested service and passenger count. The source pool includes an active assigned physical vehicle, approved/online/available Driver, fresh canonical GPS, non-engagement, service opt-in and class permission; the shared matcher additionally applies pickup-area, exact class, capacity and ranking eligibility.
+- The backend's single group map is authoritative: Economy/Comfort → Ordinary; Premium/Luxury → VIP; Van → Group; Bus → Bus. Option metadata includes aggregate eligible-driver counts and capacities; Rider UI does not reveal candidate identities.
+- Quote/options discovery is read-only. It creates no request, SearchCycle, Booking, invoice, offer, notification, reservation or matching activity. One road route serves the eligible option set; zero supply returns `NO_SUPPLY` before route measurement.
+- Booking-first and RideRequest-first confirmation both recheck the selected class before persistence. The shared session RideRequest endpoint now preserves the typed code and returns 409; the Native bearer endpoint uses the matching no-supply conflict. Dispatch begins only after explicit successful confirmation and then performs a fresh match/claim.
+- PR #167 corrective source/test head `f4833d06218a1ed14fa97d84f8f52db2c998e7c4` passed Transport PostgreSQL 15/18: 505 passed / 0 failed on each DB; Native auth and row-lock workflow passed all three jobs. Its current PR head `1a8de8b38436d547497f16201a72fc1256870cd2` is documentation-only after that tested code revision.
+- Ported the same API/test corrections to Native Rider PR #172. The isolated mobile E2E database now seeds a synthetic approved/online Driver, fresh location, active assigned Comfort Vehicle and assignment so it can no longer expect a fare when no supply exists. Native Rider head `f130cdb0275f79138f67c820d06a24db501dd437` Transport passed 480/480 on PG15 and 480/480 on PG18; workflow lint passed. Native-auth and Mobile workspace/E2E are still outstanding at this entry; no updated Android fare-to-request journey is claimed.
+- Reviewed current UI source: Rider website consumes backend group/count/capacity fields; Native `VehicleCard` displays the backend group, eligible-driver count, passenger capacity and luggage. Both use backend vehicle-group metadata for VIP presentation.
+- Scheduled quotes remain current-supply snapshots only; a snapshot is not a reservation or guarantee of supply at a later time. Scheduled dispatch rechecks near the pickup window.
+- Both PRs remain draft/open/unmerged. No production DB/configuration write, migration, deployment, APK release/build, OTA, force-push or branch rewrite occurred.
 
 ---
 
