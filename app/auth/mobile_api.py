@@ -1192,7 +1192,8 @@ def mobile_create_transport_booking():
     try:
         result = get_booking_service().create_booking(user.id, booking_data)
     except ValidationError as exc:
-        return _error("booking_rejected", exc.message, 400)
+        code = exc.code or "booking_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error(
             "booking_unavailable",
@@ -1317,7 +1318,8 @@ def mobile_create_ride_request():
     except IdempotencyConflictError as exc:
         return _error("idempotency_conflict", exc.message, 409)
     except ValidationError as exc:
-        return _error("ride_request_rejected", exc.message, 400)
+        code = exc.code or "ride_request_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error("ride_request_unavailable", "Ride request service is temporarily unavailable.", 503)
     except Exception:
