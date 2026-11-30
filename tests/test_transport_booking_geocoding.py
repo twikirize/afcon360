@@ -147,6 +147,35 @@ def test_pin_coordinates_become_canonical_endpoints(app):
     assert booking.dropoff_location["latitude"] == pytest.approx(LAT_B)
 
 
+def test_booking_confirmation_rejects_class_when_supply_disappears(app):
+    from app.extensions import db
+    from app.transport.models import Booking, DriverProfile
+    from app.transport.services.booking_service import get_booking_service
+    from app.utils.exceptions import ValidationError
+    from tests.transport_road_quote_helpers import add_test_road_quote
+
+    driver_id = _seed_matchable_driver(app, "supply_race")
+    user_id = _user(app, "supply_race_pax")
+    payload = _payload(
+        pickup_latitude=LAT_A,
+        pickup_longitude=LNG_A,
+        dropoff_latitude=LAT_B,
+        dropoff_longitude=LNG_B,
+    )
+    with app.app_context():
+        add_test_road_quote(payload)
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = False
+        db.session.commit()
+
+        with pytest.raises(ValidationError) as caught:
+            get_booking_service().create_booking(user_id, payload)
+        assert caught.value.code == "NO_SUPPLY"
+        assert Booking.query.filter_by(
+            user_id=user_id, is_deleted=False
+        ).count() == 0
+
+
 def test_text_only_booking_rejected(app):
     from app.utils.exceptions import ValidationError
     user_id = _user(app)
