@@ -403,6 +403,7 @@ def available_candidates(
         updated_at = driver.location_updated_at
         candidates.append({
             "driver_id": int(driver.id),
+            "driver_code": driver.driver_code,
             "vehicle_id": int(vehicle.id),
             "vehicle_class": actual_class,
             "vehicle_classes": driver_classes,
