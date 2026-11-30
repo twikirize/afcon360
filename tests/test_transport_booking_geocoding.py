@@ -232,7 +232,8 @@ def test_coordinate_booking_is_matchable_text_is_not(app):
             verification_tier=VerificationTier.PLATFORM_VERIFIED,
             compliance_status=ComplianceStatus.APPROVED,
             is_active=True, is_online=True, is_available=True,
-            max_passenger_capacity=4, vehicle_classes=["comfort"])
+            max_passenger_capacity=4, vehicle_classes=["comfort"],
+            service_types=["on_demand"])
         db.session.add(profile)
         db.session.commit()
         driver_id = profile.id
