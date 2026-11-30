@@ -350,6 +350,35 @@ def test_claim_rejects_vehicle_without_active_driver_assignment(app):
         )
 
 
+def test_claim_rejects_driver_that_went_offline_after_offer(app):
+    passenger = _create_user(app, "offline_claim_pax")
+    driver_user, driver_id = _create_driver(app, "offline_claim")
+    vehicle_id = _create_vehicle(app, driver_id, "offline_claim")
+    booking_id, booking_ref = _create_booking(app, passenger, "offline_claim")
+
+    try:
+        with app.app_context():
+            driver = db.session.get(DriverProfile, driver_id)
+            driver.is_online = False
+            db.session.commit()
+            with pytest.raises(DispatchClaimError) as caught:
+                AssignmentService.claim(booking_ref, driver_id, vehicle_id)
+            assert caught.value.kind == "driver_unavailable"
+            booking = db.session.get(Booking, booking_id)
+            assert booking.status == BookingStatus.CONFIRMED
+            assert booking.assigned_driver_id is None
+            assert booking.assigned_vehicle_id is None
+    finally:
+        _delete(
+            app,
+            (Booking, booking_id),
+            (DriverProfile, driver_id),
+            (Vehicle, vehicle_id),
+        )
+        from app.identity.models.user import User
+        _delete(app, (User, driver_user), (User, passenger))
+
+
 # T1: Two drivers race for one CONFIRMED booking
 # =====================================================================
 
