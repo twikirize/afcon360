@@ -141,6 +141,9 @@ class AssignmentService:
                 Booking.__table__.c.user_id,
                 Booking.__table__.c.booking_reference,
                 Booking.__table__.c.service_type,
+                Booking.__table__.c.passenger_count,
+                Booking.__table__.c.pickup_location,
+                Booking.__table__.c.booking_metadata,
             ).where(Booking.__table__.c.booking_reference == booking_ref)
         ).first()
         if booking_row is None:
@@ -218,6 +221,34 @@ class AssignmentService:
                 vehicle_id=vehicle_id,
                 booking_ref=booking_ref,
             )
+
+        if not forced:
+            booking_metadata = booking_row.booking_metadata or {}
+            requested_class = (
+                booking_metadata.get("vehicle_class")
+                if isinstance(booking_metadata, dict) else None
+            )
+            from app.transport.services.matching_service import MatchingService
+            currently_matchable = MatchingService.matchable_candidates_for_trip(
+                pickup_location=booking_row.pickup_location or {},
+                service_type=booking_row.service_type,
+                vehicle_class=requested_class,
+                passenger_count=int(booking_row.passenger_count or 1),
+            )
+            exact_pair_is_matchable = any(
+                int(candidate.get("driver_id") or 0) == int(driver_id)
+                and int(candidate.get("vehicle_id") or 0) == int(vehicle_id)
+                for candidate in currently_matchable
+            )
+            if not exact_pair_is_matchable:
+                db.session.rollback()
+                raise DispatchClaimError(
+                    "driver_unavailable",
+                    "Driver/vehicle no longer meets the current dispatch eligibility rules",
+                    driver_id=driver_id,
+                    vehicle_id=vehicle_id,
+                    booking_ref=booking_ref,
+                )
 
         # ------------------------------------------------------------------
         # r1 - booking must be CONFIRMED and completely unassigned
