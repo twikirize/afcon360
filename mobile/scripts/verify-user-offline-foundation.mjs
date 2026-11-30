@@ -20,7 +20,21 @@ const checks = [
   ["SQLCipher key is applied before schema access", /PRAGMA key/.test(read("apps/user/src/offline/storage.ts"))],
   ["Cache scope includes the API environment and account", /getOfflineAccountScope/.test(read("apps/user/src/offline/storage.ts")) && /new URL\(environmentOrigin\)\.origin/.test(read("apps/user/src/offline/storage.ts"))],
   ["Offline identity and server-only verification are wired", /readOfflineIdentity/.test(read("apps/user/src/auth/AuthProvider.tsx")) && /getMe/.test(read("packages/core/src/auth/mobile-auth-client.ts"))],
-  ["Offline mutation guard is enforced in the shared API client", /offlineReadOnly/.test(read("packages/core/src/auth/mobile-auth-client.ts")) && /offline_read_only/.test(read("packages/core/src/auth/mobile-auth-client.ts"))],
+  ["Offline read-only mode allows service-area, route-quote and payment-readiness checks but not booking writes",
+  (() => {
+    const core = read("packages/core/src/auth/mobile-auth-client.ts");
+    const safeRead = core.match(
+      /private isOfflineSafeRead\\(path: string, method: string\\): boolean \\{([\\s\\S]*?)\\n  \\}/
+    )?.[1] ?? "";
+    return (
+      /offlineReadOnly/.test(core) &&
+      /offline_read_only/.test(core) &&
+      /path === "\\/geo\\/api\\/service-area\\/check"/.test(safeRead) &&
+      /path\\.startsWith\\("\\/api\\/mobile\\/v1\\/transport\\/ride-options"\\)/.test(safeRead) &&
+      /path\\.startsWith\\("\\/api\\/mobile\\/v1\\/transport\\/payment-methods\\/options"\\)/.test(safeRead) &&
+      !/ride-requests|\\/transport\\/bookings/.test(safeRead)
+    );
+  })()],
   ["Home feed cache is accessed through a repository", /readHomeFeed/.test(read("apps/user/src/offline/repositories.ts")) && /refreshHomeFeed/.test(read("apps/user/src/offline/repositories.ts"))],
   ["My Events cache excludes ticket QR payloads", /qr_code:\s*""/.test(read("apps/user/src/offline/repositories.ts"))],
   ["Selected Pamoja Home composition and offline cache integration remain intact",
