@@ -21,6 +21,7 @@ from app.extensions import db
 from app.transport.models import (
     Booking,
     DriverProfile,
+    DriverVehicleHistory,
     Vehicle,
     BookingStatus,
     ComplianceStatus,
@@ -163,6 +164,29 @@ class AssignmentService:
                 "driver_unavailable",
                 "driver not found",
                 driver_id=driver_id,
+                booking_ref=booking_ref,
+            )
+
+        # The Driver must still hold this exact active vehicle assignment.
+        # Lock the history row so an assignment change cannot race between
+        # offer acceptance and the subsequent vehicle claim.
+        active_assignment = db.session.execute(
+            sa.select(DriverVehicleHistory.__table__.c.id)
+            .where(
+                DriverVehicleHistory.__table__.c.driver_id == driver_id,
+                DriverVehicleHistory.__table__.c.vehicle_id == vehicle_id,
+                DriverVehicleHistory.__table__.c.ended_at.is_(None),
+                DriverVehicleHistory.__table__.c.is_deleted.is_(False),
+            )
+            .with_for_update()
+        ).first()
+        if active_assignment is None:
+            db.session.rollback()
+            raise DispatchClaimError(
+                "vehicle_unavailable",
+                "vehicle is not the Driver's current active assignment",
+                driver_id=driver_id,
+                vehicle_id=vehicle_id,
                 booking_ref=booking_ref,
             )
 
