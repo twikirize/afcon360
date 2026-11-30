@@ -77,100 +77,165 @@ def _freshness_cutoff() -> datetime:
     )
 
 
-def _available_vehicle_ids() -> List[int]:
-    """IDs of vehicles that pass every availability gate right now.
+def available_candidates(
+    *,
+    service_type: str = "on_demand",
+    passenger_count: int = 1,
+    vehicle_class: Optional[str] = None,
+    zone: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return the canonical, currently dispatchable driver/vehicle pairs.
 
-    Kept separate from the counting query so callers that need the actual
-    vehicles (ETA calculation, dispatch seeding) reuse the exact same
-    predicate — no drift between "what we count" and "what we use".
+    This is deliberately a *read-only discovery* query. It creates no offer,
+    request, reservation, notification or lock that survives the statement.
+    MatchingService applies the exact same pickup-area and ranking rules to
+    this set before either Rider discovery or Driver dispatch can use it.
+
+    A driver with zero or multiple active DriverVehicleHistory rows is
+    excluded. The vehicle's actual class and seating capacity—not the
+    driver's profile declaration alone—determine the offered category.
     """
+    try:
+        requested_passengers = int(passenger_count)
+    except (TypeError, ValueError):
+        return []
+    if isinstance(passenger_count, bool) or requested_passengers < 1:
+        return []
+
+    service_key = str(getattr(service_type, "value", service_type) or "").strip().lower()
+    if not service_key:
+        return []
+
+    class_value = None
+    if vehicle_class:
+        class_value = str(getattr(vehicle_class, "value", vehicle_class)).strip().lower()
+        try:
+            class_value = CentralVehicleClass(class_value).value
+        except ValueError:
+            return []
+
+    # Fail closed on ambiguous driver assignments. The partial unique index
+    # protects one active assignment per vehicle; this grouped predicate also
+    # excludes a driver with multiple active vehicles without requiring a
+    # schema migration.
+    single_active_assignment = (
+        select(
+            DriverVehicleHistory.driver_id.label("driver_id"),
+            func.count(DriverVehicleHistory.id).label("active_assignment_count"),
+        )
+        .where(
+            DriverVehicleHistory.ended_at.is_(None),
+            DriverVehicleHistory.is_deleted.is_(False),
+        )
+        .group_by(DriverVehicleHistory.driver_id)
+        .having(func.count(DriverVehicleHistory.id) == 1)
+        .subquery()
+    )
+
     fresh = _freshness_cutoff()
     stmt = (
-        select(Vehicle.id)
+        select(DriverProfile, Vehicle)
+        .join(
+            single_active_assignment,
+            single_active_assignment.c.driver_id == DriverProfile.id,
+        )
         .join(
             DriverVehicleHistory,
             and_(
-                DriverVehicleHistory.vehicle_id == Vehicle.id,
+                DriverVehicleHistory.driver_id == DriverProfile.id,
                 DriverVehicleHistory.ended_at.is_(None),
                 DriverVehicleHistory.is_deleted.is_(False),
             ),
         )
-        .join(DriverProfile, DriverProfile.id == DriverVehicleHistory.driver_id)
+        .join(
+            Vehicle,
+            and_(
+                Vehicle.id == DriverVehicleHistory.vehicle_id,
+                Vehicle.is_deleted.is_(False),
+                Vehicle.status == "active",
+                Vehicle.is_available.is_(True),
+            ),
+        )
         .where(
-            Vehicle.is_deleted.is_(False),
-            Vehicle.status == "active",
             DriverProfile.is_deleted.is_(False),
             DriverProfile.is_online.is_(True),
             DriverProfile.is_available.is_(True),
             DriverProfile.compliance_status == CentralComplianceStatus.APPROVED,
             DriverProfile.location_updated_at.isnot(None),
             DriverProfile.location_updated_at >= fresh,
+            DriverProfile.last_location.isnot(None),
+            DriverProfile.service_types.contains([service_key]),
+            DriverProfile.max_passenger_capacity >= requested_passengers,
+            Vehicle.passenger_capacity >= requested_passengers,
             ~_driver_engaged_elsewhere(),
             ~_vehicle_engaged_elsewhere(),
         )
     )
-    return [int(r[0]) for r in db.session.execute(stmt).all()]
+    if class_value:
+        stmt = stmt.where(
+            Vehicle.vehicle_class == CentralVehicleClass(class_value),
+            DriverProfile.vehicle_classes.contains([class_value]),
+        )
+    if zone:
+        stmt = stmt.where(DriverProfile.operational_zones.contains([str(zone)]))
 
+    rows = db.session.execute(stmt).all()
+    candidates: List[Dict[str, Any]] = []
+    for driver, vehicle in rows:
+        actual_class = str(getattr(vehicle.vehicle_class, "value", vehicle.vehicle_class)).lower()
+        updated_at = driver.location_updated_at
+        candidates.append({
+            "driver_id": int(driver.id),
+            "vehicle_id": int(vehicle.id),
+            "vehicle_class": actual_class,
+            # The matcher consumes these fields. Keep the declared class
+            # constrained to the currently assigned physical vehicle.
+            "vehicle_classes": [actual_class],
+            "service_types": [service_key],
+            "current_location": driver.last_location,
+            "location_updated_at": (
+                updated_at.isoformat() if hasattr(updated_at, "isoformat")
+                else str(updated_at)
+            ),
+            "average_rating": float(driver.average_rating or 0),
+            "acceptance_rate": float(driver.acceptance_rate or 0),
+            "passenger_capacity": int(vehicle.passenger_capacity or 0),
+            "driver_passenger_capacity": int(driver.max_passenger_capacity or 0),
+            "luggage_capacity": int(vehicle.luggage_capacity or 0),
+        })
+    return candidates
+
+
+def _available_vehicle_ids() -> List[int]:
+    """IDs for the canonical current on-demand vehicle supply."""
+    return [
+        int(candidate["vehicle_id"])
+        for candidate in available_candidates(service_type="on_demand", passenger_count=1)
+    ]
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 def available_by_class() -> List[Dict[str, Any]]:
-    """Available vehicle counts, min/max capacities, per vehicle class.
-
-    One row per class that has at least one available vehicle right now.
-    Empty list means nothing is available — the caller must render an
-    honest empty state, not a fallback.
-    """
-    fresh = _freshness_cutoff()
-    stmt = (
-        select(
-            Vehicle.vehicle_class,
-            func.count(Vehicle.id).label("available_count"),
-            func.min(Vehicle.passenger_capacity).label("cap_min"),
-            func.max(Vehicle.passenger_capacity).label("cap_max"),
-            func.min(Vehicle.luggage_capacity).label("lug_min"),
-            func.max(Vehicle.luggage_capacity).label("lug_max"),
-        )
-        .join(
-            DriverVehicleHistory,
-            and_(
-                DriverVehicleHistory.vehicle_id == Vehicle.id,
-                DriverVehicleHistory.ended_at.is_(None),
-                DriverVehicleHistory.is_deleted.is_(False),
-            ),
-        )
-        .join(DriverProfile, DriverProfile.id == DriverVehicleHistory.driver_id)
-        .where(
-            Vehicle.is_deleted.is_(False),
-            Vehicle.status == "active",
-            DriverProfile.is_deleted.is_(False),
-            DriverProfile.is_online.is_(True),
-            DriverProfile.is_available.is_(True),
-            DriverProfile.compliance_status == CentralComplianceStatus.APPROVED,
-            DriverProfile.location_updated_at.isnot(None),
-            DriverProfile.location_updated_at >= fresh,
-            ~_driver_engaged_elsewhere(),
-            ~_vehicle_engaged_elsewhere(),
-        )
-        .group_by(Vehicle.vehicle_class)
-    )
-    rows = db.session.execute(stmt).all()
+    """Current on-demand supply summary from the canonical candidate pool."""
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for candidate in available_candidates(service_type="on_demand", passenger_count=1):
+        grouped.setdefault(candidate["vehicle_class"], []).append(candidate)
     return [
         {
-            "vehicle_class": row.vehicle_class,
-            "available_count": int(row.available_count or 0),
+            "vehicle_class": vc,
+            "available_count": len(items),
             "capacity": {
-                "min": int(row.cap_min or 0),
-                "max": int(row.cap_max or 0),
+                "min": min(item["passenger_capacity"] for item in items),
+                "max": max(item["passenger_capacity"] for item in items),
             },
             "luggage": {
-                "min": int(row.lug_min or 0),
-                "max": int(row.lug_max or 0),
+                "min": min(item["luggage_capacity"] for item in items),
+                "max": max(item["luggage_capacity"] for item in items),
             },
         }
-        for row in rows
+        for vc, items in sorted(grouped.items())
     ]
 
 
