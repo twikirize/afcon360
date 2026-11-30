@@ -81,6 +81,7 @@ def _seed_driver(db_session, *, vehicle_class="comfort",
         compliance_status=ComplianceStatus.APPROVED,
         is_active=True, is_online=True, is_available=is_available,
         max_passenger_capacity=4, vehicle_classes=[vehicle_class],
+        service_types=["on_demand"],
     )
     db_session.add(dp)
     db_session.flush()
@@ -196,7 +197,8 @@ def matchable_supply(db_session):
 def test_ride_options_returns_no_supply_without_routing(app, anonymous_client, monkeypatch):
     # Isolate the fleet so other tests cannot make this no-supply case pass
     # or fail depending on test order.
-    isolation = _OnlineFleetIsolation(set())
+    with app.app_context():
+        isolation = _OnlineFleetIsolation(set())
     try:
         body = {
             "pickup_latitude": 0.3136,
@@ -218,7 +220,8 @@ def test_ride_options_returns_no_supply_without_routing(app, anonymous_client, m
         assert payload["code"] == "NO_SUPPLY"
         assert "currently available" in payload["error"].lower()
     finally:
-        isolation.restore()
+        with app.app_context():
+            isolation.restore()
 
 
 def test_fare_quote_never_creates_request_search_or_booking(
