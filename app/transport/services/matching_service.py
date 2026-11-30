@@ -5,6 +5,7 @@ Matches bookings with available drivers/vehicles
 """
 
 from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
 from typing import Dict, List, Optional, Any, cast, Tuple
 from flask import current_app
 
@@ -112,21 +113,53 @@ class MatchingService:
 
     @staticmethod
     def _ranked_candidates(booking: Booking):
-        """pool -> ranker. Returns (available_drivers, ranked_drivers)."""
-        provider_service = get_provider_service()
-        available_drivers = provider_service.get_available_drivers(
-            zone=_pickup_zone(booking),
+        """Canonical active vehicle pool -> the dispatch ranker."""
+        from app.transport.services.availability_service import available_candidates
+
+        raw_service = getattr(booking, "service_type", "on_demand")
+        service_type = str(getattr(raw_service, "value", raw_service) or "").lower()
+        raw_passengers = (
+            getattr(booking, "passenger_count", None)
+            or getattr(booking, "group_size", None)
+            or 1
+        )
+        try:
+            passenger_count = int(raw_passengers)
+        except (TypeError, ValueError):
+            return [], []
+        available_drivers = available_candidates(
+            service_type=service_type,
+            passenger_count=passenger_count,
             vehicle_class=MatchingService._booking_vehicle_class(booking),
-            limit=10
+            zone=_pickup_zone(booking),
         )
         if not available_drivers:
-            return available_drivers, []
-
+            return [], []
         ranked_drivers = MatchingService._rank_drivers_for_booking(
             drivers=available_drivers,
-            booking=booking
+            booking=booking,
         )
         return available_drivers, ranked_drivers
+
+    @staticmethod
+    def matchable_candidates_for_trip(
+        pickup_location: Dict[str, Any],
+        service_type: Any,
+        vehicle_class: str,
+        passenger_count: int = 1,
+    ) -> List[Dict[str, Any]]:
+        """Use the exact dispatch pool and ranker for a pre-request trip quote.
+
+        This is read-only: no request, search cycle, offer, notification,
+        reservation or driver contact is created here.
+        """
+        booking_view = SimpleNamespace(
+            pickup_location=pickup_location,
+            service_type=service_type,
+            passenger_count=passenger_count,
+            booking_metadata={"vehicle_class": vehicle_class},
+        )
+        return MatchingService._ranked_candidates(booking_view)[1]
 
     @staticmethod
     @monitor_endpoint("find_driver_for_booking")
@@ -479,6 +512,36 @@ class MatchingService:
                 if not area_check.get("supported"):
                     continue
 
+            requested_class = MatchingService._booking_vehicle_class(booking)
+            actual_class = str(driver.get("vehicle_class") or "").strip().lower()
+            service_value = str(getattr(
+                getattr(booking, "service_type", None),
+                "value",
+                getattr(booking, "service_type", ""),
+            ) or "").strip().lower()
+            service_types = [
+                str(getattr(item, "value", item)).strip().lower()
+                for item in (driver.get("service_types") or [])
+            ]
+            passenger_count = int(
+                getattr(booking, "passenger_count", None)
+                or getattr(booking, "group_size", None)
+                or 1
+            )
+            # Eligibility is exact: the assigned physical vehicle must be
+            # the requested class, be able to carry the party, and the driver
+            # must have opted into this service. Profile-class fallbacks and
+            # service-type score bonuses cannot make an incompatible driver
+            # dispatchable.
+            if requested_class and actual_class != str(requested_class).lower():
+                continue
+            if not actual_class or service_value not in service_types:
+                continue
+            if passenger_count > int(driver.get("passenger_capacity") or 0):
+                continue
+            if passenger_count > int(driver.get("driver_passenger_capacity") or 0):
+                continue
+
             score = 0
 
             # 1. Proximity
@@ -496,13 +559,8 @@ class MatchingService:
                     elif distance < 15:
                         score += 10
 
-            # 2. Vehicle class match
-            vehicle_classes = driver.get('vehicle_classes', [])
-            if MatchingService._booking_vehicle_class(booking) in vehicle_classes:
-                score += 25
-            elif any(cls in vehicle_classes for cls in ['premium', 'luxury']):
-                score += 15
-            elif 'van' in vehicle_classes and getattr(booking, 'passenger_count', 1) > 4:
+            # 2. Exact assigned-vehicle class (never a profile-only promise)
+            if not requested_class or actual_class == str(requested_class).lower():
                 score += 25
 
             # 3. Driver rating
@@ -511,10 +569,8 @@ class MatchingService:
             # 4. Acceptance rate
             score += int(driver.get('acceptance_rate', 100) / 100 * 15)
 
-            # 5. Service type experience
-            service_types = driver.get('service_types', [])
-            if booking.service_type.value in service_types:
-                score += 10
+            # 5. Service-type eligibility (required above)
+            score += 10
 
             # Estimated arrival time
             if distance is not None:
