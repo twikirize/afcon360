@@ -409,11 +409,18 @@ export function RideScreen() {
       return;
     }
     const usesRequestFirstFlow = serviceType === "on_demand" && schedule === "now";
-    setStage("match");
     setSubmitting(true);
     setRequestError(null);
     setVerificationRequired(false);
     try {
+      // The session can become offline-read-only again while the rider reviews
+      // the fare (for example, after an app resume). Revalidate immediately at
+      // the commitment boundary. The shared client keeps ride-request/booking
+      // POSTs blocked until /auth/me succeeds; never allow a cached identity to
+      // create a ride.
+      await authClient.getMe();
+      setStage("match");
+
       const endpoint = usesRequestFirstFlow
         ? "/api/mobile/v1/transport/ride-requests"
         : "/api/mobile/v1/transport/bookings";
