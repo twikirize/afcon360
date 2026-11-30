@@ -39,6 +39,9 @@ def _driver(lat, lng, rating=4.5):
         "location_updated_at": (
             datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat(),
         "vehicle_classes": ["standard"],
+        "vehicle_class": "standard",
+        "passenger_capacity": 4,
+        "driver_passenger_capacity": 4,
         "average_rating": rating,
         "acceptance_rate": 100,
         "service_types": ["ride"],
