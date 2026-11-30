@@ -105,7 +105,12 @@ def vehicle_source_is_authorized(
     if lock:
         vehicle_query = vehicle_query.with_for_update()
     vehicle = vehicle_query.first()
-    if vehicle is None or str(vehicle.status).lower() != "active":
+    if (
+        vehicle is None
+        or str(vehicle.status).lower() != "active"
+        or not bool(vehicle.is_available)
+        or bool(vehicle.is_reserved)
+    ):
         return False
 
     owner_type = str(vehicle.owner_type or "").strip().lower()
@@ -352,6 +357,7 @@ def available_candidates(
                 Vehicle.is_deleted.is_(False),
                 Vehicle.status == "active",
                 Vehicle.is_available.is_(True),
+                Vehicle.is_reserved.is_(False),
             ),
         )
         .where(
