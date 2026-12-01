@@ -75,14 +75,10 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
           if (data.results.length > 0 && candidates.length === 0) {
             throw new Error("AFCON360 could not verify the returned place results. Search again.");
           }
-          const hasFreshTransportVerdicts = candidates.every(candidate =>
-            candidate.service_area &&
-            typeof candidate.service_area.enabled === "boolean" &&
-            typeof candidate.service_area.supported === "boolean"
-          );
-          if (candidates.length > 0 && !hasFreshTransportVerdicts) {
-            throw new Error("AFCON360 could not verify current ride service-area availability. Search again.");
-          }
+          // A deployment that predates the Transport annotations returns places
+          // with no service-area verdict at all. Refusing every such result made
+          // place search unusable, so only an explicit "unsupported" verdict
+          // blocks a result; quoting and booking re-check the area server-side.
 
           // GEO caches provider geocoding server-side, then attaches a fresh
           // service-area verdict to every response. Do not cache that verdict

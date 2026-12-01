@@ -106,9 +106,19 @@ export function RideScreen() {
     resetCommitment();
   }, [resetCommitment]);
 
-  const reverseLabel = useCallback(async (latitude: number, longitude: number, source: "gps" | "map") => {
-    const fallback = (source === "gps" ? "Current location · " : "Pinned location · ") +
-      latitude.toFixed(5) + ", " + longitude.toFixed(5);
+// The field is a single line. A full provider string ("Kololo Terrace,
+// Kampala, Uganda") truncates and raw coordinates read as data, so the visible
+// label is the first place name segment.
+const SHORT_LABEL_MAX = 32;
+function shortPlaceLabel(displayName: string, fallback: string): string {
+  const first = displayName.split(",")[0]?.trim() ?? "";
+  if (!first) return fallback;
+  if (first.length <= SHORT_LABEL_MAX) return first;
+  return first.slice(0, SHORT_LABEL_MAX - 1).trimEnd() + "…";
+}
+
+const reverseLabel = useCallback(async (latitude: number, longitude: number, source: "gps" | "map") => {
+    const fallback = source === "gps" ? "Current location" : "Pinned location";
     let label = fallback;
     let provider = source === "gps" ? "device-gps" : "map-pin";
     try {
@@ -117,7 +127,7 @@ export function RideScreen() {
         "&lon=" + encodeURIComponent(String(longitude))
       );
       if (response.success && response.presentable && response.display_name) {
-        label = response.display_name;
+        label = shortPlaceLabel(response.display_name, fallback);
         provider = response.provider || provider;
       }
       if (response.attribution) setReverseAttribution(response.attribution);
@@ -135,7 +145,7 @@ export function RideScreen() {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
         latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
     const seq = ++mapResolveSeq.current[side];
-    const fallback = "Pinned location · " + latitude.toFixed(5) + ", " + longitude.toFixed(5);
+    const fallback = "Pinned location";
     setResolvedPlace(side, {
       label: fallback,
       latitude,
