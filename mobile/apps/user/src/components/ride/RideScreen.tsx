@@ -31,6 +31,10 @@ import {
 // getCurrentPositionAsync, so pressing "Use my current location" left the screen
 // on "locating…" indefinitely. Bound the wait and accept a cached fix.
 const GPS_FIX_TIMEOUT_MS = 12000;
+// A Balanced fix needs satellites. On a desk or in a taxi it often never
+// arrives, while a Low accuracy fix resolves from Wi-Fi and cells in seconds —
+// accurate enough to mean "here" as a pickup.
+const COARSE_FIX_TIMEOUT_MS = 7000;
 const LAST_KNOWN_FIX_MAX_AGE_MS = 2 * 60 * 1000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
@@ -215,7 +219,13 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
           );
 
       // A stale cached fix still beats sending the rider back to search.
-      const position = live ?? lastKnown;
+      const coarse = live || lastKnown
+        ? null
+        : await withTimeout(
+            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low }),
+            COARSE_FIX_TIMEOUT_MS
+          );
+      const position = live ?? lastKnown ?? coarse;
       if (!position) {
         setLocationMessage("No location fix yet. Search for a place or tap the map to set pickup.");
         return;

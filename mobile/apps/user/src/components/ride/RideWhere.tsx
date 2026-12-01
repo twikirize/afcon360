@@ -319,12 +319,24 @@ export function RideWhere({
                 }).join("  ·  ")}
               </Text>
             ) : null}
-            {locationMessage ? <Text style={styles.cardStatus}>{locationMessage}</Text> : null}
           </ScrollView>
         </GlassView>
 
         {!searchMode ? (
           <View style={styles.mapGap} pointerEvents="box-none">
+            {locationMessage ? (
+              // The card is a fixed-height scroll view, so a status line placed
+              // inside it sat below the fold at 360x640 and the rider saw a
+              // button that appeared to do nothing. The map band is the one
+              // region that is always visible above the sheet.
+              <View
+                style={styles.mapStatus}
+                accessibilityRole="summary"
+                accessibilityLiveRegion="polite"
+              >
+                <Text style={styles.mapStatusText} numberOfLines={3}>{locationMessage}</Text>
+              </View>
+            ) : null}
             {mapError ? (
               <View style={styles.mapStatus} accessibilityRole="summary">
                 <Text style={styles.mapStatusText} numberOfLines={2}>
@@ -455,6 +467,7 @@ const styles = StyleSheet.create({
     minHeight: 24,
     justifyContent: "flex-end",
     paddingBottom: 3,
+    gap: 6,
   },
   mapStatus: {
     alignSelf: "flex-start",
@@ -510,7 +523,6 @@ const styles = StyleSheet.create({
   },
   chipIcon: { color: "#647067", fontSize: 11, fontWeight: "700" },
   chipText: { color: colors.text.ink, fontSize: 10, fontWeight: "700", flexShrink: 1 },
-  cardStatus: { color: "#56665B", fontSize: 10, lineHeight: 13, fontWeight: "600" },
   ctaBar: {
     flexShrink: 0,
     gap: 5,
