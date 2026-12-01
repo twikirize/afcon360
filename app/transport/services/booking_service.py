@@ -749,6 +749,28 @@ class BookingService:
                 # 5-minute grace absorbs this call's own processing latency.
                 pickup_time = datetime.now(timezone.utc)
 
+            # Every quote-bound Booking-first confirmation must still
+            # have a currently dispatchable Driver/vehicle for the exact class.
+            # For scheduled rides this is only a present-day snapshot, not a
+            # promise of future supply; dispatch checks again in its lead window.
+            from app.transport.services.matching_service import MatchingService
+            matchable = MatchingService.matchable_candidates_for_trip(
+                pickup_location=pickup_snapshot,
+                service_type=service_key,
+                vehicle_class=str(getattr(chosen_class, "value", chosen_class)),
+                passenger_count=int(sanitized_data.get("passenger_count") or 1),
+            )
+            if not matchable:
+                raise ValidationError(
+                    message=(
+                        "The selected vehicle option is no longer available "
+                        "for this pickup and passenger count. Review the ride "
+                        "options and choose an available class."
+                    ),
+                    field="vehicle_class",
+                    code="NO_SUPPLY",
+                )
+
             special_req = sanitized_data.get("special_requirements") or {}
             if isinstance(special_req, str):
                 special_req = {"note": special_req}
@@ -790,6 +812,8 @@ class BookingService:
                     "distance_basis": distance_basis,
                     "route_duration_s": route_duration_s,
                     "route_provider": route_provider,
+                    "route_geometry_polyline": route_facts["route_geometry_polyline"],
+                    "route_identity": route_facts["route_identity"],
                     "booking_mode": booking_mode,  # 'instant' | 'scheduled'
                     "pickup_schedule": pickup_schedule_metadata,
                     "trip_fingerprint": _trip_fingerprint(sanitized_data),

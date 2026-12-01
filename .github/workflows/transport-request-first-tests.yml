@@ -402,6 +402,19 @@ jobs:
             echo "Running only the recorded failing tests."
             mapfile -t TARGETS < tests/ci/failed_test_targets.txt
             TARGETS+=(
+              # PR #167: execute the route-bound quote, persistence and
+              # authenticated Driver route tests on both PostgreSQL versions.
+              tests/test_fare_quote_route_snapshot.py
+              tests/test_transport_booking_geocoding.py
+              tests/test_transport_booking_route_path.py
+              tests/test_transport_ride_options.py
+              tests/transport/test_road_distance_service.py
+              tests/test_transport_road_route_preview_frontend.py
+              tests/transport/test_ride_request_create.py
+              tests/transport/test_driver_offer_contract.py
+              tests/transport/test_driver_route_service.py
+              tests/auth/test_mobile_transport_booking_parity_api.py
+              tests/auth/test_mobile_driver_core_parity_api.py
               tests/transport/test_supply00_override.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py
@@ -416,14 +429,9 @@ jobs:
               tests/notifications/test_sms_service_adapter.py
               tests/notifications/test_shared_email_configuration.py
               tests/notifications/test_custom_channel_fallback.py
-              tests/test_transport_concurrent_claim.py::TestOfferService::test_sweep_expired_cleans_index
               tests/transport/test_driver_console.py
-              tests/transport/test_ride_request_create.py
-              tests/transport/test_driver_offer_contract.py
               tests/test_transport_frontend_contracts.py
               tests/test_transport_route_preview.py
-              tests/test_transport_road_route_preview_frontend.py
-              tests/test_transport_ride_options.py
               tests/test_geo_service_areas.py
               tests/test_geo_service_area_api.py
               tests/test_transport_matching_distance.py

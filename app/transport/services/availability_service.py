@@ -22,7 +22,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, false, func, or_, select
 
 from app.extensions import db
 from app.transport.models import (
@@ -77,100 +77,381 @@ def _freshness_cutoff() -> datetime:
     )
 
 
-def _available_vehicle_ids() -> List[int]:
-    """IDs of vehicles that pass every availability gate right now.
+def vehicle_source_is_authorized(
+    driver_id: int,
+    vehicle_id: int,
+    service_type: str,
+    *,
+    lock: bool = False,
+) -> bool:
+    """Revalidate the legal vehicle source at the final atomic claim boundary.
 
-    Kept separate from the counting query so callers that need the actual
-    vehicles (ETA calculation, dispatch seeding) reuse the exact same
-    predicate — no drift between "what we count" and "what we use".
+    Discovery excludes invalid source relationships; this second check closes
+    the offer/acceptance race if a fleet membership or marketplace contract
+    is revoked after the offer was created.
     """
+    from app.transport.models import (
+        ContractStatus,
+        OrganisationTransportProfile,
+        VehicleContract,
+        organisation_drivers,
+    )
+
+    driver = db.session.get(DriverProfile, driver_id)
+    if driver is None or driver.is_deleted:
+        return False
+
+    vehicle_query = Vehicle.query.filter_by(id=vehicle_id, is_deleted=False)
+    if lock:
+        vehicle_query = vehicle_query.with_for_update()
+    vehicle = vehicle_query.first()
+    if (
+        vehicle is None
+        or str(vehicle.status).lower() != "active"
+        or not bool(vehicle.is_available)
+        or bool(vehicle.is_reserved)
+    ):
+        return False
+
+    owner_type = str(vehicle.owner_type or "").strip().lower()
+    owner_id = int(vehicle.owner_id)
+    if owner_type == "driver":
+        return owner_id == int(driver.id)
+    if owner_type == "user" and owner_id == int(driver.user_id):
+        return True
+
+    service_key = str(getattr(service_type, "value", service_type) or "").lower()
+    capability_field = {
+        "on_demand": "can_provide_on_demand",
+        "airport_arrival": "can_provide_airport_transfers",
+        "airport_departure": "can_provide_airport_transfers",
+        "stadium_shuttle": "can_provide_stadium_shuttles",
+        "hotel_transfer": "can_provide_hotel_transfers",
+        "city_tour": "can_provide_city_tours",
+        "custom_tour": "can_provide_city_tours",
+    }.get(service_key)
+
+    if owner_type == "organisation" and capability_field:
+        org_query = OrganisationTransportProfile.query.filter_by(
+            organisation_id=owner_id,
+            is_deleted=False,
+            accepts_bookings=True,
+            is_suspended=False,
+            compliance_status=CentralComplianceStatus.APPROVED,
+        )
+        if lock:
+            org_query = org_query.with_for_update()
+        org = org_query.first()
+        if org is None or not bool(getattr(org, capability_field, False)):
+            return False
+
+        membership_stmt = (
+            db.session.query(organisation_drivers.c.id)
+            .filter(
+                organisation_drivers.c.organisation_id == org.id,
+                organisation_drivers.c.driver_id == driver.id,
+                organisation_drivers.c.is_active.is_(True),
+                organisation_drivers.c.left_at.is_(None),
+            )
+        )
+        if lock:
+            membership_stmt = membership_stmt.with_for_update()
+        return membership_stmt.first() is not None
+
+    if owner_type == "user":
+        contract_stmt = VehicleContract.query.filter(
+            VehicleContract.vehicle_id == vehicle.id,
+            VehicleContract.driver_id == driver.id,
+            VehicleContract.owner_id == owner_id,
+            VehicleContract.status == ContractStatus.ACTIVE,
+            VehicleContract.is_deleted.is_(False),
+            VehicleContract.start_date <= datetime.now(timezone.utc),
+            or_(
+                VehicleContract.end_date.is_(None),
+                VehicleContract.end_date > datetime.now(timezone.utc),
+            ),
+            VehicleContract.actual_end_date.is_(None),
+        )
+        if lock:
+            contract_stmt = contract_stmt.with_for_update()
+        return contract_stmt.first() is not None
+
+    return False
+
+
+def available_candidates(
+    *,
+    service_type: str = "on_demand",
+    passenger_count: int = 1,
+    vehicle_class: Optional[str] = None,
+    zone: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Return the canonical, currently dispatchable driver/vehicle pairs.
+
+    This is deliberately a *read-only discovery* query. It creates no offer,
+    request, reservation, notification or lock that survives the statement.
+    MatchingService applies the exact same pickup-area and ranking rules to
+    this set before either Rider discovery or Driver dispatch can use it.
+
+    A driver with zero or multiple active DriverVehicleHistory rows is
+    excluded. The vehicle's actual class and seating capacity—not the
+    driver's profile declaration alone—determine the offered category.
+    """
+    try:
+        requested_passengers = int(passenger_count)
+    except (TypeError, ValueError):
+        return []
+    if isinstance(passenger_count, bool) or requested_passengers < 1:
+        return []
+
+    service_key = str(getattr(service_type, "value", service_type) or "").strip().lower()
+    if not service_key:
+        return []
+
+    class_value = None
+    if vehicle_class:
+        class_value = str(getattr(vehicle_class, "value", vehicle_class)).strip().lower()
+        try:
+            class_value = CentralVehicleClass(class_value).value
+        except ValueError:
+            return []
+
+    # Fail closed on ambiguous driver assignments. The partial unique index
+    # protects one active assignment per vehicle; this grouped predicate also
+    # excludes a driver with multiple active vehicles without requiring a
+    # schema migration.
+    single_active_assignment = (
+        select(
+            DriverVehicleHistory.driver_id.label("driver_id"),
+            func.count(DriverVehicleHistory.id).label("active_assignment_count"),
+        )
+        .where(
+            DriverVehicleHistory.ended_at.is_(None),
+            DriverVehicleHistory.is_deleted.is_(False),
+        )
+        .group_by(DriverVehicleHistory.driver_id)
+        .having(func.count(DriverVehicleHistory.id) == 1)
+        .subquery()
+    )
+    single_active_vehicle_assignment = (
+        select(
+            DriverVehicleHistory.vehicle_id.label("vehicle_id"),
+            func.count(DriverVehicleHistory.id).label("active_assignment_count"),
+        )
+        .where(
+            DriverVehicleHistory.ended_at.is_(None),
+            DriverVehicleHistory.is_deleted.is_(False),
+        )
+        .group_by(DriverVehicleHistory.vehicle_id)
+        .having(func.count(DriverVehicleHistory.id) == 1)
+        .subquery()
+    )
+
     fresh = _freshness_cutoff()
+    source_now = datetime.now(timezone.utc)
+    from app.transport.models import (
+        ContractStatus,
+        OrganisationTransportProfile,
+        VehicleContract,
+        organisation_drivers,
+    )
+
+    # Vehicle assignment alone is not sufficient to prove commercial
+    # authority. Validate the owner/source path as well:
+    # - driver-owned (including a Driver's own User-owned vehicle);
+    # - fleet-owned with approved, active organisation capability and active
+    #   Driver membership;
+    # - marketplace-owned by a User with a live ACTIVE contract for this
+    #   exact Driver/vehicle pair.
+    capability_field = {
+        "on_demand": "can_provide_on_demand",
+        "airport_arrival": "can_provide_airport_transfers",
+        "airport_departure": "can_provide_airport_transfers",
+        "stadium_shuttle": "can_provide_stadium_shuttles",
+        "hotel_transfer": "can_provide_hotel_transfers",
+        "city_tour": "can_provide_city_tours",
+        "custom_tour": "can_provide_city_tours",
+    }.get(service_key)
+
+    if capability_field:
+        org_capability = getattr(OrganisationTransportProfile, capability_field)
+        org_source_eligible = exists(
+            select(OrganisationTransportProfile.id)
+            .select_from(OrganisationTransportProfile)
+            .join(
+                organisation_drivers,
+                organisation_drivers.c.organisation_id == OrganisationTransportProfile.id,
+            )
+            .where(
+                OrganisationTransportProfile.organisation_id == Vehicle.owner_id,
+                OrganisationTransportProfile.is_deleted.is_(False),
+                OrganisationTransportProfile.compliance_status == CentralComplianceStatus.APPROVED,
+                OrganisationTransportProfile.accepts_bookings.is_(True),
+                OrganisationTransportProfile.is_suspended.is_(False),
+                org_capability.is_(True),
+                organisation_drivers.c.driver_id == DriverProfile.id,
+                organisation_drivers.c.is_active.is_(True),
+                organisation_drivers.c.left_at.is_(None),
+            )
+        )
+    else:
+        org_source_eligible = false()
+
+    marketplace_contract_eligible = exists(
+        select(VehicleContract.id).where(
+            VehicleContract.vehicle_id == Vehicle.id,
+            VehicleContract.driver_id == DriverProfile.id,
+            VehicleContract.owner_id == Vehicle.owner_id,
+            VehicleContract.status == ContractStatus.ACTIVE,
+            VehicleContract.is_deleted.is_(False),
+            VehicleContract.start_date <= source_now,
+            or_(
+                VehicleContract.end_date.is_(None),
+                VehicleContract.end_date > source_now,
+            ),
+            VehicleContract.actual_end_date.is_(None),
+        )
+    )
+
+    source_eligible = or_(
+        and_(
+            Vehicle.owner_type == "driver",
+            Vehicle.owner_id == DriverProfile.id,
+        ),
+        and_(
+            Vehicle.owner_type == "user",
+            Vehicle.owner_id == DriverProfile.user_id,
+        ),
+        and_(
+            Vehicle.owner_type == "organisation",
+            org_source_eligible,
+        ),
+        and_(
+            Vehicle.owner_type == "user",
+            marketplace_contract_eligible,
+        ),
+    )
+
     stmt = (
-        select(Vehicle.id)
+        select(DriverProfile, Vehicle)
+        .join(
+            single_active_assignment,
+            single_active_assignment.c.driver_id == DriverProfile.id,
+        )
         .join(
             DriverVehicleHistory,
             and_(
-                DriverVehicleHistory.vehicle_id == Vehicle.id,
+                DriverVehicleHistory.driver_id == DriverProfile.id,
                 DriverVehicleHistory.ended_at.is_(None),
                 DriverVehicleHistory.is_deleted.is_(False),
             ),
         )
-        .join(DriverProfile, DriverProfile.id == DriverVehicleHistory.driver_id)
+        .join(
+            single_active_vehicle_assignment,
+            single_active_vehicle_assignment.c.vehicle_id == DriverVehicleHistory.vehicle_id,
+        )
+        .join(
+            Vehicle,
+            and_(
+                Vehicle.id == DriverVehicleHistory.vehicle_id,
+                Vehicle.is_deleted.is_(False),
+                Vehicle.status == "active",
+                Vehicle.is_available.is_(True),
+                Vehicle.is_reserved.is_(False),
+            ),
+        )
         .where(
-            Vehicle.is_deleted.is_(False),
-            Vehicle.status == "active",
             DriverProfile.is_deleted.is_(False),
             DriverProfile.is_online.is_(True),
             DriverProfile.is_available.is_(True),
             DriverProfile.compliance_status == CentralComplianceStatus.APPROVED,
             DriverProfile.location_updated_at.isnot(None),
             DriverProfile.location_updated_at >= fresh,
+            DriverProfile.last_location.isnot(None),
+            DriverProfile.service_types.contains([service_key]),
+            DriverProfile.max_passenger_capacity >= requested_passengers,
+            Vehicle.passenger_capacity >= requested_passengers,
+            source_eligible,
             ~_driver_engaged_elsewhere(),
             ~_vehicle_engaged_elsewhere(),
         )
     )
-    return [int(r[0]) for r in db.session.execute(stmt).all()]
+    if class_value:
+        stmt = stmt.where(
+            Vehicle.vehicle_class == CentralVehicleClass(class_value),
+            DriverProfile.vehicle_classes.contains([class_value]),
+        )
+    if zone:
+        stmt = stmt.where(DriverProfile.operational_zones.contains([str(zone)]))
 
+    rows = db.session.execute(stmt).all()
+    candidates: List[Dict[str, Any]] = []
+    for driver, vehicle in rows:
+        actual_class = str(getattr(vehicle.vehicle_class, "value", vehicle.vehicle_class)).lower()
+        driver_classes = [
+            str(getattr(item, "value", item)).strip().lower()
+            for item in (driver.vehicle_classes or [])
+        ]
+        driver_services = [
+            str(getattr(item, "value", item)).strip().lower()
+            for item in (driver.service_types or [])
+        ]
+        # Driver vehicle-class preferences are an additional eligibility
+        # gate, not a replacement for the actual active vehicle class.
+        if actual_class not in driver_classes or service_key not in driver_services:
+            continue
+        updated_at = driver.location_updated_at
+        candidates.append({
+            "driver_id": int(driver.id),
+            "driver_code": driver.driver_code,
+            "vehicle_id": int(vehicle.id),
+            "vehicle_class": actual_class,
+            "vehicle_classes": driver_classes,
+            "service_types": driver_services,
+            "current_location": driver.last_location,
+            "location_updated_at": (
+                updated_at.isoformat() if hasattr(updated_at, "isoformat")
+                else str(updated_at)
+            ),
+            "average_rating": float(driver.average_rating or 0),
+            "acceptance_rate": float(driver.acceptance_rate or 0),
+            "passenger_capacity": int(vehicle.passenger_capacity or 0),
+            "driver_passenger_capacity": int(driver.max_passenger_capacity or 0),
+            "luggage_capacity": int(vehicle.luggage_capacity or 0),
+        })
+    return candidates
+
+
+def _available_vehicle_ids() -> List[int]:
+    """IDs for the canonical current on-demand vehicle supply."""
+    return [
+        int(candidate["vehicle_id"])
+        for candidate in available_candidates(service_type="on_demand", passenger_count=1)
+    ]
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
 def available_by_class() -> List[Dict[str, Any]]:
-    """Available vehicle counts, min/max capacities, per vehicle class.
-
-    One row per class that has at least one available vehicle right now.
-    Empty list means nothing is available — the caller must render an
-    honest empty state, not a fallback.
-    """
-    fresh = _freshness_cutoff()
-    stmt = (
-        select(
-            Vehicle.vehicle_class,
-            func.count(Vehicle.id).label("available_count"),
-            func.min(Vehicle.passenger_capacity).label("cap_min"),
-            func.max(Vehicle.passenger_capacity).label("cap_max"),
-            func.min(Vehicle.luggage_capacity).label("lug_min"),
-            func.max(Vehicle.luggage_capacity).label("lug_max"),
-        )
-        .join(
-            DriverVehicleHistory,
-            and_(
-                DriverVehicleHistory.vehicle_id == Vehicle.id,
-                DriverVehicleHistory.ended_at.is_(None),
-                DriverVehicleHistory.is_deleted.is_(False),
-            ),
-        )
-        .join(DriverProfile, DriverProfile.id == DriverVehicleHistory.driver_id)
-        .where(
-            Vehicle.is_deleted.is_(False),
-            Vehicle.status == "active",
-            DriverProfile.is_deleted.is_(False),
-            DriverProfile.is_online.is_(True),
-            DriverProfile.is_available.is_(True),
-            DriverProfile.compliance_status == CentralComplianceStatus.APPROVED,
-            DriverProfile.location_updated_at.isnot(None),
-            DriverProfile.location_updated_at >= fresh,
-            ~_driver_engaged_elsewhere(),
-            ~_vehicle_engaged_elsewhere(),
-        )
-        .group_by(Vehicle.vehicle_class)
-    )
-    rows = db.session.execute(stmt).all()
+    """Current on-demand supply summary from the canonical candidate pool."""
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for candidate in available_candidates(service_type="on_demand", passenger_count=1):
+        grouped.setdefault(candidate["vehicle_class"], []).append(candidate)
     return [
         {
-            "vehicle_class": row.vehicle_class,
-            "available_count": int(row.available_count or 0),
+            "vehicle_class": vc,
+            "available_count": len(items),
             "capacity": {
-                "min": int(row.cap_min or 0),
-                "max": int(row.cap_max or 0),
+                "min": min(item["passenger_capacity"] for item in items),
+                "max": max(item["passenger_capacity"] for item in items),
             },
             "luggage": {
-                "min": int(row.lug_min or 0),
-                "max": int(row.lug_max or 0),
+                "min": min(item["luggage_capacity"] for item in items),
+                "max": max(item["luggage_capacity"] for item in items),
             },
         }
-        for row in rows
+        for vc, items in sorted(grouped.items())
     ]
 
 

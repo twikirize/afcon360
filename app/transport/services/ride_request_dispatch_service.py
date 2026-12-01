@@ -325,6 +325,7 @@ class RideRequestDispatchService:
                 ).get("estimated_duration_minutes"),
                 "route_duration_s": (request.request_metadata or {}).get("route_duration_s"),
                 "route_provider": (request.request_metadata or {}).get("route_provider"),
+                "route_identity": (request.request_metadata or {}).get("route_identity"),
             })
         return offers
 
@@ -339,11 +340,26 @@ class RideRequestDispatchService:
         attempt.outcome_detail = detail
 
         meta = dict(cycle.cycle_metadata or {})
-        pool = meta.get("ranked_pool") if isinstance(meta.get("ranked_pool"), list) else []
         previous = OfferAttempt.query.filter_by(cycle_id=cycle.id).all()
         if cls._close_cycle_at_deadline(request, cycle, now):
             return None
         used = {int(row.driver_id) for row in previous}
+
+        # Rebuild eligibility before each subsequent offer. The ranked pool
+        # saved when search began is an ordering snapshot, not a lease on a
+        # Driver's online state, vehicle, contract, location or capacity.
+        from app.transport.services.matching_service import MatchingService
+        _, fresh_ranked = MatchingService._ranked_candidates(cls._proxy(request))
+        fresh_pool = cls._candidate_snapshot(
+            fresh_ranked[:MatchingService.MATCHING_POOL_SIZE]
+        )
+        for rank, item in enumerate(fresh_pool, start=1):
+            item["rank"] = rank
+        pool = fresh_pool
+        meta["ranked_pool"] = pool
+        meta["pool_refreshed_at"] = now.isoformat()
+        cycle.cycle_metadata = meta
+
         candidate = next(
             (item for item in pool
              if isinstance(item, dict)
@@ -782,6 +798,8 @@ class RideRequestDispatchService:
                 "distance_basis": metadata.get("distance_basis"),
                 "route_duration_s": metadata.get("route_duration_s"),
                 "route_provider": metadata.get("route_provider"),
+                "route_geometry_polyline": metadata.get("route_geometry_polyline"),
+                "route_identity": metadata.get("route_identity"),
                 "trip_fingerprint": metadata.get("trip_hash"),
                 "payment_timing": "pay_on_completion",
                 "ride_request_public_id": request.public_id,

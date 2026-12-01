@@ -81,6 +81,10 @@ def _make_rich_booking(app, rider_id, *, ref=None, coords_only=False,
             booking_metadata={
                 "vehicle_class": "comfort",
                 "distance_basis": basis,
+                "distance_km": 7.543 if basis == "road_network" else None,
+                "route_duration_s": 1260.0 if basis == "road_network" else None,
+                "route_provider": "test-routing-provider" if basis == "road_network" else None,
+                "route_identity": "a" * 64 if basis == "road_network" else None,
             },
         )
         db.session.add(booking)
@@ -125,12 +129,42 @@ class TestOfferApiContract:
         assert offer["ride_class"] == "comfort"
         assert offer["service_type"] == "on_demand"
         assert offer["passenger_count"] == 2
-        assert offer["distance_km"] == pytest.approx(7.5)
+        assert offer["distance_km"] == pytest.approx(7.543)
         assert offer["distance_basis"] == "road_network"
+        assert offer["route_duration_s"] == pytest.approx(1260.0)
+        assert offer["route_provider"] == "test-routing-provider"
+        assert offer["route_identity"] == "a" * 64
         assert offer["expires_at"] > int(time.time())
         assert 0 < offer["ttl_remaining"] <= 300
         assert offer["vehicle"]["license_plate"] is not None
         assert offer["vehicle"]["make"] == "Toyota"
+
+    def test_road_route_offer_never_falls_back_to_rounded_booking_column(
+            self, app, client, monkeypatch):
+        from app.transport.models import Booking
+
+        driver = _seed_driver(app)
+        vehicle_id = _make_ready(app, driver)
+        rider = _seed_driver(app)
+        _, ref = _make_rich_booking(app, rider.id)
+
+        with app.app_context():
+            booking = Booking.query.filter_by(
+                booking_reference=ref, is_deleted=False
+            ).one()
+            metadata = dict(booking.booking_metadata or {})
+            metadata.pop("distance_km", None)
+            booking.booking_metadata = metadata
+            db.session.commit()
+
+        _offer(app, monkeypatch, ref, driver.driver_profile_id, vehicle_id)
+        _login(client, driver)
+        response = client.get("/api/transport/drivers/me/offers")
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        offer = response.get_json()["data"]["offers"][0]
+        assert offer["distance_basis"] == "road_network"
+        assert offer["distance_km"] is None
 
     def test_internal_ids_not_exposed(self, app, client, monkeypatch):
         driver = _seed_driver(app)
@@ -446,16 +480,15 @@ class TestOfferNotificationContract:
                 .first()
             )
             assert row is not None
-            # The internal integer id lives nowhere in the driver row:
-            # context carries the PUBLIC reference under its own key and
-            # NO booking_id key (1D contract — no ref string masquerading
-            # as an internal id, no Optional[Any]).
+            # The notification context carries the PUBLIC reference under
+            # its own key and no internal booking_id. A public reference may
+            # coincidentally contain the same digits as an internal id, so
+            # compare identity, not arbitrary string substrings.
             assert isinstance(internal_id, int)
-            assert (row.context or {}).get("booking_reference") == ref
-            assert "booking_id" not in (row.context or {})
-            assert str(internal_id) not in str(row.context or {})
-            assert "booking_id" not in (row.context or {}).get(
-                "booking_reference", "")
+            context = row.context or {}
+            assert context.get("booking_reference") == ref
+            assert "booking_id" not in context
+            assert ref != str(internal_id)
             # Still resolves to a driver-facing destination.
             assert row.link == "/transport/driver-dashboard"
             assert row.user_id == driver.id
@@ -554,6 +587,24 @@ class TestLocationEndToEnd:
         """Coordinates passed via form fields (pickup_latitude, etc.) are preserved."""
         from app.transport.models import Booking
 
+        # Booking confirmation now revalidates the same live supply
+        # contract used by fare discovery. Seed an actual assigned vehicle,
+        # online Driver, and fresh server-side GPS before creating the booking.
+        driver = _seed_driver(app)
+        vehicle_id = _make_ready(app, driver)
+        from app.transport.models import DriverProfile
+        from app.transport.services.tracking_service import TrackingService
+        with app.app_context():
+            profile = db.session.get(DriverProfile, driver.driver_profile_id)
+            profile.is_online = True
+            profile.is_available = True
+            TrackingService.update_location(
+                "driver",
+                profile.id,
+                {"latitude": 0.3476, "longitude": 32.5825, "accuracy": 5.0},
+            )
+            db.session.commit()
+
         rider = _seed_driver(app)
         result = self._create_via_service(app, rider.id, {
             "pickup_location": "Kampala Serena",
@@ -566,6 +617,7 @@ class TestLocationEndToEnd:
             "pickup_time": (
                 datetime.now(timezone.utc) + timedelta(hours=3)).isoformat(),
             "service_type": "on_demand",
+            "vehicle_class": "comfort",
         })
         assert result["success"] is True, result
         ref = result["data"]["booking_reference"]
@@ -580,8 +632,6 @@ class TestLocationEndToEnd:
             assert "address" not in stored.pickup_location
             assert stored.pickup_location["latitude"] == pytest.approx(0.3476)
 
-        driver = _seed_driver(app)
-        vehicle_id = _make_ready(app, driver)
         _offer(app, monkeypatch, ref, driver.driver_profile_id, vehicle_id)
         _login(client, driver)
 

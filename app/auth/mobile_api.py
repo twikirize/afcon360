@@ -1192,7 +1192,8 @@ def mobile_create_transport_booking():
     try:
         result = get_booking_service().create_booking(user.id, booking_data)
     except ValidationError as exc:
-        return _error("booking_rejected", exc.message, 400)
+        code = exc.code or "booking_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error(
             "booking_unavailable",
@@ -1317,7 +1318,8 @@ def mobile_create_ride_request():
     except IdempotencyConflictError as exc:
         return _error("idempotency_conflict", exc.message, 409)
     except ValidationError as exc:
-        return _error("ride_request_rejected", exc.message, 400)
+        code = exc.code or "ride_request_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error("ride_request_unavailable", "Ride request service is temporarily unavailable.", 503)
     except Exception:
@@ -2436,6 +2438,34 @@ def mobile_driver_active_trip():
             "can_mark_no_show": bool(trip_facts.get("can_mark_no_show", False)),
         },
     }), 200
+
+
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/route")
+@_bearer_required("driver")
+def mobile_driver_trip_route(booking_reference):
+    """Return only the accepted passenger route for this assigned driver."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_passenger_route_response
+    payload, response_status = _driver_passenger_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/pickup-route")
+@_bearer_required("driver")
+def mobile_driver_trip_pickup_route(booking_reference):
+    """Return the separate road route/ETA from Driver's fresh location to pickup."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_pickup_route_response
+    payload, response_status = _driver_pickup_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
 
 
 @mobile_api_bp.get("/driver/trips")

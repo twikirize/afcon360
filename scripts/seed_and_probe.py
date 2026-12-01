@@ -97,6 +97,7 @@ with app.app_context():
             distance_km=route["distance_km"],
             route_duration_s=route["duration_s"],
             route_provider=route["provider"],
+            route_geometry=route["geometry"],
             quoted_at=quoted_at,
         )
         return payload

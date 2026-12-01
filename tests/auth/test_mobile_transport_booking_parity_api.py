@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def _authenticated_mobile_user(monkeypatch, user):
     from app.auth import mobile_api
@@ -83,7 +85,78 @@ def _prepare_booking_gate(monkeypatch, user):
     )
 
 
+def _seed_matchable_rider_quote_supply(app, latitude=0.3136, longitude=32.5811):
+    """Native fare discovery must be tested against actual dispatchable supply."""
+    import uuid
+    from datetime import datetime, timezone
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        DriverVehicleHistory,
+        Vehicle,
+        VerificationTier,
+    )
+    from app.transport.services.tracking_service import TrackingService
+
+    with app.app_context():
+        suffix = uuid.uuid4().hex[:8]
+        user = User(
+            username=f"native_supply_{suffix}",
+            email=f"native_supply_{suffix}@test.example.com",
+            is_active=True,
+        )
+        user.set_password("TestPassword123!")
+        db.session.add(user)
+        db.session.flush()
+        driver = DriverProfile(
+            user_id=user.id,
+            driver_code=f"NATIVE-{suffix.upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        db.session.add(driver)
+        db.session.flush()
+        TrackingService.update_location(
+            "driver", driver.id,
+            {"latitude": latitude, "longitude": longitude},
+        )
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=driver.id,
+            license_plate=f"UG-NATIVE-{suffix.upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class="comfort",
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver.id,
+            vehicle_id=vehicle.id,
+            assignment_reason="test_native_ride_options",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
+        db.session.commit()
+
+
 def test_native_ride_options_returns_the_same_geo_road_quote(client, monkeypatch):
+    _seed_matchable_rider_quote_supply(client.application)
     from app.geo.interfaces import GeoPoint, RouteResult
     from app.transport.services import road_distance_service
 
@@ -130,6 +203,17 @@ def test_native_ride_options_returns_the_same_geo_road_quote(client, monkeypatch
     quote = data["options"][0]["quote_token"]
     assert isinstance(quote, str) and quote
     assert data["options"][0]["fare_total"] > 0
+
+    from app.transport.services.fare_quote_service import (
+        load_fare_quote,
+        road_measurements_from_quote,
+    )
+    with client.application.app_context():
+        route_facts = road_measurements_from_quote(load_fare_quote(quote))
+    assert route_facts["route_identity"] == data["route_identity"]
+    assert route_facts["route_geometry"] == data["route_geometry"]
+    assert route_facts["distance_km"] == pytest.approx(data["distance_km"])
+    assert route_facts["route_duration_s"] == pytest.approx(data["duration_s"])
 
 
 def test_native_scheduled_airport_booking_uses_booking_service_without_early_dispatch(
