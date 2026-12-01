@@ -21,9 +21,12 @@ type PlaceSearchFieldProps = {
   /** Optional leading mark and trailing action inside the input. */
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
+  /** Lets the host screen react to the software keyboard taking the window. */
+  onFocus?: () => void;
+  onBlur?: () => void;
 };
 
-export function PlaceSearchField({ label, value, placeholder, onValue, onSelect, accessory, leading, trailing }: PlaceSearchFieldProps) {
+export function PlaceSearchField({ label, value, placeholder, onValue, onSelect, accessory, leading, trailing, onFocus, onBlur }: PlaceSearchFieldProps) {
   const [searchState, setSearchState] = useState<PlaceSearchState>(EMPTY_PLACE_SEARCH_STATE);
   const selectedLabelQuery = useRef<string | null>(null);
   const query = value.trim().replace(/\s+/g, " ");
@@ -148,6 +151,8 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
           style={styles.input}
           placeholder={placeholder}
           placeholderTextColor={colors.text.muted}
+          onFocus={onFocus}
+          onBlur={onBlur}
           accessibilityLabel={label}
           accessibilityHint="Enter at least two characters, then choose a verified place from the suggestions."
           autoCorrect={false}

@@ -60,6 +60,10 @@ function LocationPin({ color }: { color: string }) {
   );
 }
 
+// While a search field owns the keyboard the sheet keeps only its action bar:
+// the next-step hint and the primary button, with no scrolled content.
+const ACTION_BAR_HEIGHT = 118;
+
 /** AFCON360 rider picker: brand, floating search, map and fixed booking sheet. */
 export function RideWhere({
   pickup,
@@ -99,6 +103,13 @@ export function RideWhere({
   const mapOverlap = veryCompact ? 60 : 78;
   const mapTop = 50 + searchHeight - mapOverlap;
   const mapBottom = sheetHeight - mapOverlap;
+
+  // The software keyboard takes the window down to roughly the brand row plus
+  // the action bar. While a field owns the keyboard the search card takes the
+  // room and the sheet keeps only its action bar, so the results the rider is
+  // reading and the next step both stay on screen.
+  const [activeField, setActiveField] = useState<"pickup" | "destination" | null>(null);
+  const searchMode = activeField !== null;
 
   const mapBlurTarget = useRef<ComponentRef<typeof View>>(null!);
   const [mapReady, setMapReady] = useState(false);
@@ -194,7 +205,8 @@ export function RideWhere({
           radius={23}
           blurAmount={24}
           blurTarget={mapBlurTarget}
-          style={[styles.searchCard, { height: searchHeight }]}
+          tint="rgba(255,255,255,0.72)"
+          style={[styles.searchCard, searchMode ? styles.searchCardExpanded : { height: searchHeight }]}
           contentStyle={styles.searchGlassContent}
         >
           <ScrollView
@@ -210,6 +222,8 @@ export function RideWhere({
               placeholder="Search pickup"
               onValue={onPickupTextChange}
               onSelect={onPickupSelect}
+              onFocus={() => setActiveField("pickup")}
+              onBlur={() => setActiveField(current => (current === "pickup" ? null : current))}
               leading={<LocationPin color="#29A96B" />}
               trailing={
                 <Pressable
@@ -229,6 +243,8 @@ export function RideWhere({
               placeholder="Where to?"
               onValue={onDropoffTextChange}
               onSelect={onDropoffSelect}
+              onFocus={() => setActiveField("destination")}
+              onBlur={() => setActiveField(current => (current === "destination" ? null : current))}
               leading={<LocationPin color="#DF645C" />}
             />
 
@@ -248,41 +264,50 @@ export function RideWhere({
           </ScrollView>
         </GlassView>
 
-        <View style={styles.mapGap} pointerEvents="box-none">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Use my current location as pickup"
-            accessibilityState={{ disabled: locationBusy }}
-            disabled={locationBusy}
-            onPress={onUseCurrentLocation}
-            style={styles.locationButton}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            {locationBusy ? (
-              <ActivityIndicator color={colors.brand.emerald} size="small" />
-            ) : (
-              <Text style={styles.locationArrow}>➤</Text>
-            )}
-            <Text style={styles.locationButtonText}>
-              {locationBusy ? "Locating…" : "Use my current location"}
-            </Text>
-          </Pressable>
-        </View>
+        {!searchMode ? (
+          <View style={styles.mapGap} pointerEvents="box-none">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Use my current location as pickup"
+              accessibilityState={{ disabled: locationBusy }}
+              disabled={locationBusy}
+              onPress={onUseCurrentLocation}
+              style={styles.locationButton}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              {locationBusy ? (
+                <ActivityIndicator color={colors.brand.emerald} size="small" />
+              ) : (
+                <Text style={styles.locationArrow}>➤</Text>
+              )}
+              <Text style={styles.locationButtonText}>
+                {locationBusy ? "Locating…" : "Use my current location"}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
 
-        <Text style={styles.mapFootnote} numberOfLines={1} pointerEvents="none">
-          © OpenStreetMap contributors · Driving route and road distance appear with ride options
-        </Text>
+        {!searchMode ? (
+          <Text style={styles.mapFootnote} numberOfLines={1} pointerEvents="none">
+            © OpenStreetMap contributors · Driving route and road distance appear with ride options
+          </Text>
+        ) : null}
 
         <GlassView
           radius={28}
           blurAmount={22}
           blurTarget={mapBlurTarget}
-          style={[styles.sheet, { height: sheetHeight }]}
+          tint="rgba(255,255,255,0.72)"
+          style={[
+            styles.sheet,
+            { height: searchMode ? ACTION_BAR_HEIGHT : sheetHeight },
+            searchMode && styles.sheetActionOnly,
+          ]}
           contentStyle={styles.sheetInner}
         >
-          <View style={styles.sheetHandle} />
+          <View style={[styles.sheetHandle, searchMode && styles.hidden]} />
           <ScrollView
-            style={styles.sheetScroll}
+            style={[styles.sheetScroll, searchMode && styles.hidden]}
             contentContainerStyle={styles.sheetScrollContent}
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
@@ -327,7 +352,7 @@ export function RideWhere({
             {reverseAttribution ? <Text style={styles.attribution}>{reverseAttribution}</Text> : null}
           </ScrollView>
 
-          <View style={styles.ctaBar}>
+          <View style={[styles.ctaBar, searchMode && styles.ctaBarActionOnly]}>
             <Text style={styles.ctaHint} numberOfLines={2}>{ctaHint}</Text>
             <Pressable
               accessibilityRole="button"
@@ -401,6 +426,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   searchCard: { flexShrink: 0, minHeight: 132 },
+  searchCardExpanded: { flex: 1, flexShrink: 1, minHeight: 0 },
   searchGlassContent: { flex: 1, paddingHorizontal: 13, paddingVertical: 9 },
   searchScroll: { flex: 1, minHeight: 0 },
   searchScrollContent: { gap: 6, paddingBottom: 4 },
@@ -446,6 +472,8 @@ const styles = StyleSheet.create({
   mapFootnote: { color: "#56665B", fontSize: 9, lineHeight: 12, paddingHorizontal: 3, marginTop: -1 },
 
   sheet: { flexShrink: 0, minHeight: 244 },
+  sheetActionOnly: { minHeight: 0 },
+  hidden: { display: "none" },
   sheetInner: { flex: 1, minHeight: 0, paddingHorizontal: 15, paddingTop: 8, paddingBottom: 10 },
   sheetHandle: {
     alignSelf: "center",
@@ -490,6 +518,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "rgba(34,63,44,0.12)",
   },
+  ctaBarActionOnly: { paddingTop: 0, borderTopWidth: 0 },
   ctaHint: { color: "#24342A", fontSize: 10, lineHeight: 13, fontWeight: "700" },
   ctaButton: {
     minHeight: 49,

@@ -162,27 +162,46 @@ export function WebViewMap({ pickup, dropoff, routeGeometry, onMapReady, onMapEr
     };
   }, [onMapError]);
 
-  React.useEffect(() => {
-    const updatePin = (side: "pickup" | "dropoff", value: Place | null) => {
-      const payload = JSON.stringify({ side, value: value ? {
-        label: value.label,
-        latitude: value.latitude,
-        longitude: value.longitude,
-        source: value.source
-      } : null });
-      mapRef.current?.injectJavaScript("window.__afconSetPin&&window.__afconSetPin(" + payload + ");true;");
-    };
-    updatePin("pickup", pickup);
-    updatePin("dropoff", dropoff);
-  }, [pickup, dropoff, origin]);
+  // The first injection happens while the WebView is still loading its document,
+  // so the page has no window.__afconSetPin yet and the message is dropped.
+  // Reopening the picker with a saved pickup then showed no marker and no line.
+  // Pins and route are re-sent together from onLoadEnd and from the page's own
+  // ready message, which are the only two moments the page can receive them.
+  const mapStateRef = React.useRef<{
+    pickup: Place | null;
+    dropoff: Place | null;
+    routeGeometry: RoadRoutePoint[] | null;
+  }>({ pickup, dropoff, routeGeometry: Array.isArray(routeGeometry) ? routeGeometry : null });
+  mapStateRef.current = {
+    pickup,
+    dropoff,
+    routeGeometry: Array.isArray(routeGeometry) ? routeGeometry : null,
+  };
+
+  const injectMapState = React.useCallback(() => {
+    const state = mapStateRef.current;
+    const pinPayload = (side: "pickup" | "dropoff", value: Place | null) => JSON.stringify({
+      side,
+      value: value
+        ? {
+            label: value.label,
+            latitude: value.latitude,
+            longitude: value.longitude,
+            source: value.source,
+          }
+        : null,
+    });
+    mapRef.current?.injectJavaScript(
+      "window.__afconSetPin&&window.__afconSetPin(" + pinPayload("pickup", state.pickup) + ");" +
+      "window.__afconSetPin&&window.__afconSetPin(" + pinPayload("dropoff", state.dropoff) + ");" +
+      "window.__afconSetRoadRoute&&window.__afconSetRoadRoute(" +
+        JSON.stringify(state.routeGeometry) + ");true;"
+    );
+  }, []);
 
   React.useEffect(() => {
-    const geometry = Array.isArray(routeGeometry) ? routeGeometry : null;
-    const payload = JSON.stringify(geometry);
-    mapRef.current?.injectJavaScript(
-      "window.__afconSetRoadRoute&&window.__afconSetRoadRoute(" + payload + ");true;"
-    );
-  }, [routeGeometry, origin]);
+    injectMapState();
+  }, [pickup, dropoff, routeGeometry, origin, injectMapState]);
 
   // The WebView posts JSON strings; handing React Native's raw event object
   // to the caller silently dropped every map tap and pin drag.
@@ -194,13 +213,17 @@ export function WebViewMap({ pickup, dropoff, routeGeometry, onMapReady, onMapEr
       return;
     }
     if (!message || typeof message.type !== "string") return;
-    if (message.type === "map_ready") onMapReady();
+    if (message.type === "map_ready") {
+      onMapReady();
+      // The page can only accept pins and the route once its own script has run.
+      injectMapState();
+    }
     if (message.type === "map_tiles_unavailable" || message.type === "map_library_error") {
       onMapError(MAP_TILE_ERROR_MESSAGE);
       return;
     }
     onMapMessage(message);
-  }, [onMapError, onMapMessage]);
+  }, [injectMapState, onMapError, onMapMessage, onMapReady]);
 
   if (!origin) {
     return (
@@ -221,20 +244,7 @@ export function WebViewMap({ pickup, dropoff, routeGeometry, onMapReady, onMapEr
       scrollEnabled={false}
       nestedScrollEnabled={false}
       onMessage={handleMessage}
-      onLoadEnd={() => {
-        const pickupPayload = JSON.stringify({ side: "pickup", value: pickup ? {
-          label: pickup.label, latitude: pickup.latitude, longitude: pickup.longitude, source: pickup.source
-        } : null });
-        const dropoffPayload = JSON.stringify({ side: "dropoff", value: dropoff ? {
-          label: dropoff.label, latitude: dropoff.latitude, longitude: dropoff.longitude, source: dropoff.source
-        } : null });
-        const routePayload = JSON.stringify(Array.isArray(routeGeometry) ? routeGeometry : null);
-        mapRef.current?.injectJavaScript(
-          "window.__afconSetPin&&window.__afconSetPin(" + pickupPayload + ");" +
-          "window.__afconSetPin&&window.__afconSetPin(" + dropoffPayload + ");" +
-          "window.__afconSetRoadRoute&&window.__afconSetRoadRoute(" + routePayload + ");true;"
-        );
-      }}
+      onLoadEnd={injectMapState}
       onError={() => onMapError(MAP_TILE_ERROR_MESSAGE)}
       style={[styles.fill, style]}
     />
