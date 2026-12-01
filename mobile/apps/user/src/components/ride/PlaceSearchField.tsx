@@ -5,8 +5,6 @@ import { authClient } from "../../services/api";
 import type { Place, GeocodeCandidate, PlaceSearchState } from "./types";
 import {
   normalizePlaceSearchQuery,
-  readPlaceSearchCache,
-  writePlaceSearchCache,
   EMPTY_PLACE_SEARCH_STATE,
   validGeocodeCandidate,
   friendlyError,
@@ -46,18 +44,6 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
       return;
     }
 
-    const cached = readPlaceSearchCache(queryKey);
-    if (cached) {
-      setSearchState({
-        query: queryKey,
-        status: "success",
-        results: cached.results,
-        attribution: cached.attribution,
-        error: null
-      });
-      return;
-    }
-
     let active = true;
     const controller = new AbortController();
     setSearchState({
@@ -74,7 +60,7 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
         results?: unknown;
         attribution?: unknown;
       }>(
-        "/geo/api/geocode?q=" + encodeURIComponent(query) + "&limit=5",
+        "/geo/api/geocode?service=transport&q=" + encodeURIComponent(query) + "&limit=5",
         { signal: controller.signal }
       ).then((data) => {
           if (!active) return;
@@ -86,9 +72,19 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
           if (data.results.length > 0 && candidates.length === 0) {
             throw new Error("AFCON360 could not verify the returned place results. Search again.");
           }
+          const hasFreshTransportVerdicts = candidates.every(candidate =>
+            candidate.service_area &&
+            typeof candidate.service_area.enabled === "boolean" &&
+            typeof candidate.service_area.supported === "boolean"
+          );
+          if (candidates.length > 0 && !hasFreshTransportVerdicts) {
+            throw new Error("AFCON360 could not verify current ride service-area availability. Search again.");
+          }
 
+          // GEO caches provider geocoding server-side, then attaches a fresh
+          // service-area verdict to every response. Do not cache that verdict
+          // in the app: an owner can change a boundary at any time.
           const attribution = typeof data.attribution === "string" ? data.attribution : null;
-          writePlaceSearchCache(queryKey, candidates, attribution);
           setSearchState({
             query: queryKey,
             status: "success",
@@ -115,7 +111,11 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
     };
   }, [query, queryKey]);
 
+  const isUnavailableForTransport = (candidate: GeocodeCandidate) =>
+    candidate.service_area?.enabled === true && candidate.service_area.supported === false;
+
   const selectCandidate = (candidate: GeocodeCandidate) => {
+    if (isUnavailableForTransport(candidate)) return;
     const geocode = { ...candidate };
     selectedLabelQuery.current = normalizePlaceSearchQuery(candidate.label);
     setSearchState({ ...EMPTY_PLACE_SEARCH_STATE, query: selectedLabelQuery.current });
@@ -138,8 +138,11 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
             onValue(nextValue);
           }}
           onSubmitEditing={() => {
-            if (visibleState.status === "success" && visibleState.results[0]) {
-              selectCandidate(visibleState.results[0]);
+            if (visibleState.status === "success") {
+              const firstAvailable = visibleState.results.find(
+                candidate => !isUnavailableForTransport(candidate)
+              );
+              if (firstAvailable) selectCandidate(firstAvailable);
             }
           }}
           style={styles.input}
@@ -175,13 +178,21 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
               key={place.provider + ":" + (place.osm_type ?? "") + ":" +
                 (place.osm_id ?? place.latitude + "," + place.longitude) + ":" + index}
               accessibilityRole="button"
-              accessibilityLabel={place.label}
+              accessibilityState={{ disabled: isUnavailableForTransport(place) }}
+              accessibilityLabel={place.label + (isUnavailableForTransport(place) ? ", not available for rides" : "")}
               accessibilityHint={"Select this result as your " + label.toLowerCase() + "."}
+              disabled={isUnavailableForTransport(place)}
               onPress={() => selectCandidate(place)}
-              style={styles.searchResult}
+              style={[styles.searchResult, isUnavailableForTransport(place) && styles.searchResultUnavailable]}
             >
-              <Text style={styles.searchResultTitle}>{place.label}</Text>
-              <Text style={styles.helperText}>{place.provider}</Text>
+              <Text style={styles.searchResultTitle}>
+                {place.label}{isUnavailableForTransport(place) ? " — Not available for rides" : ""}
+              </Text>
+              <Text style={styles.helperText}>
+                {isUnavailableForTransport(place)
+                  ? place.service_area?.message ?? "Outside an active Transport service area."
+                  : place.provider}
+              </Text>
             </Pressable>
           ))}
         </View>
@@ -231,6 +242,7 @@ const styles = StyleSheet.create({
   errorText: { color: colors.status.error, fontSize: typography.caption.fontSize, lineHeight: typography.caption.lineHeight },
   searchResults: { gap: spacing.xs, marginTop: spacing.xs },
   searchResult: { padding: spacing.sm, backgroundColor: colors.surface.canvas, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border },
+  searchResultUnavailable: { opacity: 0.58 },
   searchResultTitle: { color: colors.text.ink, fontSize: 14, fontWeight: "700" },
   attribution: { color: colors.text.muted, fontSize: 10, marginTop: spacing.xs },
 });

@@ -270,7 +270,7 @@ export function RideWhere({
         </View>
 
         <Text style={styles.mapFootnote} numberOfLines={1} pointerEvents="none">
-          © OpenStreetMap contributors · straight-line distance, not road distance
+          © OpenStreetMap contributors · Driving route and road distance appear with ride options
         </Text>
 
         <GlassView
