@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, ActivityIndicator, StyleSheet, Keyboard } from "react-native";
-import { colors, spacing, radii, typography } from "../../theme/tokens";
+import { colors, spacing, radii, homeDesign } from "../../theme/tokens";
 import { authClient } from "../../services/api";
 import type { Place, GeocodeCandidate, PlaceSearchState } from "./types";
 import {
@@ -9,6 +9,9 @@ import {
   validGeocodeCandidate,
   friendlyError,
 } from "./utils";
+
+const PRIMARY_GREEN = homeDesign.primaryGreen;    // #08702E
+const DEEP_FOREST = homeDesign.primaryGreenDark; // #064322
 
 type PlaceSearchFieldProps = {
   label: string;
@@ -21,9 +24,18 @@ type PlaceSearchFieldProps = {
   /** Optional leading mark and trailing action inside the input. */
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
+  /** Lets the host move the keyboard here, e.g. after the two values swap. */
+  inputRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
+  /** Lets the host screen react to the software keyboard taking the window. */
+  onFocus?: () => void;
+  onBlur?: () => void;
+  /** Hides the label row above the input. The host screen names the field in
+   *  the search header instead, which is what keeps a resting bar one line
+   *  tall and its full width free for the value. */
+  compact?: boolean;
 };
 
-export function PlaceSearchField({ label, value, placeholder, onValue, onSelect, accessory, leading, trailing }: PlaceSearchFieldProps) {
+export function PlaceSearchField({ label, value, placeholder, onValue, onSelect, accessory, leading, trailing, inputRef, onFocus, onBlur, compact = false }: PlaceSearchFieldProps) {
   const [searchState, setSearchState] = useState<PlaceSearchState>(EMPTY_PLACE_SEARCH_STATE);
   const selectedLabelQuery = useRef<string | null>(null);
   const query = value.trim().replace(/\s+/g, " ");
@@ -72,14 +84,10 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
           if (data.results.length > 0 && candidates.length === 0) {
             throw new Error("AFCON360 could not verify the returned place results. Search again.");
           }
-          const hasFreshTransportVerdicts = candidates.every(candidate =>
-            candidate.service_area &&
-            typeof candidate.service_area.enabled === "boolean" &&
-            typeof candidate.service_area.supported === "boolean"
-          );
-          if (candidates.length > 0 && !hasFreshTransportVerdicts) {
-            throw new Error("AFCON360 could not verify current ride service-area availability. Search again.");
-          }
+          // A deployment that predates the Transport annotations returns places
+          // with no service-area verdict at all. Refusing every such result made
+          // place search unusable, so only an explicit "unsupported" verdict
+          // blocks a result; quoting and booking re-check the area server-side.
 
           // GEO caches provider geocoding server-side, then attaches a fresh
           // service-area verdict to every response. Do not cache that verdict
@@ -125,13 +133,20 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
 
   return (
     <View style={styles.fieldGroup}>
-      <View style={styles.labelRow}>
-        <Text style={styles.fieldLabel}>{label}</Text>
-        {accessory}
-      </View>
+      {compact ? null : (
+        <View style={styles.labelRow}>
+          <Text style={styles.fieldLabel}>{label}</Text>
+          {accessory}
+        </View>
+      )}
       <View style={styles.inputShell}>
         {leading ? <View style={styles.leading}>{leading}</View> : null}
+        {/* No caption sits in the bar. While the rider is typing, the field's
+            name and the swap control live in the search card's header; at rest
+            the pin colour and the placeholder carry the meaning. That leaves
+            the trailing corner to the located-as-pickup control alone. */}
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={nextValue => {
             selectedLabelQuery.current = null;
@@ -148,6 +163,8 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
           style={styles.input}
           placeholder={placeholder}
           placeholderTextColor={colors.text.muted}
+          onFocus={onFocus}
+          onBlur={onBlur}
           accessibilityLabel={label}
           accessibilityHint="Enter at least two characters, then choose a verified place from the suggestions."
           autoCorrect={false}
@@ -157,7 +174,7 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
       </View>
       {visibleState.status === "loading" ? (
         <View style={styles.searchStatus}>
-          <ActivityIndicator color={colors.brand.green} />
+          <ActivityIndicator color={PRIMARY_GREEN} />
           <Text style={styles.helperText}>Searching AFCON360 places…</Text>
         </View>
       ) : null}
@@ -205,27 +222,27 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
 }
 
 const styles = StyleSheet.create({
-  fieldGroup: { gap: spacing.sm },
+  fieldGroup: { gap: 5 },
   labelRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacing.sm,
   },
-  fieldLabel: { color: colors.text.ink, fontWeight: "700", fontSize: 13 },
+  fieldLabel: { color: DEEP_FOREST, fontWeight: "800", fontSize: 11, lineHeight: 14 },
   inputShell: {
-    minHeight: 44,
+    minHeight: 45,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    backgroundColor: "rgba(255,255,255,0.94)",
+    gap: 9,
+    backgroundColor: "rgba(255,255,255,0.92)",
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: "rgba(6,67,34,0.12)",
     borderRadius: 15,
-    paddingLeft: 11,
-    paddingRight: 7,
+    paddingLeft: 13,
+    paddingRight: 9,
   },
-  leading: { alignItems: "center", justifyContent: "center" },
+  leading: { alignItems: "center", justifyContent: "center", width: 24 },
   trailing: { alignItems: "center", justifyContent: "center" },
   input: {
     flex: 1,
@@ -233,18 +250,19 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
     borderWidth: 0,
     paddingHorizontal: 0,
-    paddingVertical: 9,
-    color: colors.text.ink,
+    paddingVertical: 8,
+    color: DEEP_FOREST,
     fontSize: 15,
+    fontWeight: "600",
   },
-  searchStatus: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xs },
-  helperText: { color: colors.text.muted, fontSize: typography.caption.fontSize, lineHeight: typography.caption.lineHeight },
-  errorText: { color: colors.status.error, fontSize: typography.caption.fontSize, lineHeight: typography.caption.lineHeight },
-  searchResults: { gap: spacing.xs, marginTop: spacing.xs },
-  searchResult: { padding: spacing.sm, backgroundColor: colors.surface.canvas, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border },
+  searchStatus: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: 3 },
+  helperText: { color: colors.text.muted, fontSize: 10, lineHeight: 14 },
+  errorText: { color: colors.status.error, fontSize: 10, lineHeight: 14 },
+  searchResults: { gap: 3, marginTop: 3 },
+  searchResult: { padding: 7, backgroundColor: colors.surface.canvas, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border },
   searchResultUnavailable: { opacity: 0.58 },
-  searchResultTitle: { color: colors.text.ink, fontSize: 14, fontWeight: "700" },
-  attribution: { color: colors.text.muted, fontSize: 10, marginTop: spacing.xs },
+  searchResultTitle: { color: DEEP_FOREST, fontSize: 13, fontWeight: "700" },
+  attribution: { color: colors.text.muted, fontSize: 9, marginTop: spacing.xs },
 });
 
 export default PlaceSearchField;

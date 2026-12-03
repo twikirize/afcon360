@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import * as Location from "expo-location";
@@ -17,6 +17,7 @@ import { RideWhere } from "./RideWhere";
 import { RideChoose } from "./RideChoose";
 import { RideConfirm } from "./RideConfirm";
 import { RideMatch } from "./RideMatch";
+import { loadRecentDestinations, rememberDestination } from "./recentPlaces";
 import type { Place, Quote, PaymentMethod, RideServiceType, RoadRoutePoint, Stage } from "./types";
 import {
   validCoordinate,
@@ -31,6 +32,10 @@ import {
 // getCurrentPositionAsync, so pressing "Use my current location" left the screen
 // on "locating…" indefinitely. Bound the wait and accept a cached fix.
 const GPS_FIX_TIMEOUT_MS = 12000;
+// A Balanced fix needs satellites. On a desk or in a taxi it often never
+// arrives, while a Low accuracy fix resolves from Wi-Fi and cells in seconds —
+// accurate enough to mean "here" as a pickup.
+const COARSE_FIX_TIMEOUT_MS = 7000;
 const LAST_KNOWN_FIX_MAX_AGE_MS = 2 * 60 * 1000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
@@ -50,6 +55,10 @@ export function RideScreen() {
   const [dropoffText, setDropoffText] = useState("");
   const [pickup, setPickup] = useState<Place | null>(null);
   const [dropoff, setDropoff] = useState<Place | null>(null);
+  const [recentDestinations, setRecentDestinations] = useState<Place[]>([]);
+  // Recents are scoped to the signed-in rider on this device; a guest never
+  // inherits another account's places.
+  const recentScope = user?.public_id || "guest";
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [reverseAttribution, setReverseAttribution] = useState<string | null>(null);
@@ -78,6 +87,16 @@ export function RideScreen() {
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
 
+  useEffect(() => {
+    let active = true;
+    void loadRecentDestinations(recentScope).then(items => {
+      if (active) setRecentDestinations(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [recentScope]);
+
   const resetCommitment = useCallback(() => {
     setQuotes([]);
     setSelectedQuote(null);
@@ -102,13 +121,28 @@ export function RideScreen() {
     } else {
       setDropoff(place);
       setDropoffText(place.label);
+      // Store only a real, resolved destination — not the transient
+      // "Pinned location" placeholder that appears while reverse geocoding.
+      if (place.source !== "map" || place.label !== "Pinned location") {
+        void rememberDestination(recentScope, place).then(items => setRecentDestinations(items));
+      }
     }
     resetCommitment();
-  }, [resetCommitment]);
+  }, [recentScope, resetCommitment]);
 
-  const reverseLabel = useCallback(async (latitude: number, longitude: number, source: "gps" | "map") => {
-    const fallback = (source === "gps" ? "Current location · " : "Pinned location · ") +
-      latitude.toFixed(5) + ", " + longitude.toFixed(5);
+// The field is a single line. A full provider string ("Kololo Terrace,
+// Kampala, Uganda") truncates and raw coordinates read as data, so the visible
+// label is the first place name segment.
+const SHORT_LABEL_MAX = 32;
+function shortPlaceLabel(displayName: string, fallback: string): string {
+  const first = displayName.split(",")[0]?.trim() ?? "";
+  if (!first) return fallback;
+  if (first.length <= SHORT_LABEL_MAX) return first;
+  return first.slice(0, SHORT_LABEL_MAX - 1).trimEnd() + "…";
+}
+
+const reverseLabel = useCallback(async (latitude: number, longitude: number, source: "gps" | "map") => {
+    const fallback = source === "gps" ? "Current location" : "Pinned location";
     let label = fallback;
     let provider = source === "gps" ? "device-gps" : "map-pin";
     try {
@@ -117,7 +151,7 @@ export function RideScreen() {
         "&lon=" + encodeURIComponent(String(longitude))
       );
       if (response.success && response.presentable && response.display_name) {
-        label = response.display_name;
+        label = shortPlaceLabel(response.display_name, fallback);
         provider = response.provider || provider;
       }
       if (response.attribution) setReverseAttribution(response.attribution);
@@ -135,7 +169,7 @@ export function RideScreen() {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
         latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
     const seq = ++mapResolveSeq.current[side];
-    const fallback = "Pinned location · " + latitude.toFixed(5) + ", " + longitude.toFixed(5);
+    const fallback = "Pinned location";
     setResolvedPlace(side, {
       label: fallback,
       latitude,
@@ -205,7 +239,13 @@ export function RideScreen() {
           );
 
       // A stale cached fix still beats sending the rider back to search.
-      const position = live ?? lastKnown;
+      const coarse = live || lastKnown
+        ? null
+        : await withTimeout(
+            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low }),
+            COARSE_FIX_TIMEOUT_MS
+          );
+      const position = live ?? lastKnown ?? coarse;
       if (!position) {
         setLocationMessage("No location fix yet. Search for a place or tap the map to set pickup.");
         return;
@@ -514,6 +554,24 @@ export function RideScreen() {
     pickup, dropoff, selectedQuote, paymentMethod, submitting, schedule,
     scheduledAt, idempotencyKey, serviceType, router
   ]);
+
+  // The stages are internal state, not routes, so the hardware back key has no
+  // navigator entry to pop. Left alone it closes the Activity and throws away a
+  // trip the rider has already typed in, so back walks the stages backwards
+  // instead. While a request is in flight the key is swallowed rather than
+  // silently abandoning a booking that may already exist on the server.
+  useEffect(() => {
+    if (stage === "where") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (stage === "match") {
+        if (!submitting) setStage("choose");
+        return true;
+      }
+      setStage(stage === "confirm" ? "choose" : "where");
+      return true;
+    });
+    return () => subscription.remove();
+  }, [stage, submitting]);
 
   // The picker is a full screen, not a scrolling article: search on top, the
   // map filling whatever is left, and the sticky CTA below the fold-line-free
