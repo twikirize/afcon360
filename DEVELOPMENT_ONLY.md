@@ -18,11 +18,12 @@ customer-facing product contract.
 
 Rules:
 
-1. The route is registered only when the existing `_is_deployed_environment()`
-   decision says the process is not deployed.
-2. It is not registered for `APP_ENV=docker`, `APP_ENV=prod`,
-   `APP_ENV=production`, `FLASK_ENV=production`, or an unspecified environment.
-   The environment check is fail-closed.
+1. The route is registered only for the explicit development allowlist:
+   `APP_ENV=local`, `development`, `testing`, or `phone-preview`; or,
+   when `APP_ENV` is unset, `FLASK_ENV=development` or `testing`.
+2. The shared `_is_deployed_environment()` guard must also say the process is
+   not deployed. Production, Docker, staging, unknown, and fully unspecified
+   environments stay disabled (fail-closed).
 3. The discovery Python modules are excluded from Docker build contexts. The
    production Dockerfile copies the build context, so these exclusions prevent
    those files from entering the resulting container image.
