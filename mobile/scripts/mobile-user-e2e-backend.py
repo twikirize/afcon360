@@ -34,6 +34,25 @@ LOGOUT_TARGET = Path(os.environ.get("AFCON360_E2E_LOGOUT_TARGET", "/tmp/afcon360
 USERNAME = os.environ.get("AFCON360_E2E_USERNAME", "native_e2e_user")
 EMAIL = os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test")
 PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
+
+# Synthetic driver constants
+DRIVER_USERNAME = os.environ.get("AFCON360_E2E_DRIVER_USERNAME", "e2e_test_driver")
+DRIVER_EMAIL = os.environ.get("AFCON360_E2E_DRIVER_EMAIL", "e2e-driver@afcon360.test")
+DRIVER_PASSWORD = os.environ.get("AFCON360_E2E_DRIVER_PASSWORD", "E2eDriverPassword2026")
+DRIVER_PHONE = os.environ.get("AFCON360_E2E_DRIVER_PHONE", "+256700000001")
+DRIVER_CODE = os.environ.get("AFCON360_E2E_DRIVER_CODE", "E2ETESTDRV001")
+VEHICLE_PLATE = os.environ.get("AFCON360_E2E_VEHICLE_PLATE", "E2ETEST001")
+
+# Synthetic pickup coordinates (Kampala area)
+SYNTHETIC_PICKUP_LAT = float(os.environ.get("AFCON360_E2E_PICKUP_LAT", "0.3136"))
+SYNTHETIC_PICKUP_LNG = float(os.environ.get("AFCON360_E2E_PICKUP_LNG", "32.5811"))
+SYNTHETIC_DROPOFF_LAT = float(os.environ.get("AFCON360_E2E_DROPOFF_LAT", "0.3476"))
+SYNTHETIC_DROPOFF_LNG = float(os.environ.get("AFCON360_E2E_DROPOFF_LNG", "32.5825"))
+
+# Location heartbeat interval (seconds)
+HEARTBEAT_INTERVAL = int(os.environ.get("AFCON360_E2E_HEARTBEAT_INTERVAL", "60"))
+
+# GEO fixtures
 GEO_FIXTURES_ENABLED = os.environ.get("AFCON360_E2E_GEO_FIXTURES") == "1"
 GEO_FIXTURE_URL = "http://127.0.0.1:5101"
 
@@ -487,7 +506,6 @@ def seed_user(app) -> None:
         print("MOBILE_E2E_SYNTHETIC_USER_SEEDED_WITH_PROFILE_KYC_AND_CASH", flush=True)
 
 
-
 _E2E_HEARTBEAT_INTERVAL_SECONDS = max(
     15, int(os.environ.get("AFCON360_E2E_HEARTBEAT_INTERVAL", "60"))
 )
@@ -539,8 +557,8 @@ def _start_synthetic_driver_location_heartbeat(app) -> None:
 
     from app.identity.models.user import User
     from app.transport.models import DriverProfile
-    from app.transport.services.matching_service import MatchingService
     from app.transport.services.tracking_service import TrackingService
+    from app.transport.services.availability_service import available_candidates
 
     with app.app_context():
         driver_user = User.query.filter_by(username=f"{USERNAME}_driver").one_or_none()
@@ -560,7 +578,6 @@ def _start_synthetic_driver_location_heartbeat(app) -> None:
         )
 
         # Validate fixture using the canonical availability query
-        from app.transport.services.availability_service import available_candidates
         candidates = available_candidates(
             service_type="on_demand",
             passenger_count=1,
@@ -592,7 +609,6 @@ def _start_synthetic_driver_location_heartbeat(app) -> None:
         f"driver_id={driver_id}, interval={_E2E_HEARTBEAT_INTERVAL_SECONDS}s",
         flush=True,
     )
-
 
 
 def prebuild_checks(app) -> None:
@@ -795,6 +811,28 @@ def assert_evidence(app) -> None:
             for _, actual_method, actual_path, _ in records
         )
 
+    progress = {"completed_stages": []}
+    progress_path = EVIDENCE / "journey-progress.json"
+    if progress_path.is_file():
+        try:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            progress = {"completed_stages": []}
+    stages = set(progress.get("completed_stages", []))
+    restore_started = "session_restore_started" in stages
+    stage_timestamps = progress.get("stage_timestamps", {})
+    restore_started_at = (
+        float(stage_timestamps.get("session_restore_started"))
+        if isinstance(stage_timestamps, dict) and stage_timestamps.get("session_restore_started") is not None
+        else None
+    )
+    activity_started = "activity_navigation_started" in stages
+    wallet_started = "wallet_navigation_started" in stages
+    logout_started = "logout_started" in stages or attempted(
+        "POST", "/api/mobile/v1/auth/logout"
+    )
+    logout_succeeded = count_ok("POST", "/api/mobile/v1/auth/logout") >= 1
+
     def read_evidence_file(name: str) -> dict:
         path = EVIDENCE / name
         try:
@@ -829,6 +867,60 @@ def assert_evidence(app) -> None:
     )
     logout_succeeded = count_ok("POST", "/api/mobile/v1/auth/logout") >= 1
     ride_expected = "native_ride_route_request_started" in stages
+    ride_request_succeeded = any(
+        status in (200, 201)
+        and method == "POST"
+        and path == "/api/mobile/v1/transport/ride-requests"
+        for status, method, path, _ in records
+    )
+    quote_geometry = route_quote.get("route_geometry")
+    quote_options = route_quote.get("options")
+    quote_is_road_network = (
+        count_ok("POST", "/api/mobile/v1/transport/ride-options") >= 1
+        and route_quote.get("distance_basis") == "road_network"
+        and isinstance(route_quote.get("distance_km"), (int, float))
+        and route_quote.get("distance_km", 0) > 0
+        and isinstance(route_quote.get("duration_s"), (int, float))
+        and route_quote.get("duration_s", 0) > 0
+        and bool(route_quote.get("route_identity"))
+        and isinstance(route_quote.get("route_provider"), str)
+        and bool(route_quote.get("route_provider"))
+        and isinstance(quote_geometry, list) and len(quote_geometry) >= 2
+        and isinstance(quote_options, list) and bool(quote_options)
+    )
+    cash_ready = any(
+        isinstance(method, dict)
+        and method.get("code") == "cash"
+        and method.get("status") == "ready"
+        for method in payment_options.get("methods", [])
+    )
+    ride_request_succeeded = any(
+        status in (200, 201)
+        and method == "POST"
+        and path == "/api/mobile/v1/transport/ride-requests"
+        for status, method, path, _ in records
+    )
+    quote_geometry = route_quote.get("route_geometry")
+    quote_options = route_quote.get("options")
+    quote_is_road_network = (
+        count_ok("POST", "/api/mobile/v1/transport/ride-options") >= 1
+        and route_quote.get("distance_basis") == "road_network"
+        and isinstance(route_quote.get("distance_km"), (int, float))
+        and route_quote.get("distance_km", 0) > 0
+        and isinstance(route_quote.get("duration_s"), (int, float))
+        and route_quote.get("duration_s", 0) > 0
+        and bool(route_quote.get("route_identity"))
+        and isinstance(route_quote.get("route_provider"), str)
+        and bool(route_quote.get("route_provider"))
+        and isinstance(quote_geometry, list) and len(quote_geometry) >= 2
+        and isinstance(quote_options, list) and bool(quote_options)
+    )
+    cash_ready = any(
+        isinstance(method, dict)
+        and method.get("code") == "cash"
+        and method.get("status") == "ready"
+        for method in payment_options.get("methods", [])
+    )
     ride_request_succeeded = any(
         status in (200, 201)
         and method == "POST"
@@ -1112,6 +1204,8 @@ def assert_evidence(app) -> None:
             for status, method, path, timestamp in records
         ],
         "production_backend_used": False,
+        "money_moved": False,
+        "bookings_created": False,
     }
     (EVIDENCE / "backend-e2e-report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
@@ -1127,6 +1221,7 @@ def assert_evidence(app) -> None:
     failures = [label for label, status in checks.items() if status == "FAIL"]
     if failures:
         raise AssertionError("Backend checks that were actually exercised failed: " + ", ".join(failures))
+
 
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
