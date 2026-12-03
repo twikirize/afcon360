@@ -97,6 +97,86 @@ You may NOT, under any circumstances:
 - Non-green tests. Only judged against the human-confirmed acceptance criteria.
 - Judge from memory. Facts first, line numbers, actual code.
 
+
+## 5.1 Development-Only Files and Production Exclusion (MANDATORY)
+
+**Applies to every agent, contributor, automation, workflow, and deployment change. This is a security and release gate, not optional documentation.**
+
+The repository contains development, testing, preview, diagnostic, experimental, temporary, and local-support work. Such work must never silently become part of the customer-facing Pamoja application or production attack surface.
+
+### 5.1.1 Classify before creating or changing files
+
+Before creating, modifying, moving, or retaining a file or feature, classify whether it is:
+
+- production/customer runtime;
+- development-only, local-only, phone-preview-only, testing-only, diagnostic, experimental, temporary, mock/demo, or internal tooling;
+- deployment/build/release support.
+
+Treat a component as **DEVELOPMENT-ONLY** whenever it is not explicitly approved for production use. Examples include local LAN/USB discovery, debug or diagnostic endpoints, test routes, mock services, seed/demo data, local certificates, bypass helpers, temporary scripts, preview-only UI, development credentials/configuration, and test-only integrations.
+
+Do not infer production approval merely because a file is under `app/`, is tracked by Git, passes CI, or is included in a PR targeting `main`.
+
+### 5.1.2 Mandatory label and inventory entry
+
+For every development-only component:
+
+1. Mark the file or feature clearly at its source boundary with the exact label **`DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION`** (module docstring, prominent header comment, or equivalent visible metadata).
+2. Add every affected path to the root-level **`DEVELOPMENT_ONLY.md`** in the same change/PR. Include the component name, exact file/path list, purpose, allowed environment, reason it is not production-ready, and the production exclusion mechanism.
+3. Keep the inventory current when paths are added, renamed, moved, split, or deleted. Remove an entry only after the development-only source has actually been removed or formally reclassified through an approved review.
+4. Do not claim the task complete while any development-only path introduced or changed by the task is missing from `DEVELOPMENT_ONLY.md`.
+
+**`DEVELOPMENT_ONLY.md` is the canonical development-only inventory.** It is separate from the node closure register governed by §§2 and 4. Maintaining this inventory is mandatory and does not authorize an agent to edit the human-owned road-distance or other closure registers.
+
+### 5.1.3 Exclude from every production artifact path
+
+Inventory is not exclusion by itself. For every listed path, trace the real release/deployment mechanism and implement an exclusion at that boundary:
+
+- Docker/OCI images: update and verify `.dockerignore`; check every production Dockerfile and build context.
+- Python wheels/packages or other bundles: exclude development-only modules from package manifests/build configuration.
+- Web/native mobile bundles: ensure development-only tools, routes, screens, endpoints, flags, and test utilities are not included or enabled in production builds.
+- Git archive, source-copy, rsync, or direct-checkout deployments: use an explicit production allowlist/package manifest or move the development-only source outside the deployed source tree. `.dockerignore` does not protect these paths.
+- Tests and local tooling: keep them in their test/tooling areas and verify the production artifact does not include them.
+
+Do not use `.gitignore` as a production exclusion mechanism for files already tracked by Git. `.gitignore` prevents untracked local files from being added; it does not remove committed files from clones, checkouts, archives, or deployments. Do not claim that a tracked file is excluded just because it appears in `.gitignore`.
+
+If the deployment mechanism cannot reliably exclude a listed file, the release is **BLOCKED** until the source is moved to a separate development-only branch/repository or the release packaging is corrected. Never assume that a normal Git clone is a production-safe artifact.
+
+### 5.1.4 Fail-closed runtime protection
+
+Any development-only route, blueprint, command, UI, or capability that could be activated at runtime must be disabled by default and enabled only by an explicit, narrow development/test allowlist.
+
+- Production, Docker, staging, unknown, and unspecified environments must fail closed.
+- Do not use `DEBUG` alone as the production boundary.
+- Do not rely on a client-side flag, hidden UI, undocumented URL, or obscurity as security protection.
+- Do not register a development-only endpoint/blueprint in a deployed runtime.
+- Do not expose local network addresses, diagnostic state, internal paths, credentials, test data, or bypass behavior to public production clients.
+- If the feature could weaken authentication, authorization, tenant isolation, rate limits, TLS, logging, or data controls, remove it from the production artifact as well as disabling its runtime registration.
+
+### 5.1.5 Required proof before marking a release ready
+
+Before any production release, deployment, image publication, or handoff that claims production readiness, the responsible agent MUST:
+
+1. Read the entire `DEVELOPMENT_ONLY.md` inventory.
+2. Trace the actual deployment/build path from source checkout to final artifact.
+3. Prove every listed file/path is absent from the final artifact, or that a separately reviewed runtime exclusion makes its production behavior impossible where source presence is unavoidable.
+4. Verify the production environment cannot register or activate any development-only endpoint, blueprint, command, screen, or capability.
+5. Inspect the production artifact/file manifest and run relevant negative tests. A successful build alone is not proof.
+6. Report the exact exclusion mechanism, artifact inspected, test/command, and result.
+
+If artifact inspection, a required negative test, or any listed-path exclusion is missing or inconclusive, report **BLOCKED**. Never deploy first and promise to clean up afterward.
+
+### 5.1.6 Pull request and handoff requirements
+
+Every PR that introduces or changes development-only work must:
+
+- identify it as **DEVELOPMENT-ONLY — NOT FOR PRODUCTION** in the PR title or description;
+- update `DEVELOPMENT_ONLY.md` in the same PR;
+- show the source label and every required build/runtime exclusion in its changed-file review;
+- state which production artifact/deployment mechanisms were checked and which still need proof.
+
+Before merge, reviewers must inspect the changed-file list against `DEVELOPMENT_ONLY.md`. If the inventory, source labels, or production exclusions are missing, the PR is not ready to merge.
+
+
 ---
 
 ## 6. What Changed and Why

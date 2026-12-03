@@ -1,0 +1,54 @@
+"""DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION.
+
+Local mobile server discovery for development/phone-preview only.
+Returns current LAN IPs and development endpoints for mobile auto-detection.
+This endpoint must not be registered in a deployed runtime.
+"""
+from flask import Blueprint, jsonify, current_app
+from app.utils.network import detect_lan_ipv4s, resolve_server_binding
+
+discovery_bp = Blueprint('discovery', __name__, url_prefix='/api/v1/discovery')
+
+
+@discovery_bp.route('/endpoints', methods=['GET'])
+def get_endpoints():
+    """Return available API endpoints for mobile auto-discovery.
+
+    Response format:
+    {
+      "endpoints": [
+        {"url": "https://www.pamoja.space", "type": "production", "priority": 1},
+        {"url": "https://192.168.100.28:5443", "type": "lan", "priority": 2},
+        {"url": "https://192.168.137.1:5443", "type": "lan", "priority": 3},
+        {"url": "http://127.0.0.1:5000", "type": "usb", "priority": 10}
+      ],
+      "default": "https://www.pamoja.space"
+    }
+    """
+    # Resolve server binding from environment (same as app.py)
+    scheme, port, ssl_enabled = resolve_server_binding()
+
+    lan_ips = detect_lan_ipv4s()
+
+    endpoints = [
+        {"url": "https://www.pamoja.space", "type": "production", "priority": 1}
+    ]
+
+    for i, ip in enumerate(lan_ips):
+        endpoints.append({
+            "url": f"{scheme}://{ip}:{port}",
+            "type": "lan",
+            "priority": 2 + i
+        })
+
+    # USB reverse tunnel (adb reverse tcp:5000 tcp:5000) - always HTTP on localhost
+    endpoints.append({
+        "url": "http://127.0.0.1:5000",
+        "type": "usb",
+        "priority": 10
+    })
+
+    return jsonify({
+        "endpoints": endpoints,
+        "default": "https://www.pamoja.space"
+    })

@@ -1,0 +1,82 @@
+# DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION
+# DISCOVERY-01 — Local Mobile Server Discovery Endpoint
+
+## Summary
+
+Add a public, unauthenticated API endpoint that returns the backend's reachable network addresses so mobile apps can auto-discover the server on LAN, USB reverse tunnel, or production.
+
+## Motivation
+
+Mobile apps (User and Driver) currently hardcode `https://www.pamoja.space` or require manual IP entry for local development. This endpoint enables zero-configuration connection to a local backend during development and testing.
+
+## Contract
+
+### Endpoint
+
+```
+GET /api/v1/discovery/endpoints
+```
+
+### Response (200 OK)
+
+```json
+{
+  "endpoints": [
+    {"url": "https://www.pamoja.space", "type": "production", "priority": 1},
+    {"url": "https://192.168.1.42:5443", "type": "lan", "priority": 2},
+    {"url": "https://192.168.137.1:5443", "type": "lan", "priority": 3},
+    {"url": "http://127.0.0.1:5000", "type": "usb", "priority": 10}
+  ],
+  "default": "https://www.pamoja.space"
+}
+```
+
+### Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `endpoints` | array | Ordered list of reachable endpoints |
+| `endpoints[].url` | string | Full URL including scheme, host, port |
+| `endpoints[].type` | string | One of: `production`, `lan`, `usb` |
+| `endpoints[].priority` | integer | Lower = preferred; client tries in order |
+| `default` | string | Fallback production URL |
+
+### Behavior
+
+- **Production**: Always included as priority 1
+- **LAN**: All non-loopback IPv4 addresses detected on the machine, using the same scheme/port as the running server (HTTPS when `FLASK_SSL` enabled, HTTP otherwise)
+- **USB**: `http://127.0.0.1:5000` for `adb reverse tcp:5000 tcp:5000` tunneling
+- **No authentication required** — public endpoint for discovery
+- **Rate limited** — 60 requests/minute per IP (same as other public GEO endpoints)
+
+### Error Responses
+
+- 503 if LAN detection fails (should not happen; falls back to production only)
+
+## Acceptance Criteria
+
+1. Endpoint returns 200 with valid JSON matching the schema above
+2. When `FLASK_SSL=devca` (or other TLS mode), LAN URLs use `https://` and the correct port
+3. When `FLASK_SSL=none`, LAN URLs use `http://` and the correct port
+4. `FLASK_PORT` override is respected
+5. USB endpoint always present at priority 10
+6. Production endpoint always present at priority 1
+7. Mobile app can connect to returned LAN URLs without manual configuration
+8. Unit tests cover: TLS mode, non-TLS mode, custom port, no LAN interfaces
+
+## Implementation Notes
+
+- LAN detection moved to `app.utils.network.detect_lan_ipv4s()` (tracked, not in `.gitignore`)
+- Server binding resolution shared via `app.utils.network.resolve_server_binding()`
+- Registered in `create_app()` alongside health endpoints
+- No database access, no authentication, no session required
+
+## Testing
+
+- Unit: `tests/api/test_discovery.py`
+- Integration: Mobile app connects to returned LAN URL and completes a ride booking flow
+
+## Related
+
+- ADR: Mobile auto-discovery replaces hardcoded endpoints
+- PR: #173 (or subsequent PR after fixes)

@@ -1,0 +1,98 @@
+"""DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION.
+
+Local mobile server discovery helpers: LAN address detection and local binding
+resolution. Do not import these into production runtime paths.
+"""
+import os
+import socket
+from typing import List
+
+
+def detect_lan_ipv4s() -> List[str]:
+    """Currently usable, non-loopback IPv4 addresses of this machine.
+
+    Union of: outbound-route interface, all ipconfig adapters (Windows),
+    hostname resolution. Deduplicated, order preserved.
+    """
+    ordered: List[str] = []
+    for ip in _route_ipv4s() + _ipconfig_ipv4s() + _hostname_ipv4s():
+        if ip not in ordered:
+            ordered.append(ip)
+    return ordered
+
+
+def _route_ipv4s() -> List[str]:
+    """IPv4 from the default outbound route (cross-platform)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return [s.getsockname()[0]]
+    except OSError:
+        return []
+
+
+def _ipconfig_ipv4s() -> List[str]:
+    """IPv4 from ipconfig/ifconfig (Windows/Linux/macOS)."""
+    found: List[str] = []
+    try:
+        import subprocess
+        if os.name == "nt":
+            out = subprocess.check_output(["ipconfig"], text=True, stderr=subprocess.DEVNULL)
+            for line in out.splitlines():
+                line = line.strip()
+                if line.lower().startswith("ipv4 address"):
+                    ip = line.split(":")[-1].strip()
+                    if _usable_ipv4(ip):
+                        found.append(ip)
+        else:
+            out = subprocess.check_output(["ip", "-4", "addr", "show"], text=True, stderr=subprocess.DEVNULL)
+            for line in out.splitlines():
+                if "inet " in line and "scope global" in line:
+                    ip = line.split()[1].split("/")[0]
+                    if _usable_ipv4(ip):
+                        found.append(ip)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return found
+
+
+def _hostname_ipv4s() -> List[str]:
+    """IPv4 from hostname resolution."""
+    try:
+        _, _, ips = socket.gethostbyname_ex(socket.gethostname())
+        return [ip for ip in ips if _usable_ipv4(ip)]
+    except OSError:
+        return []
+
+
+def _usable_ipv4(ip: str) -> bool:
+    """Check if an IPv4 string is usable (not loopback, not link-local)."""
+    try:
+        parts = [int(p) for p in ip.split(".")]
+        if len(parts) != 4:
+            return False
+        if parts[0] == 127:
+            return False
+        if parts[0] == 169 and parts[1] == 254:
+            return False
+        return True
+    except (ValueError, AttributeError):
+        return False
+
+
+def resolve_server_binding() -> tuple[str, int, bool]:
+    """Resolve the server binding from environment variables.
+
+    Returns:
+        tuple of (scheme, port, ssl_enabled)
+    """
+    ssl_raw = os.getenv("FLASK_SSL", "").strip().lower()
+    ssl_enabled = ssl_raw not in ("", "none", "off", "false", "0")
+
+    try:
+        port = int(os.getenv("FLASK_PORT", "5000"))
+    except ValueError:
+        port = 5000
+
+    scheme = "https" if ssl_enabled else "http"
+    return scheme, port, ssl_enabled
