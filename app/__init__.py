@@ -1946,13 +1946,18 @@ def create_app(config_object=None) -> Flask:
     except Exception as e:
         app.logger.error(f"❌ Failed to register health check endpoints: {e}")
 
-    # Discovery endpoints (for mobile app server auto-detection)
-    try:
-        from app.api.discovery import discovery_bp
-        app.register_blueprint(discovery_bp)
-        app.logger.info("✅ Discovery endpoints registered")
-    except Exception as e:
-        app.logger.error(f"❌ Failed to register discovery endpoints: {e}")
+    # DEVELOPMENT-ONLY: mobile LAN/USB server discovery is not a production feature.
+    # deployed_runtime is resolved above by _is_deployed_environment() and fails
+    # closed for docker/prod/production or when the environment is unspecified.
+    if not deployed_runtime:
+        try:
+            from app.api.discovery import discovery_bp
+            app.register_blueprint(discovery_bp)
+            app.logger.info("✅ Development-only discovery endpoints registered")
+        except Exception as e:
+            app.logger.error(f"❌ Failed to register development-only discovery endpoints: {e}")
+    else:
+        app.logger.info("⏭ Development-only discovery endpoints skipped in deployed runtime")
 
     # JSON PIN API
     try:
