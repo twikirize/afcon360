@@ -21,7 +21,6 @@ from app.auth.mobile_tokens import (
     _resolve_record,
     _token_key,
     issue_mobile_tokens,
-    load_mobile_bearer_context,
     mark_mobile_session_revoked,
     pop_mobile_mfa_challenge,
     require_mobile_context,
@@ -33,6 +32,7 @@ logger = logging.getLogger(__name__)
 mobile_api_bp = Blueprint("mobile_api", __name__, url_prefix="/api/mobile/v1")
 
 
+# --- Helpers & Auth Guard ---
 def _error(code: str, message: str, status: int):
     return jsonify({"success": False, "code": code, "message": message}), status
 
@@ -255,6 +255,8 @@ def _bearer_required(expected_client: str | None = None):
     return decorate
 
 
+
+# --- Authentication & Account Session ---
 @mobile_api_bp.post("/auth/login")
 @limiter.limit("5 per minute", key_func=get_remote_address)
 def mobile_login():
@@ -868,9 +870,10 @@ def mobile_me():
     }), 200
 
 
+
+# --- Rider Transport & Activity ---
 @mobile_api_bp.post("/transport/ride-options")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_ride_options():
     """Use the canonical quote-only Transport resource; no matching is started."""
     from app.transport.api.ride_options_routes import RideOptionsResource
@@ -1070,6 +1073,13 @@ def mobile_create_transport_booking():
             "A valid service type and booking mode are required.",
             400,
         )
+    if (not data.get("fare_quote_token")
+            or data.get("confirmed_fare_amount") is None):
+        return _error(
+            "fare_quote_required",
+            "Request current road-route fare options and confirm the fare before booking.",
+            400,
+        )
     if booking_mode == "scheduled" and not data.get("pickup_time"):
         return _error(
             "scheduled_pickup_time_required",
@@ -1182,7 +1192,8 @@ def mobile_create_transport_booking():
     try:
         result = get_booking_service().create_booking(user.id, booking_data)
     except ValidationError as exc:
-        return _error("booking_rejected", exc.message, 400)
+        code = exc.code or "booking_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error(
             "booking_unavailable",
@@ -1307,7 +1318,8 @@ def mobile_create_ride_request():
     except IdempotencyConflictError as exc:
         return _error("idempotency_conflict", exc.message, 409)
     except ValidationError as exc:
-        return _error("ride_request_rejected", exc.message, 400)
+        code = exc.code or "ride_request_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error("ride_request_unavailable", "Ride request service is temporarily unavailable.", 503)
     except Exception:
@@ -1357,6 +1369,8 @@ def mobile_settle_wallet(booking_reference):
     return RiderWalletSettlementResource().post(booking_reference)
 
 
+
+# --- Driver Operations, Fleet, Trips & Earnings ---
 def _current_driver():
     from app.transport.api.driver_routes import _current_driver_profile
     return _current_driver_profile()
@@ -2426,6 +2440,34 @@ def mobile_driver_active_trip():
     }), 200
 
 
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/route")
+@_bearer_required("driver")
+def mobile_driver_trip_route(booking_reference):
+    """Return only the accepted passenger route for this assigned driver."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_passenger_route_response
+    payload, response_status = _driver_passenger_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/pickup-route")
+@_bearer_required("driver")
+def mobile_driver_trip_pickup_route(booking_reference):
+    """Return the separate road route/ETA from Driver's fresh location to pickup."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_pickup_route_response
+    payload, response_status = _driver_pickup_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
 @mobile_api_bp.get("/driver/trips")
 @_bearer_required("driver")
 def mobile_driver_trips():
@@ -2586,13 +2628,14 @@ def mobile_driver_cash_receipt(booking_reference):
 # Native Events and Tickets APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Events & Tickets ---
 def _native_events_user():
     return g._afcon360_mobile_auth_context["user"]
 
 
 @mobile_api_bp.get("/events")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_events_list():
     from app.events.native_event_service import NativeEventService
     try:
@@ -2647,7 +2690,6 @@ def mobile_event_registration(registration_reference):
 
 @mobile_api_bp.get("/events/<string:event_public_id>")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_event_detail(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
     try:
@@ -2814,13 +2856,14 @@ def mobile_event_purchase_ticket(event_public_id):
 # Native Accommodation APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Accommodation & Stays ---
 def _native_accommodation_user():
     return g._afcon360_mobile_auth_context["user"]
 
 
 @mobile_api_bp.get("/accommodation/properties")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_accommodation_properties():
     from app.accommodation.services.native_booking_service import NativeAccommodationService
     try:
@@ -2840,7 +2883,6 @@ def mobile_accommodation_properties():
 
 @mobile_api_bp.get("/accommodation/properties/<string:property_public_id>")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_accommodation_property(property_public_id):
     from app.accommodation.services.native_booking_service import (
         NativeAccommodationError,
@@ -2995,6 +3037,8 @@ def mobile_accommodation_cancel_booking(booking_reference):
 # Native Wallet APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Digital Wallet, Deposits & Withdrawals ---
 def _native_wallet_user():
     return g._afcon360_mobile_auth_context["user"]
 
@@ -3196,7 +3240,9 @@ def mobile_wallet_pin_set():
 
     current = _native_wallet_user()
     try:
-        user = db.session.query(User).filter_by(id=current.id).with_for_update().one_or_none()
+        # Use with_for_update(of=User) to avoid "FOR UPDATE cannot be applied to the nullable side of an outer join"
+        # because User model has lazy="joined" relationships (default_org, roles, verifications)
+        user = db.session.query(User).filter_by(id=current.id).with_for_update(of=User).one_or_none()
         if user is None or not getattr(user, "is_active", False) or getattr(user, "is_deleted", False):
             return _error("account_unavailable", "This AFCON360 account is not available.", 403)
 

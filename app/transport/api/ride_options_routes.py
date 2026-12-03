@@ -1,11 +1,12 @@
 # app/transport/api/ride_options_routes.py
-"""Pre-confirmation fare quotes by vehicle class.
+"""Pre-confirmation fare quotes for vehicle classes that can be dispatched.
 
-This endpoint must not query live driver/vehicle supply or initiate matching.
-It returns short-lived signed fare quotes from the canonical fare engine;
-the rider must confirm the exact quote and payment method before a request
-is persisted and driver matching begins. Distance uses the GEO straight-line
-planner; no road-distance claim is made.
+The endpoint reads current matchable supply but never initiates matching,
+creates offers, contacts drivers or reserves vehicles. Only classes with at
+least one candidate that passes the dispatch pool, pickup-area and ranking
+rules receive a signed fare quote. A quote is a short-lived supply snapshot;
+the exact class is checked again at confirmation. Every quote uses one
+resolved GEO road route; straight-line distance is never a fare substitute.
 """
 import logging
 
@@ -18,7 +19,11 @@ from app.transport.models import Currency, VehicleClass
 from app.transport.services import fare_service
 from datetime import datetime
 
-from app.transport.services.fare_quote_service import issue_fare_quote, money_amount
+from app.transport.services.fare_quote_service import (
+    build_route_snapshot,
+    issue_fare_quote,
+    money_amount,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +34,17 @@ _DISPLAY_NAMES = {
     VehicleClass.LUXURY: "Luxury",
     VehicleClass.VAN:     "Van",
     VehicleClass.BUS:     "Bus",
+}
+
+# Rider-facing tier names are a presentation contract; the specific class
+# remains the signed pricing/matching key.
+_VEHICLE_GROUPS = {
+    "economy": ("ordinary", "Ordinary"),
+    "comfort": ("ordinary", "Ordinary"),
+    "premium": ("vip", "VIP"),
+    "luxury": ("vip", "VIP"),
+    "van": ("group", "Group"),
+    "bus": ("bus", "Bus"),
 }
 
 
@@ -120,32 +136,125 @@ class RideOptionsResource(Resource):
             except Exception:
                 logger.warning("Could not resolve rider home currency; retaining fare currency")
 
-        # Fare discovery is quote-only: do not query online drivers, vehicles,
-        # availability, or ETA before the rider accepts an exact quote.
-        # Every supported class can be priced even when no driver is online.
-        distance_km = _straight_line_km(data)
-        if distance_km is None:
-            return {"success": False, "error": "Invalid coordinates for distance calculation"}, 400
-        distance_basis = "straight_line_planner"
         quote_at = datetime.now().replace(microsecond=0)
         pickup = {"latitude": float(pickup_lat), "longitude": float(pickup_lng)}
         dropoff = {"latitude": float(dropoff_lat), "longitude": float(dropoff_lng)}
+
+        try:
+            raw_passengers = data.get("passenger_count", 1)
+            if isinstance(raw_passengers, bool):
+                raise ValueError
+            passenger_count = int(raw_passengers)
+            if float(raw_passengers) != float(passenger_count):
+                raise ValueError
+            if passenger_count < 1 or passenger_count > 100:
+                raise ValueError
+        except (TypeError, ValueError):
+            return {
+                "success": False,
+                "code": "INVALID_PASSENGER_COUNT",
+                "error": "Passenger count must be a whole number from 1 to 100.",
+            }, 400
+
+        booking_mode = str(data.get("booking_mode") or "instant").strip().lower()
+        if booking_mode not in ("instant", "scheduled"):
+            return {
+                "success": False,
+                "code": "INVALID_BOOKING_MODE",
+                "error": "booking_mode must be 'instant' or 'scheduled'.",
+            }, 400
+
+        # Enforce owner-managed operating areas before checking supply or
+        # spending a routing call. The client-side search verdict is advisory.
+        from app.geo.service_areas import (
+            assess_service_area_trip,
+            service_area_error,
+        )
+        service_area = assess_service_area_trip(
+            pickup, dropoff, service="transport"
+        )
+        if not service_area.get("supported"):
+            return {
+                "success": False,
+                "error": service_area_error(service_area),
+                "code": "OUTSIDE_SERVICE_AREA",
+                "service_area": service_area,
+            }, 422
+
+        # A class is advertised only when at least one Driver/vehicle pair
+        # passes the exact pool, pickup-area and ranker used by dispatch.
+        # This is read-only discovery: it creates no RideRequest, SearchCycle,
+        # Booking, offer, notification or reservation.
+        active_tables, _, _ = fare_service.resolve_tables(at=quote_at)
+        explicitly_priced_classes = set(
+            (active_tables.get("class_multipliers") or {}).keys()
+        )
+        from app.transport.services.matching_service import MatchingService
+        supply_by_class = MatchingService.matchable_candidates_by_class_for_trip(
+            pickup_location=pickup,
+            service_type=service_type,
+            passenger_count=passenger_count,
+        )
+        matchable_by_class = {
+            class_value: candidates
+            for class_value, candidates in supply_by_class.items()
+            if class_value in explicitly_priced_classes and candidates
+        }
+
+        if not matchable_by_class:
+            return {
+                "success": False,
+                "code": "NO_SUPPLY",
+                "error": (
+                    "No eligible vehicle option is currently available for this "
+                    "pickup, service and passenger count. Try another pickup, "
+                    "reduce the passenger count or check again shortly."
+                ),
+            }, 409
+
+        from app.transport.services.road_distance_service import measure_road_route
+        from app.utils.exceptions import ServiceUnavailableError
+        try:
+            route = measure_road_route(pickup, dropoff)
+        except ServiceUnavailableError as exc:
+            return {
+                "success": False,
+                "code": "ROUTING_UNAVAILABLE",
+                "error": exc.message,
+            }, 503
+
+        from app.utils.exceptions import ValidationError
+        try:
+            route_snapshot = build_route_snapshot(
+                pickup=pickup,
+                dropoff=dropoff,
+                distance_km=route["distance_km"],
+                route_duration_s=route["duration_s"],
+                route_provider=route["provider"],
+                route_geometry=route["geometry"],
+            )
+        except ValidationError as exc:
+            logger.warning("Ride-options route snapshot rejected: %s", exc)
+            return {
+                "success": False,
+                "code": "ROUTING_UNAVAILABLE",
+                "error": "A verified driving route could not be prepared. Please try again.",
+            }, 503
+
+        distance_km = route_snapshot["distance_km"]
+        distance_basis = route["distance_basis"]
 
         # The fare engine currently denominates transport quotes in its own
         # currency. A separate Wallet-currency amount is display-only.
         from app.wallet.services.display_fx_service import build_display_amount
         options = []
-        active_tables, _, _ = fare_service.resolve_tables(at=quote_at)
-        explicitly_priced_classes = set(
-            (active_tables.get("class_multipliers") or {}).keys()
-        )
         for vc in VehicleClass:
             vc_value = str(getattr(vc, "value", vc)).lower()
-            # Do not publish a quote for a vehicle class that has no
-            # explicit price multiplier. The fare engine's fallback to the
-            # default class is useful for legacy inputs, but would mislead a
-            # rider comparing vehicle classes.
-            if vc_value not in explicitly_priced_classes:
+            # Do not publish a price when either the fare table does not
+            # explicitly price the class OR the dispatch ranker has no
+            # eligible candidate for it at this pickup.
+            candidates = matchable_by_class.get(vc_value) or []
+            if not candidates:
                 continue
             try:
                 estimate = fare_service.calculate_estimate(
@@ -171,6 +280,9 @@ class RideOptionsResource(Resource):
                     pickup=pickup,
                     dropoff=dropoff,
                     distance_km=distance_km,
+                    route_duration_s=route["duration_s"],
+                    route_provider=route_snapshot["route_provider"],
+                    route_geometry=route_snapshot["route_geometry"],
                     quoted_at=quote_at,
                 )
             except Exception as exc:
@@ -180,9 +292,34 @@ class RideOptionsResource(Resource):
             display_fields = build_display_amount(
                 fare_total, quote_currency, preferred_currency
             )
+            vehicle_group, vehicle_group_label = _VEHICLE_GROUPS.get(
+                vc_value, ("other", "Other")
+            )
+            capacities = [
+                int(candidate.get("passenger_capacity") or 0)
+                for candidate in candidates
+            ]
+            luggage_capacities = [
+                int(candidate.get("luggage_capacity") or 0)
+                for candidate in candidates
+            ]
             options.append({
                 "vehicle_class": vc_value,
                 "display_name": _DISPLAY_NAMES.get(vc, vc_value.title()),
+                "vehicle_group": vehicle_group,
+                "vehicle_group_label": vehicle_group_label,
+                # The count is aggregated and privacy-safe. It is a snapshot,
+                # not a reservation or guarantee that a driver will accept.
+                "available_count": len(candidates),
+                "capacity": {
+                    "min": min(capacities),
+                    "max": max(capacities),
+                },
+                "luggage": {
+                    "min": min(luggage_capacities),
+                    "max": max(luggage_capacities),
+                },
+                "availability_status": "current_supply_snapshot",
                 # fare_total/currency remain the signed, authoritative values.
                 "fare_total": fare_total,
                 "fare_breakdown": estimate["breakdown"],
@@ -202,46 +339,30 @@ class RideOptionsResource(Resource):
                 "currency":       (options[0]["currency"] if options else currency),
                 "home_currency":  preferred_currency,
                 "display_currency": (options[0]["display_currency"] if options else currency),
-                "distance_km":    float(distance_km) if distance_km is not None else None,
+                "distance_km":    float(distance_km),
                 "distance_basis": distance_basis,
+                "duration_s":     route["duration_s"],
+                "duration_minutes": route["duration_minutes"],
+                "route_provider": route_snapshot["route_provider"],
+                "route_geometry": route_snapshot["route_geometry"],
+                "route_identity": route_snapshot["route_identity"],
                 "options":        options,
+                "booking_mode":   booking_mode,
+                "passenger_count": passenger_count,
+                "supply_checked_at": quote_at.isoformat(),
                 "note": (
-                    "Fare estimate only. This endpoint does not query driver "
-                    "or vehicle availability and does not contact drivers. "
-                    "Matching starts only after the rider confirms the quoted "
-                    "amount and selects an available payment method. Any "
-                    "home-currency amount is an indicative display estimate; "
-                    "the signed quote and Wallet invoice remain in the fare currency."
+                    "Options include only vehicle classes with at least one "
+                    "currently matchable online Driver and active assigned vehicle. "
+                    "This is a live supply snapshot, not a reservation or guarantee: "
+                    "the selected class is checked again when you confirm. "
+                    "No Driver has been contacted and no matching or notification "
+                    "has started. For a scheduled pickup, current supply is only "
+                    "an initial signal; dispatch eligibility is checked again "
+                    "near the scheduled pickup window. Any home-currency amount "
+                    "is indicative; the signed quote and Wallet invoice remain "
+                    "in the fare currency."
                 ),
             },
         }, 200
 
 
-# ----------------------------------------------------------------- helpers
-
-def _point(data, prefix):
-    try:
-        return (float(data[f"{prefix}_latitude"]),
-                float(data[f"{prefix}_longitude"]))
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
-def _valid_coords(lat, lng):
-    return (-90.0 <= lat <= 90.0) and (-180.0 <= lng <= 180.0)
-
-
-def _straight_line_km(data):
-    try:
-        from app.geo.interfaces import GeoPoint
-        from app.geo.services import straight_line_distance_m
-        a, b = _point(data, "pickup"), _point(data, "dropoff")
-        if not a or not b:
-            return None
-        if not (_valid_coords(a[0], a[1]) and _valid_coords(b[0], b[1])):
-            return None
-        return straight_line_distance_m(
-            GeoPoint(a[0], a[1]), GeoPoint(b[0], b[1]),
-        ) / 1000.0
-    except Exception:
-        return None

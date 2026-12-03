@@ -4,6 +4,7 @@
 {% block styles %}
 {{ super() }}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/modules/transport/mobile-booking.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/modules/transport/road-route-preview.css') }}">
 <style nonce="{{ csp_nonce }}">
 /* ============================================================
    AFCON360 Transport — Rider Booking Flow
@@ -1186,6 +1187,13 @@
       <div class="bolt-map-panel t3-map-panel" aria-label="Live map">
         <div class="map-target-indicator" id="mapTargetIndicator" aria-live="polite" aria-atomic="true"></div>
         <div id="pickMap"></div>
+        <div class="road-route-summary" id="roadRouteSummary"
+             data-route-state="idle" role="status" aria-live="polite" hidden>
+          <div class="road-route-summary__copy">
+            <strong class="road-route-summary__title" id="roadRouteSummaryTitle"></strong>
+            <span class="road-route-summary__note" id="roadRouteSummaryNote"></span>
+          </div>
+        </div>
         <div class="t3-map-controls">
           <div class="t3-map-search">
             <i class="bi bi-search"></i>
@@ -1203,7 +1211,7 @@
     <p class="bolt-map-hint t3-map-hint">
       <i class="bi bi-info-circle"></i>
       Tap the map to place your pickup and destination pins.
-      Distance is a straight-line estimate.
+      A preliminary driving route is shown while fare options load; the final route, distance and duration come from the same road measurement used for the fare.
     </p>
 
   </section>
@@ -1460,6 +1468,7 @@
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/pickup-search.js') }}"></script>
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/dropoff-search.js') }}"></script>
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/reverse-label.js') }}"></script>
+  <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/transport/road-route-preview.js') }}"></script>
 {% endblock %}
 
 {% block scripts %}
@@ -1743,6 +1752,9 @@
     if (pickupHint) pickupHint.style.display = state.pickup ? 'none' : '';
     updateMapTarget();
     updateContinueReason();
+    // Invalidate only the displayed quote route when endpoints change.
+    // Route calculation happens once, in the ride-options backend request.
+    document.dispatchEvent(new CustomEvent('afcon360:ride-route-inputs-changed'));
   }
   // UI-01: bridge — external pickup-search revalidates after a selection.
   window.__boltValidateA = validateA;
@@ -1876,7 +1888,27 @@
       '<span class="sk sk-price"></span></div></div>';
   }
 
+  var rideOptionsRequestSequence = 0;
+
+  function currentRideOptionsInputKey(){
+    return [
+      document.getElementById('pickup_latitude').value,
+      document.getElementById('pickup_longitude').value,
+      document.getElementById('dropoff_latitude').value,
+      document.getElementById('dropoff_longitude').value,
+      state.svcType || 'on_demand',
+      state.vip ? 'vip' : 'standard',
+      document.getElementById('hPassengerCount').value || '1',
+      document.getElementById('hBookingMode').value || 'instant'
+    ].join('|');
+  }
+
   function loadOptions(){
+    // Each response is bound to the exact endpoints and service selection
+    // that initiated it. A late response must never redraw a stale route.
+    var requestSequence = ++rideOptionsRequestSequence;
+    var requestInputKey = currentRideOptionsInputKey();
+
     // Guard: only request options when both endpoints have coordinates
     var pickupLat = document.getElementById('pickup_latitude').value;
     var pickupLng = document.getElementById('pickup_longitude').value;
@@ -1901,6 +1933,8 @@
     var body = {
       service_type: state.svcType || 'on_demand',
       currency: 'USD',
+      passenger_count: Number(document.getElementById('hPassengerCount').value || 1),
+      booking_mode: document.getElementById('hBookingMode').value || 'instant',
       pickup_latitude:  numOrNull('pickup_latitude'),
       pickup_longitude: numOrNull('pickup_longitude'),
       dropoff_latitude: numOrNull('dropoff_latitude'),
@@ -1914,27 +1948,59 @@
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-      if (!d || !d.success) return optionsError();
+      if (requestSequence !== rideOptionsRequestSequence ||
+          requestInputKey !== currentRideOptionsInputKey()) {
+        return;
+      }
+      if (!d || !d.success) {
+        return optionsError(d && d.error, d && d.code);
+      }
       var data = d.data || {};
       var opts = data.options || [];
-      state.distanceKm = data.distance_km != null ? data.distance_km : null;
+      if (data.distance_basis !== 'road_network' ||
+          !isFinite(Number(data.distance_km)) ||
+          !isFinite(Number(data.duration_s)) ||
+          !Array.isArray(data.route_geometry) || !data.route_geometry.length) {
+        return optionsError('We could not verify a road route for this journey. Please try again.');
+      }
+      state.distanceKm = data.distance_km;
       renderTripNote(data);
+      // Display the exact server route whose signed distance/duration
+      // produced these fare options. No separate preview route is requested.
+      document.dispatchEvent(new CustomEvent('afcon360:fare-route-resolved', {
+        detail: data
+      }));
       if (state.vip) {
         opts = opts.filter(function(o){
-          return o.vehicle_class === 'premium' || o.vehicle_class === 'luxury';
+          return o.vehicle_group === 'vip';
         });
       }
-      if (!opts.length) return optionsEmpty();
+      if (!opts.length) {
+        return state.vip
+          ? optionsError('No VIP vehicle is currently matchable at this pickup. Try the Ordinary options or another pickup.', 'NO_SUPPLY')
+          : optionsEmpty();
+      }
       renderOptions(opts, data.currency || 'USD');
     })
-    .catch(optionsError);
+    .catch(function(error){
+      if (requestSequence !== rideOptionsRequestSequence ||
+          requestInputKey !== currentRideOptionsInputKey()) {
+        return;
+      }
+      optionsError(error);
+    });
   }
 
   function renderTripNote(data){
-    var note = 'Fare quote only. Driver matching has not started.';
-    if (data && data.distance_km != null) {
-      note = '~' + Number(data.distance_km).toFixed(1) +
-        ' km · estimated fare only. No driver has been contacted yet.';
+    var note = 'Only vehicle classes with currently matchable Drivers and active assigned vehicles are shown. Supply is a snapshot, not a reservation; it is checked again when you confirm.';
+    if (data && data.distance_basis === 'road_network' &&
+        data.distance_km != null && data.duration_minutes != null) {
+      note = 'Road route: ' + Number(data.distance_km).toFixed(1) +
+        ' km · approx. ' + Number(data.duration_minutes) +
+        ' min. Prices use this same road distance. Only classes with currently matchable supply are shown; no Driver has been contacted, and supply is checked again at confirmation.';
+    }
+    if (data && data.booking_mode === 'scheduled') {
+      note += ' Scheduled rides are checked again near the pickup window.';
     }
     if (data && data.home_currency && data.display_currency === data.home_currency &&
         data.display_currency !== data.currency) {
@@ -1946,14 +2012,25 @@
     tripMeta.textContent = note;
   }
 
-  function optionsError(){
+  function optionsError(message, code){
+    var errorText = code === 'NO_SUPPLY'
+      ? ((typeof message === 'string' && message.trim()) ? message :
+        'No eligible vehicle is currently available for this pickup. Try another pickup or check again shortly.')
+      : ((typeof message === 'string' && message.trim())
+        ? message
+        : 'We couldn\'t reach the ride service. Please retry.');
+    var retry = code === 'OUTSIDE_SERVICE_AREA' ? '' :
+      ' <button type="button" class="bolt-retry" id="retryBtn">Retry</button>';
     optionsBox.innerHTML =
-      '<div class="bolt-empty">We couldn\'t reach the ride service. ' +
-      '<button type="button" class="bolt-retry" id="retryBtn">Retry</button></div>';
+      '<div class="bolt-empty">' + esc(errorText) + retry + '</div>';
     var rb = document.getElementById('retryBtn');
     if (rb) rb.addEventListener('click', function(){ loadOptions(); });
     btnReview.disabled = true;
     hideFarePanel();
+    if (code === 'OUTSIDE_SERVICE_AREA') {
+      tripMeta.textContent = message ||
+        'This journey is outside Pamoja\'s active ride service areas.';
+    }
   }
   function optionsEmpty(){
     optionsBox.innerHTML =
@@ -1974,6 +2051,11 @@
           esc(fmtCur(o.fare_total, currency)) + '</span>'
         : '<span class="bolt-veh-sub">Authoritative fare ' +
           esc(fmtCur(o.fare_total, currency)) + '</span>';
+      var cap = o.capacity && Number(o.capacity.max) > 0
+        ? ' · fits up to ' + Number(o.capacity.max) + ' passengers'
+        : '';
+      var supply = Number(o.available_count || 0);
+      var supplyLabel = supply + ' eligible ' + (supply === 1 ? 'driver' : 'drivers') + cap;
       return '<button type="button" class="bolt-veh" ' +
         'data-class="' + esc(o.vehicle_class) + '" ' +
         'data-fare="' + esc(o.fare_total) + '" ' +
@@ -1989,9 +2071,9 @@
         'data-distance="' + esc(state.distanceKm != null ? state.distanceKm : '') + '" ' +
         'data-currency="' + esc(currency) + '">' +
         '<span class="bolt-veh-ico"><i class="fas ' + vehicleIcon(o.vehicle_class) + '"></i></span>' +
-        '<span class="bolt-veh-name">' + esc(o.display_name) + '</span>' +
+        '<span class="bolt-veh-name">' + esc((o.vehicle_group_label ? o.vehicle_group_label + ' · ' : '') + o.display_name) + '</span>' +
         '<span class="bolt-veh-price">' + esc(fmtCur(displayAmount, displayCurrency)) + '</span>' +
-        '<span class="bolt-veh-eta">Estimated fare</span>' +
+        '<span class="bolt-veh-eta">' + esc(supplyLabel) + '</span>' +
         priceSub +
         '</button>';
     }).join('') + '</div>';
@@ -2268,20 +2350,54 @@
         document.getElementById('dropoff_geocode').value = '';
       }
     }
+    function clearRoadRoute(){
+      if (routeLine && handle && handle.map) {
+        handle.map.removeLayer(routeLine);
+      }
+      routeLine = null;
+    }
     function refreshRoute(){
       if (!handle || !handle.map) return;
       var p = pins.pickup, d = pins.dropoff;
-      if (routeLine) { handle.map.removeLayer(routeLine); routeLine = null; }
+      clearRoadRoute();
       if (p && d) {
-        routeLine = L.polyline([[p.lat, p.lng], [d.lat, d.lng]], {
-          color: '#0E6B4F', weight: 4, dashArray: '8 8', opacity: .85
-        }).addTo(handle.map);
         handle.map.fitBounds(
           [L.latLng(p.lat, p.lng), L.latLng(d.lat, d.lng)],
           {padding: [60, 60]}
         );
       }
     }
+    // The only line presented as a road route comes from the validated
+    // latitude-first geometry returned by the Transport preview API.
+    window.__mapClearRoadRoute = clearRoadRoute;
+    window.__mapRenderRoadRoute = function(geometry){
+      if (!handle || !handle.map || !Array.isArray(geometry) || !geometry.length) {
+        return false;
+      }
+      var points = [];
+      geometry.forEach(function(point){
+        if (!point || typeof point !== 'object') return;
+        var lat = Number(point.latitude), lng = Number(point.longitude);
+        if (!isFinite(lat) || !isFinite(lng) ||
+            lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+        points.push([lat, lng]);
+      });
+      if (!points.length) return false;
+      clearRoadRoute();
+      if (points.length === 1) {
+        routeLine = L.circleMarker(points[0], {
+          radius: 6, color: '#0A4E3A', fillColor: '#23A66B',
+          fillOpacity: 1, weight: 2
+        }).addTo(handle.map);
+      } else {
+        routeLine = L.polyline(points, {
+          color: '#0E6B4F', weight: 5, opacity: .92,
+          lineJoin: 'round', lineCap: 'round'
+        }).addTo(handle.map);
+      }
+      handle.map.fitBounds(routeLine.getBounds(), {padding: [60, 60]});
+      return true;
+    };
     function writeFields(){ syncCoords(); refreshRoute(); }
     function pinnedLabel(ll){
       return 'Pinned · ' + Number(ll.lat).toFixed(5) + ', ' + Number(ll.lng).toFixed(5);
