@@ -314,6 +314,9 @@ export class MobileAuthClient {
     if (["GET", "HEAD", "OPTIONS"].includes(method)) return true;
     if (path === "/api/mobile/v1/auth/logout" && method === "POST") return true;
     if (method === "POST" && (
+      // This endpoint only evaluates coordinates against the active policy.
+      // It is a read-only eligibility check, not a booking or account mutation.
+      path === "/geo/api/service-area/check" ||
       path.startsWith("/api/mobile/v1/transport/ride-options") ||
       path.startsWith("/api/mobile/v1/transport/payment-methods/options")
     )) return true;

@@ -258,6 +258,7 @@ def tap_text(
     timeout: int = 12,
     require_enabled: bool = False,
     allow_tab_bar: bool = False,
+    allow_bottom_action: bool = False,
 ) -> None:
     """Tap a visible text target through its real clickable ancestor when needed.
 
@@ -267,10 +268,23 @@ def tap_text(
     up the native hierarchy and prefer the nearest enabled clickable parent.
 
     Never fall back to a non-clickable parent or a full-screen view.
-    Never tap into the Android system navigation area. The one explicit
-    exception is allow_tab_bar=True, which accepts clickable controls only
-    inside the app's bottom-tab band and still keeps clear of system UI.
+    Never tap into the Android system navigation area. allow_tab_bar only
+    permits the app tab band. allow_bottom_action is reserved for the
+    explicit Rider sticky actions/payment choice listed below; it permits any
+    app-content position above the system-navigation boundary, but never inside
+    Android system UI.
     """
+    bottom_action_labels = {
+        "See Ride Options",
+        "Review Booking",
+        "Cash",
+        "Confirm Fare & Request Ride",
+    }
+    if allow_tab_bar and allow_bottom_action:
+        raise ValueError("Choose either tab-bar or bottom-action tapping, not both")
+    if allow_bottom_action and value not in bottom_action_labels:
+        raise ValueError(f"Bottom-action tapping is not allowed for {value!r}")
+
     # Get screen dimensions once for navigation-area protection.
     size_output = run_adb("shell", "wm", "size")
     sizes = re.findall(r"(\d+)x(\d+)", size_output)
@@ -283,7 +297,11 @@ def tap_text(
     regular_tap_limit_y = int(screen_height * 0.85)
     tab_bar_top_y = regular_tap_limit_y
     system_navigation_top_y = int(screen_height * 0.96)
-    tap_limit_y = system_navigation_top_y if allow_tab_bar else regular_tap_limit_y
+    tap_limit_y = (
+        system_navigation_top_y
+        if allow_tab_bar or allow_bottom_action
+        else regular_tap_limit_y
+    )
 
     deadline = time.monotonic() + timeout
     last_diagnostics = []
@@ -324,6 +342,11 @@ def tap_text(
                         # Android system navigation area.
                         if allow_tab_bar:
                             if cy < tab_bar_top_y or cy >= system_navigation_top_y:
+                                ancestor = parents.get(ancestor)
+                                depth += 1
+                                continue
+                        elif allow_bottom_action:
+                            if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
@@ -369,9 +392,14 @@ def tap_text(
                 # Final guard mirrors the per-ancestor safety band.
                 too_high_for_tab = allow_tab_bar and y < tab_bar_top_y
                 if y >= tap_limit_y or too_high_for_tab:
+                    allowed_region = (
+                        "app tab-bar band" if allow_tab_bar
+                        else "app area above system navigation" if allow_bottom_action
+                        else "content area"
+                    )
                     last_diagnostics = [
                         f"chosen target center ({x},{y}) is outside the allowed "
-                        f"{'app tab-bar band' if allow_tab_bar else 'content area'}; refusing to tap"
+                        f"{allowed_region}; refusing to tap"
                     ]
                 else:
                     print(
@@ -524,7 +552,12 @@ def wait_for_text_scrolling_to_top(
     )
 
 
-def tap_text_scrolling(value: str, *, max_swipes: int = 6) -> None:
+def tap_text_scrolling(
+    value: str,
+    *,
+    max_swipes: int = 6,
+    allow_bottom_action: bool = False,
+) -> None:
     """Scroll a long native screen until an exact action is visible, then tap it."""
     size_output = run_adb("shell", "wm", "size")
     sizes = re.findall(r"(\d+)x(\d+)", size_output)
@@ -534,7 +567,11 @@ def tap_text_scrolling(value: str, *, max_swipes: int = 6) -> None:
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(
+                value,
+                timeout=2,
+                allow_bottom_action=allow_bottom_action,
+            )
             print(f"PASS: tapped after {attempt} scroll(s): {value}", flush=True)
             return
         except AssertionError as error:
@@ -616,11 +653,127 @@ def tap_edit_field(label: str, attempts: int = 5) -> None:
     raise AssertionError(f"Android input focus verification failed: {last_state}")
 
 
+def tap_search_result(value: str, max_swipes: int = 4) -> None:
+    """Select a GEO suggestion, scrolling only the Rider's inner search panel.
+
+    The pickup/destination fields and their result cards live in a fixed-height
+    nested ScrollView. On compact Android layouts UIAutomator can expose the
+    suggestion text while clipping its clickable Pressable bounds. Reuse the
+    panel-specific scroll recovery used by tap_edit_field; never guess screen
+    coordinates or swipe the outer page/map.
+    """
+    if max_swipes < 0:
+        raise ValueError("max_swipes must be zero or greater")
+
+    last_error: AssertionError | None = None
+    for attempt in range(max_swipes + 1):
+        try:
+            tap_text(value, timeout=2)
+            print(
+                f"PASS: selected GEO suggestion after {attempt} inner-panel scroll(s): {value}",
+                flush=True,
+            )
+            return
+        except AssertionError as error:
+            last_error = error
+
+        if attempt >= max_swipes:
+            break
+
+        root = dump_tree()
+        if not scroll_input_container_into_view("place suggestion", root):
+            raise AssertionError(
+                f"Could not reveal GEO suggestion {value!r}: "
+                "the Rider search panel has no visible scroll container."
+            ) from last_error
+        time.sleep(0.5)
+
+    raise AssertionError(
+        f"Could not reveal and select GEO suggestion {value!r} "
+        f"after {max_swipes} inner search-panel scroll(s)."
+    ) from last_error
+
+
 def type_text(value: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9._@+-]+", value):
         raise ValueError("The synthetic CI test value contains unsupported input characters.")
     run_adb("shell", "input", "text", value)
     time.sleep(0.25)
+
+
+def type_text_verified(label: str, value: str, attempts: int = 4) -> None:
+    """Enter a complete value and verify Android retained every character.
+
+    Android's shell input command can occasionally lose trailing key events
+    while a controlled React Native TextInput is triggering its debounced GEO
+    search. Read the live EditText value after each injection and append only
+    the missing suffix. Never clear, replace, or type into an unexpected or
+    unfocused field.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9._@+-]+", value):
+        raise ValueError("The synthetic CI test value contains unsupported input characters.")
+    if attempts < 1:
+        raise ValueError("attempts must be at least one")
+
+    placeholder_by_label = {
+        "Pickup": "Search pickup",
+        "Destination": "Where to?",
+    }
+    last_value = ""
+    for attempt in range(1, attempts + 1):
+        root = dump_tree()
+        field = next(
+            (
+                node for node in root.iter("node")
+                if "EditText" in node.attrib.get("class", "")
+                and node.attrib.get("content-desc", "").strip() == label
+            ),
+            None,
+        )
+        if field is None:
+            raise AssertionError(
+                f"Cannot verify typed value: native {label!r} EditText is absent."
+            )
+        if field.attrib.get("focused", "").lower() != "true":
+            raise AssertionError(
+                f"Cannot continue typing {label!r}: the native input is no longer focused."
+            )
+
+        current = field.attrib.get("text", "")
+        last_value = current
+        if current == value:
+            print(
+                f"PASS: verified complete native {label} input ({len(value)} characters).",
+                flush=True,
+            )
+            return
+        if current == placeholder_by_label.get(label, ""):
+            current = ""
+        if not value.startswith(current):
+            raise AssertionError(
+                f"Refusing to overwrite unexpected {label!r} text. "
+                f"Expected a prefix of {value!r}, found {last_value!r}."
+            )
+
+        missing = value[len(current):]
+        if not missing:
+            raise AssertionError(
+                f"Native {label!r} input verification stalled at {last_value!r}."
+            )
+        print(
+            f"ANDROID_INPUT_RETRY: {label} retained {len(current)}/{len(value)} "
+            f"characters; appending only the missing {len(missing)}.",
+            flush=True,
+        )
+        type_text(missing)
+        # Allow the TextInput value and its debounced search state to settle
+        # before taking a fresh accessibility snapshot.
+        time.sleep(0.45)
+
+    raise AssertionError(
+        f"Native {label!r} input remained incomplete after {attempts} verified "
+        f"attempts: expected {value!r}, last observed {last_value!r}."
+    )
 
 
 def dismiss_aosp_keyboard_contacts_prompt(timeout: int = 5) -> bool:
@@ -1012,7 +1165,7 @@ def main() -> None:
     # and display its truthful empty state when a deliberately unique query
     # has no provider match. This does not create a booking or touch Wallet.
     tap_edit_field("Pickup")
-    type_text("AFCON360E2ENoSuchPickup92746215")
+    type_text_verified("Pickup", "AFCON360E2ENoSuchPickup92746215")
     wait_for_text(
         "No matching places were found.",
         timeout=30,
@@ -1024,7 +1177,7 @@ def main() -> None:
     # compact emulators the keyboard can cover the destination input.
     run_adb("shell", "input", "keyevent", "4")
     tap_edit_field("Destination")
-    type_text("AFCON360E2ENoSuchDestination92746215")
+    type_text_verified("Destination", "AFCON360E2ENoSuchDestination92746215")
     deadline = time.monotonic() + 30
     last_visible = ""
     while time.monotonic() < deadline:
@@ -1051,6 +1204,72 @@ def main() -> None:
     return_to_explore()
     save_screen("07b-explore-before-stays")
     mark_stage("explore_after_ride")
+
+    # Run one positive, authenticated Rider journey against the disposable
+    # local Photon/Valhalla fixtures. Place search, route quote, fare review,
+    # payment-method eligibility and request commitment all use native screens.
+    mark_stage("native_ride_route_request_started")
+    tap_text("Book a ride")
+    wait_for_text(
+        *required_ride_text,
+        timeout=35,
+        label="native Rider form before a real place search",
+    )
+
+    tap_edit_field("Pickup")
+    type_text_verified("Pickup", "AFCON360E2EPickup")
+    wait_for_text(
+        "AFCON360 E2E Pickup, Kampala, Uganda",
+        timeout=30,
+        label="verified synthetic pickup candidate from Photon",
+    )
+    tap_search_result("AFCON360 E2E Pickup, Kampala, Uganda")
+    tap_edit_field("Destination")
+    type_text_verified("Destination", "AFCON360E2EDestination")
+    wait_for_text(
+        "AFCON360 E2E Destination, Kampala, Uganda",
+        timeout=30,
+        label="verified synthetic destination candidate from Photon",
+    )
+    tap_search_result("AFCON360 E2E Destination, Kampala, Uganda")
+    save_screen("07c-verified-road-trip-places")
+
+    tap_text_scrolling("See Ride Options", allow_bottom_action=True)
+    wait_for_text(
+        "Choose a vehicle class",
+        "Driving route ·",
+        "Route provider: valhalla",
+        timeout=60,
+        label="native road-network fare options from Valhalla",
+    )
+    save_screen("07d-road-route-fare-options")
+    mark_stage("native_ride_road_fare_options")
+
+    tap_text_scrolling("Review Booking", allow_bottom_action=True)
+    wait_for_text(
+        "Confirm your ride",
+        "How would you like to pay?",
+        timeout=35,
+        label="native fare review before request commitment",
+    )
+    wait_for_text("Cash", timeout=30, label="Wallet-certified cash-on-completion option")
+    save_screen("07e-fare-review-before-commit")
+    tap_text_scrolling("Cash", allow_bottom_action=True)
+    mark_stage("native_ride_fare_review")
+    tap_text_scrolling("Confirm Fare & Request Ride", allow_bottom_action=True)
+    wait_for_text(
+        "Your driver journey.",
+        timeout=60,
+        label="native ride request status screen",
+    )
+    wait_for_text(
+        "Request reference",
+        timeout=20,
+        label="public ride-request tracking reference",
+    )
+    save_screen("07f-ride-request-created")
+    mark_stage("native_ride_request_created")
+    return_to_explore()
 
     tap_text("Find and book a stay")
     time.sleep(2)
