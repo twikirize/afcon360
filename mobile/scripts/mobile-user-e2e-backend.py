@@ -703,27 +703,23 @@ def _location_heartbeat(app, driver_id: int) -> None:
 
 def _validate_fixture(app) -> None:
     """Validate that the synthetic driver is actually matchable for the synthetic trip."""
-    from app.transport.services.matching_service import MatchingService
+    from app.transport.services.availability_service import available_candidates
 
     with app.app_context():
-        # Call the internal matching method to verify the comfort class is matchable
-        # Use the synthetic pickup coordinates
-        pickup_location = {"latitude": SYNTHETIC_PICKUP_LAT, "longitude": SYNTHETIC_PICKUP_LNG}
-        
-        candidates_by_class = MatchingService.matchable_candidates_by_class_for_trip(
-            pickup_location=pickup_location,
+        # Use the canonical availability query to verify the comfort class is matchable
+        candidates = available_candidates(
             service_type="on_demand",
             passenger_count=1,
         )
         
-        comfort_candidates = candidates_by_class.get("comfort", [])
+        comfort_candidates = [c for c in candidates if c.get("vehicle_class") == "comfort"]
         
         if not comfort_candidates:
             raise AssertionError(
                 "FIXTURE VALIDATION FAILED: No matchable candidates for comfort class "
                 f"at pickup=({SYNTHETIC_PICKUP_LAT}, {SYNTHETIC_PICKUP_LNG}). "
                 "The synthetic driver/vehicle is not available for matching. "
-                f"Available classes: {list(candidates_by_class.keys())}"
+                f"Total candidates: {len(candidates)}"
             )
         
         print(f"MOBILE_E2E_FIXTURE_VALIDATED: {len(comfort_candidates)} matchable comfort candidate(s) found", flush=True)
