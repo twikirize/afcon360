@@ -63,3 +63,6 @@ npm-debug.log
 *.md
 README*
 CHANGELOG*
+# Development-only mobile LAN/USB server discovery — never ship in container images.
+app/api/discovery.py
+app/utils/network.py
