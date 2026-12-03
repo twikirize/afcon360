@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import * as Location from "expo-location";
@@ -17,6 +17,7 @@ import { RideWhere } from "./RideWhere";
 import { RideChoose } from "./RideChoose";
 import { RideConfirm } from "./RideConfirm";
 import { RideMatch } from "./RideMatch";
+import { loadRecentDestinations, rememberDestination } from "./recentPlaces";
 import type { Place, Quote, PaymentMethod, RideServiceType, RoadRoutePoint, Stage } from "./types";
 import {
   validCoordinate,
@@ -54,6 +55,10 @@ export function RideScreen() {
   const [dropoffText, setDropoffText] = useState("");
   const [pickup, setPickup] = useState<Place | null>(null);
   const [dropoff, setDropoff] = useState<Place | null>(null);
+  const [recentDestinations, setRecentDestinations] = useState<Place[]>([]);
+  // Recents are scoped to the signed-in rider on this device; a guest never
+  // inherits another account's places.
+  const recentScope = user?.public_id || "guest";
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [reverseAttribution, setReverseAttribution] = useState<string | null>(null);
@@ -82,6 +87,16 @@ export function RideScreen() {
   const [verificationRequired, setVerificationRequired] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
 
+  useEffect(() => {
+    let active = true;
+    void loadRecentDestinations(recentScope).then(items => {
+      if (active) setRecentDestinations(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [recentScope]);
+
   const resetCommitment = useCallback(() => {
     setQuotes([]);
     setSelectedQuote(null);
@@ -106,9 +121,14 @@ export function RideScreen() {
     } else {
       setDropoff(place);
       setDropoffText(place.label);
+      // Store only a real, resolved destination — not the transient
+      // "Pinned location" placeholder that appears while reverse geocoding.
+      if (place.source !== "map" || place.label !== "Pinned location") {
+        void rememberDestination(recentScope, place).then(items => setRecentDestinations(items));
+      }
     }
     resetCommitment();
-  }, [resetCommitment]);
+  }, [recentScope, resetCommitment]);
 
 // The field is a single line. A full provider string ("Kololo Terrace,
 // Kampala, Uganda") truncates and raw coordinates read as data, so the visible
@@ -524,6 +544,24 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
     pickup, dropoff, selectedQuote, paymentMethod, submitting, schedule,
     scheduledAt, idempotencyKey, serviceType, router
   ]);
+
+  // The stages are internal state, not routes, so the hardware back key has no
+  // navigator entry to pop. Left alone it closes the Activity and throws away a
+  // trip the rider has already typed in, so back walks the stages backwards
+  // instead. While a request is in flight the key is swallowed rather than
+  // silently abandoning a booking that may already exist on the server.
+  useEffect(() => {
+    if (stage === "where") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (stage === "match") {
+        if (!submitting) setStage("choose");
+        return true;
+      }
+      setStage(stage === "confirm" ? "choose" : "where");
+      return true;
+    });
+    return () => subscription.remove();
+  }, [stage, submitting]);
 
   // The picker is a full screen, not a scrolling article: search on top, the
   // map filling whatever is left, and the sticky CTA below the fold-line-free

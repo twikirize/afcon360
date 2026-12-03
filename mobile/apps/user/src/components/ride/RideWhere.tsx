@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -60,6 +62,15 @@ function LocationPin({ color }: { color: string }) {
   );
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** 2026-12-02T18:30 -> "2 Dec, 18:30", the rider's own wall clock. */
+function laterTimeLabel(value: string) {
+  const day = String(Number(value.slice(8, 10)));
+  const month = MONTHS[Number(value.slice(5, 7)) - 1] ?? "";
+  return day + " " + month + ", " + value.slice(11, 16);
+}
+
 /** AFCON360 rider picker: floating search, map and fixed booking sheet. */
 export function RideWhere({
   pickup,
@@ -95,12 +106,14 @@ export function RideWhere({
   const veryCompact = height < 680;
   // The brand row, the service-type block and the floating locate pill are not
   // part of this screen, so the sheet carries only the schedule and the action.
-  const sheetHeight = veryCompact ? 210 : compact ? 232 : height < 860 ? 252 : 272;
-  // Two label and input pairs need about 164dp; the popular-destination row
-  // adds about 58dp below the destination field.
-  const searchHeight = veryCompact ? 232 : compact ? 238 : 244;
+  const sheetHeight = veryCompact ? 140 : compact ? 150 : height < 860 ? 162 : 176;
+  // Two inline-labelled inputs need 99dp, the popular-destination caption and
+  // chip row 46dp, and the source line 12dp once a place is chosen. Every text,
+  // container and button in this stack was trimmed by one point, and the height
+  // that freed is handed to the map instead of kept as slack.
+  const searchHeight = veryCompact ? 188 : compact ? 192 : 198;
   const mapOverlap = veryCompact ? 60 : 78;
-  const mapTop = 10 + searchHeight - mapOverlap;
+  const mapTop = 9 + searchHeight - mapOverlap;
   const mapBottom = sheetHeight - mapOverlap;
 
   // The software keyboard takes the window down to roughly the brand row plus
@@ -109,6 +122,21 @@ export function RideWhere({
   // reading and the next step both stay on screen.
   const [activeField, setActiveField] = useState<"pickup" | "destination" | null>(null);
   const searchMode = activeField !== null;
+
+  const pickupInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const dropoffInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
+  // The header names the bar the keyboard is attached to, so swapping from the
+  // header has to move the keyboard as well as the two values. After the swap
+  // the text the rider had just typed sits in the other bar, and focus follows
+  // it there; otherwise the header would name one field while keystrokes
+  // landed in another.
+  const handleHeaderSwap = useCallback(() => {
+    const next = activeField === "pickup" ? "destination" : "pickup";
+    onSwapLocations();
+    setActiveField(next);
+    (next === "pickup" ? pickupInputRef : dropoffInputRef).current?.focus();
+  }, [activeField, onSwapLocations]);
 
   // This build draws edge to edge and its Android window is not resized for the
   // keyboard, so the overlay lifts by whatever the keyboard covers. When a
@@ -172,16 +200,59 @@ export function RideWhere({
   }, [onDropoffTextChange, resetCommitment]);
 
   const scheduleValid = schedule === "now" || validLocalSchedule(scheduledAt);
+  const laterLabel = schedule === "later" && validLocalSchedule(scheduledAt)
+    ? laterTimeLabel(scheduledAt)
+    : null;
   const canContinue = Boolean(pickup && dropoff && scheduleValid);
-  const ctaHint = !pickup && !dropoff
-    ? "Select pickup + destination to continue. Your fare appears next."
-    : !pickup
-      ? "Select a pickup point to continue."
-      : !dropoff
-        ? "Select a destination to continue."
-        : !scheduleValid
-          ? "Enter a valid pickup date and time."
-          : "Fare and ride options are shown next. Nothing is charged yet.";
+  const ctaHint = laterLabel
+    // A committed time wins the one line the sheet has: the rider has just
+    // typed it in a pop-up that then closed, so the sheet is the only place
+    // that can confirm the time was taken.
+    ? "Later · " + laterLabel + (pickup && dropoff ? " · fare appears next." : " · add both places to continue.")
+    : !pickup && !dropoff
+      ? "Select pickup + destination to continue."
+      : !pickup
+        ? "Select a pickup point to continue."
+        : !dropoff
+          ? "Select a destination to continue."
+          : !scheduleValid
+            ? "Enter a valid pickup date and time."
+            : "Fare appears next. Nothing is charged yet.";
+
+  // The Later editor floats over the screen instead of sitting in the sheet:
+  // the sheet is a fixed-height box and anything below its fold could only be
+  // found by scrolling. The draft is local on purpose, so the time the CTA
+  // trusts moves only when Set commits a value that actually parses.
+  const [laterOpen, setLaterOpen] = useState(false);
+  const [laterDraft, setLaterDraft] = useState(scheduledAt);
+
+  const openLaterEditor = useCallback(() => {
+    setLaterDraft(scheduledAt);
+    setLaterOpen(true);
+  }, [scheduledAt]);
+
+  const closeLaterEditor = useCallback(() => {
+    setLaterOpen(false);
+    // Leaving Later with nothing committed must not leave the segment claiming
+    // a schedule the CTA cannot honour.
+    if (!validLocalSchedule(scheduledAt)) onScheduleChange("now");
+  }, [onScheduleChange, scheduledAt]);
+
+  const commitLater = useCallback(() => {
+    if (!validLocalSchedule(laterDraft)) return;
+    onScheduledAtChange(laterDraft);
+    resetCommitment();
+    setLaterOpen(false);
+  }, [laterDraft, onScheduledAtChange, resetCommitment]);
+
+  useEffect(() => {
+    if (!laterOpen) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeLaterEditor();
+      return true;
+    });
+    return () => sub.remove();
+  }, [laterOpen, closeLaterEditor]);
 
   return (
     <View style={styles.root}>
@@ -215,7 +286,7 @@ export function RideWhere({
       </BlurTargetView>
 
       <View
-        style={[styles.overlay, { paddingBottom: 7 + insets.bottom + keyboardInset }]}
+        style={[styles.overlay, { paddingBottom: 6 + insets.bottom + keyboardInset }]}
         pointerEvents="box-none"
       >
         <GlassView
@@ -226,6 +297,27 @@ export function RideWhere({
           style={[styles.searchCard, searchMode ? styles.searchCardExpanded : { height: searchHeight }]}
           contentStyle={styles.searchGlassContent}
         >
+          {/* The field's name and the swap control live here, and only while a
+              field owns the keyboard. The resting card is therefore left with
+              just two bars at the full width of the glass, with nothing beside
+              or over them. */}
+          {searchMode ? (
+            <View style={styles.searchHeader}>
+              <Text style={styles.searchHeaderLabel} numberOfLines={1}>
+                {activeField === "destination" ? "Destination" : "Pickup"}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Swap pickup and destination"
+                accessibilityHint="Swaps the two values and keeps the keyboard on the field you were typing"
+                onPress={handleHeaderSwap}
+                style={({ pressed }) => [styles.searchSwap, pressed && styles.searchSwapPressed]}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={styles.searchSwapGlyph}>↕</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <ScrollView
             style={styles.searchScroll}
             contentContainerStyle={styles.searchScrollContent}
@@ -233,54 +325,54 @@ export function RideWhere({
             nestedScrollEnabled
             showsVerticalScrollIndicator={false}
           >
-            <PlaceSearchField
-              label="Pickup"
-              value={pickupText}
-              placeholder="Search pickup"
-              onValue={onPickupTextChange}
-              onSelect={onPickupSelect}
-              onFocus={() => setActiveField("pickup")}
-              onBlur={() => setActiveField(current => (current === "pickup" ? null : current))}
-              leading={<LocationPin color="#29A96B" />}
-              trailing={
-                <View style={styles.pickupActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Use my current location as pickup"
-                    accessibilityState={{ disabled: locationBusy }}
-                    disabled={locationBusy}
-                    onPress={onUseCurrentLocation}
-                    style={styles.fieldAction}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    {locationBusy ? (
-                      <ActivityIndicator color={colors.brand.emerald} size="small" />
-                    ) : (
-                      <Text style={styles.fieldActionGlyph}>◎</Text>
-                    )}
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Swap pickup and destination"
-                    onPress={onSwapLocations}
-                    style={styles.fieldAction}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Text style={styles.fieldActionGlyph}>↕</Text>
-                  </Pressable>
-                </View>
-              }
-            />
-            <PlaceSearchField
-              label="Destination"
-              value={dropoffText}
-              placeholder="Where to?"
-              onValue={onDropoffTextChange}
-              onSelect={onDropoffSelect}
-              onFocus={() => setActiveField("destination")}
-              onBlur={() => setActiveField(current => (current === "destination" ? null : current))}
-              leading={<LocationPin color="#DF645C" />}
-            />
+            <View style={styles.fieldsStack}>
+              {/* Located-as-pickup appears inside the pickup bar, and only
+                  while the rider is entering a pickup, so it can never cover
+                  the suggestions or the typed text. */}
+              <PlaceSearchField
+                label="Pickup"
+                value={pickupText}
+                placeholder="Search pickup"
+                onValue={onPickupTextChange}
+                onSelect={onPickupSelect}
+                onFocus={() => setActiveField("pickup")}
+                onBlur={() => setActiveField(current => (current === "pickup" ? null : current))}
+                leading={<LocationPin color="#29A96B" />}
+                inputRef={pickupInputRef}
+                trailing={
+                  activeField === "pickup" || locationBusy ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Use my current location as pickup"
+                      accessibilityState={{ disabled: locationBusy }}
+                      disabled={locationBusy}
+                      onPress={onUseCurrentLocation}
+                      style={styles.barAction}
+                      hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    >
+                      {locationBusy ? (
+                        <ActivityIndicator color={colors.brand.emerald} size="small" />
+                      ) : (
+                        <Text style={styles.barGlyph}>◎</Text>
+                      )}
+                    </Pressable>
+                  ) : undefined
+                }
+                compact
+              />
+              <PlaceSearchField
+                label="Destination"
+                value={dropoffText}
+                placeholder="Where to?"
+                onValue={onDropoffTextChange}
+                onSelect={onDropoffSelect}
+                onFocus={() => setActiveField("destination")}
+                onBlur={() => setActiveField(current => (current === "destination" ? null : current))}
+                leading={<LocationPin color="#DF645C" />}
+                inputRef={dropoffInputRef}
+                compact
+              />
+            </View>
 
             <Text style={styles.popularLabel}>Popular destinations</Text>
             <ScrollView
@@ -371,24 +463,20 @@ export function RideWhere({
           contentStyle={styles.sheetInner}
         >
           <View style={styles.sheetHandle} />
-          <ScrollView
-            style={styles.sheetScroll}
-            contentContainerStyle={styles.sheetScrollContent}
-            keyboardShouldPersistTaps="handled"
-            nestedScrollEnabled
-            showsVerticalScrollIndicator={false}
-          >
-            <ScheduleSelector
-              schedule={schedule}
-              scheduledAt={scheduledAt}
-              onScheduleChange={onScheduleChange}
-              onScheduledAtChange={onScheduledAtChange}
-              resetCommitment={resetCommitment}
-            />
-          </ScrollView>
+          {/* Nothing in the sheet scrolls any more: the schedule block is the
+              whole sheet and the pickup-time editor is a pop-up. The spacer
+              takes the room the removed scroll view used to give the action
+              bar, so the action keeps sitting on the bottom edge. */}
+          <ScheduleSelector
+            schedule={schedule}
+            onScheduleChange={onScheduleChange}
+            onEditLater={openLaterEditor}
+            resetCommitment={resetCommitment}
+          />
+          <View style={styles.sheetSpacer} />
 
           <View style={styles.ctaBar}>
-            <Text style={styles.ctaHint} numberOfLines={2}>{ctaHint}</Text>
+            <Text style={styles.ctaHint} numberOfLines={1}>{ctaHint}</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ disabled: !canContinue }}
@@ -405,6 +493,76 @@ export function RideWhere({
           </View>
         </GlassView>
       </View>
+
+      {/* The pickup-time editor floats here rather than inside the sheet. The
+          sheet is a fixed-height box, so the input and its instruction could
+          only ever be found by scrolling that box; from here they open over
+          both cards, and the panel lifts with the keyboard exactly as the
+          overlay does. The scrim closes without committing, which also drops
+          the segment back to Now if no valid time was ever set. */}
+      {laterOpen ? (
+        <View style={styles.laterLayer}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close the pickup time editor"
+            onPress={closeLaterEditor}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={[styles.laterStack, { paddingBottom: insets.bottom + keyboardInset + 10 }]}>
+            <View style={styles.laterPanel} accessibilityViewIsModal>
+              <Text style={styles.laterTitle}>Pickup time</Text>
+              <TextInput
+                style={styles.laterInput}
+                value={laterDraft}
+                onChangeText={setLaterDraft}
+                placeholder="2026-12-02T18:30"
+                placeholderTextColor="#8A968D"
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={commitLater}
+                accessibilityLabel="Pickup date and time"
+                accessibilityHint="Type year, month and day, then the letter T, then the hour and minute"
+              />
+              <Text style={styles.laterInstruction}>
+                Type the pickup moment as year-month-day, the letter T, then 24-hour time.
+              </Text>
+              <Text style={styles.laterExample}>Example: 2026-12-02T18:30 = 2 Dec, 6:30 pm local.</Text>
+              {laterDraft.trim().length > 0 ? (
+                validLocalSchedule(laterDraft) ? (
+                  <Text style={styles.laterExample}>Reads as {laterTimeLabel(laterDraft)} on your clock.</Text>
+                ) : (
+                  <Text style={styles.laterError}>Not a valid date and time yet.</Text>
+                )
+              ) : null}
+              <View style={styles.laterActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel the pickup time"
+                  onPress={closeLaterEditor}
+                  style={({ pressed }) => [styles.laterCancel, pressed && styles.laterPressed]}
+                >
+                  <Text style={styles.laterCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: !validLocalSchedule(laterDraft) }}
+                  disabled={!validLocalSchedule(laterDraft)}
+                  onPress={commitLater}
+                  style={({ pressed }) => [
+                    styles.laterSave,
+                    !validLocalSchedule(laterDraft) && styles.ctaButtonDisabled,
+                    pressed && validLocalSchedule(laterDraft) && styles.laterPressed,
+                  ]}
+                >
+                  <Text style={styles.laterSaveText}>Set time</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -422,14 +580,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#E6ECE8",
   },
   map: { flex: 1 },
-  mapLoading: { position: "absolute", left: 0, right: 0, bottom: 9, alignItems: "center" },
+  mapLoading: { position: "absolute", left: 0, right: 0, bottom: 8, alignItems: "center" },
   mapLoadingText: {
     color: colors.text.ink,
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "700",
     backgroundColor: "rgba(255,255,255,0.94)",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: radii.pill,
     overflow: "hidden",
   },
@@ -437,102 +595,134 @@ const styles = StyleSheet.create({
 
   overlay: {
     flex: 1,
-    paddingTop: 10,
+    paddingTop: 9,
     paddingHorizontal: 12,
-    paddingBottom: 7,
-    gap: 6,
+    paddingBottom: 6,
+    gap: 5,
   },
   searchCard: { flexShrink: 0, minHeight: 132 },
   searchCardExpanded: { flex: 1, flexShrink: 1, minHeight: 0 },
-  searchGlassContent: { flex: 1, paddingHorizontal: 13, paddingVertical: 9 },
+  searchGlassContent: { flex: 1, paddingHorizontal: 11, paddingVertical: 6 },
   searchScroll: { flex: 1, minHeight: 0 },
-  searchScrollContent: { gap: 6, paddingBottom: 4 },
-  pickupActions: { flexDirection: "row", alignItems: "center", gap: 4 },
-  fieldAction: {
-    width: 32,
-    height: 30,
-    borderRadius: 15,
+  searchScrollContent: { gap: 4, paddingBottom: 3 },
+  // Both bars span the full width of the glass: nothing sits beside them while
+  // the card is at rest.
+  fieldsStack: { gap: 9 },
+  // The header is mounted only while a field owns the keyboard, so it costs the
+  // resting card nothing. It names the field being edited and holds the swap,
+  // which is why the bars no longer reserve a lane for it.
+  searchHeader: {
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingBottom: 4,
+  },
+  searchHeaderLabel: {
+    flexShrink: 1,
+    color: "#064322",
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "900",
+    letterSpacing: 0.2,
+  },
+  searchSwap: {
+    width: 40,
+    height: 32,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#F1F8F3",
+    borderRadius: 10,
+    backgroundColor: "rgba(241,248,243,0.97)",
     borderWidth: 1,
     borderColor: "#CFE8D8",
   },
-  fieldActionGlyph: { color: colors.brand.emerald, fontSize: 17, lineHeight: 20, fontWeight: "900" },
-  popularLabel: { color: "#56665B", fontSize: 10, lineHeight: 13, fontWeight: "700", marginTop: 2 },
-  sourceText: { color: colors.text.ink, fontSize: 9, fontWeight: "600", marginTop: 1 },
+  searchSwapPressed: { opacity: 0.8 },
+  searchSwapGlyph: { color: colors.brand.emerald, fontSize: 17, lineHeight: 21, fontWeight: "900" },
+  barAction: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(241,248,243,0.97)",
+    borderWidth: 1,
+    borderColor: "#CFE8D8",
+  },
+  barGlyph: { color: colors.brand.emerald, fontSize: 13, lineHeight: 16, fontWeight: "900" },
+  popularLabel: { color: "#56665B", fontSize: 9, lineHeight: 12, fontWeight: "700", marginTop: 1 },
+  sourceText: { color: colors.text.ink, fontSize: 8, fontWeight: "600", marginTop: 1 },
 
   mapGap: {
     flex: 1,
-    minHeight: 24,
+    minHeight: 23,
     justifyContent: "flex-end",
-    paddingBottom: 3,
-    gap: 6,
+    paddingBottom: 2,
+    gap: 5,
   },
   mapStatus: {
     alignSelf: "flex-start",
     maxWidth: "92%",
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
+    gap: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 11,
     backgroundColor: "rgba(255,255,255,0.94)",
     borderWidth: 1,
     borderColor: "rgba(225,232,226,0.96)",
   },
-  mapStatusText: { flexShrink: 1, color: "#33463B", fontSize: 10, lineHeight: 13, fontWeight: "700" },
+  mapStatusText: { flexShrink: 1, color: "#33463B", fontSize: 9, lineHeight: 12, fontWeight: "700" },
   mapRetry: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: radii.pill,
     backgroundColor: colors.brand.greenSoft,
     borderWidth: 1,
     borderColor: colors.brand.green,
   },
-  mapRetryText: { color: colors.brand.green, fontSize: 11, fontWeight: "800" },
-  mapFootnote: { color: "#56665B", fontSize: 9, lineHeight: 12, paddingHorizontal: 3, marginTop: -1 },
+  mapRetryText: { color: colors.brand.green, fontSize: 10, fontWeight: "800" },
+  mapFootnote: { color: "#56665B", fontSize: 8, lineHeight: 11, paddingHorizontal: 3, marginTop: -1 },
 
   sheet: { flexShrink: 0, minHeight: 0 },
   hidden: { display: "none" },
-  sheetInner: { flex: 1, minHeight: 0, paddingHorizontal: 15, paddingTop: 8, paddingBottom: 10 },
+  sheetInner: { flex: 1, minHeight: 0, paddingHorizontal: 14, paddingTop: 7, paddingBottom: 9 },
   sheetHandle: {
     alignSelf: "center",
-    width: 38,
-    height: 4,
-    borderRadius: 4,
+    width: 37,
+    height: 3,
+    borderRadius: 3,
     backgroundColor: "#C8CEC9",
-    marginBottom: 7,
+    marginBottom: 6,
   },
-  sheetScroll: { flex: 1, minHeight: 0 },
-  sheetScrollContent: { gap: 4, paddingBottom: 8 },
-  chips: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingRight: 6 },
+  sheetSpacer: { flex: 1, minHeight: 0 },
+  chips: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 2, paddingRight: 5 },
   chip: {
-    maxWidth: 160,
-    minHeight: 32,
+    maxWidth: 158,
+    minHeight: 29,
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 11,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
     backgroundColor: "#F0F1F0",
     borderWidth: 1,
     borderColor: "#E5E8E5",
   },
-  chipIcon: { color: "#647067", fontSize: 11, fontWeight: "700" },
-  chipText: { color: colors.text.ink, fontSize: 10, fontWeight: "700", flexShrink: 1 },
+  chipIcon: { color: "#647067", fontSize: 10, fontWeight: "700" },
+  chipText: { color: colors.text.ink, fontSize: 9, fontWeight: "700", flexShrink: 1 },
   ctaBar: {
     flexShrink: 0,
-    gap: 5,
-    paddingTop: 7,
+    gap: 4,
+    paddingTop: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "rgba(34,63,44,0.12)",
   },
-  ctaHint: { color: "#24342A", fontSize: 10, lineHeight: 13, fontWeight: "700" },
+  ctaHint: { color: "#24342A", fontSize: 9, lineHeight: 12, fontWeight: "700" },
   ctaButton: {
-    minHeight: 49,
+    minHeight: 43,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 15,
@@ -541,7 +731,65 @@ const styles = StyleSheet.create({
   },
   ctaButtonDisabled: { backgroundColor: "#AEBBB2" },
   ctaButtonPressed: { opacity: 0.86 },
-  ctaButtonText: { color: "#FFFFFF", fontSize: 16, fontWeight: "900" },
+  ctaButtonText: { color: "#FFFFFF", fontSize: 15, fontWeight: "900" },
+
+  laterLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
+    backgroundColor: "rgba(9,38,22,0.38)",
+  },
+  laterStack: { flex: 1, justifyContent: "flex-end", paddingHorizontal: 12 },
+  laterPanel: {
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 12,
+    borderRadius: 22,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(6,67,34,0.12)",
+  },
+  laterTitle: { color: "#064322", fontSize: 15, lineHeight: 19, fontWeight: "900" },
+  laterInput: {
+    minHeight: 45,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: "#CFE8D8",
+    backgroundColor: "#F7FAF8",
+    paddingHorizontal: 12,
+    color: colors.text.ink,
+    fontSize: 15,
+  },
+  laterInstruction: { color: "#33463B", fontSize: 11, lineHeight: 15, fontWeight: "600" },
+  laterExample: { color: "#56665B", fontSize: 11, lineHeight: 15 },
+  laterError: { color: "#B3261E", fontSize: 10, lineHeight: 14, fontWeight: "700" },
+  laterActions: { flexDirection: "row", gap: 8, marginTop: 2 },
+  laterCancel: {
+    flex: 1,
+    minHeight: 43,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: "rgba(6,67,34,0.18)",
+    backgroundColor: "#F4F8F5",
+  },
+  laterCancelText: { color: "#064322", fontSize: 14, fontWeight: "800" },
+  laterSave: {
+    flex: 1,
+    minHeight: 43,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 15,
+    backgroundColor: "#0E9F5B",
+    paddingHorizontal: 12,
+  },
+  laterSaveText: { color: "#FFFFFF", fontSize: 14, fontWeight: "900" },
+  laterPressed: { opacity: 0.86 },
 });
 
 export default RideWhere;

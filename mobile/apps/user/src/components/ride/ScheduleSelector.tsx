@@ -1,90 +1,81 @@
 import React from "react";
-import { Pressable, Text, View, StyleSheet, TextInput } from "react-native";
-import { colors, spacing, radii, typography } from "../../theme/tokens";
-import { validLocalSchedule } from "./utils";
+import { Pressable, Text, View, StyleSheet } from "react-native";
+import { radii, homeDesign } from "../../theme/tokens";
 import type { RideSchedule } from "./types";
+
+const DEEP_FOREST = homeDesign.primaryGreenDark; // #064322
 
 type ScheduleSelectorProps = {
   schedule: RideSchedule;
-  scheduledAt: string;
   onScheduleChange: (schedule: RideSchedule) => void;
-  onScheduledAtChange: (value: string) => void;
+  /** Opens the pickup-time editor. The editor itself is a pop-up owned by the
+   *  screen, because the sheet is a fixed-height box with no scroll left in it. */
+  onEditLater: () => void;
   resetCommitment: () => void;
 };
 
-export function ScheduleSelector({ schedule, scheduledAt, onScheduleChange, onScheduledAtChange, resetCommitment }: ScheduleSelectorProps) {
+export function ScheduleSelector({ schedule, onScheduleChange, onEditLater, resetCommitment }: ScheduleSelectorProps) {
   return (
-    <>
-      <Text style={styles.label}>When do you need a ride?</Text>
-      <View style={styles.scheduleRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: schedule === "now" }}
-          onPress={() => { onScheduleChange("now"); resetCommitment(); }}
-          style={[styles.scheduleChoice, schedule === "now" && styles.scheduleSelected]}
-          hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
-        >
-          <Text style={[styles.scheduleText, schedule === "now" && styles.scheduleTextSelected]}>◷  Now</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: schedule === "later" }}
-          onPress={() => { onScheduleChange("later"); resetCommitment(); }}
-          style={[styles.scheduleChoice, schedule === "later" && styles.scheduleSelected]}
-          hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
-        >
-          <Text style={[styles.scheduleText, schedule === "later" && styles.scheduleTextSelected]}>▦  Later</Text>
-        </Pressable>
-      </View>
-      {schedule === "later" ? (
-        <>
-          <TextInput
-            value={scheduledAt}
-            onChangeText={onScheduledAtChange}
-            style={styles.input}
-            placeholder="YYYY-MM-DDTHH:mm"
-            placeholderTextColor={colors.text.muted}
-            accessibilityLabel="Scheduled local pickup date and time"
-            autoCapitalize="none"
-          />
-          <Text style={styles.helperText}>
-            Enter the pickup location's local time. AFCON360 resolves its timezone and enforces the 15-minute minimum lead time on the server.
-          </Text>
-        </>
-      ) : null}
-    </>
+    <View style={styles.segmentedContainer}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: schedule === "now" }}
+        onPress={() => { onScheduleChange("now"); resetCommitment(); }}
+        style={[styles.segment, schedule === "now" && styles.segmentSelected, schedule === "now" && styles.segmentFirst]}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+      >
+        <Text style={[styles.segmentText, schedule === "now" && styles.segmentTextSelected]}>Now</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: schedule === "later" }}
+        accessibilityHint="Opens the pickup date and time editor"
+        onPress={() => { onScheduleChange("later"); resetCommitment(); onEditLater(); }}
+        style={[styles.segment, schedule === "later" && styles.segmentSelected, schedule === "later" && styles.segmentLast]}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+      >
+        <Text style={[styles.segmentText, schedule === "later" && styles.segmentTextSelected]}>Later</Text>
+      </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  label: { color: "#101C16", fontWeight: "800", fontSize: 16, lineHeight: 21, marginTop: spacing.sm, marginBottom: 2 },
-  scheduleRow: { flexDirection: "row", gap: spacing.sm },
-  scheduleChoice: {
+  segmentedContainer: {
+    flexDirection: "row",
+    backgroundColor: "rgba(6,67,34,0.05)",
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    borderColor: "rgba(6,67,34,0.1)",
+    overflow: "hidden",
+  },
+  segment: {
     flex: 1,
-    minHeight: 43,
+    minHeight: 37,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: "#E8EBE8",
-    backgroundColor: "#F0F1F0",
+    paddingHorizontal: 11,
   },
-  scheduleSelected: { borderColor: "#0E9F5B", backgroundColor: "#0E9F5B" },
-  scheduleText: { color: colors.text.ink, fontSize: 13, fontWeight: "800" },
-  scheduleTextSelected: { color: "#FFFFFF" },
-  input: {
-    backgroundColor: colors.surface.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    color: colors.text.ink,
-    fontSize: 15,
-    marginTop: spacing.sm,
+  segmentFirst: { borderTopLeftRadius: radii.xl, borderBottomLeftRadius: radii.xl },
+  segmentLast: { borderTopRightRadius: radii.xl, borderBottomRightRadius: radii.xl },
+  segmentSelected: {
+    backgroundColor: DEEP_FOREST,
+    shadowColor: DEEP_FOREST,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
   },
-  helperText: { color: colors.text.muted, fontSize: typography.caption.fontSize, lineHeight: typography.caption.lineHeight, marginTop: spacing.xs },
+  segmentText: {
+    color: DEEP_FOREST,
+    fontSize: 14,
+    fontWeight: "800",
+    letterSpacing: 0.2,
+  },
+  segmentTextSelected: {
+    color: "#FFFFFF",
+  },
 });
 
 export default ScheduleSelector;

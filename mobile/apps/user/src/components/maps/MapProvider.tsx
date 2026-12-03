@@ -57,7 +57,8 @@ html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
 (function(){
   function send(value){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(value));}
   if(!window.L){send({type:'map_library_error'});return;}
-  var map=L.map('map',{zoomControl:false,attributionControl:true,zoomSnap:0.5}).setView([0.3136,32.5811],12);
+  var map=L.map('map',{zoomControl:false,attributionControl:true,zoomSnap:0.5}).setView([0.3136,32.5811],16);
+  map.locate({setView:true,maxZoom:16});
   L.control.zoom({position:'bottomright'}).addTo(map);
   var tiles=L.tileLayer('/geo/api/tiles/{z}/{x}/{y}.png',{
     maxZoom:19,
