@@ -45,15 +45,17 @@ sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
 os.environ["APP_ENV"] = "testing"
 os.environ["FLASK_ENV"] = "testing"
 
-# Redis configuration: enable by default for tests that need it.
-# Tests can opt-in by setting TEST_REDIS_URL or using the @pytest.mark.redis marker.
+# Redis configuration: DISABLED by default for test isolation.
+# Tests that need Redis must explicitly opt-in via:
+# - TEST_REDIS_URL environment variable, OR
+# - @pytest.mark.redis marker (handled in pytest_configure)
 # DISABLE_REDIS=1 can be used to explicitly disable Redis.
-if os.getenv("TEST_REDIS_URL") and not os.getenv("REDIS_URL"):
-    os.environ["REDIS_URL"] = os.environ["TEST_REDIS_URL"]
 if os.getenv("DISABLE_REDIS") == "1":
     pass  # Explicitly disabled
+elif os.getenv("TEST_REDIS_URL") and not os.getenv("REDIS_URL"):
+    os.environ["REDIS_URL"] = os.environ["TEST_REDIS_URL"]
 else:
-    # Enable Redis by default for tests that need it
+    # Redis disabled by default - tests needing it must opt-in
     pass
 
 from app import create_app
