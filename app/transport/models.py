@@ -1193,6 +1193,35 @@ class Booking(TransportBase):
         passive_deletes=True,
     )
 
+    @validates('pickup_mode', 'pickup_time')
+    def _validate_pickup_mode_time(self, key, value):
+        """Ensure scheduled bookings always have a pickup_time.
+
+        The database constraint ck_pickup_time_mode_aware requires:
+          pickup_mode IS NULL OR pickup_mode = 'instant' OR pickup_time IS NOT NULL
+
+        This validation catches the error at the application level before
+        the database constraint is violated.
+        """
+        if key == 'pickup_mode':
+            # When setting pickup_mode, check if we're switching to scheduled
+            # and if pickup_time is already set
+            if value and str(value).strip().lower() == 'scheduled':
+                if self.pickup_time is None:
+                    raise ValueError(
+                        "Scheduled bookings require a non-null pickup_time"
+                    )
+        elif key == 'pickup_time':
+            # When setting pickup_time, check if we're in scheduled mode
+            # and value is being set to None
+            if value is None:
+                current_mode = getattr(self, 'pickup_mode', None)
+                if current_mode and str(current_mode).strip().lower() == 'scheduled':
+                    raise ValueError(
+                        "Cannot set pickup_time to None for scheduled bookings"
+                    )
+        return value
+
     def generate_booking_reference(self):
         """Generate unique booking reference"""
         import secrets
