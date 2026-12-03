@@ -1947,9 +1947,22 @@ def create_app(config_object=None) -> Flask:
         app.logger.error(f"❌ Failed to register health check endpoints: {e}")
 
     # DEVELOPMENT-ONLY: mobile LAN/USB server discovery is not a production feature.
-    # deployed_runtime is resolved above by _is_deployed_environment() and fails
-    # closed for docker/prod/production or when the environment is unspecified.
-    if not deployed_runtime:
+    # Require an explicit local/test environment AND the shared deployed-runtime
+    # guard. Unknown environments (including staging) remain disabled.
+    discovery_app_env = str(
+        app.config.get("APP_ENV") or os.getenv("APP_ENV", "")
+    ).strip().lower()
+    discovery_flask_env = str(
+        app.config.get("FLASK_ENV") or os.getenv("FLASK_ENV", "")
+    ).strip().lower()
+    development_discovery_allowed = (
+        discovery_app_env in {"local", "development", "testing", "phone-preview"}
+        or (
+            not discovery_app_env
+            and discovery_flask_env in {"development", "testing"}
+        )
+    )
+    if development_discovery_allowed and not deployed_runtime:
         try:
             from app.api.discovery import discovery_bp
             app.register_blueprint(discovery_bp)
