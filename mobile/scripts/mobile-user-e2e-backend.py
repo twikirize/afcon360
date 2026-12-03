@@ -6,6 +6,7 @@ It never targets the public AFCON360 deployment.
 """
 from __future__ import annotations
 
+import atexit
 import json
 import math
 import os
@@ -484,6 +485,106 @@ def seed_user(app) -> None:
         cash.allowed_timings = allowed_timings
         db.session.commit()
         print("MOBILE_E2E_SYNTHETIC_USER_SEEDED_WITH_PROFILE_KYC_AND_CASH", flush=True)
+
+
+
+_E2E_HEARTBEAT_INTERVAL_SECONDS = max(
+    15, int(os.environ.get("AFCON360_E2E_HEARTBEAT_INTERVAL", "60"))
+)
+_E2E_HEARTBEAT_STOP = threading.Event()
+_E2E_HEARTBEAT_THREAD: threading.Thread | None = None
+
+
+def _synthetic_driver_location_heartbeat(app, driver_id: int) -> None:
+    """Refresh only the disposable E2E driver's canonical GPS observation."""
+    from app.transport.services.tracking_service import TrackingService
+
+    while not _E2E_HEARTBEAT_STOP.wait(_E2E_HEARTBEAT_INTERVAL_SECONDS):
+        try:
+            with app.app_context():
+                TrackingService.update_location(
+                    "driver",
+                    driver_id,
+                    {"latitude": 0.3136, "longitude": 32.5811, "accuracy": 5.0},
+                )
+        except Exception:
+            app.logger.exception(
+                "MOBILE_E2E_HEARTBEAT_ERROR: synthetic Driver location refresh failed"
+            )
+
+
+def _stop_synthetic_driver_location_heartbeat() -> None:
+    _E2E_HEARTBEAT_STOP.set()
+    if _E2E_HEARTBEAT_THREAD and _E2E_HEARTBEAT_THREAD.is_alive():
+        _E2E_HEARTBEAT_THREAD.join(timeout=5)
+
+
+def _start_synthetic_driver_location_heartbeat(app) -> None:
+    """Fail closed unless this is the isolated mobile E2E database."""
+    global _E2E_HEARTBEAT_THREAD
+
+    if not GEO_FIXTURES_ENABLED:
+        return
+
+    database_url = os.environ.get("DATABASE_URL", "")
+    database_name = urlparse(database_url).path.rsplit("/", 1)[-1]
+    if (
+        os.environ.get("FLASK_ENV") != "testing"
+        or database_name != "afcon360_mobile_e2e_test"
+    ):
+        raise RuntimeError(
+            "Synthetic Driver heartbeat is restricted to the disposable "
+            "afcon360_mobile_e2e_test database with FLASK_ENV=testing."
+        )
+
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile
+    from app.transport.services.matching_service import MatchingService
+    from app.transport.services.tracking_service import TrackingService
+
+    with app.app_context():
+        driver_user = User.query.filter_by(username=f"{USERNAME}_driver").one_or_none()
+        if driver_user is None:
+            raise RuntimeError("The seeded synthetic E2E Driver account was not found.")
+
+        driver = DriverProfile.query.filter_by(user_id=driver_user.id).one_or_none()
+        if driver is None:
+            raise RuntimeError("The seeded synthetic E2E Driver profile was not found.")
+
+        driver_id = int(driver.id)
+        pickup_location = {"latitude": 0.3136, "longitude": 32.5811}
+        TrackingService.update_location(
+            "driver",
+            driver_id,
+            {**pickup_location, "accuracy": 5.0},
+        )
+
+        candidates_by_class = MatchingService.matchable_candidates_by_class_for_trip(
+            pickup_location=pickup_location,
+            service_type="on_demand",
+            passenger_count=1,
+        )
+        comfort_candidates = candidates_by_class.get("comfort", [])
+        if not comfort_candidates:
+            raise AssertionError(
+                "E2E fixture validation failed: the seeded synthetic Driver "
+                "is not currently matchable for the Comfort class."
+            )
+
+    _E2E_HEARTBEAT_STOP.clear()
+    _E2E_HEARTBEAT_THREAD = threading.Thread(
+        target=_synthetic_driver_location_heartbeat,
+        args=(app, driver_id),
+        daemon=True,
+        name="afcon360-e2e-driver-location-heartbeat",
+    )
+    _E2E_HEARTBEAT_THREAD.start()
+    atexit.register(_stop_synthetic_driver_location_heartbeat)
+    print(
+        "MOBILE_E2E_HEARTBEAT_STARTED: "
+        f"driver_id={driver_id}, interval={_E2E_HEARTBEAT_INTERVAL_SECONDS}s",
+        flush=True,
+    )
 
 
 
@@ -1047,10 +1148,12 @@ def main() -> None:
             if evidence_path.exists():
                 evidence_path.unlink()
         fixture_server = start_geo_fixture_server() if GEO_FIXTURES_ENABLED else None
+        _start_synthetic_driver_location_heartbeat(app)
         print("MOBILE_E2E_BACKEND_STARTING on 0.0.0.0:5000", flush=True)
         try:
             app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True)
         finally:
+            _stop_synthetic_driver_location_heartbeat()
             if fixture_server is not None:
                 fixture_server.shutdown()
     elif command == "prebuild":
