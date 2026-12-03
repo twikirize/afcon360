@@ -11,7 +11,8 @@ customer-facing product contract.
 | Item | Location |
 |---|---|
 | Discovery route | `app/api/discovery.py` |
-| LAN address / local binding helpers | `app/utils/network.py` |
+| LAN helpers | `app/utils/network.py` |
+| Human-authored discovery contract | `docs/api/nodes/DISCOVERY-01-contract.md` |
 | Route | `GET /api/v1/discovery/endpoints` |
 | Registration guard | `app/__init__.py` |
 | Container exclusion | `.dockerignore` |
@@ -31,8 +32,15 @@ Rules:
    those files from entering the resulting container image.
 4. Do not add this route or LAN/USB discovery behavior to production User or
    Driver mobile builds. Production clients use their configured production API.
-5. Any future development-only component must be listed here and excluded from
-   the production runtime/build path before its work is considered complete.
+5. Every agent/contributor must visibly label each development-only source
+   file with `DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION` and add every exact
+   path here in the same PR. The entry must state purpose, allowed environment,
+   production risk, and the exclusion mechanism. See `AGENTS.md` §5.1.
+6. Keep this inventory current when files move, split, or are removed. Do not
+   remove an entry until the corresponding development-only source is removed
+   or formally reclassified through review.
+7. Exclude each listed item from every real production artifact path. Docker
+   exclusion alone does not protect Git archives or direct source-copy deploys.
 
 ## Important Git distinction
 
