@@ -10,6 +10,8 @@ import json
 import os
 import sys
 import time
+import threading
+import atexit
 from pathlib import Path
 
 ROOT = Path(
@@ -28,6 +30,23 @@ LOGOUT_TARGET = Path(os.environ.get("AFCON360_E2E_LOGOUT_TARGET", "/tmp/afcon360
 USERNAME = os.environ.get("AFCON360_E2E_USERNAME", "native_e2e_user")
 EMAIL = os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test")
 PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
+
+# Synthetic driver constants
+DRIVER_USERNAME = os.environ.get("AFCON360_E2E_DRIVER_USERNAME", "e2e_test_driver")
+DRIVER_EMAIL = os.environ.get("AFCON360_E2E_DRIVER_EMAIL", "e2e-driver@afcon360.test")
+DRIVER_PASSWORD = os.environ.get("AFCON360_E2E_DRIVER_PASSWORD", "E2eDriverPassword2026")
+DRIVER_PHONE = os.environ.get("AFCON360_E2E_DRIVER_PHONE", "+256700000001")
+DRIVER_CODE = os.environ.get("AFCON360_E2E_DRIVER_CODE", "E2ETESTDRV001")
+VEHICLE_PLATE = os.environ.get("AFCON360_E2E_VEHICLE_PLATE", "E2ETEST001")
+
+# Synthetic pickup coordinates (Kampala area)
+SYNTHETIC_PICKUP_LAT = float(os.environ.get("AFCON360_E2E_PICKUP_LAT", "0.3136"))
+SYNTHETIC_PICKUP_LNG = float(os.environ.get("AFCON360_E2E_PICKUP_LNG", "32.5811"))
+SYNTHETIC_DROPOFF_LAT = float(os.environ.get("AFCON360_E2E_DROPOFF_LAT", "0.3476"))
+SYNTHETIC_DROPOFF_LNG = float(os.environ.get("AFCON360_E2E_DROPOFF_LNG", "32.5825"))
+
+# Location heartbeat interval (seconds)
+HEARTBEAT_INTERVAL = int(os.environ.get("AFCON360_E2E_HEARTBEAT_INTERVAL", "60"))
 
 
 def build_app():
@@ -100,6 +119,185 @@ def seed_user(app) -> None:
         db.session.add(user)
         db.session.commit()
         print("MOBILE_E2E_SYNTHETIC_USER_SEEDED", flush=True)
+
+
+def seed_driver(app) -> None:
+    """Seed a synthetic driver, vehicle, and initial location for E2E supply."""
+    from datetime import datetime, timedelta, timezone
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.profile.models import UserProfile
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        DriverVehicleHistory,
+        Vehicle,
+        VehicleClass,
+        VerificationTier,
+    )
+    from app.transport.services.tracking_service import TrackingService
+    from app.transport.services.go_live_service import can_go_live
+    from app.identity.individuals.individual_verification import IndividualVerification
+
+    with app.app_context():
+        # 1. Driver User - create or reuse (matched by fixed email)
+        user = User.query.filter_by(email=DRIVER_EMAIL).first()
+        if user is None:
+            clash = User.query.filter_by(username=DRIVER_USERNAME).first()
+            if clash is not None:
+                raise RuntimeError(f"username {DRIVER_USERNAME} already belongs to another user")
+            user = User(username=DRIVER_USERNAME, email=DRIVER_EMAIL, phone=DRIVER_PHONE)
+            db.session.add(user)
+        else:
+            taken = User.query.filter_by(username=DRIVER_USERNAME).first()
+            if taken is not None and taken.id != user.id:
+                raise RuntimeError(f"username {DRIVER_USERNAME} already belongs to another user")
+            user.username = DRIVER_USERNAME
+        user.set_password(DRIVER_PASSWORD)
+        user.is_active = True
+        user.is_verified = True
+        user.email_verified = True
+        user.email_verified_at = user.email_verified_at or datetime.now(timezone.utc)
+        user.phone_verified = True
+        user.phone_verified_at = datetime.now(timezone.utc)
+        user.failed_logins = 0
+        user.locked_until = None
+        user.is_deleted = False
+        user.deleted_at = None
+
+        # 1b. UserProfile
+        user_profile = UserProfile.query.filter_by(user_id=user.public_id).first()
+        if user_profile is None:
+            db.session.add(UserProfile(
+                user_id=user.public_id,
+                full_name="E2E Test Driver",
+                display_name="E2E Test Driver",
+                verification_status="verified",
+                profile_completed=True,
+            ))
+        else:
+            user_profile.full_name = "E2E Test Driver"
+            user_profile.display_name = "E2E Test Driver"
+            user_profile.verification_status = "verified"
+            user_profile.profile_completed = True
+            db.session.add(user_profile)
+
+        # 2. DriverProfile - create or reuse; force the pilot-ready state.
+        now = datetime.now(timezone.utc)
+        profile = DriverProfile.query.filter_by(user_id=user.id).first()
+        if profile is None:
+            taken = DriverProfile.query.filter_by(driver_code=DRIVER_CODE).first()
+            if taken is not None:
+                raise RuntimeError(f"driver code {DRIVER_CODE} already belongs to another profile")
+            profile = DriverProfile(user_id=user.id, driver_code=DRIVER_CODE)
+            db.session.add(profile)
+            db.session.flush()
+        if not profile.driver_code:
+            profile.driver_code = DRIVER_CODE
+        profile.compliance_status = ComplianceStatus.APPROVED
+        profile.verification_tier = VerificationTier.PLATFORM_VERIFIED
+        profile.license_number = "E2E-TEST-DL-001"
+        profile.license_expiry = now + timedelta(days=365)
+        profile.license_verified = True
+        profile.license_verified_at = now
+        profile.police_clearance_verified = True
+        profile.police_clearance_date = now
+        profile.is_online = True
+        profile.is_available = True
+        profile.is_deleted = False
+        profile.languages_spoken = ["en"]
+        profile.operational_zones = ["general"]
+        profile.preferred_zones = []
+        profile.vehicle_classes = ["economy", "comfort"]
+        profile.service_types = ["on_demand"]
+        profile.max_passenger_capacity = 4
+        profile.max_luggage_capacity = 2
+        profile.commission_rate = 15.00
+
+        # 3. KYC - IndividualVerification
+        kyc_scope = {
+            "identity": True,
+            "address": True,
+            "national_id": True,
+            "biometric": True,
+        }
+        verification = (
+            IndividualVerification.query
+            .filter_by(user_id=user.id)
+            .order_by(IndividualVerification.requested_at.desc())
+            .first()
+        )
+        if verification is None:
+            db.session.add(IndividualVerification(
+                user_id=user.id,
+                status="verified",
+                scope=dict(kyc_scope),
+            ))
+        else:
+            merged = dict(verification.scope or {})
+            merged.update(kyc_scope)
+            verification.scope = merged
+            verification.status = "verified"
+            db.session.add(verification)
+
+        # 4. Vehicle - find by fixed plate; create only when absent.
+        vehicle = Vehicle.query.filter_by(license_plate=VEHICLE_PLATE).first()
+        if vehicle is None:
+            vehicle = Vehicle(
+                owner_type="driver",
+                owner_id=profile.id,
+                license_plate=VEHICLE_PLATE,
+                make="Toyota",
+                model="Corolla",
+                year=2022,
+                vehicle_type="sedan",
+                vehicle_class=VehicleClass.COMFORT,
+                passenger_capacity=4,
+                status="active",
+                is_available=True,
+            )
+            db.session.add(vehicle)
+            db.session.flush()
+        else:
+            if (vehicle.owner_type != "driver" or vehicle.owner_id != profile.id):
+                raise RuntimeError(f"vehicle {VEHICLE_PLATE} exists but is not owned by the test driver")
+            vehicle.status = "active"
+            vehicle.is_available = True
+            vehicle.is_deleted = False
+
+        # 5. Active driver-vehicle history link.
+        active_link = DriverVehicleHistory.query.filter_by(vehicle_id=vehicle.id, ended_at=None).first()
+        if active_link is None:
+            db.session.add(DriverVehicleHistory(
+                driver_id=profile.id,
+                vehicle_id=vehicle.id,
+                started_at=now,
+                ended_at=None,
+                assignment_reason="shift_start",
+            ))
+        elif active_link.driver_id != profile.id:
+            raise RuntimeError(f"vehicle {VEHICLE_PLATE} already has an active assignment to another driver")
+
+        db.session.commit()
+
+        # 6. Verify every required can_go_live gate on committed state.
+        db.session.expire_all()
+        fresh = db.session.get(DriverProfile, profile.id)
+        checklist = can_go_live(fresh)
+        if not checklist.ready:
+            for check in checklist.checks:
+                if not check.ok:
+                    print(f"FAIL {check.key}: {check.label} - {check.hint or 'not met'}", flush=True)
+            raise RuntimeError("Synthetic driver failed can_go_live checks")
+
+        # 7. Seed initial location for the driver
+        TrackingService.update_location(
+            "driver",
+            profile.id,
+            {"latitude": SYNTHETIC_PICKUP_LAT, "longitude": SYNTHETIC_PICKUP_LNG, "accuracy": 5.0},
+        )
+        print(f"MOBILE_E2E_SYNTHETIC_DRIVER_SEEDED driver_id={profile.id} vehicle_id={vehicle.id}", flush=True)
+        return profile.id, vehicle.id
 
 
 
@@ -478,18 +676,101 @@ def assert_evidence(app) -> None:
     if failures:
         raise AssertionError("Backend checks that were actually exercised failed: " + ", ".join(failures))
 
+# Global heartbeat state
+_heartbeat_thread: threading.Thread | None = None
+_heartbeat_stop = threading.Event()
+_heartbeat_driver_id: int | None = None
+
+
+def _location_heartbeat(app, driver_id: int) -> None:
+    """Background thread that refreshes the synthetic driver's location every HEARTBEAT_INTERVAL seconds."""
+    from app.transport.services.tracking_service import TrackingService
+    while not _heartbeat_stop.is_set():
+        time.sleep(HEARTBEAT_INTERVAL)
+        if _heartbeat_stop.is_set():
+            break
+        try:
+            with app.app_context():
+                TrackingService.update_location(
+                    "driver",
+                    driver_id,
+                    {"latitude": SYNTHETIC_PICKUP_LAT, "longitude": SYNTHETIC_PICKUP_LNG, "accuracy": 5.0},
+                )
+                print(f"MOBILE_E2E_HEARTBEAT: driver_id={driver_id} location refreshed", flush=True)
+        except Exception as e:
+            print(f"MOBILE_E2E_HEARTBEAT_ERROR: driver_id={driver_id} error={e}", flush=True)
+
+
+def _validate_fixture(app) -> None:
+    """Validate that the synthetic driver is actually matchable for the synthetic trip."""
+    from app.transport.services.matching_service import MatchingService
+
+    with app.app_context():
+        # Call the internal matching method to verify the comfort class is matchable
+        # Use the synthetic pickup coordinates
+        pickup_location = {"latitude": SYNTHETIC_PICKUP_LAT, "longitude": SYNTHETIC_PICKUP_LNG}
+        
+        candidates_by_class = MatchingService.matchable_candidates_by_class_for_trip(
+            pickup_location=pickup_location,
+            service_type="on_demand",
+            passenger_count=1,
+        )
+        
+        comfort_candidates = candidates_by_class.get("comfort", [])
+        
+        if not comfort_candidates:
+            raise AssertionError(
+                "FIXTURE VALIDATION FAILED: No matchable candidates for comfort class "
+                f"at pickup=({SYNTHETIC_PICKUP_LAT}, {SYNTHETIC_PICKUP_LNG}). "
+                "The synthetic driver/vehicle is not available for matching. "
+                f"Available classes: {list(candidates_by_class.keys())}"
+            )
+        
+        print(f"MOBILE_E2E_FIXTURE_VALIDATED: {len(comfort_candidates)} matchable comfort candidate(s) found", flush=True)
+
+
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
     app = build_app()
 
     if command == "seed":
         seed_user(app)
+    elif command == "seed_driver":
+        seed_driver(app)
     elif command == "serve":
         EVIDENCE.mkdir(parents=True, exist_ok=True)
         if REQUEST_LOG.exists():
             REQUEST_LOG.unlink()
         if LOGOUT_TARGET.exists():
             LOGOUT_TARGET.unlink()
+        
+        # Seed driver and vehicle first
+        driver_id, vehicle_id = seed_driver(app)
+        
+        # Validate fixture
+        _validate_fixture(app)
+        
+        # Start location heartbeat
+        global _heartbeat_thread, _heartbeat_driver_id
+        _heartbeat_driver_id = driver_id
+        _heartbeat_stop.clear()
+        _heartbeat_thread = threading.Thread(
+            target=_location_heartbeat,
+            args=(app, driver_id),
+            daemon=True,
+            name="e2e-location-heartbeat",
+        )
+        _heartbeat_thread.start()
+        print(f"MOBILE_E2E_HEARTBEAT_STARTED: driver_id={driver_id} interval={HEARTBEAT_INTERVAL}s", flush=True)
+        
+        # Register cleanup
+        def _cleanup():
+            _heartbeat_stop.set()
+            if _heartbeat_thread and _heartbeat_thread.is_alive():
+                _heartbeat_thread.join(timeout=5)
+            print("MOBILE_E2E_HEARTBEAT_STOPPED", flush=True)
+        atexit.register(_cleanup)
+        
         print("MOBILE_E2E_BACKEND_STARTING on 0.0.0.0:5000", flush=True)
         app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True)
     elif command == "prebuild":
@@ -501,7 +782,7 @@ def main() -> None:
     elif command == "assert":
         assert_evidence(app)
     else:
-        raise SystemExit("Usage: mobile-user-e2e-backend.py [seed|prebuild|serve|assert]")
+        raise SystemExit("Usage: mobile-user-e2e-backend.py [seed|seed_driver|prebuild|serve|assert]")
 
 
 if __name__ == "__main__":
