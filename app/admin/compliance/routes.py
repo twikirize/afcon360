@@ -25,7 +25,7 @@ from app.kyc.services import KycService
 # from app.wallet.models import PayoutRequest  # DELETED - will be rebuilt in new architecture
 from app.identity.models.organisation import Organisation
 from app.identity.models.kyb import OrganisationKYBDocument
-from app.notifications.services import NotificationService
+from app.notifications.services import NotificationService, NotificationType
 from app.kyc.reupload import (
     get_organisation_reupload_requests,
     set_individual_reupload_request,
@@ -316,9 +316,14 @@ def kyc_action(kyc_id_or_uuid=None, kyc_id=None, **route_values):
             flash('Please select an officer to assign.', 'danger')
         else:
             from app.identity.models.user import User
-            target_officer = User.query.get(assign_to_id)
+            from app.identity.models.roles_permission import Role
+            target_officer = User.query.join(User.roles).join(Role).filter(
+                User.id == assign_to_id,
+                Role.name.in_(['compliance_officer', 'admin', 'super_admin']),
+                User.is_deleted == False
+            ).first()
             if not target_officer:
-                flash('Selected officer not found.', 'danger')
+                flash('Selected officer not found or does not have a compliance role.', 'danger')
             else:
                 record.status = 'in_review'
                 record.checked_by = str(assign_to_id)
@@ -329,10 +334,16 @@ def kyc_action(kyc_id_or_uuid=None, kyc_id=None, **route_values):
                     record.compliance_notes = f"{existing_notes}\n\n[Assigned by {current_user.username} to {target_officer.username}]: {assignment_note}"
                 db.session.commit()
                 try:
-                    NotificationService.notify_kyc_reupload_requested(
+                    NotificationService.send(
                         user_id=record.user_id,
-                        document_label=f'KYC review assigned to {target_officer.username}',
-                        reason=assignment_note or 'KYC review assigned to another officer',
+                        notification_type=NotificationType.VERIFICATION_EMAIL,
+                        title="KYC review assigned",
+                        message=f"Your KYC review has been assigned to {target_officer.username}. "
+                                f"{assignment_note or 'No additional notes.'}",
+                        data={'kyc_id': record.id, 'assigned_to': target_officer.username},
+                        channels=['in_app'],
+                        link="/kyc/status",
+                        priority='normal',
                     )
                 except Exception:
                     current_app.logger.exception('Could not notify user of KYC assignment')
