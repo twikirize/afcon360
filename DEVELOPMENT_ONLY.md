@@ -6,7 +6,7 @@ customer-facing product contract.
 
 ## Current component: mobile server discovery
 
-**Status: DEVELOPMENT-ONLY. Not a production API and not for production mobile clients.**
+**Status: DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION. Not a production API and not for production mobile clients.**
 
 | Item | Location |
 |---|---|
@@ -15,6 +15,8 @@ customer-facing product contract.
 | Route | `GET /api/v1/discovery/endpoints` |
 | Registration guard | `app/__init__.py` |
 | Container exclusion | `.dockerignore` |
+| Source-level production gate | Explicit development environment allowlist in `app/__init__.py` |
+| Tests directory container exclusion | `.dockerignore` excludes `tests/` |
 
 Rules:
 
