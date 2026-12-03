@@ -750,6 +750,14 @@ def main() -> None:
         # Validate fixture
         _validate_fixture(app)
         
+        # Debug: log available candidates at startup
+        with app.app_context():
+            from app.transport.services.availability_service import available_candidates
+            candidates = available_candidates(service_type="on_demand", passenger_count=1)
+            print(f"MOBILE_E2E_DEBUG: available_candidates at startup: {len(candidates)} candidates", flush=True)
+            for c in candidates:
+                print(f"  driver_id={c['driver_id']} vehicle_class={c['vehicle_class']} location={c['current_location']} updated_at={c['location_updated_at']}", flush=True)
+        
         # Start location heartbeat
         global _heartbeat_thread, _heartbeat_driver_id
         _heartbeat_driver_id = driver_id
