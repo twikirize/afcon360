@@ -404,6 +404,7 @@ jobs:
             TARGETS+=(
               # Native Rider / Driver route snapshot and authorized route contracts.
               tests/test_fare_quote_route_snapshot.py
+              tests/transport/test_road_distance_service.py
               tests/test_transport_booking_geocoding.py
               tests/test_transport_booking_route_path.py
               tests/transport/test_ride_request_create.py
