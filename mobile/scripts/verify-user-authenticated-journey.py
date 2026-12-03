@@ -1137,12 +1137,17 @@ def main() -> None:
     ride_contract = json.loads(
         Path(__file__).with_name("user-ride-screen-contract.json").read_text(encoding="utf-8")
     )
+    # Only the resting "where" stage is asserted here. The search-mode header,
+    # the Later pop-up and the choose stage each replace this card, so their
+    # labels can never share one hierarchy with it.
     required_ride_text = [
         item["text"] for item in ride_contract.get("requiredVisibleText", [])
-        if isinstance(item, dict) and isinstance(item.get("text"), str)
+        if isinstance(item, dict)
+        and isinstance(item.get("text"), str)
+        and item.get("stage", "where") == "where"
     ]
     if not required_ride_text:
-        raise RuntimeError("The current rider-screen UI contract contains no required visible text.")
+        raise RuntimeError("The current rider-screen UI contract contains no resting-stage visible text.")
 
     ride_screen_text = wait_for_text(
         *required_ride_text,

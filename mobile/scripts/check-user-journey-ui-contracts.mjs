@@ -5,7 +5,9 @@ const root = path.resolve(import.meta.dirname, "..");
 const contractPath = path.join(root, "scripts/user-ride-screen-contract.json");
 const journeyPath = path.join(root, "scripts/verify-user-authenticated-journey.py");
 const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
-const journey = fs.readFileSync(journeyPath, "utf8");
+// Normalize line endings: the multi-line literals below are written with LF,
+// and a Windows checkout hands this script CRLF.
+const journey = fs.readFileSync(journeyPath, "utf8").replace(/\r\n/g, "\n");
 const journeyTestsPath = path.join(root, "scripts/test-user-authenticated-journey.py");
 const workflowPath = path.resolve(root, "../.github/workflows/mobile-workspace.yml");
 const journeyTests = fs.readFileSync(journeyTestsPath, "utf8");
@@ -14,6 +16,11 @@ const workflow = fs.readFileSync(workflowPath, "utf8");
 if (!Array.isArray(contract.requiredVisibleText) || contract.requiredVisibleText.length < 10) {
   throw new Error("Rider UI contract must include the visible booking controls, not an empty or partial list.");
 }
+
+// Every label belongs to the stage that actually renders it. The emulator
+// journey asserts only the resting "where" group, because the search-mode
+// header, the Later pop-up and the choose stage each replace that card.
+const RIDE_STAGES = new Set(["where", "search", "later", "choose"]);
 
 const missing = [];
 for (const item of contract.requiredVisibleText) {
@@ -24,6 +31,12 @@ for (const item of contract.requiredVisibleText) {
     typeof item.sourceMarker !== "string"
   ) {
     missing.push("Malformed rider UI contract entry.");
+    continue;
+  }
+  if (!RIDE_STAGES.has(item.stage)) {
+    missing.push(
+      item.text + ": stage must be one of " + [...RIDE_STAGES].join(", ") + " (found " + JSON.stringify(item.stage) + ")"
+    );
     continue;
   }
 
@@ -41,12 +54,22 @@ for (const item of contract.requiredVisibleText) {
   }
 }
 
+const restingLabels = contract.requiredVisibleText.filter(item => item && item.stage === "where");
+if (restingLabels.length < 5) {
+  missing.push(
+    "The resting rider card must keep at least five asserted labels; found " + restingLabels.length + "."
+  );
+}
+
 if (
   !journey.includes('with_name("user-ride-screen-contract.json")') ||
   !journey.includes('ride_contract.get("requiredVisibleText", [])') ||
+  !journey.includes('item.get("stage", "where") == "where"') ||
   !journey.includes("wait_for_text(\n        *required_ride_text,")
 ) {
-  missing.push("Android authenticated journey is not consuming the shared rider UI contract.");
+  missing.push(
+    "Android authenticated journey is not consuming the shared rider UI contract's resting stage."
+  );
 }
 
 if (
@@ -87,5 +110,9 @@ if (missing.length) {
 console.log(
   "Android rider UI contract passed: " +
   contract.requiredVisibleText.length +
-  " visible labels match the current native screen and are consumed by the emulator journey."
+  " visible labels across " +
+  RIDE_STAGES.size +
+  " stages match the current native screens; the resting stage (" +
+  restingLabels.length +
+  ") is consumed by the emulator journey."
 );
