@@ -5,17 +5,22 @@ on:
     branches:
       - fix/workspace-deep-links-test-baseline-20261102
       - test/wallet-transaction-integrity-pg15-pg18-20261106
+      - fix/native-rider-road-backend-alignment-20261129
   pull_request:
-    branches: [main]
+    branches: [main, feat/native-user-app-integration-20261108]
     paths:
       - "app/transport/**"
+      - "app/auth/mobile_api.py"
       - "app/wallet/**"
+      - "tests/auth/test_mobile_transport_booking_parity_api.py"
       - "app/geo/**"
       - "static/js/geo/**"
       - "static/js/modules/transport/**"
       - "static/offline.html"
       - "static/transport/sw.js"
       - "scripts/seed_payment_methods.py"
+      - "scripts/probe_booking_modes.py"
+      - "scripts/seed_and_probe.py"
       - "app/tasks/transport_recovery.py"
       - "app/utils/validators.py"
       - "app/utils/module_toggle_service.py"
@@ -26,12 +31,14 @@ on:
       - "app/utils/crypto.py"
       - "app/utils/log_redaction.py"
       - "templates/owner/communication_settings.html"
+      - "templates/owner/geofencing.html"
       - "tests/notifications/test_shared_email_configuration.py"
       - "tests/test_geo_integration.py"
       - "tests/test_module_integration.py"
       - "tests/test_*.py"
       - "tests/transport/**"
       - "app/__init__.py"
+      - "app/core/model_registry.py"
       - "templates/transport/**"
       - "templates/admin/transport_admin_*.html"
       - "tests/test_transport_booking_route_path.py"
@@ -218,10 +225,14 @@ jobs:
         run: >-
           python -m compileall -q
           app/transport
+          app/auth/mobile_api.py
           app/wallet
           app/geo
+          app/core/model_registry.py
           app/backup
           scripts/seed_payment_methods.py
+          scripts/probe_booking_modes.py
+          scripts/seed_and_probe.py
           app/tasks/transport_recovery.py
           app/tasks/transport_permission_purge.py
           app/transport/services/offer_service.py
@@ -312,6 +323,7 @@ jobs:
               "admin/transport_admin_operations.html",
               "owner/settings.html",
               "owner/communication_settings.html",
+              "owner/geofencing.html",
               "auth/mfa_setup.html",
               "auth/mfa_status.html",
               "auth/verify_phone.html",
@@ -368,6 +380,9 @@ jobs:
           node --check static/js/modules/transport/driver_offer_poll.js
           node --check static/js/modules/transport/rider_matching.js
           node --check static/js/modules/transport/rider_status_sync.js
+          node --check static/js/modules/transport/pickup-search.js
+          node --check static/js/modules/transport/dropoff-search.js
+          node --check static/js/modules/transport/road-route-preview.js
           node --check static/js/geo/geo-realtime.js
           node --input-type=module --check < static/js/modules/transport/offer-poller.js
           node tests/test_rider_sync_driver_card.cjs
@@ -387,6 +402,16 @@ jobs:
             echo "Running only the recorded failing tests."
             mapfile -t TARGETS < tests/ci/failed_test_targets.txt
             TARGETS+=(
+              # Native Rider / Driver route snapshot and authorized route contracts.
+              tests/test_fare_quote_route_snapshot.py
+              tests/transport/test_road_distance_service.py
+              tests/test_transport_booking_geocoding.py
+              tests/test_transport_booking_route_path.py
+              tests/transport/test_ride_request_create.py
+              tests/transport/test_driver_offer_contract.py
+              tests/transport/test_driver_route_service.py
+              tests/auth/test_mobile_transport_booking_parity_api.py
+              tests/auth/test_mobile_driver_core_parity_api.py
               tests/transport/test_supply00_override.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py
@@ -404,6 +429,12 @@ jobs:
               tests/test_transport_concurrent_claim.py::TestOfferService::test_sweep_expired_cleans_index
               tests/transport/test_driver_console.py
               tests/test_transport_frontend_contracts.py
+              tests/test_transport_route_preview.py
+              tests/test_transport_road_route_preview_frontend.py
+              tests/test_transport_ride_options.py
+              tests/test_geo_service_areas.py
+              tests/test_geo_service_area_api.py
+              tests/test_transport_matching_distance.py
             )
             if [[ ${#TARGETS[@]} -eq 0 ]]; then
               echo "No failed-test targets are recorded."

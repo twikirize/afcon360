@@ -21,6 +21,7 @@ from app.extensions import db
 from app.transport.models import (
     Booking,
     DriverProfile,
+    DriverVehicleHistory,
     Vehicle,
     BookingStatus,
     ComplianceStatus,
@@ -139,6 +140,10 @@ class AssignmentService:
                 Booking.__table__.c.id,
                 Booking.__table__.c.user_id,
                 Booking.__table__.c.booking_reference,
+                Booking.__table__.c.service_type,
+                Booking.__table__.c.passenger_count,
+                Booking.__table__.c.pickup_location,
+                Booking.__table__.c.booking_metadata,
             ).where(Booking.__table__.c.booking_reference == booking_ref)
         ).first()
         if booking_row is None:
@@ -165,6 +170,85 @@ class AssignmentService:
                 driver_id=driver_id,
                 booking_ref=booking_ref,
             )
+
+        # The Driver must still hold this exact active vehicle assignment.
+        # Lock the history row so an assignment change cannot race between
+        # offer acceptance and the subsequent vehicle claim.
+        active_assignments = db.session.execute(
+            sa.select(
+                DriverVehicleHistory.__table__.c.id,
+                DriverVehicleHistory.__table__.c.driver_id,
+                DriverVehicleHistory.__table__.c.vehicle_id,
+            )
+            .where(
+                sa.or_(
+                    DriverVehicleHistory.__table__.c.driver_id == driver_id,
+                    DriverVehicleHistory.__table__.c.vehicle_id == vehicle_id,
+                ),
+                DriverVehicleHistory.__table__.c.ended_at.is_(None),
+                DriverVehicleHistory.__table__.c.is_deleted.is_(False),
+            )
+            .with_for_update()
+        ).all()
+        if (
+            len(active_assignments) != 1
+            or int(active_assignments[0].driver_id) != int(driver_id)
+            or int(active_assignments[0].vehicle_id) != int(vehicle_id)
+        ):
+            db.session.rollback()
+            raise DispatchClaimError(
+                "vehicle_unavailable",
+                "vehicle is not the Driver's current active assignment",
+                driver_id=driver_id,
+                vehicle_id=vehicle_id,
+                booking_ref=booking_ref,
+            )
+
+        from app.transport.services.availability_service import (
+            vehicle_source_is_authorized,
+        )
+        if not vehicle_source_is_authorized(
+            driver_id=driver_id,
+            vehicle_id=vehicle_id,
+            service_type=booking_row.service_type,
+            lock=True,
+        ):
+            db.session.rollback()
+            raise DispatchClaimError(
+                "vehicle_unavailable",
+                "vehicle source or driver authorization is no longer active",
+                driver_id=driver_id,
+                vehicle_id=vehicle_id,
+                booking_ref=booking_ref,
+            )
+
+        if not forced:
+            booking_metadata = booking_row.booking_metadata or {}
+            requested_class = (
+                booking_metadata.get("vehicle_class")
+                if isinstance(booking_metadata, dict) else None
+            )
+            from app.transport.services.matching_service import MatchingService
+            currently_matchable = MatchingService.matchable_candidates_for_trip(
+                pickup_location=booking_row.pickup_location or {},
+                service_type=booking_row.service_type,
+                vehicle_class=requested_class,
+                passenger_count=int(booking_row.passenger_count or 1),
+            )
+            exact_pair_is_matchable = any(
+                int(candidate.get("driver_id") or 0) == int(driver_id)
+                and int(candidate.get("vehicle_id") or 0) == int(vehicle_id)
+                for candidate in currently_matchable
+            )
+            if not exact_pair_is_matchable:
+                db.session.rollback()
+                raise DispatchClaimError(
+                    "driver_unavailable",
+                    "Driver/vehicle no longer meets the current dispatch eligibility rules",
+                    driver_id=driver_id,
+                    vehicle_id=vehicle_id,
+                    booking_ref=booking_ref,
+                )
 
         # ------------------------------------------------------------------
         # r1 - booking must be CONFIRMED and completely unassigned
@@ -251,6 +335,7 @@ class AssignmentService:
                 Vehicle.__table__.c.id == vehicle_id,
                 Vehicle.__table__.c.is_deleted.is_(False),
                 Vehicle.__table__.c.status == VEHICLE_ACTIVE_STATUS,
+                Vehicle.__table__.c.is_reserved.is_(False),
                 sa.or_(Vehicle.__table__.c.is_available.is_(True), forced),
                 ~vehicle_engaged_other,
             )

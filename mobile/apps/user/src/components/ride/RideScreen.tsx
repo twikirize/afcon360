@@ -264,23 +264,16 @@ export function RideScreen() {
     setPaymentError(null);
     setIdempotencyKey(newIdempotencyKey());
     try {
-      // Give GPS and map-pin selections the same fresh service-area check as
-      // search results. The fare endpoint repeats this check authoritatively.
-      const areaCheck = await authClient.request<{
-        success?: boolean;
-        data?: { supported?: boolean; message?: string };
-      }>("/geo/api/service-area/check", {
-        method: "POST",
-        body: {
-          service: "transport",
-          pickup: { latitude: pickup.latitude, longitude: pickup.longitude },
-          dropoff: { latitude: dropoff.latitude, longitude: dropoff.longitude }
-        }
-      });
-      if (areaCheck.success !== true || areaCheck.data?.supported !== true) {
-        throw new Error(areaCheck.data?.message ?? "This pickup and destination are outside an active Transport service area.");
-      }
+      // A background/resume network interruption can leave an authenticated
+      // account in offline-read-only mode even after connectivity returns.
+      // Revalidate signed-in riders before live fare discovery;
+      // getMe() clears the guard only after the server confirms the session.
+      // Anonymous pre-booking fare discovery remains supported.
+      if (user) await authClient.getMe();
 
+      // Search suggestions carry fresh transport-area annotations. GPS and
+      // map pins are checked authoritatively by ride-options before routing;
+      // do not issue a duplicate client-side service-area request.
       const response = await authClient.request<{
         success: boolean;
         data?: {
@@ -292,6 +285,9 @@ export function RideScreen() {
           distance_basis?: string;
           note?: string;
           currency?: string;
+          booking_mode?: "instant" | "scheduled";
+          passenger_count?: number;
+          supply_checked_at?: string;
         };
       }>("/api/mobile/v1/transport/ride-options", {
         method: "POST",
@@ -301,6 +297,8 @@ export function RideScreen() {
           dropoff_latitude: dropoff.latitude,
           dropoff_longitude: dropoff.longitude,
           service_type: serviceType,
+          passenger_count: 1,
+          booking_mode: schedule === "later" ? "scheduled" : "instant",
           currency: "USD"
         }
       });
@@ -318,15 +316,13 @@ export function RideScreen() {
       setRouteProvider(typeof routeData.route_provider === "string" ? routeData.route_provider : null);
       let options = routeData.options ?? [];
       if (vip) {
-        options = options.filter(item =>
-          item.vehicle_class === "premium" || item.vehicle_class === "luxury"
-        );
+        options = options.filter(item => item.vehicle_group === "vip");
       }
       setQuotes(options);
       if (!options.length) {
         setQuoteError(vip
-          ? "No priced Premium or Luxury option is available for this route. Try Quick Ride or another route."
-          : "AFCON360 could not calculate a fare for this route. Check the selected places and try again.");
+          ? "No VIP vehicle is currently matchable at this pickup. Try the Ordinary options or another pickup."
+          : "No eligible vehicle is currently available for this pickup and passenger count. Try another pickup or check again shortly.");
         return;
       }
       const preferred = preferredClass
@@ -340,11 +336,18 @@ export function RideScreen() {
       setDurationSeconds(null);
       setRouteGeometry(null);
       setRouteProvider(null);
-      setQuoteError(friendlyError(error, "AFCON360 could not calculate fare options. Check your connection and try again."));
+      const quoteErrorCode = error instanceof MobileAuthError ? error.code : null;
+      setQuoteError(quoteErrorCode === "OUTSIDE_SERVICE_AREA"
+        ? "This pickup and destination are outside an active Transport service area."
+        : quoteErrorCode === "ROUTING_UNAVAILABLE"
+          ? "AFCON360 road routing is temporarily unavailable. Please retry; no straight-line fare is available."
+          : quoteErrorCode === "NO_SUPPLY"
+            ? "No eligible vehicle is currently available for this pickup and passenger count. Try another pickup or check again shortly."
+            : friendlyError(error, "AFCON360 could not calculate fare options. Check your connection and try again."));
     } finally {
       setLoadingQuotes(false);
     }
-  }, [pickup, dropoff, serviceType, vip]);
+  }, [pickup, dropoff, serviceType, vip, schedule, user]);
 
   const continueToOptions = useCallback(() => {
     if (!pickup || !dropoff) {
@@ -402,11 +405,18 @@ export function RideScreen() {
       return;
     }
     const usesRequestFirstFlow = serviceType === "on_demand" && schedule === "now";
-    setStage("match");
     setSubmitting(true);
     setRequestError(null);
     setVerificationRequired(false);
     try {
+      // The session can become offline-read-only again while the rider reviews
+      // the fare (for example, after an app resume). Revalidate immediately at
+      // the commitment boundary. The shared client keeps ride-request/booking
+      // POSTs blocked until /auth/me succeeds; never allow a cached identity to
+      // create a ride.
+      await authClient.getMe();
+      setStage("match");
+
       const endpoint = usesRequestFirstFlow
         ? "/api/mobile/v1/transport/ride-requests"
         : "/api/mobile/v1/transport/bookings";

@@ -20,7 +20,22 @@ const checks = [
   ["SQLCipher key is applied before schema access", /PRAGMA key/.test(read("apps/user/src/offline/storage.ts"))],
   ["Cache scope includes the API environment and account", /getOfflineAccountScope/.test(read("apps/user/src/offline/storage.ts")) && /new URL\(environmentOrigin\)\.origin/.test(read("apps/user/src/offline/storage.ts"))],
   ["Offline identity and server-only verification are wired", /readOfflineIdentity/.test(read("apps/user/src/auth/AuthProvider.tsx")) && /getMe/.test(read("packages/core/src/auth/mobile-auth-client.ts"))],
-  ["Offline mutation guard is enforced in the shared API client", /offlineReadOnly/.test(read("packages/core/src/auth/mobile-auth-client.ts")) && /offline_read_only/.test(read("packages/core/src/auth/mobile-auth-client.ts"))],
+  ["Offline read-only mode permits only non-mutating service-area, route-quote and payment-readiness POSTs",
+  (() => {
+    const core = read("packages/core/src/auth/mobile-auth-client.ts");
+    const start = core.indexOf("private isOfflineSafeRead(");
+    const end = core.indexOf("\n  }", start);
+    const safeRead = start >= 0 && end > start ? core.slice(start, end) : "";
+    return (
+      /offlineReadOnly/.test(core) &&
+      /offline_read_only/.test(core) &&
+      safeRead.includes('path === "/geo/api/service-area/check"') &&
+      safeRead.includes('path.startsWith("/api/mobile/v1/transport/ride-options")') &&
+      safeRead.includes('path.startsWith("/api/mobile/v1/transport/payment-methods/options")') &&
+      !safeRead.includes("ride-requests") &&
+      !safeRead.includes("/transport/bookings")
+    );
+  })()],
   ["Home feed cache is accessed through a repository", /readHomeFeed/.test(read("apps/user/src/offline/repositories.ts")) && /refreshHomeFeed/.test(read("apps/user/src/offline/repositories.ts"))],
   ["My Events cache excludes ticket QR payloads", /qr_code:\s*""/.test(read("apps/user/src/offline/repositories.ts"))],
   ["Selected Pamoja Home composition and offline cache integration remain intact",

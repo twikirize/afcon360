@@ -66,6 +66,12 @@ export type Quote = {
   display_is_approximate?: boolean;
   display_rate_at?: string | null;
   display_rate_attribution_url?: string | null;
+  vehicle_group?: string;
+  vehicle_group_label?: string;
+  available_count?: number;
+  capacity?: { min: number; max: number };
+  luggage?: { min: number; max: number };
+  availability_status?: "current_supply_snapshot" | string;
 };
 
 export type PaymentMethod = {

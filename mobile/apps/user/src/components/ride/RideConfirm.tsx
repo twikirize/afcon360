@@ -157,7 +157,10 @@ export function RideConfirm({
       {!loadingPayments && paymentMethods.length === 0 && !paymentError && (
         <Text style={styles.helperText}>No payment methods were returned for this fare.</Text>
       )}
-      <Text style={styles.helperText}>No driver search has started yet. Confirming accepts the signed fare. You are not charged at this step; payment follows the selected Wallet method and Transport's payment rules.</Text>
+      <Text style={styles.helperText}>
+        No Driver search has started yet. When you confirm, AFCON360 checks that this vehicle class still has a matchable Driver.
+        If supply has changed, the ride will not be created and you can choose another option. You are not charged at this step.
+      </Text>
       <ActionButton
         label="Confirm Fare & Request Ride"
         disabled={!paymentMethod || loadingPayments}

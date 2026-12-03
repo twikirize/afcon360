@@ -6,13 +6,17 @@ It never targets the public AFCON360 deployment.
 """
 from __future__ import annotations
 
+import atexit
 import json
+import math
 import os
 import sys
-import time
 import threading
-import atexit
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(
     os.environ.get(
@@ -48,6 +52,154 @@ SYNTHETIC_DROPOFF_LNG = float(os.environ.get("AFCON360_E2E_DROPOFF_LNG", "32.582
 # Location heartbeat interval (seconds)
 HEARTBEAT_INTERVAL = int(os.environ.get("AFCON360_E2E_HEARTBEAT_INTERVAL", "60"))
 
+# GEO fixtures
+GEO_FIXTURES_ENABLED = os.environ.get("AFCON360_E2E_GEO_FIXTURES") == "1"
+GEO_FIXTURE_URL = "http://127.0.0.1:5101"
+
+
+def _encode_fixture_polyline(points: list[tuple[float, float]]) -> str:
+    """Encode latitude/longitude pairs using Valhalla's precision-6 polyline."""
+    result: list[str] = []
+    previous_latitude = 0
+    previous_longitude = 0
+    for latitude, longitude in points:
+        scaled_latitude = int(round(latitude * 1_000_000))
+        scaled_longitude = int(round(longitude * 1_000_000))
+        for delta in (
+            scaled_latitude - previous_latitude,
+            scaled_longitude - previous_longitude,
+        ):
+            value = ~(delta << 1) if delta < 0 else delta << 1
+            while value >= 0x20:
+                result.append(chr((0x20 | (value & 0x1F)) + 63))
+                value >>= 5
+            result.append(chr(value + 63))
+        previous_latitude = scaled_latitude
+        previous_longitude = scaled_longitude
+    return "".join(result)
+
+
+def _fixture_segment_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Haversine segment length for the deterministic local routing fixture."""
+    earth_radius_km = 6371.0088
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    delta_latitude = lat2 - lat1
+    delta_longitude = lon2 - lon1
+    haversine = (
+        math.sin(delta_latitude / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2)
+        * math.sin(delta_longitude / 2) ** 2
+    )
+    return 2 * earth_radius_km * math.asin(math.sqrt(haversine))
+
+
+def start_geo_fixture_server() -> ThreadingHTTPServer:
+    """Start disposable Photon/Valhalla protocol fixtures on loopback only."""
+    places = {
+        "pickup": {
+            "name": "AFCON360 E2E Pickup",
+            "city": "Kampala",
+            "country": "Uganda",
+            "osm_type": "node",
+            "osm_id": 92746001,
+            "latitude": 0.3136,
+            "longitude": 32.5811,
+        },
+        "destination": {
+            "name": "AFCON360 E2E Destination",
+            "city": "Kampala",
+            "country": "Uganda",
+            "osm_type": "node",
+            "osm_id": 92746002,
+            "latitude": 0.3476,
+            "longitude": 32.5825,
+        },
+    }
+
+    class FixtureHandler(BaseHTTPRequestHandler):
+        def log_message(self, _format: str, *_args) -> None:
+            # The fixture carries only synthetic search terms and coordinates.
+            return
+
+        def _json(self, status: int, payload: dict) -> None:
+            body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api":
+                self._json(404, {"error": "fixture route not found"})
+                return
+            query = parse_qs(parsed.query).get("q", [""])[0].strip().lower()
+            selected = (
+                places["pickup"] if "afcon360e2epickup" in query
+                else places["destination"] if "afcon360e2edestination" in query
+                else None
+            )
+            features = []
+            if selected is not None:
+                properties = {
+                    key: selected[key]
+                    for key in ("name", "city", "country", "osm_type", "osm_id")
+                }
+                features.append({
+                    "type": "Feature",
+                    "geometry": {
+                        "type": "Point",
+                        "coordinates": [selected["longitude"], selected["latitude"]],
+                    },
+                    "properties": properties,
+                })
+            self._json(200, {"type": "FeatureCollection", "features": features})
+
+        def do_POST(self) -> None:
+            if urlparse(self.path).path != "/route":
+                self._json(404, {"error": "fixture route not found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                locations = payload.get("locations")
+                origin = (float(locations[0]["lat"]), float(locations[0]["lon"]))
+                destination = (float(locations[1]["lat"]), float(locations[1]["lon"]))
+                midpoint = (
+                    (origin[0] + destination[0]) / 2 + 0.00045,
+                    (origin[1] + destination[1]) / 2 - 0.00035,
+                )
+                geometry = [origin, midpoint, destination]
+                distance_km = sum(
+                    _fixture_segment_km(geometry[index], geometry[index + 1])
+                    for index in range(len(geometry) - 1)
+                )
+                duration_seconds = max(90, round(distance_km / 24 * 3600))
+                shape = _encode_fixture_polyline(geometry)
+            except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
+                self._json(400, {"error": "invalid Valhalla fixture request"})
+                return
+            self._json(200, {
+                "trip": {
+                    "status": 0,
+                    "units": "kilometers",
+                    "summary": {
+                        "length": distance_km,
+                        "time": duration_seconds,
+                    },
+                    "legs": [{"shape": shape}],
+                },
+            })
+
+    server = ThreadingHTTPServer(("127.0.0.1", 5101), FixtureHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, name="afcon360-e2e-geo", daemon=True).start()
+    print("LOCAL_E2E_GEO_FIXTURES_READY on 127.0.0.1:5101", flush=True)
+    return server
+
 
 def build_app():
     from app import create_app
@@ -59,6 +211,14 @@ def build_app():
         TESTING=False, DEBUG=False, WTF_CSRF_ENABLED=False, RATELIMIT_ENABLED=False,
         SERVER_NAME=None, PREFERRED_URL_SCHEME="http", SESSION_TYPE="simple",
     )
+    if GEO_FIXTURES_ENABLED:
+        app.config["GEO"] = {
+            **(app.config.get("GEO") or {}),
+            "photon_url": GEO_FIXTURE_URL,
+            "photon_enabled": True,
+            "valhalla_url": GEO_FIXTURE_URL,
+            "valhalla_enabled": True,
+        }
 
     @app.after_request
     def record_e2e_request(response):
@@ -69,6 +229,97 @@ def build_app():
             handle.write(
                 f"{response.status_code}\t{request.method}\t{request.path}\t{time.time():.6f}\n"
             )
+
+        # Keep a sanitized copy of the server-signed route facts for the
+        # later PostgreSQL comparison. Never persist quote_token or request data.
+        if (
+            response.status_code == 200
+            and request.method == "POST"
+            and request.path == "/api/mobile/v1/transport/ride-options"
+        ):
+            payload = response.get_json(silent=True) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if payload.get("success") is True and isinstance(data, dict):
+                options = data.get("options") if isinstance(data.get("options"), list) else []
+                EVIDENCE.mkdir(parents=True, exist_ok=True)
+                (EVIDENCE / "ride-route-quote.json").write_text(
+                    json.dumps(
+                        {
+                            "distance_basis": data.get("distance_basis"),
+                            "distance_km": data.get("distance_km"),
+                            "duration_s": data.get("duration_s"),
+                            "route_provider": data.get("route_provider"),
+                            "route_geometry": data.get("route_geometry"),
+                            "route_identity": data.get("route_identity"),
+                            "options": [
+                                {
+                                    "vehicle_class": item.get("vehicle_class"),
+                                    "display_name": item.get("display_name"),
+                                    "fare_total": item.get("fare_total"),
+                                    "currency": item.get("currency"),
+                                }
+                                for item in options if isinstance(item, dict)
+                            ],
+                        },
+                        separators=(",", ":"),
+                    ),
+                    encoding="utf-8",
+                )
+
+        if (
+            response.status_code == 200
+            and request.method == "POST"
+            and request.path == "/api/mobile/v1/transport/payment-methods/options"
+        ):
+            payload = response.get_json(silent=True) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            methods = data.get("payment_methods") if isinstance(data, dict) else []
+            if payload.get("success") is True and isinstance(methods, list):
+                EVIDENCE.mkdir(parents=True, exist_ok=True)
+                (EVIDENCE / "ride-payment-options.json").write_text(
+                    json.dumps(
+                        {
+                            "currency": data.get("currency"),
+                            "methods": [
+                                {
+                                    "code": item.get("code"),
+                                    "label": item.get("label"),
+                                    "status": item.get("status"),
+                                }
+                                for item in methods if isinstance(item, dict)
+                            ],
+                        },
+                        separators=(",", ":"),
+                    ),
+                    encoding="utf-8",
+                )
+
+        if (
+            response.status_code in (200, 201)
+            and request.method == "POST"
+            and request.path == "/api/mobile/v1/transport/ride-requests"
+        ):
+            payload = response.get_json(silent=True) or {}
+            data = payload.get("data") if isinstance(payload, dict) else None
+            reference = (
+                payload.get("booking_reference")
+                if isinstance(payload, dict) else None
+            ) or (
+                data.get("request_id")
+                if isinstance(data, dict) else None
+            )
+            if payload.get("success") is True and reference:
+                EVIDENCE.mkdir(parents=True, exist_ok=True)
+                (EVIDENCE / "ride-request.json").write_text(
+                    json.dumps(
+                        {
+                            "request_reference": str(reference),
+                            "status": data.get("status") if isinstance(data, dict) else None,
+                        },
+                        separators=(",", ":"),
+                    ),
+                    encoding="utf-8",
+                )
 
         # Capture only the session IDs resolved from the logout bearer token.
         # Never write access tokens, refresh tokens, headers, or request bodies.
@@ -102,7 +353,10 @@ def build_app():
 
 def seed_user(app) -> None:
     from app.extensions import db
+    from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.user import User
+    from app.profile.models import UserProfile
+    from app.wallet.models.payment_method import PaymentMethodConfig
 
     with app.app_context():
         existing = User.query.filter(
@@ -111,194 +365,250 @@ def seed_user(app) -> None:
         if existing is not None:
             raise RuntimeError("The disposable CI database unexpectedly already contains the E2E user.")
 
+        now = datetime.now(timezone.utc)
         user = User(
-            username=USERNAME, email=EMAIL, is_verified=True, email_verified=True,
-            is_active=True, is_deleted=False, mfa_enabled=False,
+            username=USERNAME,
+            email=EMAIL,
+            phone="+256700000001",
+            phone_verified=True,
+            phone_verified_at=now,
+            is_verified=True,
+            email_verified=True,
+            is_active=True,
+            is_deleted=False,
+            mfa_enabled=False,
         )
         user.set_password(PASSWORD)
         db.session.add(user)
+        db.session.flush()
+
+        # The disposable account meets the same canonical profile and Tier-2
+        # KYC gates as a real rider. These are synthetic test facts only.
+        db.session.add(UserProfile(
+            user_id=str(user.public_id),
+            full_name="AFCON360 Native E2E Rider",
+            profile_completed=True,
+        ))
+        db.session.add(IndividualVerification(
+            user_id=user.id,
+            status="verified",
+            scope={"national_id": True, "biometric": True},
+            # provider_id is intentionally omitted: IDGuard treats populated
+            # *_id fields as UUID public identifiers. The disposable KYC
+            # fixture does not need an external verification-provider ID.
+            decided_at=now,
+        ))
         db.session.commit()
-        print("MOBILE_E2E_SYNTHETIC_USER_SEEDED", flush=True)
 
-
-def seed_driver(app) -> None:
-    """Seed a synthetic driver, vehicle, and initial location for E2E supply."""
-    from datetime import datetime, timedelta, timezone
-    from app.extensions import db
-    from app.identity.models.user import User
-    from app.profile.models import UserProfile
-    from app.transport.models import (
-        ComplianceStatus,
-        DriverProfile,
-        DriverVehicleHistory,
-        Vehicle,
-        VehicleClass,
-        VerificationTier,
-    )
-    from app.transport.services.tracking_service import TrackingService
-    from app.transport.services.go_live_service import can_go_live
-    from app.identity.individuals.individual_verification import IndividualVerification
-
-    with app.app_context():
-        # 1. Driver User - create or reuse (matched by fixed email)
-        user = User.query.filter_by(email=DRIVER_EMAIL).first()
-        if user is None:
-            clash = User.query.filter_by(username=DRIVER_USERNAME).first()
-            if clash is not None:
-                raise RuntimeError(f"username {DRIVER_USERNAME} already belongs to another user")
-            user = User(username=DRIVER_USERNAME, email=DRIVER_EMAIL, phone=DRIVER_PHONE)
-            db.session.add(user)
-        else:
-            taken = User.query.filter_by(username=DRIVER_USERNAME).first()
-            if taken is not None and taken.id != user.id:
-                raise RuntimeError(f"username {DRIVER_USERNAME} already belongs to another user")
-            user.username = DRIVER_USERNAME
-        user.set_password(DRIVER_PASSWORD)
-        user.is_active = True
-        user.is_verified = True
-        user.email_verified = True
-        user.email_verified_at = user.email_verified_at or datetime.now(timezone.utc)
-        user.phone_verified = True
-        user.phone_verified_at = datetime.now(timezone.utc)
-        user.failed_logins = 0
-        user.locked_until = None
-        user.is_deleted = False
-        user.deleted_at = None
-
-        # 1b. UserProfile
-        user_profile = UserProfile.query.filter_by(user_id=user.public_id).first()
-        if user_profile is None:
-            db.session.add(UserProfile(
-                user_id=user.public_id,
-                full_name="E2E Test Driver",
-                display_name="E2E Test Driver",
-                verification_status="verified",
-                profile_completed=True,
-            ))
-        else:
-            user_profile.full_name = "E2E Test Driver"
-            user_profile.display_name = "E2E Test Driver"
-            user_profile.verification_status = "verified"
-            user_profile.profile_completed = True
-            db.session.add(user_profile)
-
-        # 2. DriverProfile - create or reuse; force the pilot-ready state.
-        now = datetime.now(timezone.utc)
-        profile = DriverProfile.query.filter_by(user_id=user.id).first()
-        if profile is None:
-            taken = DriverProfile.query.filter_by(driver_code=DRIVER_CODE).first()
-            if taken is not None:
-                raise RuntimeError(f"driver code {DRIVER_CODE} already belongs to another profile")
-            profile = DriverProfile(user_id=user.id, driver_code=DRIVER_CODE)
-            db.session.add(profile)
-            db.session.flush()
-        if not profile.driver_code:
-            profile.driver_code = DRIVER_CODE
-        profile.compliance_status = ComplianceStatus.APPROVED
-        profile.verification_tier = VerificationTier.PLATFORM_VERIFIED
-        profile.license_number = "E2E-TEST-DL-001"
-        profile.license_expiry = now + timedelta(days=365)
-        profile.license_verified = True
-        profile.license_verified_at = now
-        profile.police_clearance_verified = True
-        profile.police_clearance_date = now
-        profile.is_online = True
-        profile.is_available = True
-        profile.is_deleted = False
-        profile.languages_spoken = ["en"]
-        profile.operational_zones = ["general"]
-        profile.preferred_zones = []
-        profile.vehicle_classes = ["economy", "comfort"]
-        profile.service_types = ["on_demand"]
-        profile.max_passenger_capacity = 4
-        profile.max_luggage_capacity = 2
-        profile.commission_rate = 15.00
-
-        # 3. KYC - IndividualVerification
-        kyc_scope = {
-            "identity": True,
-            "address": True,
-            "national_id": True,
-            "biometric": True,
-        }
-        verification = (
-            IndividualVerification.query
-            .filter_by(user_id=user.id)
-            .order_by(IndividualVerification.requested_at.desc())
-            .first()
+        # The new Rider fare-options contract advertises only vehicle classes
+        # that the shared dispatch pipeline can currently match. Seed one
+        # synthetic, fully eligible Driver + assigned Vehicle in this
+        # disposable E2E database so the native journey can exercise a real
+        # road quote and post-confirmation request. This never touches a
+        # production account, supply pool, or database.
+        import uuid
+        from app.transport.models import (
+            ComplianceStatus,
+            DriverProfile,
+            DriverVehicleHistory,
+            Vehicle,
+            VehicleClass,
+            VerificationTier,
         )
-        if verification is None:
-            db.session.add(IndividualVerification(
-                user_id=user.id,
-                status="verified",
-                scope=dict(kyc_scope),
-            ))
-        else:
-            merged = dict(verification.scope or {})
-            merged.update(kyc_scope)
-            verification.scope = merged
-            verification.status = "verified"
-            db.session.add(verification)
+        from app.transport.services.tracking_service import TrackingService
 
-        # 4. Vehicle - find by fixed plate; create only when absent.
-        vehicle = Vehicle.query.filter_by(license_plate=VEHICLE_PLATE).first()
-        if vehicle is None:
-            vehicle = Vehicle(
-                owner_type="driver",
-                owner_id=profile.id,
-                license_plate=VEHICLE_PLATE,
-                make="Toyota",
-                model="Corolla",
-                year=2022,
-                vehicle_type="sedan",
-                vehicle_class=VehicleClass.COMFORT,
-                passenger_capacity=4,
-                status="active",
-                is_available=True,
-            )
-            db.session.add(vehicle)
-            db.session.flush()
-        else:
-            if (vehicle.owner_type != "driver" or vehicle.owner_id != profile.id):
-                raise RuntimeError(f"vehicle {VEHICLE_PLATE} exists but is not owned by the test driver")
-            vehicle.status = "active"
-            vehicle.is_available = True
-            vehicle.is_deleted = False
+        driver_user = User(
+            username=f"{USERNAME}_driver",
+            email=f"driver+{EMAIL}",
+            phone="+256700000002",
+            phone_verified=True,
+            phone_verified_at=now,
+            is_verified=True,
+            email_verified=True,
+            is_active=True,
+            is_deleted=False,
+            mfa_enabled=False,
+        )
+        driver_user.set_password("NativeE2eDriverPassword2026")
+        db.session.add(driver_user)
+        db.session.flush()
 
-        # 5. Active driver-vehicle history link.
-        active_link = DriverVehicleHistory.query.filter_by(vehicle_id=vehicle.id, ended_at=None).first()
-        if active_link is None:
-            db.session.add(DriverVehicleHistory(
-                driver_id=profile.id,
-                vehicle_id=vehicle.id,
-                started_at=now,
-                ended_at=None,
-                assignment_reason="shift_start",
-            ))
-        elif active_link.driver_id != profile.id:
-            raise RuntimeError(f"vehicle {VEHICLE_PLATE} already has an active assignment to another driver")
-
-        db.session.commit()
-
-        # 6. Verify every required can_go_live gate on committed state.
-        db.session.expire_all()
-        fresh = db.session.get(DriverProfile, profile.id)
-        checklist = can_go_live(fresh)
-        if not checklist.ready:
-            for check in checklist.checks:
-                if not check.ok:
-                    print(f"FAIL {check.key}: {check.label} - {check.hint or 'not met'}", flush=True)
-            raise RuntimeError("Synthetic driver failed can_go_live checks")
-
-        # 7. Seed initial location for the driver
+        driver = DriverProfile(
+            user_id=driver_user.id,
+            driver_code=f"NATIVE-E2E-{uuid.uuid4().hex[:8].upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        db.session.add(driver)
+        db.session.flush()
         TrackingService.update_location(
             "driver",
-            profile.id,
-            {"latitude": SYNTHETIC_PICKUP_LAT, "longitude": SYNTHETIC_PICKUP_LNG, "accuracy": 5.0},
+            driver.id,
+            {"latitude": 0.3136, "longitude": 32.5811, "accuracy": 5.0},
         )
-        print(f"MOBILE_E2E_SYNTHETIC_DRIVER_SEEDED driver_id={profile.id} vehicle_id={vehicle.id}", flush=True)
-        return profile.id, vehicle.id
 
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=driver.id,
+            license_plate=f"UGE2E{uuid.uuid4().hex[:8].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class=VehicleClass.COMFORT,
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver.id,
+            vehicle_id=vehicle.id,
+            assignment_reason="native_user_e2e_matchable_supply",
+            started_at=now,
+            ended_at=None,
+        ))
+        db.session.commit()
+        print("MOBILE_E2E_MATCHABLE_DRIVER_AND_VEHICLE_SEEDED", flush=True)
+
+        # Use Wallet's real payment catalogue and eligibility service. Make
+        # only the disposable database's Cash capability deterministic for
+        # the server-issued USD quote and pay-on-completion timing. This mirrors
+        # the existing Wallet invoice regression fixture; no live provider or
+        # rider wallet balance is created/charged.
+        PaymentMethodConfig.initialize_defaults()
+        cash = PaymentMethodConfig.query.filter_by(method_id="cash").one_or_none()
+        if cash is None:
+            raise RuntimeError("Wallet did not initialize the Cash payment method for E2E.")
+        cash.is_enabled = True
+        cash.is_active = True
+        cash.marketplace_collection_implemented = True
+        supported_currencies = list(cash.supported_currencies or [])
+        if "USD" not in {str(value).upper() for value in supported_currencies}:
+            supported_currencies.append("USD")
+        cash.supported_currencies = supported_currencies
+        allowed_timings = list(cash.allowed_timings or [])
+        if "pay_on_completion" not in {
+            str(value).strip().lower() for value in allowed_timings
+        }:
+            allowed_timings.append("pay_on_completion")
+        cash.allowed_timings = allowed_timings
+        db.session.commit()
+        print("MOBILE_E2E_SYNTHETIC_USER_SEEDED_WITH_PROFILE_KYC_AND_CASH", flush=True)
+
+
+_E2E_HEARTBEAT_INTERVAL_SECONDS = max(
+    15, int(os.environ.get("AFCON360_E2E_HEARTBEAT_INTERVAL", "60"))
+)
+_E2E_HEARTBEAT_STOP = threading.Event()
+_E2E_HEARTBEAT_THREAD: threading.Thread | None = None
+
+
+def _synthetic_driver_location_heartbeat(app, driver_id: int) -> None:
+    """Refresh only the disposable E2E driver's canonical GPS observation."""
+    from app.transport.services.tracking_service import TrackingService
+
+    while not _E2E_HEARTBEAT_STOP.wait(_E2E_HEARTBEAT_INTERVAL_SECONDS):
+        try:
+            with app.app_context():
+                TrackingService.update_location(
+                    "driver",
+                    driver_id,
+                    {"latitude": 0.3136, "longitude": 32.5811, "accuracy": 5.0},
+                )
+        except Exception:
+            app.logger.exception(
+                "MOBILE_E2E_HEARTBEAT_ERROR: synthetic Driver location refresh failed"
+            )
+
+
+def _stop_synthetic_driver_location_heartbeat() -> None:
+    _E2E_HEARTBEAT_STOP.set()
+    if _E2E_HEARTBEAT_THREAD and _E2E_HEARTBEAT_THREAD.is_alive():
+        _E2E_HEARTBEAT_THREAD.join(timeout=5)
+
+
+def _start_synthetic_driver_location_heartbeat(app) -> None:
+    """Fail closed unless this is the isolated mobile E2E database."""
+    global _E2E_HEARTBEAT_THREAD
+
+    if not GEO_FIXTURES_ENABLED:
+        return
+
+    database_url = os.environ.get("DATABASE_URL", "")
+    database_name = urlparse(database_url).path.rsplit("/", 1)[-1]
+    if (
+        os.environ.get("FLASK_ENV") != "testing"
+        or database_name != "afcon360_mobile_e2e_test"
+    ):
+        raise RuntimeError(
+            "Synthetic Driver heartbeat is restricted to the disposable "
+            "afcon360_mobile_e2e_test database with FLASK_ENV=testing."
+        )
+
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile
+    from app.transport.services.tracking_service import TrackingService
+    from app.transport.services.availability_service import available_candidates
+
+    with app.app_context():
+        driver_user = User.query.filter_by(username=f"{USERNAME}_driver").one_or_none()
+        if driver_user is None:
+            raise RuntimeError("The seeded synthetic E2E Driver account was not found.")
+
+        driver = DriverProfile.query.filter_by(user_id=driver_user.id).one_or_none()
+        if driver is None:
+            raise RuntimeError("The seeded synthetic E2E Driver profile was not found.")
+
+        driver_id = int(driver.id)
+        pickup_location = {"latitude": 0.3136, "longitude": 32.5811}
+        TrackingService.update_location(
+            "driver",
+            driver_id,
+            {**pickup_location, "accuracy": 5.0},
+        )
+
+        # Validate fixture using the canonical availability query
+        candidates = available_candidates(
+            service_type="on_demand",
+            passenger_count=1,
+        )
+        comfort_candidates = [c for c in candidates if c.get("vehicle_class") == "comfort"]
+        if not comfort_candidates:
+            raise AssertionError(
+                "E2E fixture validation failed: the seeded synthetic Driver "
+                "is not currently matchable for the Comfort class. "
+                f"Total candidates: {len(candidates)}"
+            )
+
+        # Debug: log available candidates at startup
+        print(f"MOBILE_E2E_DEBUG: available_candidates at startup: {len(candidates)} candidates", flush=True)
+        for c in candidates:
+            print(f"  driver_id={c['driver_id']} vehicle_class={c['vehicle_class']} location={c['current_location']} updated_at={c['location_updated_at']}", flush=True)
+
+    _E2E_HEARTBEAT_STOP.clear()
+    _E2E_HEARTBEAT_THREAD = threading.Thread(
+        target=_synthetic_driver_location_heartbeat,
+        args=(app, driver_id),
+        daemon=True,
+        name="afcon360-e2e-driver-location-heartbeat",
+    )
+    _E2E_HEARTBEAT_THREAD.start()
+    atexit.register(_stop_synthetic_driver_location_heartbeat)
+    print(
+        "MOBILE_E2E_HEARTBEAT_STARTED: "
+        f"driver_id={driver_id}, interval={_E2E_HEARTBEAT_INTERVAL_SECONDS}s",
+        flush=True,
+    )
 
 
 def prebuild_checks(app) -> None:
@@ -523,6 +833,121 @@ def assert_evidence(app) -> None:
     )
     logout_succeeded = count_ok("POST", "/api/mobile/v1/auth/logout") >= 1
 
+    def read_evidence_file(name: str) -> dict:
+        path = EVIDENCE / name
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    route_quote = read_evidence_file("ride-route-quote.json")
+    payment_options = read_evidence_file("ride-payment-options.json")
+    ride_submission = read_evidence_file("ride-request.json")
+
+    progress = {"completed_stages": []}
+    progress_path = EVIDENCE / "journey-progress.json"
+    if progress_path.is_file():
+        try:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            progress = {"completed_stages": []}
+    stages = set(progress.get("completed_stages", []))
+    restore_started = "session_restore_started" in stages
+    stage_timestamps = progress.get("stage_timestamps", {})
+    restore_started_at = (
+        float(stage_timestamps.get("session_restore_started"))
+        if isinstance(stage_timestamps, dict) and stage_timestamps.get("session_restore_started") is not None
+        else None
+    )
+    activity_started = "activity_navigation_started" in stages
+    wallet_started = "wallet_navigation_started" in stages
+    logout_started = "logout_started" in stages or attempted(
+        "POST", "/api/mobile/v1/auth/logout"
+    )
+    logout_succeeded = count_ok("POST", "/api/mobile/v1/auth/logout") >= 1
+    ride_expected = "native_ride_route_request_started" in stages
+    ride_request_succeeded = any(
+        status in (200, 201)
+        and method == "POST"
+        and path == "/api/mobile/v1/transport/ride-requests"
+        for status, method, path, _ in records
+    )
+    quote_geometry = route_quote.get("route_geometry")
+    quote_options = route_quote.get("options")
+    quote_is_road_network = (
+        count_ok("POST", "/api/mobile/v1/transport/ride-options") >= 1
+        and route_quote.get("distance_basis") == "road_network"
+        and isinstance(route_quote.get("distance_km"), (int, float))
+        and route_quote.get("distance_km", 0) > 0
+        and isinstance(route_quote.get("duration_s"), (int, float))
+        and route_quote.get("duration_s", 0) > 0
+        and bool(route_quote.get("route_identity"))
+        and isinstance(route_quote.get("route_provider"), str)
+        and bool(route_quote.get("route_provider"))
+        and isinstance(quote_geometry, list) and len(quote_geometry) >= 2
+        and isinstance(quote_options, list) and bool(quote_options)
+    )
+    cash_ready = any(
+        isinstance(method, dict)
+        and method.get("code") == "cash"
+        and method.get("status") == "ready"
+        for method in payment_options.get("methods", [])
+    )
+    ride_request_succeeded = any(
+        status in (200, 201)
+        and method == "POST"
+        and path == "/api/mobile/v1/transport/ride-requests"
+        for status, method, path, _ in records
+    )
+    quote_geometry = route_quote.get("route_geometry")
+    quote_options = route_quote.get("options")
+    quote_is_road_network = (
+        count_ok("POST", "/api/mobile/v1/transport/ride-options") >= 1
+        and route_quote.get("distance_basis") == "road_network"
+        and isinstance(route_quote.get("distance_km"), (int, float))
+        and route_quote.get("distance_km", 0) > 0
+        and isinstance(route_quote.get("duration_s"), (int, float))
+        and route_quote.get("duration_s", 0) > 0
+        and bool(route_quote.get("route_identity"))
+        and isinstance(route_quote.get("route_provider"), str)
+        and bool(route_quote.get("route_provider"))
+        and isinstance(quote_geometry, list) and len(quote_geometry) >= 2
+        and isinstance(quote_options, list) and bool(quote_options)
+    )
+    cash_ready = any(
+        isinstance(method, dict)
+        and method.get("code") == "cash"
+        and method.get("status") == "ready"
+        for method in payment_options.get("methods", [])
+    )
+    ride_request_succeeded = any(
+        status in (200, 201)
+        and method == "POST"
+        and path == "/api/mobile/v1/transport/ride-requests"
+        for status, method, path, _ in records
+    )
+    quote_geometry = route_quote.get("route_geometry")
+    quote_options = route_quote.get("options")
+    quote_is_road_network = (
+        count_ok("POST", "/api/mobile/v1/transport/ride-options") >= 1
+        and route_quote.get("distance_basis") == "road_network"
+        and isinstance(route_quote.get("distance_km"), (int, float))
+        and route_quote.get("distance_km", 0) > 0
+        and isinstance(route_quote.get("duration_s"), (int, float))
+        and route_quote.get("duration_s", 0) > 0
+        and bool(route_quote.get("route_identity"))
+        and isinstance(route_quote.get("route_provider"), str)
+        and bool(route_quote.get("route_provider"))
+        and isinstance(quote_geometry, list) and len(quote_geometry) >= 2
+        and isinstance(quote_options, list) and bool(quote_options)
+    )
+    cash_ready = any(
+        isinstance(method, dict)
+        and method.get("code") == "cash"
+        and method.get("status") == "ready"
+        for method in payment_options.get("methods", [])
+    )
     checks = {
         "successful password login": "PASS" if count_ok("POST", "/api/mobile/v1/auth/login") >= 1 else "FAIL",
         "identity endpoint after initial login": "PASS" if count_ok("GET", "/api/mobile/v1/auth/me") >= 1 else "FAIL",
@@ -560,12 +985,121 @@ def assert_evidence(app) -> None:
             ("PASS" if logout_succeeded else "FAIL")
             if logout_started else "NOT_EXERCISED"
         ),
+        "native Rider road-network fare quote": (
+            "PASS" if quote_is_road_network
+            else "FAIL" if ride_expected else "NOT_EXERCISED"
+        ),
+        "native Rider Wallet payment options include ready cash": (
+            "PASS" if cash_ready
+            else "FAIL" if ride_expected else "NOT_EXERCISED"
+        ),
+        "native Rider submitted a public ride-request reference": (
+            "PASS" if (
+                ride_request_succeeded
+                and bool(ride_submission.get("request_reference"))
+            )
+            else "FAIL" if ride_expected else "NOT_EXERCISED"
+        ),
     }
 
+    route_persistence = {}
+    payment_obligation = {}
+    booking_count = None
+    ride_request_created = False
     with app.app_context():
         user = User.query.filter_by(username=USERNAME, email=EMAIL).one_or_none()
         if user is None:
             raise AssertionError("The synthetic E2E user disappeared from the disposable database.")
+
+        if ride_expected:
+            from app.transport.models import Booking, RideRequest
+            from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+            request_reference = str(ride_submission.get("request_reference") or "")
+            saved_request = (
+                RideRequest.query.filter_by(
+                    public_id=request_reference,
+                    user_id=user.id,
+                    is_deleted=False,
+                ).one_or_none()
+                if request_reference else None
+            )
+            ride_request_created = saved_request is not None
+            metadata = dict(saved_request.request_metadata or {}) if saved_request else {}
+            stored_identity = str(metadata.get("route_identity") or "")
+            quoted_identity = str(route_quote.get("route_identity") or "")
+            try:
+                stored_distance = float(metadata.get("distance_km"))
+                quoted_distance = float(route_quote.get("distance_km"))
+                distance_matches = math.isclose(
+                    stored_distance, quoted_distance, rel_tol=0, abs_tol=0.000001
+                )
+            except (TypeError, ValueError):
+                distance_matches = False
+            route_persistence = {
+                "request_reference_found_for_synthetic_user": ride_request_created,
+                "distance_basis": metadata.get("distance_basis"),
+                "route_provider": metadata.get("route_provider"),
+                "route_identity_matches_quote": bool(
+                    quoted_identity and stored_identity == quoted_identity
+                ),
+                "distance_km_matches_quote": distance_matches,
+                "route_geometry_polyline_present": bool(
+                    metadata.get("route_geometry_polyline")
+                ),
+            }
+            checks["Rider request persisted in PostgreSQL for the signed-in user"] = (
+                "PASS" if ride_request_created else "FAIL"
+            )
+            checks["persisted request uses the exact quoted route identity"] = (
+                "PASS" if (
+                    ride_request_created
+                    and metadata.get("distance_basis") == "road_network"
+                    and stored_identity
+                    and stored_identity == quoted_identity
+                    and distance_matches
+                    and metadata.get("route_provider") == route_quote.get("route_provider")
+                    and bool(metadata.get("route_geometry_polyline"))
+                ) else "FAIL"
+            )
+
+            booking_count = Booking.query.filter_by(
+                user_id=user.id, is_deleted=False
+            ).count()
+            checks["request-first confirmation does not create a Booking before driver acceptance"] = (
+                "PASS" if booking_count == 0 else "FAIL"
+            )
+
+            invoice = (
+                MarketplaceInvoiceService.find_invoice(
+                    "transport", request_reference
+                )
+                if saved_request else None
+            )
+            payment_obligation = {
+                "found": invoice is not None,
+                "payment_method": getattr(invoice, "payment_method", None),
+                "settlement_timing": getattr(invoice, "settlement_timing", None),
+                "status": getattr(invoice, "status", None),
+                "transaction_id_present": bool(getattr(invoice, "transaction_id", None)),
+            }
+            checks["cash ride creates only a pending Wallet invoice, with no transaction"] = (
+                "PASS" if (
+                    invoice is not None
+                    and invoice.payment_method == "cash"
+                    and invoice.settlement_timing == "pay_on_completion"
+                    and invoice.status == "pending"
+                    and invoice.transaction_id is None
+                ) else "FAIL"
+            )
+        else:
+            for name in (
+                "Rider request persisted in PostgreSQL for the signed-in user",
+                "persisted request uses the exact quoted route identity",
+                "request-first confirmation does not create a Booking before driver acceptance",
+                "cash ride creates only a pending Wallet invoice, with no transaction",
+            ):
+                checks[name] = "NOT_EXERCISED"
 
         if logout_succeeded:
             try:
@@ -653,6 +1187,18 @@ def assert_evidence(app) -> None:
         "checks": checks,
         "journey_progress": progress,
         "native_service_api_requests": service_api_requests,
+        "ride_route_quote": route_quote,
+        "ride_payment_options": payment_options,
+        "ride_request": {
+            "request_reference": ride_submission.get("request_reference"),
+            "status": ride_submission.get("status"),
+            "persisted": ride_request_created,
+        },
+        "route_persistence": route_persistence,
+        "wallet_payment_obligation": payment_obligation,
+        "ride_requests_created": ride_request_created,
+        "bookings_created": bool(booking_count) if booking_count is not None else False,
+        "money_moved": bool(payment_obligation.get("transaction_id_present")),
         "backend_request_audit": [
             {"status": status, "method": method, "path": path, "timestamp": timestamp}
             for status, method, path, timestamp in records
@@ -676,107 +1222,42 @@ def assert_evidence(app) -> None:
     if failures:
         raise AssertionError("Backend checks that were actually exercised failed: " + ", ".join(failures))
 
-# Global heartbeat state
-_heartbeat_thread: threading.Thread | None = None
-_heartbeat_stop = threading.Event()
-_heartbeat_driver_id: int | None = None
-
-
-def _location_heartbeat(app, driver_id: int) -> None:
-    """Background thread that refreshes the synthetic driver's location every HEARTBEAT_INTERVAL seconds."""
-    from app.transport.services.tracking_service import TrackingService
-    while not _heartbeat_stop.is_set():
-        time.sleep(HEARTBEAT_INTERVAL)
-        if _heartbeat_stop.is_set():
-            break
-        try:
-            with app.app_context():
-                TrackingService.update_location(
-                    "driver",
-                    driver_id,
-                    {"latitude": SYNTHETIC_PICKUP_LAT, "longitude": SYNTHETIC_PICKUP_LNG, "accuracy": 5.0},
-                )
-                print(f"MOBILE_E2E_HEARTBEAT: driver_id={driver_id} location refreshed", flush=True)
-        except Exception as e:
-            print(f"MOBILE_E2E_HEARTBEAT_ERROR: driver_id={driver_id} error={e}", flush=True)
-
-
-def _validate_fixture(app) -> None:
-    """Validate that the synthetic driver is actually matchable for the synthetic trip."""
-    from app.transport.services.availability_service import available_candidates
-
-    with app.app_context():
-        # Use the canonical availability query to verify the comfort class is matchable
-        candidates = available_candidates(
-            service_type="on_demand",
-            passenger_count=1,
-        )
-        
-        comfort_candidates = [c for c in candidates if c.get("vehicle_class") == "comfort"]
-        
-        if not comfort_candidates:
-            raise AssertionError(
-                "FIXTURE VALIDATION FAILED: No matchable candidates for comfort class "
-                f"at pickup=({SYNTHETIC_PICKUP_LAT}, {SYNTHETIC_PICKUP_LNG}). "
-                "The synthetic driver/vehicle is not available for matching. "
-                f"Total candidates: {len(candidates)}"
-            )
-        
-        print(f"MOBILE_E2E_FIXTURE_VALIDATED: {len(comfort_candidates)} matchable comfort candidate(s) found", flush=True)
-
 
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
+    if GEO_FIXTURES_ENABLED and command in {"serve", "seed", "prebuild", "assert"}:
+        # These provider overrides exist only in the disposable E2E process.
+        os.environ["GEO_PHOTON_URL"] = GEO_FIXTURE_URL
+        os.environ["GEO_PHOTON_ENABLED"] = "true"
+        os.environ["GEO_VALHALLA_URL"] = GEO_FIXTURE_URL
+        os.environ["GEO_VALHALLA_ENABLED"] = "true"
     app = build_app()
 
     if command == "seed":
         seed_user(app)
-    elif command == "seed_driver":
-        seed_driver(app)
     elif command == "serve":
         EVIDENCE.mkdir(parents=True, exist_ok=True)
         if REQUEST_LOG.exists():
             REQUEST_LOG.unlink()
         if LOGOUT_TARGET.exists():
             LOGOUT_TARGET.unlink()
-        
-        # Seed driver and vehicle first
-        driver_id, vehicle_id = seed_driver(app)
-        
-        # Validate fixture
-        _validate_fixture(app)
-        
-        # Debug: log available candidates at startup
-        with app.app_context():
-            from app.transport.services.availability_service import available_candidates
-            candidates = available_candidates(service_type="on_demand", passenger_count=1)
-            print(f"MOBILE_E2E_DEBUG: available_candidates at startup: {len(candidates)} candidates", flush=True)
-            for c in candidates:
-                print(f"  driver_id={c['driver_id']} vehicle_class={c['vehicle_class']} location={c['current_location']} updated_at={c['location_updated_at']}", flush=True)
-        
-        # Start location heartbeat
-        global _heartbeat_thread, _heartbeat_driver_id
-        _heartbeat_driver_id = driver_id
-        _heartbeat_stop.clear()
-        _heartbeat_thread = threading.Thread(
-            target=_location_heartbeat,
-            args=(app, driver_id),
-            daemon=True,
-            name="e2e-location-heartbeat",
-        )
-        _heartbeat_thread.start()
-        print(f"MOBILE_E2E_HEARTBEAT_STARTED: driver_id={driver_id} interval={HEARTBEAT_INTERVAL}s", flush=True)
-        
-        # Register cleanup
-        def _cleanup():
-            _heartbeat_stop.set()
-            if _heartbeat_thread and _heartbeat_thread.is_alive():
-                _heartbeat_thread.join(timeout=5)
-            print("MOBILE_E2E_HEARTBEAT_STOPPED", flush=True)
-        atexit.register(_cleanup)
-        
+        for evidence_name in (
+            "ride-route-quote.json",
+            "ride-payment-options.json",
+            "ride-request.json",
+        ):
+            evidence_path = EVIDENCE / evidence_name
+            if evidence_path.exists():
+                evidence_path.unlink()
+        fixture_server = start_geo_fixture_server() if GEO_FIXTURES_ENABLED else None
+        _start_synthetic_driver_location_heartbeat(app)
         print("MOBILE_E2E_BACKEND_STARTING on 0.0.0.0:5000", flush=True)
-        app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True)
+        try:
+            app.run(host="0.0.0.0", port=5000, debug=False, use_reloader=False, threaded=True)
+        finally:
+            _stop_synthetic_driver_location_heartbeat()
+            if fixture_server is not None:
+                fixture_server.shutdown()
     elif command == "prebuild":
         if REQUEST_LOG.exists():
             REQUEST_LOG.unlink()
@@ -786,7 +1267,7 @@ def main() -> None:
     elif command == "assert":
         assert_evidence(app)
     else:
-        raise SystemExit("Usage: mobile-user-e2e-backend.py [seed|seed_driver|prebuild|serve|assert]")
+        raise SystemExit("Usage: mobile-user-e2e-backend.py [seed|prebuild|serve|assert]")
 
 
 if __name__ == "__main__":
