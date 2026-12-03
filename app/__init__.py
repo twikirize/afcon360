@@ -1946,7 +1946,7 @@ def create_app(config_object=None) -> Flask:
     except Exception as e:
         app.logger.error(f"❌ Failed to register health check endpoints: {e}")
 
-    # DEVELOPMENT-ONLY: mobile LAN/USB server discovery is not a production feature.
+    # DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION: mobile LAN/USB server discovery.
     # Require an explicit local/test environment AND the shared deployed-runtime
     # guard. Unknown environments (including staging) remain disabled.
     discovery_app_env = str(
