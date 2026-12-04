@@ -38,7 +38,7 @@ check("shared release gates enforce Preview identity and live API", includes(sha
 check("both entry paths serialize on one Preview release lane", includes(shared, "group: afcon360-user-preview-ota"));
 check("shared release checks EAS history before publishing", includes(shared, "eas-cli@latest update:list") && includes(shared, "duplicate=true") && includes(shared, "FORCE_REPUBLISH"));
 const publishCommand = "npx --yes eas-cli@latest update " + String.fromCharCode(92) + "\\n            --channel preview";
-check("exactly one publisher command exists in shared procedure", shared.includes(publishCommand) && shared.indexOf(publishCommand) === shared.lastIndexOf(publishCommand));
+check("exactly one publisher command exists in shared procedure", (shared.match(/npx --yes eas-cli@latest update \\s+--channel preview/g) || []).length === 1);
 check("caller workflows do not publish directly", !includes(automatic, "eas-cli@latest update") && !includes(manual, "eas-cli@latest update"));
 check("update guide explains both publishers and duplicate protection", includes(releaseGuide, "Automatic publishing") && includes(releaseGuide, "Manual publishing") && includes(releaseGuide, "force_preview_ota_republish"));
 check("update guide distinguishes OTA from Metro and disposable APK tests", releaseGuide.toLowerCase().includes("no metro") && includes(releaseGuide, "disposable APK"));
