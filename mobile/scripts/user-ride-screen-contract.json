@@ -111,10 +111,10 @@
       "sourceMarker": "schedule === \"later\" ? \"Later\" : \"Now\""
     },
     {
-      "text": "Recent destinations",
+      "text": "Suggested destinations",
       "stage": "search",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": ">Recent destinations</Text>"
+      "sourceMarker": ">Suggested destinations</Text>"
     },
     {
       "text": "See Ride Options",

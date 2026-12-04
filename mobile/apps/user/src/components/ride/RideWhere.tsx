@@ -20,6 +20,8 @@ import { GlassView } from "../GlassView";
 import { PlaceSearchField } from "./PlaceSearchField";
 import { Map } from "../maps/MapProvider";
 import { validLocalSchedule } from "./utils";
+import { resolveSuggestion, MAX_SUGGESTION_CHIPS } from "./destinationSuggestions";
+import type { SuggestedDestination } from "./destinationSuggestions";
 import type { Place, RideSchedule, RideServiceType, RideVip } from "./types";
 
 type RideWhereProps = {
@@ -32,7 +34,7 @@ type RideWhereProps = {
   schedule: RideSchedule;
   scheduledAt: string;
   passengerCount: number;
-  recentDestinations: Place[];
+  destinationSuggestions: SuggestedDestination[];
   locationBusy: boolean;
   locationMessage: string | null;
   reverseAttribution: string | null;
@@ -81,7 +83,7 @@ export function RideWhere({
   schedule,
   scheduledAt,
   passengerCount,
-  recentDestinations,
+  destinationSuggestions,
   locationBusy,
   locationMessage,
   onPickupTextChange,
@@ -234,11 +236,28 @@ export function RideWhere({
     openLaterEditor();
   }, [onScheduleChange, openLaterEditor]);
 
-  const handleRecentDestination = useCallback((place: Place) => {
-    onDropoffSelect(place);
-    setActiveField(null);
-    Keyboard.dismiss();
-  }, [onDropoffSelect]);
+  // A suggestion is a place somebody remembered, not a place AFCON360 has
+  // verified right now. Tapping one therefore re-resolves the name through the
+  // same transport geocode a typed query uses, so the rider books a current
+  // provider result with a live service-area verdict instead of a coordinate
+  // that may have moved or fallen out of coverage. When nothing matches, the
+  // label is written into the field: that hands the rider the live result list
+  // for the same words, which is a truthful next step rather than a dead tap.
+  const [resolvingCell, setResolvingCell] = useState<string | null>(null);
+
+  const handleSuggestedDestination = useCallback((item: SuggestedDestination) => {
+    setResolvingCell(item.cell);
+    void resolveSuggestion(item).then(place => {
+      setResolvingCell(current => (current === item.cell ? null : current));
+      if (!place) {
+        onDropoffTextChange(item.label);
+        return;
+      }
+      onDropoffSelect(place);
+      setActiveField(null);
+      Keyboard.dismiss();
+    });
+  }, [onDropoffSelect, onDropoffTextChange]);
 
   const closeLaterEditor = useCallback(() => {
     setLaterOpen(false);
@@ -398,27 +417,37 @@ export function RideWhere({
               />
             </View>
 
-            {activeField === "destination" && dropoffText.trim().length < 2 && recentDestinations.length > 0 ? (
+            {activeField === "destination" && dropoffText.trim().length < 2 && destinationSuggestions.length > 0 ? (
               <View style={styles.recentSection}>
-                <Text style={styles.recentLabel}>Recent destinations</Text>
+                <Text style={styles.recentLabel}>Suggested destinations</Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.recentChips}
                   keyboardShouldPersistTaps="handled"
                 >
-                  {recentDestinations.slice(0, 6).map(place => (
+                  {destinationSuggestions.slice(0, MAX_SUGGESTION_CHIPS).map(item => (
                     <Pressable
-                      key={place.provider + ":" + place.latitude + ":" + place.longitude}
+                      key={item.cell + ":" + item.label}
                       accessibilityRole="button"
-                      accessibilityLabel={"Use recent destination " + place.label}
-                      accessibilityHint="Selects this previously verified destination."
-                      onPress={() => handleRecentDestination(place)}
-                      style={styles.recentChip}
+                      accessibilityLabel={"Use suggested destination " + item.label}
+                      accessibilityHint={item.reason === "popular"
+                        ? "Searches for a place riders near you have been going to."
+                        : "Searches for a place you go to often."}
+                      disabled={resolvingCell !== null}
+                      onPress={() => handleSuggestedDestination(item)}
+                      style={[styles.recentChip, resolvingCell === item.cell && styles.recentChipBusy]}
                       hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                     >
-                      <Text style={styles.recentChipIcon}>↻</Text>
-                      <Text style={styles.recentChipText} numberOfLines={1}>{place.label}</Text>
+                      {resolvingCell === item.cell ? (
+                        <ActivityIndicator size="small" color={colors.brand.green} />
+                      ) : (
+                        // Two marks, two different kinds of knowledge: a place
+                        // this rider keeps going back to, and a place the area
+                        // has been heading to this week.
+                        <Text style={styles.recentChipIcon}>{item.reason === "popular" ? "◎" : "↻"}</Text>
+                      )}
+                      <Text style={styles.recentChipText} numberOfLines={1}>{item.label}</Text>
                     </Pressable>
                   ))}
                 </ScrollView>
@@ -726,6 +755,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#D8E5DA",
   },
+  recentChipBusy: { opacity: 0.62 },
   recentChipIcon: { color: colors.brand.green, fontSize: 16, fontWeight: "800" },
   recentChipText: { color: colors.text.ink, fontSize: 13, fontWeight: "700", flexShrink: 1 },
   sourceText: { color: colors.text.ink, fontSize: 8, fontWeight: "600", marginTop: 1 },

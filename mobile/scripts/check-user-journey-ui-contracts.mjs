@@ -131,6 +131,37 @@ if (
   );
 }
 
+// The suggestion row is only allowed to exist because its content is real. It
+// must be built from the rider's own places plus the server's account/area
+// aggregation, and it must disappear when neither has anything to say: an empty
+// answer is honest, a seeded shortlist is the fake chip row this contract
+// already bans by name in removedLegacyText.
+const rideScreen = fs.readFileSync(
+  path.join(root, "apps/user/src/components/ride/RideScreen.tsx"),
+  "utf8"
+);
+if (
+  !rideScreen.includes("loadDestinationSuggestions(") ||
+  !rideScreen.includes("mergeDestinationSuggestions(") ||
+  !rideWhere.includes("destinationSuggestions.length > 0")
+) {
+  missing.push(
+    "The rider destination row must merge server suggestions over this device's places and hide itself when there is nothing real to show."
+  );
+}
+
+// A suggestion is a remembered name and coordinate, not a verified place. The
+// tap must re-resolve it through the same transport geocode a typed query uses,
+// so a booking never commits to a coordinate that has moved or left coverage.
+if (
+  !rideWhere.includes("resolveSuggestion(") ||
+  !rideWhere.includes("onPress={() => handleSuggestedDestination(item)}")
+) {
+  missing.push(
+    "Tapping a suggested destination must re-resolve it through provider evidence before selecting it."
+  );
+}
+
 for (const legacy of contract.removedLegacyText ?? []) {
   if (journey.includes(legacy)) {
     missing.push("Android journey still expects removed legacy text: " + legacy);

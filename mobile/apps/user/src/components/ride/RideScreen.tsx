@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -18,6 +18,8 @@ import { RideChoose } from "./RideChoose";
 import { RideConfirm } from "./RideConfirm";
 import { RideMatch } from "./RideMatch";
 import { loadRecentDestinations, rememberDestination } from "./recentPlaces";
+import { loadDestinationSuggestions, mergeDestinationSuggestions } from "./destinationSuggestions";
+import type { SuggestedDestination } from "./destinationSuggestions";
 import type { Place, Quote, PaymentMethod, RideServiceType, RoadRoutePoint, Stage } from "./types";
 import {
   validCoordinate,
@@ -37,6 +39,9 @@ const GPS_FIX_TIMEOUT_MS = 12000;
 // accurate enough to mean "here" as a pickup.
 const COARSE_FIX_TIMEOUT_MS = 7000;
 const LAST_KNOWN_FIX_MAX_AGE_MS = 2 * 60 * 1000;
+// Shared empty result. Keeping one instance means the "no server answer yet"
+// branch cannot churn the memo that merges suggestions on every render.
+const NO_SUGGESTIONS: SuggestedDestination[] = [];
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([
@@ -66,6 +71,26 @@ export function RideScreen() {
   const recentDestinations = recentDestinationState.scope === recentScope
     ? recentDestinationState.items
     : [];
+  // Destination ideas are only meaningful with an account behind them: the
+  // server answers "where does this rider usually go" and "where has this area
+  // been going this week". A guest gets the device list alone instead of a 401
+  // round trip on every screen open.
+  const riderPublicId = user?.public_id || "";
+  // Rounded to ~1 km. A fresh GPS fix a few metres away is the same neighbourhood,
+  // so a changing key (not a changing coordinate) is what re-runs the lookup.
+  const suggestionAnchorKey = pickup && validCoordinate(pickup)
+    ? pickup.latitude.toFixed(2) + "," + pickup.longitude.toFixed(2)
+    : "";
+  const suggestionAnchor = useMemo(() => {
+    if (!suggestionAnchorKey) return null;
+    const [latitude, longitude] = suggestionAnchorKey.split(",");
+    return { latitude: Number(latitude), longitude: Number(longitude) };
+  }, [suggestionAnchorKey]);
+  const [suggestionState, setSuggestionState] = useState<{
+    scope: string;
+    anchorKey: string;
+    items: SuggestedDestination[];
+  }>({ scope: recentScope, anchorKey: "", items: NO_SUGGESTIONS });
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [reverseAttribution, setReverseAttribution] = useState<string | null>(null);
@@ -104,6 +129,36 @@ export function RideScreen() {
       active = false;
     };
   }, [recentScope]);
+
+  // Server suggestions load once per account and per ~1 km pickup area, not on
+  // every keystroke; the module caches the answer (and a short negative answer)
+  // so returning to the screen is instant. Failure is silent by design: a
+  // suggestion row is a convenience and must never become an error state on the
+  // screen a rider needs to book from.
+  useEffect(() => {
+    if (!riderPublicId) return;
+    let active = true;
+    void loadDestinationSuggestions(suggestionAnchor, recentScope).then(items => {
+      if (active) {
+        setSuggestionState({ scope: recentScope, anchorKey: suggestionAnchorKey, items });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [riderPublicId, recentScope, suggestionAnchorKey, suggestionAnchor]);
+
+  const serverSuggestions = suggestionState.scope === recentScope &&
+    suggestionState.anchorKey === suggestionAnchorKey
+    ? suggestionState.items
+    : NO_SUGGESTIONS;
+  // One row, personal first: what this rider books most, then what they picked
+  // on this device (which may never have been booked), and only then what the
+  // surrounding area has been heading to. Nothing here is invented.
+  const destinationSuggestions = useMemo(
+    () => mergeDestinationSuggestions(serverSuggestions, recentDestinations),
+    [serverSuggestions, recentDestinations]
+  );
 
   // Ask for "while using the app" location once, when the booking screen opens —
   // the moment of intent to ride, the way Uber and Bolt ask. This asks and stops:
@@ -632,7 +687,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
         schedule={schedule}
         scheduledAt={scheduledAt}
         passengerCount={passengerCount}
-        recentDestinations={recentDestinations}
+        destinationSuggestions={destinationSuggestions}
         locationBusy={locationBusy}
         locationMessage={locationMessage}
         reverseAttribution={reverseAttribution}

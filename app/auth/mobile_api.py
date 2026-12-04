@@ -944,6 +944,88 @@ def mobile_ride_options():
     return RideOptionsResource().post()
 
 
+@mobile_api_bp.get("/transport/destination-suggestions")
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_destination_suggestions():
+    """Aggregate destination ideas for the rider's own booking screen.
+
+    Contract:
+        GET /api/mobile/v1/transport/destination-suggestions[?lat=&lon=]
+        - Bearer user required; the frequent group is that account's own
+          booking history and is never derived from a client-supplied id.
+        - lat/lon optional. Omitting them removes the popular group (no
+          anchor means no "near me"); sending a non-finite or out-of-range
+          pair is a client bug and returns 400 INVALID_COORDINATES.
+        - 200: {success, state, suggestions[{label, latitude, longitude,
+          reason, trip_count?}], groups, computed_at, window}. ``reason`` is
+          ``frequent`` (this rider, count included) or ``popular`` (>=3 trips
+          from >=3 distinct riders within 25 km and 7 days; no count, no
+          identifiers). ``state`` is ``available`` or ``insufficient_data``;
+          an empty list is a truthful answer, never a fabricated shortlist.
+    """
+    from app.core.validators import validate_coordinates
+    from app.utils.exceptions import ValidationError
+
+    from app.transport.services.destination_suggestion_service import (
+        get_destination_suggestions,
+    )
+
+    def _number(value):
+        # Same discipline as GET /geo/api/reverse: bool and junk are
+        # rejected, never coerced, so "0" and false cannot masquerade as
+        # a coordinate.
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            number = float(value)
+        elif isinstance(value, str) and value.strip():
+            try:
+                number = float(value.strip())
+            except (TypeError, ValueError):
+                return None
+        else:
+            return None
+        if number != number or number in (float("inf"), float("-inf")):
+            return None
+        return number
+
+    raw_lat = request.args.get("lat")
+    raw_lon = request.args.get("lon")
+    if (raw_lat is None) != (raw_lon is None):
+        return _error("invalid_coordinates",
+                      "lat and lon must be supplied together.", 400)
+
+    anchor = None
+    if raw_lat is not None:
+        latitude = _number(raw_lat)
+        longitude = _number(raw_lon)
+        if latitude is None or longitude is None:
+            return _error("invalid_coordinates",
+                          "lat and lon must be finite numbers.", 400)
+        try:
+            validate_coordinates(latitude, longitude)
+        except ValidationError:
+            return _error("invalid_coordinates",
+                          "lat and lon are outside the valid range.", 400)
+        anchor = {"latitude": latitude, "longitude": longitude}
+
+    user = g._afcon360_mobile_auth_context["user"]
+    try:
+        payload = get_destination_suggestions(user_id=user.id, anchor=anchor)
+    except Exception:
+        logger.exception("Could not aggregate rider destination suggestions")
+        return _error(
+            "destination_suggestions_unavailable",
+            "AFCON360 could not load destination suggestions right now.", 503)
+
+    response = jsonify(payload)
+    # The frequent group is account data: never cache it anywhere shared.
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
 @mobile_api_bp.post("/transport/payment-methods/options")
 @_bearer_required("user")
 def mobile_payment_method_options():
