@@ -35,13 +35,15 @@ export const MAP_TILE_ERROR_MESSAGE =
  * proxy. Map readiness is reported only after the first real tile paints;
  * total initial tile failure reports a truthful unavailable state instead of
  * hiding broken tiles behind a premature WebView-loaded signal.
+ * 
+ * Leaflet JS/CSS are served from the backend (vendored) to avoid external
+ * CDN dependencies that may be blocked on mobile networks.
  */
 function buildMapHtml(): string {
   return `
 <!doctype html>
 <html><head><meta name='viewport' content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'>
-<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
-  integrity='sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=' crossorigin=''>
+<link rel='stylesheet' href='/geo/static/vendor/leaflet/1.9.4/leaflet.css'>
 <style>
 html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
 .leaflet-container{font:13px sans-serif;background:#dfe7e0}
@@ -50,8 +52,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
 .pin.dropoff{background:#d92d20}
 .leaflet-control-attribution{font-size:9px!important;background:rgba(255,255,255,.78)!important}
 </style>
-<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
-  integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=' crossorigin=''></script>
+<script src='/geo/static/vendor/leaflet/1.9.4/leaflet.js'></script>
 </head><body><div id='map'></div>
 <script>
 (function(){
