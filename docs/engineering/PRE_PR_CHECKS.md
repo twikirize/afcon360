@@ -275,12 +275,26 @@ If any APK-only item changed: bump `version` in `apps/user/app.config.ts`, then 
 
 ### B4. Before publishing an OTA
 
+Two paths publish to the `preview` channel. Both must follow the same rules.
+
+| Path | Trigger | Workflow | When to use |
+|------|---------|----------|-------------|
+| **Automatic** | Merge/push to `feat/native-user-app-integration-20261108` | `.github/workflows/user-preview-ota-update.yml` | Normal delivery; runs on qualifying push |
+| **Manual** | Workflow dispatch | `.github/workflows/mobile-workspace.yml` (`publish_preview_ota=true`) | Deliberate release; validated revision |
+
+**Both publishers use the same configuration:**
+- Channel: `preview`
+- Environment: `preview`
+- Message: `AFCON360 User preview OTA <commit-SHA>`
+- Platform: `all` (automatic) / `all` (manual)
+
+**Pre-publish checklist (applies to both paths):**
 - [ ] `version` in `app.config.ts` is unchanged since the installed binary was built.
 - [ ] The channel's runtime matches that version: `eas channel:view preview`.
 - [ ] The publish names channel, environment and platform explicitly:
 
   ```powershell
-  eas update --channel preview --environment preview --platform android --message "describe the change"
+  eas update --channel preview --environment preview --platform all --message "describe the change"
   ```
 
 - [ ] `eas update:list --branch preview --platform android` lists a group whose runtime equals the installed binary's. It takes `--branch`, not `--channel`.
