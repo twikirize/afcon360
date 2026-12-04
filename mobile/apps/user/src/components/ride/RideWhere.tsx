@@ -105,8 +105,8 @@ export function RideWhere({
   // giving the map a predictable 56–59% of the available screen height.
   // The old fixed event chips and full-width Now/Later segments are replaced
   // by account-scoped recent places and a compact trip-details row.
-  const sheetHeight = Math.max(128, Math.min(168, Math.round(height * 0.20)));
-  const searchHeight = Math.max(140, Math.min(184, Math.round(height * 0.22)));
+  const sheetHeight = Math.max(128, Math.round(height * 0.20));
+  const searchHeight = Math.max(140, Math.round(height * 0.22));
   const mapOverlap = Math.max(50, Math.min(68, Math.round(height * 0.085)));
   const mapTop = 9 + searchHeight - mapOverlap;
   const mapBottom = sheetHeight - mapOverlap;
