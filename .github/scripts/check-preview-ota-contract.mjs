@@ -51,7 +51,7 @@ check("Preview publisher wrappers delegate instead of publishing directly",
 check("update guide explains both publishers and duplicate protection", includes(releaseGuide, "Automatic publishing") && includes(releaseGuide, "Manual publishing") && includes(releaseGuide, "force_preview_ota_republish"));
 check("update guide distinguishes OTA from Metro and disposable APK tests", releaseGuide.toLowerCase().includes("no metro") && includes(releaseGuide, "disposable APK"));
 check("update guide states backend assets are not delivered by OTA", includes(releaseGuide, "Flask") && releaseGuide.toLowerCase().includes("backend changes are separate"));
-check("pre-PR checklist describes the shared dual-publisher contract", includes(prePr, "ota-release-procedure.yml") && includes(prePr, "force_preview_ota_republish"));
+check("pre-PR checklist describes the shared dual-publisher contract", includes(prePr, "shared-user-preview-ota.yml") && includes(prePr, "force_preview_ota_republish"));
 
 if (failures.length) {
   console.error("\nPreview OTA publisher contract failed " + failures.length + " check(s).");
