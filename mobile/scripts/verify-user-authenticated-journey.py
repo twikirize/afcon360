@@ -1419,10 +1419,9 @@ def main() -> None:
 
     tap_text_scrolling("Review Booking", allow_bottom_action=True)
     wait_for_text(
-        "Confirm your ride",
         "How would you like to pay?",
         timeout=35,
-        label="native fare review before request commitment",
+        label="native fare review payment choices before request commitment",
     )
     wait_for_text("Cash", timeout=30, label="Wallet-certified cash-on-completion option")
     save_screen("07e-fare-review-before-commit")
