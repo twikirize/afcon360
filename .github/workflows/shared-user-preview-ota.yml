@@ -363,19 +363,10 @@ jobs:
             count="$(node - "$report" <<'NODE'
           const fs = require("node:fs");
           const root = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          function firstList(value) {
-            if (Array.isArray(value)) return value;
-            if (!value || typeof value !== "object") return null;
-            for (const key of ["updates", "data", "results"]) {
-              if (Array.isArray(value[key])) return value[key];
-            }
-            for (const child of Object.values(value)) {
-              const result = firstList(child);
-              if (result) return result;
-            }
-            return null;
+          if (!Array.isArray(root.currentPage)) {
+            throw new Error("Unexpected EAS update:list JSON; currentPage array is missing.");
           }
-          process.stdout.write(String(firstList(root)?.length ?? 0));
+          process.stdout.write(String(root.currentPage.length));
           NODE
           )"
             if [ "$count" -lt 50 ]; then
