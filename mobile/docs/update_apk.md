@@ -347,7 +347,7 @@ A **runtime** is a compatibility tag. An app only accepts updates built for its 
 - Non-release builds (preview/development) use the app version: currently `1.0.3`.
 - Production uses the native fingerprint.
 
-**Important:** if you change native dependencies, bump `version` in `mobile/apps/user/app.config.ts` (for example `1.0.3` to `1.0.3`), build a new APK, and publish a new update. If you do not bump the version, the runtime stays the same and an old OTA could be served to a binary it no longer matches.
+**Important:** if you change native dependencies, bump `version` in `mobile/apps/user/app.config.ts` (for example `1.0.3` to `1.0.4`), build a new APK, and publish a new update. If you do not bump the version, the runtime stays the same and an old OTA could be served to a binary it no longer matches.
 
 ---
 
