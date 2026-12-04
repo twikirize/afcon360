@@ -21,24 +21,6 @@
       "sourceMarker": "label=\"Destination\""
     },
     {
-      "text": "Popular destinations",
-      "stage": "where",
-      "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": ">Popular destinations</Text>"
-    },
-    {
-      "text": "Now",
-      "stage": "where",
-      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
-      "sourceMarker": "Now</Text>"
-    },
-    {
-      "text": "Later",
-      "stage": "where",
-      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
-      "sourceMarker": "Later</Text>"
-    },
-    {
       "text": "See Ride Options",
       "stage": "where",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
@@ -109,12 +91,43 @@
       "stage": "choose",
       "source": "apps/user/src/components/ride/RideChoose.tsx",
       "sourceMarker": ">Edit trip details</Text>"
+    },
+    {
+      "text": "Passengers",
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">Passengers</Text>"
+    },
+    {
+      "text": "Now",
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "schedule === \"later\" ? \"Later\" : \"Now\""
+    },
+    {
+      "text": "Schedule",
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "laterLabel ?? \"Schedule\""
+    },
+    {
+      "text": "Later",
+      "stage": "later",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "schedule === \"later\" ? \"Later\" : \"Now\""
+    },
+    {
+      "text": "Recent destinations",
+      "stage": "search",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">Recent destinations</Text>"
     }
   ],
   "removedLegacyText": [
     "Where are you going?",
     "Service type",
-    "When do you need a ride?"
+    "When do you need a ride?",
+    "Popular destinations"
   ],
   "fieldVisibilityRecovery": {
     "behavior": "When GEO empty-state text pushes a later input below the fixed-height search card, the Android journey scrolls the native ScrollView containing Pickup, takes a fresh UI hierarchy, then locates and focuses the requested input.",
