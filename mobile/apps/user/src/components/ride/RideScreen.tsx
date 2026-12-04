@@ -67,6 +67,7 @@ export function RideScreen() {
   const [vip, setVip] = useState(false);
   const [schedule, setSchedule] = useState<"now" | "later">("now");
   const [scheduledAt, setScheduledAt] = useState("");
+  const [passengerCount, setPassengerCount] = useState(1);
 
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
@@ -96,27 +97,6 @@ export function RideScreen() {
       active = false;
     };
   }, [recentScope]);
-
-  // Ask for "while using the app" location once, when the booking screen opens
-  // — the moment of intent to ride, the way Uber and Bolt ask. This asks and
-  // stops: no fix is read here. The map used to raise this same OS sheet as a
-  // side effect of Leaflet's locate(), on top of the pickup fields.
-  const locationPermissionHandled = useRef(false);
-  useEffect(() => {
-    if (locationPermissionHandled.current) return;
-    locationPermissionHandled.current = true;
-    void (async () => {
-      try {
-        const current = await Location.getForegroundPermissionsAsync();
-        if (current.granted) return;
-        if (current.status !== Location.PermissionStatus.UNDETERMINED) return;
-        await Location.requestForegroundPermissionsAsync();
-      } catch {
-        // An unavailable permission service must not block booking: search,
-        // map taps and the popular-destination chips still work.
-      }
-    })();
-  }, []);
 
   const resetCommitment = useCallback(() => {
     setQuotes([]);
@@ -367,7 +347,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
           dropoff_latitude: dropoff.latitude,
           dropoff_longitude: dropoff.longitude,
           service_type: serviceType,
-          passenger_count: 1,
+          passenger_count: passengerCount,
           booking_mode: schedule === "later" ? "scheduled" : "instant",
           currency: "USD"
         }
@@ -417,7 +397,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
     } finally {
       setLoadingQuotes(false);
     }
-  }, [pickup, dropoff, serviceType, vip, schedule, user]);
+  }, [pickup, dropoff, serviceType, vip, schedule, user, passengerCount]);
 
   const continueToOptions = useCallback(() => {
     if (!pickup || !dropoff) {
@@ -522,7 +502,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
           dropoff_geocode: dropoff.source === "search" ? dropoff.geocode : undefined,
           service_type: serviceType,
           vehicle_class: selectedQuote.vehicle_class,
-          passenger_count: 1,
+          passenger_count: passengerCount,
           booking_mode: schedule === "later" ? "scheduled" : "instant",
           pickup_time: schedule === "later" ? scheduledAt : undefined,
           payment_method: paymentMethod,
@@ -582,7 +562,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
     }
   }, [
     pickup, dropoff, selectedQuote, paymentMethod, submitting, schedule,
-    scheduledAt, idempotencyKey, serviceType, router
+    scheduledAt, idempotencyKey, serviceType, router, passengerCount
   ]);
 
   // The stages are internal state, not routes, so the hardware back key has no
@@ -619,6 +599,8 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
         vip={vip}
         schedule={schedule}
         scheduledAt={scheduledAt}
+        passengerCount={passengerCount}
+        recentDestinations={recentDestinations}
         locationBusy={locationBusy}
         locationMessage={locationMessage}
         reverseAttribution={reverseAttribution}
@@ -631,6 +613,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
         onServiceTypeChange={setService}
         onScheduleChange={schedule => { setSchedule(schedule); resetCommitment(); }}
         onScheduledAtChange={value => { setScheduledAt(value); resetCommitment(); }}
+        onPassengerCountChange={value => { setPassengerCount(value); resetCommitment(); }}
         onContinue={continueToOptions}
         resetCommitment={resetCommitment}
         onMapMessage={handleMapMessage}
