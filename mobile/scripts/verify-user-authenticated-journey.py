@@ -1452,14 +1452,14 @@ def main() -> None:
         label="Rider form before destination suggestion verification",
     )
     clear_edit_field("Destination")
-    wait_for_text(
-        "Suggested destinations",
-        "Use suggested destination AFCON360 E2E Destination, Kampala, Uganda",
-        timeout=25,
-        label="recent destination chip from the rider's own history",
-    )
+    # The chip may be below the search card's current viewport while the
+    # keyboard is open. The chip helper scrolls that inner panel and waits for
+    # the exact accessible label; do not require clipped text to be visible
+    # before giving the helper a chance to reveal it.
+    time.sleep(2)
     tap_suggestion_chip(
-        "Use suggested destination AFCON360 E2E Destination, Kampala, Uganda"
+        "Use suggested destination AFCON360 E2E Destination, Kampala, Uganda",
+        max_swipes=7,
     )
     wait_for_text(
         "AFCON360 E2E Destination, Kampala, Uganda",
