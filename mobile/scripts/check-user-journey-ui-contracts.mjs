@@ -175,6 +175,20 @@ if (
   );
 }
 
+// The emulator must exercise the actual recent-destination chip, not merely
+// type a GEO query and select an ordinary provider result. The chip must then
+// resolve to a fresh provider-backed Place before it is accepted.
+if (
+  !journey.includes("def tap_suggestion_chip(") ||
+  !journey.includes("Use suggested destination AFCON360 E2E Destination, Kampala, Uganda") ||
+  !journey.includes("Destination: verified search result") ||
+  !journey.includes("native_destination_suggestion_resolved")
+) {
+  missing.push(
+    "The Android journey must tap a real recent-destination chip and prove it re-resolves through the transport GEO provider."
+  );
+}
+
 for (const legacy of contract.removedLegacyText ?? []) {
   if (journey.includes(legacy)) {
     missing.push("Android journey still expects removed legacy text: " + legacy);
