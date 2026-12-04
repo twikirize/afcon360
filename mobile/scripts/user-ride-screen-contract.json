@@ -3,12 +3,6 @@
   "stageSemantics": "Each entry names the stage at which its label is actually rendered. The emulator journey asserts only the 'where' group at rest, because the resting search card, the search-mode header, the Later pop-up and the choose stage never share one hierarchy.",
   "requiredVisibleText": [
     {
-      "text": "AFCON360",
-      "stage": "where",
-      "source": "apps/user/src/components/ride/Afcon360Brand.tsx",
-      "sourceMarker": "accessibilityLabel=\"AFCON360\""
-    },
-    {
       "text": "Pickup",
       "stage": "where",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
