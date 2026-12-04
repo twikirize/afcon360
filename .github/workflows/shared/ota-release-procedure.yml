@@ -1,0 +1,407 @@
+name: Shared User Preview OTA Release
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact Git commit to validate and publish.
+        required: true
+        type: string
+      base_sha:
+        description: Commit before the changes to classify. Empty uses the source commit's first parent.
+        required: false
+        type: string
+        default: ""
+      message_suffix:
+        description: Identifies the entry route in the EAS update message.
+        required: true
+        type: string
+      eas_project_id:
+        description: Public AFCON360 User EAS project UUID from the repository variable.
+        required: true
+        type: string
+      force_republish:
+        description: Deliberately publish this SHA again even if it is already on Preview.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      EXPO_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+# Both entry points serialize on the same Preview release lane. The duplicate
+# check below makes a queued automatic/manual invocation idempotent by default.
+concurrency:
+  group: afcon360-user-preview-ota
+  cancel-in-progress: false
+
+jobs:
+  check-eligibility:
+    name: Classify the selected revision for Preview OTA
+    runs-on: ubuntu-latest
+    outputs:
+      ota_compatible: ${{ steps.classify.outputs.ota_compatible }}
+      effective_base_sha: ${{ steps.classify.outputs.effective_base_sha }}
+      changed_paths: ${{ steps.classify.outputs.changed_paths }}
+    steps:
+      - name: Check out the exact selected revision and history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Classify all changes from the selected base
+        id: classify
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          REQUESTED_BASE_SHA: ${{ inputs.base_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SOURCE="$(git rev-parse "${SOURCE_SHA}^{commit}")"
+          BASE="$REQUESTED_BASE_SHA"
+
+          if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then
+            BASE="$(git rev-parse "${SOURCE}^1")"
+          else
+            BASE="$(git rev-parse "$BASE^{commit}")"
+          fi
+
+          if ! git merge-base --is-ancestor "$BASE" "$SOURCE"; then
+            echo "::error::OTA base SHA is not an ancestor of the selected source SHA."
+            echo "Selected base: $BASE"
+            echo "Selected source: $SOURCE"
+            exit 1
+          fi
+
+          git diff --name-only "$BASE" "$SOURCE" > "$RUNNER_TEMP/ota-changed-paths.txt"
+
+          python - "$RUNNER_TEMP/ota-changed-paths.txt" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" "$BASE" "$SOURCE" <<'PY'
+          import sys
+          from pathlib import PurePosixPath
+
+          paths_file, output_file, summary_file, base, source = sys.argv[1:]
+          changed = [
+              line.strip()
+              for line in open(paths_file, encoding="utf-8")
+              if line.strip()
+          ]
+
+          native_exact = {
+              "mobile/apps/user/app.config.ts",
+              "mobile/apps/user/eas.json",
+              "mobile/apps/user/package.json",
+              "mobile/apps/user/fingerprint.config.js",
+              "mobile/package.json",
+              "mobile/pnpm-lock.yaml",
+              "mobile/pnpm-workspace.yaml",
+              "mobile/.npmrc",
+          }
+          native_prefixes = (
+              "mobile/apps/user/android/",
+              "mobile/apps/user/ios/",
+              "mobile/apps/user/plugins/",
+          )
+          native_extensions = {
+              ".java", ".kt", ".swift", ".m", ".mm", ".h", ".hpp",
+              ".c", ".cc", ".cpp", ".gradle", ".kts",
+          }
+          ota_prefixes = (
+              "mobile/apps/user/app/",
+              "mobile/apps/user/src/",
+              "mobile/apps/user/assets/",
+              "mobile/packages/core/src/",
+              "mobile/packages/core/assets/",
+              "mobile/packages/ui/src/",
+              "mobile/packages/ui/assets/",
+          )
+
+          native = False
+          ota = False
+          native_paths = []
+          ota_paths = []
+
+          for path in changed:
+              suffix = PurePosixPath(path).suffix.lower()
+              is_native = (
+                  path in native_exact
+                  or path.endswith("/package.json")
+                  or path.endswith("/expo-module.config.json")
+                  or path.endswith("/react-native.config.js")
+                  or path.startswith(native_prefixes)
+                  or "android" in PurePosixPath(path).parts
+                  or "ios" in PurePosixPath(path).parts
+                  or suffix in native_extensions
+              )
+              if is_native:
+                  native = True
+                  native_paths.append(path)
+
+              if path.startswith(ota_prefixes):
+                  ota = True
+                  ota_paths.append(path)
+
+          eligible = ota and not native
+
+          with open(output_file, "a", encoding="utf-8") as out:
+              out.write(f"ota_compatible={str(eligible).lower()}\n")
+              out.write(f"effective_base_sha={base}\n")
+              out.write(f"changed_paths={len(changed)}\n")
+
+          with open(summary_file, "a", encoding="utf-8") as summary:
+              summary.write("## Preview OTA change classification\n\n")
+              summary.write(f"- Source SHA: {source}\n")
+              summary.write(f"- Base SHA: {base}\n")
+              summary.write(f"- Changed paths: **{len(changed)}**\n")
+              summary.write(f"- OTA source changed: **{str(ota).lower()}**\n")
+              summary.write(f"- Native-incompatible change found: **{str(native).lower()}**\n")
+              summary.write(f"- Eligible for Preview OTA: **{str(eligible).lower()}**\n\n")
+              if native_paths:
+                  summary.write("Native-incompatible paths:\n")
+                  summary.writelines(f"- {path}\n" for path in native_paths)
+                  summary.write("\n")
+              if ota_paths:
+                  summary.write("OTA-source paths:\n")
+                  summary.writelines(f"- {path}\n" for path in ota_paths)
+                  summary.write("\n")
+
+          print(f"Source SHA: {source}")
+          print(f"Base SHA: {base}")
+          print(f"OTA source changed: {ota}")
+          print(f"Native-incompatible change: {native}")
+          print(f"Preview OTA eligible: {eligible}")
+          PY
+
+  validate-release-gates:
+    name: Run the shared Preview release gates
+    needs: [check-eligibility]
+    if: ${{ needs.check-eligibility.outputs.ota_compatible == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      AFCON360_RELEASE_BUILD: "false"
+      AFCON360_DEVELOPMENT_CLIENT: "false"
+      AFCON360_UPDATE_CHANNEL: "preview"
+      AFCON360_USER_EAS_PROJECT_ID: ${{ inputs.eas_project_id }}
+      EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
+      EXPECTED_PREVIEW_RUNTIME_VERSION: "1.0.3"
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - name: Check out the exact selected revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Install workspace dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Check Expo SDK package compatibility
+        run: pnpm --filter @afcon360/user-app exec expo install --check
+
+      - name: Type-check User app
+        run: pnpm user:typecheck
+
+      - name: Export User app for Android and iOS
+        run: |
+          pnpm --filter @afcon360/user-app exec expo export --platform android --output-dir "$RUNNER_TEMP/afcon360-user-preview-android"
+          pnpm --filter @afcon360/user-app exec expo export --platform ios --output-dir "$RUNNER_TEMP/afcon360-user-preview-ios"
+
+      - name: Verify the resolved Preview identity, API and installed runtime
+        run: |
+          pnpm --filter @afcon360/user-app exec expo config --json > "$RUNNER_TEMP/afcon360-user-preview-config.json"
+          node - "$RUNNER_TEMP/afcon360-user-preview-config.json" <<'NODE'
+          const fs = require("node:fs");
+          const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const expected = {
+            name: "AFCON360 Preview",
+            package: "space.pamoja.afcon360.user.preview",
+            channel: "preview",
+            api: "https://www.pamoja.space",
+            projectId: process.env.AFCON360_USER_EAS_PROJECT_ID,
+            runtime: process.env.EXPECTED_PREVIEW_RUNTIME_VERSION,
+          };
+          const checks = {
+            appName: config.name === expected.name,
+            androidPackage: config.android?.package === expected.package,
+            apiTarget: config.extra?.apiBaseUrl === expected.api,
+            serverSelectionEnabled: config.extra?.allowServerSelection === true,
+            easProject: config.extra?.eas?.projectId === expected.projectId,
+            updatesUrl: config.updates?.url === "https://u.expo.dev/" + expected.projectId,
+            updateChannel: config.updates?.requestHeaders?.["expo-channel-name"] === expected.channel,
+            runtimeMatchesInstalledPreview: config.runtimeVersion === expected.runtime,
+            runtimeMatchesAppVersion: config.runtimeVersion === config.version,
+          };
+          for (const [name, passed] of Object.entries(checks)) {
+            console.log((passed ? "PASS " : "FAIL ") + name);
+          }
+          if (Object.values(checks).some(passed => !passed)) {
+            throw new Error("Resolved Preview identity/runtime validation failed; no OTA may be published.");
+          }
+          NODE
+
+  publish-preview-ota:
+    name: Publish the validated User Preview OTA
+    needs: [check-eligibility, validate-release-gates]
+    if: ${{ needs.check-eligibility.outputs.ota_compatible == 'true' && needs.validate-release-gates.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: mobile/apps/user
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      AFCON360_RELEASE_BUILD: "false"
+      AFCON360_DEVELOPMENT_CLIENT: "false"
+      AFCON360_UPDATE_CHANNEL: "preview"
+      AFCON360_USER_EAS_PROJECT_ID: ${{ inputs.eas_project_id }}
+      EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_NO_TELEMETRY: "1"
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      MESSAGE_SUFFIX: ${{ inputs.message_suffix }}
+      FORCE_REPUBLISH: ${{ inputs.force_republish }}
+    steps:
+      - name: Check out the exact selected revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Install workspace dependencies
+        working-directory: mobile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Validate EAS publishing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::The selected source SHA is not a full Git commit SHA."
+            exit 1
+          }
+          [[ "$AFCON360_USER_EAS_PROJECT_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || {
+            echo "::error::AFCON360_USER_EAS_PROJECT_ID is missing or invalid."
+            exit 1
+          }
+          test -n "$EXPO_TOKEN" || {
+            echo "::error::EXPO_TOKEN is required to publish Preview OTA updates."
+            exit 1
+          }
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA" || {
+            echo "::error::Checkout does not match the selected source SHA."
+            exit 1
+          }
+          echo "PASS: publishing credentials and exact source SHA validated."
+
+      - name: Ensure the Preview channel points to the Preview branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes eas-cli@latest branch:view preview --json >/dev/null 2>&1 || \
+            npx --yes eas-cli@latest branch:create preview --non-interactive
+          npx --yes eas-cli@latest channel:view preview --json >/dev/null 2>&1 || \
+            npx --yes eas-cli@latest channel:create preview --non-interactive
+          npx --yes eas-cli@latest channel:edit preview --branch preview --non-interactive
+
+      - name: Detect an already-published commit
+        id: deduplicate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$FORCE_REPUBLISH" = "true" ]; then
+            echo "duplicate=false" >> "$GITHUB_OUTPUT"
+            echo "Explicit force-republish override enabled for $SOURCE_SHA."
+            exit 0
+          fi
+
+          duplicate=false
+          offset=0
+          page=1
+          while [ "$page" -le 20 ]; do
+            report="/tmp/preview-updates-${offset}.json"
+            npx --yes eas-cli@latest update:list \
+              --branch preview \
+              --platform android \
+              --limit 50 \
+              --offset "$offset" \
+              --json > "$report"
+
+            if grep -Fq -- "$SOURCE_SHA" "$report"; then
+              duplicate=true
+              break
+            fi
+
+            count="$(node - "$report" <<'NODE'
+          const fs = require("node:fs");
+          const root = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          function firstList(value) {
+            if (Array.isArray(value)) return value;
+            if (!value || typeof value !== "object") return null;
+            for (const key of ["updates", "data", "results"]) {
+              if (Array.isArray(value[key])) return value[key];
+            }
+            for (const child of Object.values(value)) {
+              const result = firstList(child);
+              if (result) return result;
+            }
+            return null;
+          }
+          process.stdout.write(String(firstList(root)?.length ?? 0));
+          NODE
+          )"
+            if [ "$count" -lt 50 ]; then
+              break
+            fi
+            offset=$((offset + 50))
+            page=$((page + 1))
+          done
+
+          echo "duplicate=$duplicate" >> "$GITHUB_OUTPUT"
+
+      - name: Skip an accidental duplicate publication
+        if: steps.deduplicate.outputs.duplicate == 'true'
+        run: |
+          echo "Commit $SOURCE_SHA is already present in the Preview update history." >> "$GITHUB_STEP_SUMMARY"
+          echo "No second OTA was published. Set force_preview_ota_republish=true only for an intentional republish."
+
+      - name: Publish User JavaScript and asset update to Preview
+        if: steps.deduplicate.outputs.duplicate != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          MESSAGE="AFCON360 User preview OTA $SOURCE_SHA ($MESSAGE_SUFFIX)"
+          npx --yes eas-cli@latest update \
+            --channel preview \
+            --environment preview \
+            --platform all \
+            --message "$MESSAGE" \
+            --non-interactive
