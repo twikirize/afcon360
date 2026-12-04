@@ -283,7 +283,7 @@ release procedure; do not remove either route merely to avoid duplicate publishe
 | **Automatic** | Qualifying push/merge to `feat/native-user-app-integration-20261108` | `.github/workflows/user-preview-ota-update.yml` | Normal delivery after reviewed changes reach the canonical branch |
 | **Manual** | GitHub Actions workflow dispatch with `publish_preview_ota=true` | `.github/workflows/mobile-workspace.yml` | Deliberate or immediate publication of the selected canonical-branch revision |
 
-Both wrappers must call `.github/workflows/shared/ota-release-procedure.yml`. This reusable workflow is the single source
+Both wrappers must call `.github/workflows/shared-user-preview-ota.yml`. This reusable workflow is the single source
 of truth for Preview OTA eligibility, validation, project/API identity, channel, platform, duplicate protection and publication.
 The static contract test is `.github/scripts/check-preview-ota-contract.mjs`; it runs in Mobile workspace CI.
 
