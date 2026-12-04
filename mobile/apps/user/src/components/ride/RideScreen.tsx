@@ -105,6 +105,29 @@ export function RideScreen() {
     };
   }, [recentScope]);
 
+  // Ask for "while using the app" location once, when the booking screen opens —
+  // the moment of intent to ride, the way Uber and Bolt ask. This asks and stops:
+  // no fix is read here. The map used to raise this same OS sheet as a side
+  // effect of Leaflet's locate(), on top of the pickup fields. Dropping this ask
+  // leaves the rider pressing "use my current location" before the OS has ever
+  // been asked, which is the slower path on every device that was never granted.
+  const locationPermissionHandled = useRef(false);
+  useEffect(() => {
+    if (locationPermissionHandled.current) return;
+    locationPermissionHandled.current = true;
+    void (async () => {
+      try {
+        const current = await Location.getForegroundPermissionsAsync();
+        if (current.granted) return;
+        if (current.status !== Location.PermissionStatus.UNDETERMINED) return;
+        await Location.requestForegroundPermissionsAsync();
+      } catch {
+        // An unavailable permission service must not block booking: search,
+        // map taps and recent destinations still work.
+      }
+    })();
+  }, []);
+
   const resetCommitment = useCallback(() => {
     setQuotes([]);
     setSelectedQuote(null);

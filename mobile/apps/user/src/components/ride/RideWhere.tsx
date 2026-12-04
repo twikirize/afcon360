@@ -101,22 +101,30 @@ export function RideWhere({
   // The screen is edge to edge, so the sheet bottom sits behind the system
   // navigation bar unless this screen owns the bottom inset itself.
   const insets = useSafeAreaInsets();
+  const [activeField, setActiveField] = useState<"pickup" | "destination" | null>(null);
+  const searchMode = activeField !== null;
+
+  // These heights are floors derived from what the sheet actually renders, never
+  // ceilings, so a tall screen still gets the proportional sheet it was tuned on.
+  // Resting stack: 7 + 9 padding, handle 3 + 6, trip row 34, action bar 6 + 4 +
+  // 12 + 43 = 124dp. In search mode the card owns the room and the sheet keeps
+  // only its action bar = 90dp. A fixed fraction alone could go below both on a
+  // short screen, which clips the primary action instead of shrinking it.
+  const restingSheetHeight = Math.max(132, Math.round(height * 0.20));
+  // 90 is the exact action-bar stack; the extra 4 is slack for Android's
+  // accessibility font scale, which grows the one-line hint above the button.
+  const searchSheetHeight = 94;
+  const sheetHeight = searchMode ? searchSheetHeight : restingSheetHeight;
   // Keep the two full-size place fields and the primary action intact while
-  // giving the map a predictable 56–59% of the available screen height.
-  // The old fixed event chips and full-width Now/Later segments are replaced
-  // by account-scoped recent places and a compact trip-details row.
-  const sheetHeight = Math.max(128, Math.round(height * 0.20));
+  // giving the map a predictable share of the available screen height.
   const searchHeight = Math.max(140, Math.round(height * 0.22));
   const mapOverlap = Math.max(50, Math.min(68, Math.round(height * 0.085)));
   const mapTop = 9 + searchHeight - mapOverlap;
-  const mapBottom = sheetHeight - mapOverlap;
-
-  // The software keyboard takes the window down to roughly the brand row plus
-  // the action bar. While a field owns the keyboard the search card takes the
-  // room and the sheet keeps only its action bar, so the results the rider is
-  // reading and the next step both stay on screen.
-  const [activeField, setActiveField] = useState<"pickup" | "destination" | null>(null);
-  const searchMode = activeField !== null;
+  // The map is the blur source for both cards, so its edges stay pinned to the
+  // resting geometry. Re-deriving them from the shorter search-mode sheet made the
+  // blurred viewport resize on every focus change, which reads as the screen
+  // jumping while the rider types.
+  const mapBottom = restingSheetHeight - mapOverlap;
 
   const pickupInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const dropoffInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -238,6 +246,19 @@ export function RideWhere({
     // a schedule the CTA cannot honour.
     if (!validLocalSchedule(scheduledAt)) onScheduleChange("now");
   }, [onScheduleChange, scheduledAt]);
+
+  // The trip row shows one state at a time, so once a time is committed the word
+  // "Now" is gone from the screen and this is the route back to it. The button is
+  // labelled "Cancel the pickup time", so it clears the time as well as closing
+  // the editor; a rider who cancels a scheduled pickup must be left able to ride
+  // now, not stranded behind a time they no longer want.
+  const cancelLaterSchedule = useCallback(() => {
+    setLaterDraft("");
+    onScheduledAtChange("");
+    onScheduleChange("now");
+    resetCommitment();
+    setLaterOpen(false);
+  }, [onScheduledAtChange, onScheduleChange, resetCommitment]);
 
   const commitLater = useCallback(() => {
     if (!validLocalSchedule(laterDraft)) return;
@@ -465,11 +486,15 @@ export function RideWhere({
           blurAmount={22}
           blurTarget={mapBlurTarget}
           tint="rgba(255,255,255,0.72)"
-          style={[styles.sheet, { height: sheetHeight }, searchMode && styles.hidden]}
+          style={[styles.sheet, { height: sheetHeight }]}
           contentStyle={styles.sheetInner}
         >
           <View style={styles.sheetHandle} />
-          <View style={styles.tripControls}>
+          {/* Typing surrenders the schedule row, never the way forward. Hiding the
+              whole sheet is what stranded the Android 8 emulator: the keyboard can
+              go away without the field losing focus, and with it went Now, Later
+              and See Ride Options, leaving no action on the screen at all. */}
+          <View style={[styles.tripControls, searchMode && styles.tripControlsHidden]}>
             <View style={styles.passengerControl}>
               <Text style={styles.passengerLabel}>Passengers</Text>
               <View style={styles.passengerStepper}>
@@ -505,8 +530,8 @@ export function RideWhere({
               style={styles.scheduleAction}
               hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
             >
-              <Text style={styles.scheduleCurrent}>{schedule === "later" ? "Later" : "Now"}</Text>
-              <Text style={styles.scheduleActionText}>{laterLabel ?? "Schedule"}</Text>
+              <Text style={styles.scheduleCurrent} numberOfLines={1}>{schedule === "later" ? "Later" : "Now"}</Text>
+              <Text style={styles.scheduleActionText} numberOfLines={1}>{laterLabel ?? "Schedule"}</Text>
             </Pressable>
           </View>
 
@@ -575,7 +600,7 @@ export function RideWhere({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Cancel the pickup time"
-                  onPress={closeLaterEditor}
+                  onPress={cancelLaterSchedule}
                   style={({ pressed }) => [styles.laterCancel, pressed && styles.laterPressed]}
                 >
                   <Text style={styles.laterCancelText}>Cancel</Text>
@@ -738,7 +763,7 @@ const styles = StyleSheet.create({
   mapFootnote: { color: "#56665B", fontSize: 8, lineHeight: 11, paddingHorizontal: 3, marginTop: -1 },
 
   sheet: { flexShrink: 0, minHeight: 0 },
-  hidden: { display: "none" },
+  tripControlsHidden: { display: "none" },
   sheetInner: { flex: 1, minHeight: 0, paddingHorizontal: 14, paddingTop: 7, paddingBottom: 9 },
   sheetHandle: {
     alignSelf: "center",
@@ -774,6 +799,11 @@ const styles = StyleSheet.create({
   passengerValue: { minWidth: 18, color: colors.text.ink, fontSize: 14, fontWeight: "900", textAlign: "center" },
   scheduleAction: {
     minHeight: 32,
+    // The trip row is a single line on purpose: a wrapped control would be
+    // clipped by the fixed-height sheet rather than pushing it taller. The
+    // schedule side yields first so the passenger stepper keeps its tap targets
+    // at 320–360dp widths.
+    flexShrink: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,

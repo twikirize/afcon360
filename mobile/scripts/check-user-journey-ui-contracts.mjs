@@ -115,6 +115,22 @@ if (
   );
 }
 
+// The sheet may surrender its trip row while a field owns the keyboard, but it may
+// never be hidden. Android can dismiss the keyboard without blurring the input, and
+// a hidden sheet then left the rider with no primary action at all (android-8 CI).
+const rideWhere = fs.readFileSync(
+  path.join(root, "apps/user/src/components/ride/RideWhere.tsx"),
+  "utf8"
+);
+if (
+  !rideWhere.includes("style={[styles.sheet, { height: sheetHeight }]}") ||
+  !rideWhere.includes("searchMode && styles.tripControlsHidden")
+) {
+  missing.push(
+    "RideWhere must keep its action bar mounted while typing; hiding the whole sheet strands a rider whose keyboard disappeared without releasing focus."
+  );
+}
+
 for (const legacy of contract.removedLegacyText ?? []) {
   if (journey.includes(legacy)) {
     missing.push("Android journey still expects removed legacy text: " + legacy);
