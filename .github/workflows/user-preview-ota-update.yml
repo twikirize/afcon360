@@ -22,7 +22,7 @@ jobs:
   publish-user-preview:
     name: Validate and publish User Preview OTA (automatic)
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat/native-user-app-integration-20261108' }}
-    uses: ./.github/workflows/shared/ota-release-procedure.yml
+    uses: ./.github/workflows/shared-user-preview-ota.yml
     with:
       source_sha: ${{ github.sha }}
       base_sha: ${{ github.event.before }}
