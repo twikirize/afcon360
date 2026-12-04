@@ -133,9 +133,12 @@ def node_value(node: ET.Element) -> str:
     )
 
 
-def visible_text() -> str:
-    root = dump_tree()
+def tree_text(root: ET.Element) -> str:
     return "\n".join(filter(None, (node_value(node) for node in root.iter("node"))))
+
+
+def visible_text() -> str:
+    return tree_text(dump_tree())
 
 
 def wait_for_text(*needles: str, timeout: int = 35, label: str = "screen") -> str:
@@ -172,6 +175,89 @@ def bounds_center(value: str) -> tuple[int, int] | None:
         return None
     left, top, right, bottom = rect
     return ((left + right) // 2, (top + bottom) // 2)
+
+
+def screen_dimensions() -> tuple[int, int]:
+    size_output = run_adb("shell", "wm", "size")
+    sizes = re.findall(r"(\d+)x(\d+)", size_output)
+    if not sizes:
+        raise RuntimeError(f"Could not determine Android display size: {size_output.strip()}")
+    return tuple(map(int, sizes[-1]))
+
+
+def page_scroll_band(root: ET.Element | None = None) -> tuple[int, int, int]:
+    """Measure (centre_x, top, bottom) of the region that scrolls the page body.
+
+    The scroll helpers used to swipe from a fixed fraction of the raw display
+    height. Screens that reserve a taller status, tab or system-navigation inset
+    render their scrollable body well above that fraction, so the gesture started
+    on dead chrome: the page never moved, and a control that genuinely existed
+    below the fold timed out as if it were missing. Read the live UIAutomator
+    container instead, and only fall back to display fractions when the
+    hierarchy exposes no page-sized scroller.
+
+    The Leaflet map is a WebView that owns its own pan/zoom gestures, so it is
+    never treated as the page scroller. Narrow or short containers (the rider
+    search card, the destination chips) are inner rails and are skipped too.
+    """
+    width, height = screen_dimensions()
+    if root is None:
+        root = dump_tree()
+    scrollable: list[tuple[int, tuple[int, int, int, int]]] = []
+    declared: list[tuple[int, tuple[int, int, int, int]]] = []
+    for node in root.iter("node"):
+        klass = node.attrib.get("class", "")
+        if "WebView" in klass:
+            continue
+        rect = bounds_rect(node.attrib.get("bounds", ""))
+        if rect is None:
+            continue
+        left, top, right, bottom = rect
+        # A page scroller is full-bleed: every screen in this app renders its
+        # ScrollView edge to edge. Inset containers are inner rails (the rider
+        # search card is 960px of a 1080px screen, the wallet card less) and
+        # swiping one does not move the page.
+        if right - left < int(width * 0.95) or bottom - top < int(height * 0.3):
+            continue
+        area = (right - left) * (bottom - top)
+        if node.attrib.get("scrollable", "").lower() == "true":
+            scrollable.append((area, rect))
+        elif "ScrollView" in klass:
+            declared.append((area, rect))
+    for candidates in (scrollable, declared):
+        if candidates:
+            _, (left, top, right, bottom) = max(candidates, key=lambda item: item[0])
+            return (left + right) // 2, top, min(bottom, int(height * 0.96))
+    return width // 2, int(height * 0.15), int(height * 0.80)
+
+
+def swipe_page_body(
+    direction: str,
+    *,
+    root: ET.Element | None = None,
+    duration: str = "450",
+) -> tuple[int, int, int]:
+    """Scroll the page body inside the measured band and report that band.
+
+    ``direction`` names what the viewport does: ``down`` reveals content further
+    down the page, ``up`` travels back toward the page top.
+    """
+    x, top, bottom = page_scroll_band(root)
+    span = bottom - top
+    if direction == "down":
+        start_y, end_y = top + int(span * 0.85), top + int(span * 0.25)
+    elif direction == "up":
+        start_y, end_y = top + int(span * 0.25), top + int(span * 0.85)
+    else:
+        raise ValueError(f"Unknown page swipe direction: {direction!r}")
+    print(
+        "ANDROID_PAGE_SWIPE: "
+        f"direction={direction}, band=[{top},{bottom}], "
+        f"gesture=({x},{start_y})->({x},{end_y})",
+        flush=True,
+    )
+    run_adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), duration)
+    return x, top, bottom
 
 
 def scroll_input_container_into_view(label: str, root: ET.Element) -> bool:
@@ -460,20 +546,19 @@ def wait_for_text_scrolling(
     """Wait for content inside a scroll view, swiping until it becomes visible.
 
     UIAutomator reports only the current viewport. Long Home screens therefore
-    need a deliberate scroll before lower sections can be asserted.
+    need a deliberate scroll before lower sections can be asserted. Each swipe is
+    taken inside the measured page band so a tall system inset cannot put the
+    gesture below the scrollable body.
     """
-    size_output = run_adb("shell", "wm", "size")
-    sizes = re.findall(r"(\d+)x(\d+)", size_output)
-    if not sizes:
-        raise RuntimeError(f"Could not determine Android display size: {size_output.strip()}")
-    width, height = map(int, sizes[-1])
     deadline = time.monotonic() + timeout
     last = ""
     swipes = 0
 
     while time.monotonic() < deadline:
+        root: ET.Element | None = None
         try:
-            last = visible_text()
+            root = dump_tree()
+            last = tree_text(root)
             if all(needle in last for needle in needles):
                 print(
                     f"PASS: {label} after {swipes} scroll(s): " + " | ".join(needles),
@@ -486,10 +571,10 @@ def wait_for_text_scrolling(
         if swipes >= max_swipes:
             break
 
-        x = width // 2
-        start_y = int(height * 0.82)
-        end_y = int(height * 0.36)
-        run_adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), "450")
+        try:
+            swipe_page_body("down", root=root)
+        except Exception as error:
+            last = f"ANDROID_PAGE_SWIPE_FAILED: {type(error).__name__}: {error}"
         swipes += 1
         time.sleep(0.6)
 
@@ -510,20 +595,19 @@ def wait_for_text_scrolling_to_top(
 
     UIAutomator exposes only the current viewport. A previous action may have
     scrolled Account down to Version & updates; after returning from Android
-    Settings, restore the viewport before asserting the Account heading.
+    Settings, restore the viewport before asserting the Account heading. The
+    reverse gesture stays inside the measured page band for the same reason the
+    downward swipe does.
     """
-    size_output = run_adb("shell", "wm", "size")
-    sizes = re.findall(r"(\d+)x(\d+)", size_output)
-    if not sizes:
-        raise RuntimeError(f"Could not determine Android display size: {size_output.strip()}")
-    width, height = map(int, sizes[-1])
     deadline = time.monotonic() + timeout
     last = ""
     swipes = 0
 
     while time.monotonic() < deadline:
+        root: ET.Element | None = None
         try:
-            last = visible_text()
+            root = dump_tree()
+            last = tree_text(root)
             if all(needle in last for needle in needles):
                 print(
                     f"PASS: {label} at page top after {swipes} upward scroll(s): "
@@ -538,11 +622,11 @@ def wait_for_text_scrolling_to_top(
             break
 
         # Swipe downward through the content to move the viewport back up.
-        # Keep the gesture inside the page body, clear of the bottom tab bar.
-        x = width // 2
-        start_y = int(height * 0.32)
-        end_y = int(height * 0.72)
-        run_adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), "450")
+        # The measured band already excludes the tab bar and Android navigation.
+        try:
+            swipe_page_body("up", root=root)
+        except Exception as error:
+            last = f"ANDROID_PAGE_SWIPE_FAILED: {type(error).__name__}: {error}"
         swipes += 1
         time.sleep(0.6)
 
@@ -558,12 +642,12 @@ def tap_text_scrolling(
     max_swipes: int = 6,
     allow_bottom_action: bool = False,
 ) -> None:
-    """Scroll a long native screen until an exact action is visible, then tap it."""
-    size_output = run_adb("shell", "wm", "size")
-    sizes = re.findall(r"(\d+)x(\d+)", size_output)
-    if not sizes:
-        raise RuntimeError(f"Could not determine Android display size: {size_output.strip()}")
-    width, height = map(int, sizes[-1])
+    """Scroll a long native screen until an exact action is visible, then tap it.
+
+    The reveal gesture is measured, so a device whose scrollable body ends above
+    0.82 of the display still scrolls; a fixed-fraction swipe there lands on the
+    tab bar and the action is reported as unreachable.
+    """
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
@@ -577,10 +661,7 @@ def tap_text_scrolling(
         except AssertionError as error:
             last_error = error
         if attempt < max_swipes:
-            x = width // 2
-            start_y = int(height * 0.82)
-            end_y = int(height * 0.38)
-            run_adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), "450")
+            swipe_page_body("down")
             time.sleep(0.5)
     raise AssertionError(
         f"Could not reveal and tap {value!r} after {max_swipes} vertical swipes."
@@ -839,10 +920,13 @@ def return_to_explore() -> None:
     try:
         # The Events card is lower on Explore than the Stays card. After tapping
         # Events, Android restores the previous deep scroll offset on Back, so
-        # normalize the page to its top before checking the header and Stays CTA.
+        # normalize the page to its top before checking the header. Only the
+        # header is asserted here: on shorter viewports the Stays card starts
+        # below the fold even at page top, so requiring both labels in one
+        # hierarchy asked for a screen the page never renders. Callers reach the
+        # Stays action through the scroll-aware tapper instead.
         wait_for_text_scrolling_to_top(
             "Make more of the journey.",
-            "Find and book a stay",
             timeout=20,
             label="Explore after Android Back",
         )
@@ -852,7 +936,6 @@ def return_to_explore() -> None:
         tap_text("Explore Pamoja", last=True, allow_tab_bar=True)
         wait_for_text_scrolling_to_top(
             "Make more of the journey.",
-            "Find and book a stay",
             timeout=20,
             label="Explore tab after Android Back",
         )
@@ -1297,7 +1380,9 @@ def main() -> None:
     mark_stage("native_ride_request_created")
     return_to_explore()
 
-    tap_text("Find and book a stay")
+    # Explore is normalized to its top here, and on shorter screens the Stays
+    # card is the first thing the scroll has to reveal.
+    tap_text_scrolling("Find and book a stay")
     time.sleep(2)
     save_screen("08-stays-navigation-attempt")
     wait_for_text("Find your place to stay.", timeout=30, label="native accommodation screen")
