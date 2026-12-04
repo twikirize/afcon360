@@ -247,8 +247,8 @@ jobs:
             easProject: config.extra?.eas?.projectId === expected.projectId,
             updatesUrl: config.updates?.url === "https://u.expo.dev/" + expected.projectId,
             updateChannel: config.updates?.requestHeaders?.["expo-channel-name"] === expected.channel,
-            runtimeMatchesInstalledPreview: config.runtimeVersion === expected.runtime,
-            runtimeMatchesAppVersion: config.runtimeVersion === config.version,
+            runtimePolicyUsesAppVersion: config.runtimeVersion?.policy === "appVersion",
+            runtimeMatchesInstalledPreview: config.version === expected.runtime,
           };
           for (const [name, passed] of Object.entries(checks)) {
             console.log((passed ? "PASS " : "FAIL ") + name);
@@ -384,6 +384,12 @@ jobs:
             offset=$((offset + 50))
             page=$((page + 1))
           done
+
+          if [ "$page" -gt 20 ] && [ "${count:-0}" -ge 50 ]; then
+            echo "::error::Could not prove this SHA is new because Preview history exceeded the 1,000-update safety scan."
+            echo "Failing closed to avoid an accidental duplicate OTA; manually inspect history or extend the scan limit."
+            exit 1
+          fi
 
           echo "duplicate=$duplicate" >> "$GITHUB_OUTPUT"
 
