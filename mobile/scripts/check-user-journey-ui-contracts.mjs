@@ -131,6 +131,19 @@ if (
   );
 }
 
+// Focus is not the same thing as a visible keyboard. Older Android releases can
+// retain TextInput focus after the IME has gone away; treating focus alone as
+// search mode hides the trip row and makes the resting Rider contract unreachable.
+if (
+  !rideWhere.includes("const [keyboardHeight, setKeyboardHeight] = useState(0);") ||
+  !rideWhere.includes("const searchMode = activeField !== null && keyboardHeight > 0;") ||
+  rideWhere.includes("const searchMode = activeField !== null;")
+) {
+  missing.push(
+    "RideWhere search mode must track the visible software keyboard, not retained TextInput focus; the Now/Later row must remain available when the keyboard is hidden."
+  );
+}
+
 // The suggestion row is only allowed to exist because its content is real. It
 // must be built from the rider's own places plus the server's account/area
 // aggregation, and it must disappear when neither has anything to say: an empty
