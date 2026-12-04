@@ -1,7 +1,7 @@
 import React from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { colors, radii, spacing } from "../../theme/tokens";
-import { getMapOrigin, tileUrlTemplateFor } from "../../services/mapTiles";
+import { getMapOrigin, tileUrlTemplateFor, LEAFLET_CSS_PATH, LEAFLET_JS_PATH } from "../../services/mapTiles";
 import type { Place, RoadRoutePoint } from "../ride/types";
 
 // Map provider type - can be extended when native maps are available
@@ -40,8 +40,7 @@ function buildMapHtml(): string {
   return `
 <!doctype html>
 <html><head><meta name='viewport' content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'>
-<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
-  integrity='sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=' crossorigin=''>
+<link rel='stylesheet' href='${LEAFLET_CSS_PATH}'>
 <style>
 html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
 .leaflet-container{font:13px sans-serif;background:#dfe7e0}
@@ -50,8 +49,7 @@ html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
 .pin.dropoff{background:#d92d20}
 .leaflet-control-attribution{font-size:9px!important;background:rgba(255,255,255,.78)!important}
 </style>
-<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
-  integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=' crossorigin=''></script>
+<script src='${LEAFLET_JS_PATH}'></script>
 </head><body><div id='map'></div>
 <script>
 (function(){
