@@ -18,7 +18,6 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { colors, radii } from "../../theme/tokens";
 import { GlassView } from "../GlassView";
 import { PlaceSearchField } from "./PlaceSearchField";
-import { ScheduleSelector } from "./ScheduleSelector";
 import { Map } from "../maps/MapProvider";
 import { validLocalSchedule } from "./utils";
 import type { Place, RideSchedule, RideServiceType, RideVip } from "./types";
@@ -32,6 +31,8 @@ type RideWhereProps = {
   vip: RideVip;
   schedule: RideSchedule;
   scheduledAt: string;
+  passengerCount: number;
+  recentDestinations: Place[];
   locationBusy: boolean;
   locationMessage: string | null;
   reverseAttribution: string | null;
@@ -44,10 +45,10 @@ type RideWhereProps = {
   onServiceTypeChange: (serviceType: RideServiceType, vip: RideVip) => void;
   onScheduleChange: (schedule: RideSchedule) => void;
   onScheduledAtChange: (value: string) => void;
+  onPassengerCountChange: (value: number) => void;
   onContinue: () => void;
   resetCommitment: () => void;
   onMapMessage: (message: any) => void;
-  popularDestinations?: string[];
 };
 
 function LocationPin({ color }: { color: string }) {
@@ -79,6 +80,8 @@ export function RideWhere({
   dropoffText,
   schedule,
   scheduledAt,
+  passengerCount,
+  recentDestinations,
   locationBusy,
   locationMessage,
   onPickupTextChange,
@@ -89,30 +92,22 @@ export function RideWhere({
   onSwapLocations,
   onScheduleChange,
   onScheduledAtChange,
+  onPassengerCountChange,
   onContinue,
   resetCommitment,
   onMapMessage,
-  popularDestinations = [
-    "Mandela National Stadium, Namboole",
-    "Lugogo Cricket Oval, Kampala",
-    "Nile Independence Stadium",
-  ],
 }: RideWhereProps) {
   const { height } = useWindowDimensions();
   // The screen is edge to edge, so the sheet bottom sits behind the system
   // navigation bar unless this screen owns the bottom inset itself.
   const insets = useSafeAreaInsets();
-  const compact = height < 760;
-  const veryCompact = height < 680;
-  // The brand row, the service-type block and the floating locate pill are not
-  // part of this screen, so the sheet carries only the schedule and the action.
-  const sheetHeight = veryCompact ? 140 : compact ? 150 : height < 860 ? 162 : 176;
-  // Two inline-labelled inputs need 99dp, the popular-destination caption and
-  // chip row 46dp, and the source line 12dp once a place is chosen. Every text,
-  // container and button in this stack was trimmed by one point, and the height
-  // that freed is handed to the map instead of kept as slack.
-  const searchHeight = veryCompact ? 188 : compact ? 192 : 198;
-  const mapOverlap = veryCompact ? 60 : 78;
+  // Keep the two full-size place fields and the primary action intact while
+  // giving the map a predictable 56–59% of the available screen height.
+  // The old fixed event chips and full-width Now/Later segments are replaced
+  // by account-scoped recent places and a compact trip-details row.
+  const sheetHeight = Math.max(128, Math.min(168, Math.round(height * 0.20)));
+  const searchHeight = Math.max(140, Math.min(184, Math.round(height * 0.22)));
+  const mapOverlap = Math.max(50, Math.min(68, Math.round(height * 0.085)));
   const mapTop = 9 + searchHeight - mapOverlap;
   const mapBottom = sheetHeight - mapOverlap;
 
@@ -194,11 +189,6 @@ export function RideWhere({
     setMapReloadKey(key => key + 1);
   }, []);
 
-  const handlePopularDestination = useCallback((name: string) => {
-    onDropoffTextChange(name);
-    resetCommitment();
-  }, [onDropoffTextChange, resetCommitment]);
-
   const scheduleValid = schedule === "now" || validLocalSchedule(scheduledAt);
   const laterLabel = schedule === "later" && validLocalSchedule(scheduledAt)
     ? laterTimeLabel(scheduledAt)
@@ -230,6 +220,17 @@ export function RideWhere({
     setLaterDraft(scheduledAt);
     setLaterOpen(true);
   }, [scheduledAt]);
+
+  const chooseLaterSchedule = useCallback(() => {
+    onScheduleChange("later");
+    openLaterEditor();
+  }, [onScheduleChange, openLaterEditor]);
+
+  const handleRecentDestination = useCallback((place: Place) => {
+    onDropoffSelect(place);
+    setActiveField(null);
+    Keyboard.dismiss();
+  }, [onDropoffSelect]);
 
   const closeLaterEditor = useCallback(() => {
     setLaterOpen(false);
@@ -339,6 +340,7 @@ export function RideWhere({
                 onBlur={() => setActiveField(current => (current === "pickup" ? null : current))}
                 leading={<LocationPin color="#29A96B" />}
                 inputRef={pickupInputRef}
+                resolved={Boolean(pickup)}
                 trailing={
                   activeField === "pickup" || locationBusy ? (
                     <Pressable
@@ -370,33 +372,37 @@ export function RideWhere({
                 onBlur={() => setActiveField(current => (current === "destination" ? null : current))}
                 leading={<LocationPin color="#DF645C" />}
                 inputRef={dropoffInputRef}
+                resolved={Boolean(dropoff)}
                 compact
               />
             </View>
 
-            <Text style={styles.popularLabel}>Popular destinations</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chips}
-              keyboardShouldPersistTaps="handled"
-            >
-              {popularDestinations.map((name, index) => (
-                <Pressable
-                  key={name}
-                  accessibilityRole="button"
-                  accessibilityLabel={"Search " + name + " as destination"}
-                  onPress={() => handlePopularDestination(name)}
-                  style={styles.chip}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            {activeField === "destination" && dropoffText.trim().length < 2 && recentDestinations.length > 0 ? (
+              <View style={styles.recentSection}>
+                <Text style={styles.recentLabel}>Recent destinations</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.recentChips}
+                  keyboardShouldPersistTaps="handled"
                 >
-                  <Text style={styles.chipIcon}>{["▤", "⚽", "△"][index] ?? "•"}</Text>
-                  <Text style={styles.chipText} numberOfLines={1}>
-                    {["Namboole Stadium", "Lugogo Oval", "Nile Independence"][index] ?? name}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
+                  {recentDestinations.slice(0, 6).map(place => (
+                    <Pressable
+                      key={place.provider + ":" + place.latitude + ":" + place.longitude}
+                      accessibilityRole="button"
+                      accessibilityLabel={"Use recent destination " + place.label}
+                      accessibilityHint="Selects this previously verified destination."
+                      onPress={() => handleRecentDestination(place)}
+                      style={styles.recentChip}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    >
+                      <Text style={styles.recentChipIcon}>↻</Text>
+                      <Text style={styles.recentChipText} numberOfLines={1}>{place.label}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
 
             {(pickup || dropoff) ? (
               <Text style={styles.sourceText}>
@@ -463,17 +469,46 @@ export function RideWhere({
           contentStyle={styles.sheetInner}
         >
           <View style={styles.sheetHandle} />
-          {/* Nothing in the sheet scrolls any more: the schedule block is the
-              whole sheet and the pickup-time editor is a pop-up. The spacer
-              takes the room the removed scroll view used to give the action
-              bar, so the action keeps sitting on the bottom edge. */}
-          <ScheduleSelector
-            schedule={schedule}
-            onScheduleChange={onScheduleChange}
-            onEditLater={openLaterEditor}
-            resetCommitment={resetCommitment}
-          />
-          <View style={styles.sheetSpacer} />
+          <View style={styles.tripControls}>
+            <View style={styles.passengerControl}>
+              <Text style={styles.passengerLabel}>Passengers</Text>
+              <View style={styles.passengerStepper}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove one passenger"
+                  accessibilityState={{ disabled: passengerCount <= 1 }}
+                  disabled={passengerCount <= 1}
+                  onPress={() => onPassengerCountChange(Math.max(1, passengerCount - 1))}
+                  style={[styles.stepperButton, passengerCount <= 1 && styles.stepperButtonDisabled]}
+                  hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
+                >
+                  <Text style={styles.stepperGlyph}>−</Text>
+                </Pressable>
+                <Text style={styles.passengerValue}>{passengerCount}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add one passenger"
+                  accessibilityState={{ disabled: passengerCount >= 100 }}
+                  disabled={passengerCount >= 100}
+                  onPress={() => onPassengerCountChange(Math.min(100, passengerCount + 1))}
+                  style={[styles.stepperButton, passengerCount >= 100 && styles.stepperButtonDisabled]}
+                  hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
+                >
+                  <Text style={styles.stepperGlyph}>+</Text>
+                </Pressable>
+              </View>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={schedule === "later" ? "Edit scheduled pickup time" : "Schedule pickup for later"}
+              onPress={chooseLaterSchedule}
+              style={styles.scheduleAction}
+              hitSlop={{ top: 7, bottom: 7, left: 7, right: 7 }}
+            >
+              <Text style={styles.scheduleCurrent}>{schedule === "later" ? "Later" : "Now"}</Text>
+              <Text style={styles.scheduleActionText}>{laterLabel ?? "Schedule"}</Text>
+            </Pressable>
+          </View>
 
           <View style={styles.ctaBar}>
             <Text style={styles.ctaHint} numberOfLines={1}>{ctaHint}</Text>
@@ -650,7 +685,24 @@ const styles = StyleSheet.create({
     borderColor: "#CFE8D8",
   },
   barGlyph: { color: colors.brand.emerald, fontSize: 13, lineHeight: 16, fontWeight: "900" },
-  popularLabel: { color: "#56665B", fontSize: 9, lineHeight: 12, fontWeight: "700", marginTop: 1 },
+  recentSection: { gap: 6, marginTop: 5 },
+  recentLabel: { color: "#24342A", fontSize: 13, lineHeight: 17, fontWeight: "800" },
+  recentChips: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 2, paddingRight: 8 },
+  recentChip: {
+    maxWidth: 230,
+    minHeight: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 13,
+    backgroundColor: "#F0F5F1",
+    borderWidth: 1,
+    borderColor: "#D8E5DA",
+  },
+  recentChipIcon: { color: colors.brand.green, fontSize: 16, fontWeight: "800" },
+  recentChipText: { color: colors.text.ink, fontSize: 13, fontWeight: "700", flexShrink: 1 },
   sourceText: { color: colors.text.ink, fontSize: 8, fontWeight: "600", marginTop: 1 },
 
   mapGap: {
@@ -696,23 +748,43 @@ const styles = StyleSheet.create({
     backgroundColor: "#C8CEC9",
     marginBottom: 6,
   },
-  sheetSpacer: { flex: 1, minHeight: 0 },
-  chips: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 2, paddingRight: 5 },
-  chip: {
-    maxWidth: 158,
-    minHeight: 29,
+  tripControls: {
+    minHeight: 34,
+    flexShrink: 0,
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: "#F0F1F0",
-    borderWidth: 1,
-    borderColor: "#E5E8E5",
+    justifyContent: "space-between",
+    gap: 8,
   },
-  chipIcon: { color: "#647067", fontSize: 10, fontWeight: "700" },
-  chipText: { color: colors.text.ink, fontSize: 9, fontWeight: "700", flexShrink: 1 },
+  passengerControl: { flexDirection: "row", alignItems: "center", gap: 8 },
+  passengerLabel: { color: "#24342A", fontSize: 13, fontWeight: "800" },
+  passengerStepper: { flexDirection: "row", alignItems: "center", gap: 7 },
+  stepperButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F0F5F1",
+    borderWidth: 1,
+    borderColor: "#D8E5DA",
+  },
+  stepperButtonDisabled: { opacity: 0.4 },
+  stepperGlyph: { color: colors.brand.green, fontSize: 18, lineHeight: 22, fontWeight: "900" },
+  passengerValue: { minWidth: 18, color: colors.text.ink, fontSize: 14, fontWeight: "900", textAlign: "center" },
+  scheduleAction: {
+    minHeight: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: "rgba(6,67,34,0.06)",
+    borderWidth: 1,
+    borderColor: "rgba(6,67,34,0.12)",
+  },
+  scheduleCurrent: { color: "#064322", fontSize: 14, fontWeight: "900" },
+  scheduleActionText: { color: "#33463B", fontSize: 12, fontWeight: "700" },
   ctaBar: {
     flexShrink: 0,
     gap: 4,
