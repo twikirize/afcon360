@@ -90,7 +90,13 @@ export function validRoadRouteGeometry(value: unknown): value is RoadRoutePoint[
   });
 }
 
-export function distanceSquared(a: Place, latitude: number, longitude: number): number {
+/** Only the coordinates are read, so a bare geocode candidate may be measured
+ *  against a resolved place without inventing a `source` for it first. */
+export function distanceSquared(
+  a: Pick<Place, "latitude" | "longitude">,
+  latitude: number,
+  longitude: number
+): number {
   const latScale = Math.cos(latitude * Math.PI / 180);
   const x = (a.longitude - longitude) * latScale;
   const y = a.latitude - latitude;

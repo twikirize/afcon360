@@ -6,6 +6,13 @@ import { getSelectedApiBaseUrl } from "./api";
 // and caches them (/geo/api/tiles/<z>/<x>/<y>.png).
 const TILE_PATH = "/geo/api/tiles/{z}/{x}/{y}.png";
 
+// Leaflet is served by the GEO blueprint from the same selected API origin.
+export const LEAFLET_VERSION = "1.9.4";
+const LEAFLET_BASE_PATH = `/geo/static/vendor/leaflet/${LEAFLET_VERSION}`;
+export const LEAFLET_CSS_PATH = `${LEAFLET_BASE_PATH}/leaflet.css`;
+export const LEAFLET_JS_PATH = `${LEAFLET_BASE_PATH}/leaflet.js`;
+
+
 let cachedOrigin: string | null = null;
 let inFlight: Promise<string> | null = null;
 

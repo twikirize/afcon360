@@ -347,6 +347,10 @@ structural_comparison_analysis.json
 triggers_prod.txt
 evidence/
 
+# Device journey evidence captured over adb (screenshots, uiautomator dumps,
+# logcat slices). Local proof only; never committed.
+mobile-e2e-evidence/
+
 # ---------------------------------------------------------------------------
 # Database credentials - the ONLY password store is the libpq pgpass file
 # (%APPDATA%\postgresql\pgpass.conf on Windows, $HOME/.pgpass elsewhere).

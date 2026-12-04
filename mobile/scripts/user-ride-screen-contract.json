@@ -1,89 +1,133 @@
 {
   "screen": "AFCON360 native rider request screen",
+  "stageSemantics": "Each entry names the stage at which its label is actually rendered. The emulator journey asserts only the 'where' group at rest, because the resting search card, the search-mode header, the Later pop-up and the choose stage never share one hierarchy.",
   "requiredVisibleText": [
     {
-      "text": "AFCON360",
-      "source": "apps/user/src/components/ride/Afcon360Brand.tsx",
-      "sourceMarker": "accessibilityLabel=\"AFCON360\""
-    },
-    {
       "text": "Pickup",
+      "stage": "where",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
       "sourceMarker": "label=\"Pickup\""
     },
     {
-      "text": "Search pickup",
-      "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": "placeholder=\"Search pickup\""
-    },
-    {
       "text": "Destination",
+      "stage": "where",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
       "sourceMarker": "label=\"Destination\""
     },
     {
+      "text": "See Ride Options",
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">See Ride Options</Text>"
+    },
+    {
+      "text": "Search pickup",
+      "stage": "search",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "placeholder=\"Search pickup\""
+    },
+    {
       "text": "Where to?",
+      "stage": "search",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
       "sourceMarker": "placeholder=\"Where to?\""
     },
     {
       "text": "Swap pickup and destination",
+      "stage": "search",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
       "sourceMarker": "accessibilityLabel=\"Swap pickup and destination\""
     },
     {
       "text": "Use my current location",
+      "stage": "search",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": "\"Use my current location\""
+      "sourceMarker": "accessibilityLabel=\"Use my current location as pickup\""
     },
     {
-      "text": "Service type",
+      "text": "Pickup time",
+      "stage": "later",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": ">Service type</Text>"
+      "sourceMarker": ">Pickup time</Text>"
     },
     {
-      "text": "Quick",
-      "source": "apps/user/src/components/ride/ServiceTypeSelector.tsx",
-      "sourceMarker": "name: \"Quick\""
+      "text": "Set time",
+      "stage": "later",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">Set time</Text>"
     },
     {
-      "text": "Airport",
-      "source": "apps/user/src/components/ride/ServiceTypeSelector.tsx",
-      "sourceMarker": "name: \"Airport\""
+      "text": "Cancel the pickup time",
+      "stage": "later",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "accessibilityLabel=\"Cancel the pickup time\""
     },
     {
-      "text": "VIP",
-      "source": "apps/user/src/components/ride/ServiceTypeSelector.tsx",
-      "sourceMarker": "name: \"VIP\""
+      "text": "Choose a vehicle class",
+      "stage": "choose",
+      "source": "apps/user/src/components/ride/RideChoose.tsx",
+      "sourceMarker": "<SectionTitle>Choose a vehicle class</SectionTitle>"
     },
     {
-      "text": "When do you need a ride?",
-      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
-      "sourceMarker": "When do you need a ride?"
+      "text": "Route provider",
+      "stage": "choose",
+      "source": "apps/user/src/components/ride/RideChoose.tsx",
+      "sourceMarker": "Route provider: "
+    },
+    {
+      "text": "Review Booking",
+      "stage": "choose",
+      "source": "apps/user/src/components/ride/RideChoose.tsx",
+      "sourceMarker": "label=\"Review Booking\""
+    },
+    {
+      "text": "Edit trip details",
+      "stage": "choose",
+      "source": "apps/user/src/components/ride/RideChoose.tsx",
+      "sourceMarker": ">Edit trip details</Text>"
+    },
+    {
+      "text": "Passengers",
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": ">Passengers</Text>"
     },
     {
       "text": "Now",
-      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
-      "sourceMarker": "Now</Text>"
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "schedule === \"later\" ? \"Later\" : \"Now\""
+    },
+    {
+      "text": "Schedule",
+      "stage": "where",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "laterLabel ?? \"Schedule\""
     },
     {
       "text": "Later",
-      "source": "apps/user/src/components/ride/ScheduleSelector.tsx",
-      "sourceMarker": "Later</Text>"
+      "stage": "later",
+      "source": "apps/user/src/components/ride/RideWhere.tsx",
+      "sourceMarker": "schedule === \"later\" ? \"Later\" : \"Now\""
     },
     {
-      "text": "Popular destinations",
+      "text": "Suggested destinations",
+      "stage": "search",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": ">Popular destinations</Text>"
+      "sourceMarker": ">Suggested destinations</Text>"
     },
     {
       "text": "See Ride Options",
+      "stage": "search",
       "source": "apps/user/src/components/ride/RideWhere.tsx",
-      "sourceMarker": ">See Ride Options</Text>"
+      "sourceMarker": "searchMode && styles.tripControlsHidden"
     }
   ],
   "removedLegacyText": [
-    "Where are you going?"
+    "Where are you going?",
+    "Service type",
+    "When do you need a ride?",
+    "Popular destinations"
   ],
   "fieldVisibilityRecovery": {
     "behavior": "When GEO empty-state text pushes a later input below the fixed-height search card, the Android journey scrolls the native ScrollView containing Pickup, takes a fresh UI hierarchy, then locates and focuses the requested input.",

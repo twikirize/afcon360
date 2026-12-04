@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 from flask import Blueprint, current_app, g, jsonify, request, url_for
+from flask_limiter.errors import RateLimitExceeded
 from flask_limiter.util import get_remote_address
 
 from app.extensions import db, limiter
@@ -35,6 +36,67 @@ mobile_api_bp = Blueprint("mobile_api", __name__, url_prefix="/api/mobile/v1")
 # --- Helpers & Auth Guard ---
 def _error(code: str, message: str, status: int):
     return jsonify({"success": False, "code": code, "message": message}), status
+
+
+# The native sign-in used to answer every rejection with one sentence, so a rider
+# could not tell a typo from a lockout and kept retrying until the account locked
+# (the 401 -> 401 -> 423 sequence in the 2026-12-01 sign-in logs). These strings
+# mirror app/auth/routes.py, which is what the website already shows.
+_LOGIN_LOCKOUT_THRESHOLD = 5
+
+
+def _login_failure(result, payload):
+    """Explain a rejected native sign-in the way the web sign-in form does."""
+    from app.auth.services import AuthResult
+
+    user = (payload or {}).get("user")
+
+    if result == AuthResult.LOCKED:
+        locked_until = getattr(user, "locked_until", None)
+        if locked_until is not None:
+            if locked_until.tzinfo is None:
+                locked_until = locked_until.replace(tzinfo=timezone.utc)
+            remaining = locked_until - datetime.now(timezone.utc)
+            minutes = max(1, int(remaining.total_seconds() / 60) + 1)
+            return _error(
+                "account_locked",
+                f"Account locked due to too many failed attempts. Try again in {minutes} minute(s).",
+                423,
+            )
+        return _error("account_locked", "Account locked due to too many failed attempts. Try again later.", 423)
+
+    if result == AuthResult.INACTIVE:
+        return _error("account_inactive", "This account has been deactivated. Please contact support.", 403)
+
+    if result == AuthResult.INVALID_CREDENTIALS and user is not None:
+        remaining = max(0, _LOGIN_LOCKOUT_THRESHOLD - (getattr(user, "failed_logins", 0) or 0))
+        if remaining > 0:
+            return _error(
+                "invalid_credentials",
+                f"Invalid username or password. {remaining} attempt(s) remaining before lockout.",
+                401,
+            )
+        return _error("invalid_credentials", "Invalid username or password. Account will be locked.", 401)
+
+    return _error("invalid_credentials", "Invalid username or password.", 401)
+
+
+@mobile_api_bp.errorhandler(RateLimitExceeded)
+def _mobile_rate_limit_response(error):
+    """Return a 429 the app can explain: the app-wide handler carries no message."""
+    retry_after = 60
+    try:
+        retry_after = int(error.limit.limit.get_expiry())
+    except Exception:  # pragma: no cover - defensive, the limit is always shaped
+        pass
+    minutes = max(1, retry_after // 60)
+    body, status = _error(
+        "rate_limited",
+        f"Too many attempts right now. Try again in {minutes} minute(s).",
+        429,
+    )
+    body.headers["Retry-After"] = str(retry_after)
+    return body, status
 
 
 def _mobile_password_reset_rate_key():
@@ -335,9 +397,11 @@ def mobile_login():
         return jsonify(response), 202
 
     if result != AuthResult.SUCCESS or not payload or not payload.get("user"):
-        code = "account_locked" if result == AuthResult.LOCKED else "invalid_credentials"
-        status = 423 if result == AuthResult.LOCKED else 401
-        return _error(code, "Invalid username/email or password, or the account is temporarily unavailable.", status)
+        if result == AuthResult.SUCCESS:
+            # Success with no user is an internal fault, not a bad password.
+            logger.error("Native sign-in returned success without a user payload")
+            return _error("auth_service_unavailable", "Sign-in is temporarily unavailable. Try again.", 503)
+        return _login_failure(result, payload)
 
     user = payload["user"]
     eligible = _verify_login_eligibility(user, client)
@@ -878,6 +942,88 @@ def mobile_ride_options():
     """Use the canonical quote-only Transport resource; no matching is started."""
     from app.transport.api.ride_options_routes import RideOptionsResource
     return RideOptionsResource().post()
+
+
+@mobile_api_bp.get("/transport/destination-suggestions")
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_destination_suggestions():
+    """Aggregate destination ideas for the rider's own booking screen.
+
+    Contract:
+        GET /api/mobile/v1/transport/destination-suggestions[?lat=&lon=]
+        - Bearer user required; the frequent group is that account's own
+          booking history and is never derived from a client-supplied id.
+        - lat/lon optional. Omitting them removes the popular group (no
+          anchor means no "near me"); sending a non-finite or out-of-range
+          pair is a client bug and returns 400 INVALID_COORDINATES.
+        - 200: {success, state, suggestions[{label, latitude, longitude,
+          reason, trip_count?}], groups, computed_at, window}. ``reason`` is
+          ``frequent`` (this rider, count included) or ``popular`` (>=3 trips
+          from >=3 distinct riders within 25 km and 7 days; no count, no
+          identifiers). ``state`` is ``available`` or ``insufficient_data``;
+          an empty list is a truthful answer, never a fabricated shortlist.
+    """
+    from app.core.validators import validate_coordinates
+    from app.utils.exceptions import ValidationError
+
+    from app.transport.services.destination_suggestion_service import (
+        get_destination_suggestions,
+    )
+
+    def _number(value):
+        # Same discipline as GET /geo/api/reverse: bool and junk are
+        # rejected, never coerced, so "0" and false cannot masquerade as
+        # a coordinate.
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            number = float(value)
+        elif isinstance(value, str) and value.strip():
+            try:
+                number = float(value.strip())
+            except (TypeError, ValueError):
+                return None
+        else:
+            return None
+        if number != number or number in (float("inf"), float("-inf")):
+            return None
+        return number
+
+    raw_lat = request.args.get("lat")
+    raw_lon = request.args.get("lon")
+    if (raw_lat is None) != (raw_lon is None):
+        return _error("invalid_coordinates",
+                      "lat and lon must be supplied together.", 400)
+
+    anchor = None
+    if raw_lat is not None:
+        latitude = _number(raw_lat)
+        longitude = _number(raw_lon)
+        if latitude is None or longitude is None:
+            return _error("invalid_coordinates",
+                          "lat and lon must be finite numbers.", 400)
+        try:
+            validate_coordinates(latitude, longitude)
+        except ValidationError:
+            return _error("invalid_coordinates",
+                          "lat and lon are outside the valid range.", 400)
+        anchor = {"latitude": latitude, "longitude": longitude}
+
+    user = g._afcon360_mobile_auth_context["user"]
+    try:
+        payload = get_destination_suggestions(user_id=user.id, anchor=anchor)
+    except Exception:
+        logger.exception("Could not aggregate rider destination suggestions")
+        return _error(
+            "destination_suggestions_unavailable",
+            "AFCON360 could not load destination suggestions right now.", 503)
+
+    response = jsonify(payload)
+    # The frequent group is account data: never cache it anywhere shared.
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
 
 
 @mobile_api_bp.post("/transport/payment-methods/options")
