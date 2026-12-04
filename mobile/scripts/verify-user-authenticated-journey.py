@@ -775,6 +775,69 @@ def tap_search_result(value: str, max_swipes: int = 4) -> None:
     ) from last_error
 
 
+def clear_edit_field(label: str, max_chars: int = 120) -> None:
+    """Clear a focused native search field and prove it is empty."""
+    if max_chars < 1:
+        raise ValueError("max_chars must be at least one")
+    tap_edit_field(label)
+    run_adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    run_adb("shell", "input", "keyevent", *("KEYCODE_DEL",) * max_chars)
+
+    placeholder_by_label = {
+        "Pickup": "Search pickup",
+        "Destination": "Where to?",
+    }
+    deadline = time.monotonic() + 5
+    last_value = None
+    while time.monotonic() < deadline:
+        root = dump_tree()
+        field = next(
+            (
+                node for node in root.iter("node")
+                if "EditText" in node.attrib.get("class", "")
+                and node.attrib.get("content-desc", "").strip() == label
+            ),
+            None,
+        )
+        if field is not None:
+            last_value = field.attrib.get("text", "")
+            if last_value in ("", placeholder_by_label.get(label, "")):
+                print(f"PASS: cleared native {label} input.", flush=True)
+                return
+        time.sleep(0.25)
+    raise AssertionError(
+        f"Could not clear native {label!r} input; last value was {last_value!r}."
+    )
+
+
+def tap_suggestion_chip(value: str, max_swipes: int = 4) -> None:
+    """Tap a personal/area destination chip inside the Rider's search panel."""
+    last_error: AssertionError | None = None
+    for attempt in range(max_swipes + 1):
+        try:
+            tap_text(value, timeout=2)
+            print(
+                f"PASS: selected destination suggestion chip after {attempt} "
+                f"inner-panel scroll(s): {value}",
+                flush=True,
+            )
+            return
+        except AssertionError as error:
+            last_error = error
+        if attempt >= max_swipes:
+            break
+        root = dump_tree()
+        if not scroll_input_container_into_view("suggested destination chip", root):
+            raise AssertionError(
+                "Could not reveal the destination suggestion chip inside the Rider search panel."
+            ) from last_error
+        time.sleep(0.5)
+    raise AssertionError(
+        f"Could not reveal and select destination suggestion chip {value!r} "
+        f"after {max_swipes} inner search-panel scroll(s)."
+    ) from last_error
+
+
 def type_text(value: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9._@+-]+", value):
         raise ValueError("The synthetic CI test value contains unsupported input characters.")
@@ -1378,6 +1441,35 @@ def main() -> None:
     )
     save_screen("07f-ride-request-created")
     mark_stage("native_ride_request_created")
+    return_to_explore()
+
+    # The previous real GEO selection was persisted as this rider's recent
+    # destination. Re-enter Rider, clear the old value, tap that chip, and prove
+    # the remembered coordinate is re-resolved through live transport GEO.
+    tap_text("Book a ride")
+    wait_for_text(
+        *required_ride_text,
+        timeout=35,
+        label="Rider form before destination suggestion verification",
+    )
+    clear_edit_field("Destination")
+    wait_for_text(
+        "Suggested destinations",
+        "Use suggested destination AFCON360 E2E Destination, Kampala, Uganda",
+        timeout=25,
+        label="recent destination chip from the rider's own history",
+    )
+    tap_suggestion_chip(
+        "Use suggested destination AFCON360 E2E Destination, Kampala, Uganda"
+    )
+    wait_for_text(
+        "AFCON360 E2E Destination, Kampala, Uganda",
+        "Destination: verified search result",
+        timeout=35,
+        label="recent destination chip re-resolved by current transport GEO",
+    )
+    save_screen("07g-recent-destination-chip-re-resolved")
+    mark_stage("native_destination_suggestion_resolved")
     return_to_explore()
 
     # Explore is normalized to its top here, and on shorter screens the Stays
