@@ -21,6 +21,7 @@ on:
       - ".github/workflows/user-preview-ota-update.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/scripts/check-preview-ota-contract.mjs"
+      - ".github/workflows/validate-mobile-workflow.yml"
       - "docs/engineering/AFCON360_MOBILE_UPDATE_REBUILD_CONSTITUTION.md"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -37,6 +38,7 @@ on:
       - ".github/workflows/user-preview-ota-update.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/scripts/check-preview-ota-contract.mjs"
+      - ".github/workflows/validate-mobile-workflow.yml"
       - "docs/engineering/AFCON360_MOBILE_UPDATE_REBUILD_CONSTITUTION.md"
   workflow_dispatch:
     inputs:
