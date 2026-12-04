@@ -307,5 +307,139 @@ class RiderInputScrollTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+class PageScrollBandTests(unittest.TestCase):
+    """Reveal gestures must be measured from the live hierarchy.
+
+    The fixtures below are the UIAutomator bounds recorded by the
+    version-compatibility matrix. Screens that reserve a taller bottom inset
+    (android-17, android-14) end their scrollable body above 0.82 of the display,
+    which is where the fixed-fraction swipe started: the gesture landed on dead
+    chrome, the page never moved, and a control that genuinely existed below the
+    fold was reported as unreachable.
+    """
+
+    # android-17 06-explore.xml / failure-ui-hierarchy.xml (1080x2400).
+    ANDROID_17_EXPLORE = (
+        '<hierarchy>'
+        '<node class="android.widget.ScrollView" scrollable="false" bounds="[0,0][1080,2400]">'
+        '<node class="android.widget.ScrollView" scrollable="true" bounds="[0,136][1080,1949]">'
+        '<node class="android.widget.Button" content-desc="Discover events and tickets" '
+        'clickable="true" enabled="true" bounds="[100,2400][980,2531]" />'
+        '</node>'
+        '<node class="android.view.View" content-desc="Home" clickable="true" '
+        'bounds="[95,2117][231,2232]" />'
+        '<node class="android.view.View" resource-id="android:id/navigationBarBackground" '
+        'bounds="[0,2274][1080,2400]" />'
+        '</node></hierarchy>'
+    )
+    # android-14 06-explore.xml / failure-ui-hierarchy.xml (1080x1920).
+    ANDROID_14_EXPLORE = (
+        '<hierarchy>'
+        '<node class="android.widget.ScrollView" scrollable="true" bounds="[0,63][1080,1469]">'
+        '<node class="android.widget.Button" content-desc="Find and book a stay" '
+        'clickable="true" enabled="true" bounds="[100,1616][980,1747]" />'
+        '</node>'
+        '<node class="android.view.View" content-desc="Home" clickable="true" '
+        'bounds="[95,1637][231,1752]" />'
+        '<node class="android.view.View" resource-id="android:id/navigationBarBackground" '
+        'bounds="[0,1794][1080,1920]" />'
+        '</hierarchy>'
+    )
+    # android-8.0 failure-ui-hierarchy.xml (1080x2400): the rider search card is
+    # inset, and the Leaflet map is a WebView that owns its own pan gestures.
+    ANDROID_8_RIDE = (
+        '<hierarchy>'
+        '<node class="android.widget.ScrollView" scrollable="false" bounds="[0,0][1080,2274]">'
+        '<node class="android.widget.ScrollView" scrollable="true" bounds="[61,197][1021,2243]" />'
+        '<node class="android.webkit.WebView" scrollable="true" bounds="[35,405][1048,2141]" />'
+        '</node></hierarchy>'
+    )
+
+    def _band(self, xml: str) -> tuple[int, int, int]:
+        root = ET.fromstring(xml)
+        with (
+            patch.object(journey, "run_adb", return_value="Physical size: 1080x2400"),
+            patch.object(journey, "dump_tree", return_value=root),
+        ):
+            return journey.page_scroll_band()
+
+    def test_android_17_band_is_measured_from_the_body(self) -> None:
+        # The retired gesture began at 0.82 * 2400 = 1968, below the body.
+        self.assertEqual(self._band(self.ANDROID_17_EXPLORE), (540, 136, 1949))
+
+    def test_android_14_band_is_measured_from_the_body(self) -> None:
+        # The retired gesture began at 0.82 * 1920 = 1574, below the body.
+        self.assertEqual(self._band(self.ANDROID_14_EXPLORE), (540, 63, 1469))
+
+    def test_inset_rails_and_map_webview_are_not_the_page(self) -> None:
+        # The 960px rider card and the Leaflet WebView own their own gestures; the
+        # full-bleed document is the page scroller.
+        self.assertEqual(self._band(self.ANDROID_8_RIDE), (540, 0, 2274))
+
+    def test_band_falls_back_to_display_fractions_without_a_scroller(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.view.View" bounds="[0,0][1080,2400]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(journey, "run_adb", return_value="Physical size: 1080x2400"),
+            patch.object(journey, "dump_tree", return_value=root),
+        ):
+            self.assertEqual(journey.page_scroll_band(), (540, 360, 1920))
+
+    def test_down_gesture_stays_inside_the_measured_band(self) -> None:
+        root = ET.fromstring(self.ANDROID_17_EXPLORE)
+        with (
+            patch.object(journey, "run_adb", return_value="Physical size: 1080x2400") as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+        ):
+            journey.swipe_page_body("down")
+
+        gesture = adb.call_args_list[-1].args
+        self.assertEqual(gesture, ("shell", "input", "swipe", "540", "1677", "540", "589", "450"))
+        self.assertNotIn("1968", gesture)
+
+    def test_reverse_gesture_mirrors_the_forward_one(self) -> None:
+        root = ET.fromstring(self.ANDROID_14_EXPLORE)
+        gestures = []
+        for direction in ("down", "up"):
+            with (
+                patch.object(journey, "run_adb", return_value="Physical size: 1080x1920") as adb,
+                patch.object(journey, "dump_tree", return_value=root),
+            ):
+                journey.swipe_page_body(direction)
+            gestures.append(adb.call_args_list[-1].args)
+
+        self.assertEqual(gestures[0], ("shell", "input", "swipe", "540", "1258", "540", "414", "450"))
+        self.assertEqual(gestures[1], ("shell", "input", "swipe", "540", "414", "540", "1258", "450"))
+
+    def test_unknown_direction_is_rejected(self) -> None:
+        root = ET.fromstring(self.ANDROID_14_EXPLORE)
+        with (
+            patch.object(journey, "run_adb", return_value="Physical size: 1080x1920"),
+            patch.object(journey, "dump_tree", return_value=root),
+        ):
+            with self.assertRaisesRegex(ValueError, "Unknown page swipe direction"):
+                journey.swipe_page_body("sideways")
+
+
+class ExploreNormalizationTests(unittest.TestCase):
+    def test_return_to_explore_asserts_only_the_page_header(self) -> None:
+        # On shorter viewports the Stays card starts below the fold even at page
+        # top, so requiring the header and the Stays CTA in one hierarchy asked
+        # for a screen Explore never renders. The scroll-aware tapper reaches the
+        # CTA instead.
+        with (
+            patch.object(journey, "run_adb"),
+            patch.object(
+                journey, "wait_for_text_scrolling_to_top", return_value=""
+            ) as restore,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.return_to_explore()
+
+        self.assertEqual(restore.call_args.args, ("Make more of the journey.",))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
