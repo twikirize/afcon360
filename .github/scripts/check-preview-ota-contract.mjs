@@ -7,6 +7,7 @@ const automatic = fs.readFileSync(path.join(root, ".github/workflows/user-previe
 const manual = fs.readFileSync(path.join(root, ".github/workflows/mobile-workspace.yml"), "utf8");
 const releaseGuide = fs.readFileSync(path.join(root, "mobile/docs/update_apk.md"), "utf8");
 const prePr = fs.readFileSync(path.join(root, "docs/engineering/PRE_PR_CHECKS.md"), "utf8");
+const workflowValidator = fs.readFileSync(path.join(root, ".github/workflows/validate-mobile-workflow.yml"), "utf8");
 
 const failures = [];
 function check(label, condition) {
@@ -52,6 +53,7 @@ check("update guide explains both publishers and duplicate protection", includes
 check("update guide distinguishes OTA from Metro and disposable APK tests", releaseGuide.toLowerCase().includes("no metro") && includes(releaseGuide, "disposable APK"));
 check("update guide states backend assets are not delivered by OTA", includes(releaseGuide, "Flask") && releaseGuide.toLowerCase().includes("backend changes are separate"));
 check("pre-PR checklist describes the shared dual-publisher contract", includes(prePr, "shared-user-preview-ota.yml") && includes(prePr, "force_preview_ota_republish"));
+check("actionlint parses both callers and the shared reusable workflow", includes(workflowValidator, ".github/workflows/user-preview-ota-update.yml") && includes(workflowValidator, ".github/workflows/shared-user-preview-ota.yml"));
 
 if (failures.length) {
   console.error("\nPreview OTA publisher contract failed " + failures.length + " check(s).");
