@@ -273,27 +273,55 @@ If any APK-only item changed: bump `version` in `apps/user/app.config.ts`, then 
 
 `android.versionCode` in `app.config.ts` is ignored because `cli.appVersionSource` is `remote`; EAS increments the remote value.
 
-### B4. Before publishing an OTA
+### B4. Before publishing a Preview OTA
 
-- [ ] `version` in `app.config.ts` is unchanged since the installed binary was built.
-- [ ] The channel's runtime matches that version: `eas channel:view preview`.
-- [ ] The publish names channel, environment and platform explicitly:
+Two publishing entry points are intentionally supported. **They must remain harmonised through one shared
+release procedure; do not remove either route merely to avoid duplicate publishes.**
 
-  ```powershell
-  eas update --channel preview --environment preview --platform android --message "describe the change"
-  ```
+| Route | Trigger | Workflow | Purpose |
+|---|---|---|---|
+| **Automatic** | Qualifying push/merge to `feat/native-user-app-integration-20261108` | `.github/workflows/user-preview-ota-update.yml` | Normal delivery after reviewed changes reach the canonical branch |
+| **Manual** | GitHub Actions workflow dispatch with `publish_preview_ota=true` | `.github/workflows/mobile-workspace.yml` | Deliberate or immediate publication of the selected canonical-branch revision |
 
-- [ ] `eas update:list --branch preview --platform android` lists a group whose runtime equals the installed binary's. It takes `--branch`, not `--channel`.
-- [ ] The **published manifest** declares the preview identity, not just the CLI printing a group ID. A publish from a shell without B1 ships a bundle that hides its own Connection settings:
+Both wrappers must call `.github/workflows/shared/ota-release-procedure.yml`. This reusable workflow is the single source
+of truth for Preview OTA eligibility, validation, project/API identity, channel, platform, duplicate protection and publication.
+The static contract test is `.github/scripts/check-preview-ota-contract.mjs`; it runs in Mobile workspace CI.
 
-  ```powershell
-  $u = "https://u.expo.dev/20708e30-4640-4b88-9615-38412f47e811"
-  curl.exe -s -o "$env:TEMP\manifest.json" -H "expo-platform: android" -H "expo-protocol-version: 1" -H "expo-runtime-version: <installed version>" -H "expo-channel-name: preview" -H "accept: multipart/mixed,application/expo+json,application/json" $u
-  Select-String -LiteralPath "$env:TEMP\manifest.json" -Pattern '"allowServerSelection":\s*\w+|"name":"[^"]*"'
-  ```
+**Shared release contract**
 
-  Expect `"name":"AFCON360 Preview"` and `"allowServerSelection":true`. The endpoint returns 406 unless the accept header names `multipart/mixed`.
-- [ ] The device shows the new code after **two** launches. `checkAutomatically: "ON_LOAD"` with `fallbackToCacheTimeout: 0` downloads on the first launch and applies on the second, so a single reopen legitimately shows nothing.
+- [ ] The source is the exact commit being validated and published.
+- [ ] The complete change range is classified. The automatic route passes the push `before` SHA; the manual route accepts `ota_base_sha` when the selected source contains multiple unshipped commits or when a new native APK establishes a new compatibility baseline. If left blank, manual uses the selected commit's first parent.
+- [ ] Any native-incompatible change in the selected range blocks OTA. This includes app config, EAS build profiles, native modules/plugins/code, dependency manifests and lockfiles. A compatible APK/runtime must be built and installed before the release baseline is advanced.
+- [ ] Expo dependency compatibility, User TypeScript, Android export and iOS export checks pass.
+- [ ] Resolved Expo config is verified as AFCON360 Preview: package `space.pamoja.afcon360.user.preview`, server selection enabled, configured EAS project and Preview channel.
+- [ ] Preview API target is exactly `https://www.pamoja.space`.
+- [ ] The published runtime matches the currently installed Preview binary. Current Preview runtime is `1.0.3`; the shared workflow pins this value and must be updated only after a matching Preview APK has been built and installed.
+- [ ] EAS target is exactly channel `preview`, environment `preview`, platform `all`.
+- [ ] Both routes use the same `AFCON360_USER_EAS_PROJECT_ID` repository variable and `EXPO_TOKEN` repository secret.
+- [ ] Automatic and manual runs serialize on one Preview release lane. The shared procedure searches the Preview update history for the exact Git SHA and skips an accidental duplicate.
+- [ ] The manual-only `force_preview_ota_republish` input defaults to `false`. Set it to `true` only when deliberately republishing a SHA that is already in Preview history.
+
+**Automatic route**
+
+1. A qualifying source push reaches `feat/native-user-app-integration-20261108`.
+2. `user-preview-ota-update.yml` passes the exact pushed SHA and the push's `before` SHA to the shared workflow.
+3. The shared workflow validates, then publishes only when eligible and not already published.
+
+**Manual route**
+
+1. Open **Actions → Mobile workspace CI → Run workflow** on `feat/native-user-app-integration-20261108`.
+2. Set `publish_preview_ota=true`.
+3. Leave `ota_base_sha` blank for a single-commit change; otherwise supply the full ancestor SHA before the complete range being published.
+4. Leave `force_preview_ota_republish=false` unless an intentional repeat publication is required.
+5. The workflow must pass its pre-build backend/session-security tests and the shared release gates before publishing.
+
+**Delivery and backend boundaries**
+
+- [ ] The Preview app receives the update through EAS OTA; Metro is not used for this physical-phone release.
+- [ ] A disposable APK used by the authenticated Android CI journey is test infrastructure, not the phone delivery method.
+- [ ] The local-first Metro development-client APK and its Metro qualification job are separate. A skipped Metro APK job does not mean that the Preview OTA path failed or that the Preview app is being served by Metro.
+- [ ] Backend changes are deployed separately. OTA cannot install Flask code, the GEO tile proxy, or server-hosted Leaflet files; deploy and verify those backend resources before publishing app code that depends on them.
+- [ ] The phone receives a compatible update while online; verify the new code after the required download/apply launch cycle.
 
 ### B5. Before and after building an APK
 
