@@ -959,6 +959,26 @@ def wait_for_android_package_manager(timeout: int = 120, stable_checks: int = 3)
     )
 
 
+def grant_ride_location_permission() -> None:
+    """Settle ride location before launch.
+
+    RideScreen asks for "while using the app" location once when the booking
+    screen opens. That is correct first-run behaviour, but the sheet would land
+    on top of the resting booking card this journey asserts, so the answer is
+    recorded before the app is started.
+    """
+    for permission in (
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+    ):
+        output = run_adb("shell", "pm", "grant", PACKAGE, permission, check=False).strip()
+        print(
+            "ANDROID_RIDE_LOCATION_PERMISSION: "
+            f"{permission.rsplit('.', 1)[-1]} -> {output or 'granted'}",
+            flush=True,
+        )
+
+
 def install_user_apk_with_retries(apk_path: str, attempts: int = 3) -> None:
     """Retry only when Android's Package Manager Binder service has broken."""
     for attempt in range(1, attempts + 1):
@@ -996,6 +1016,7 @@ def main() -> None:
     wait_for_android_package_manager()
     run_adb("reverse", "tcp:5000", "tcp:5000")
     install_user_apk_with_retries(APK_PATH)
+    grant_ride_location_permission()
     run_adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
     wait_for_text("Make every", "THE WORLD, OPEN TO YOU", timeout=45, label="signed-out curated Pamoja Home")

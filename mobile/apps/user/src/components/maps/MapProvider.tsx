@@ -58,7 +58,10 @@ html,body,#map{height:100%;width:100%;margin:0;background:#dfe7e0}
   function send(value){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(value));}
   if(!window.L){send({type:'map_library_error'});return;}
   var map=L.map('map',{zoomControl:false,attributionControl:true,zoomSnap:0.5}).setView([0.3136,32.5811],16);
-  map.locate({setView:true,maxZoom:16});
+  // No locate() here. It runs navigator.geolocation inside the WebView, which
+  // Android surfaces as the app-level permission sheet the moment the ride
+  // screen mounts. RideScreen asks once; the explicit "Use my current
+  // location" control is the only path that reads a position.
   L.control.zoom({position:'bottomright'}).addTo(map);
   var tiles=L.tileLayer('/geo/api/tiles/{z}/{x}/{y}.png',{
     maxZoom:19,
