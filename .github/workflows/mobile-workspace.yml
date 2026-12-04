@@ -21,7 +21,6 @@ on:
       - "docs/engineering/AFCON360_MOBILE_UPDATE_REBUILD_CONSTITUTION.md"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [feat/native-user-app-integration-20261108]
     paths:
       - "mobile/apps/user/**"
       - "mobile/packages/**"
@@ -829,7 +828,8 @@ jobs:
           USER_APK_CACHE_MATCHED_KEY: ${{ steps.user-apk-cache.outputs.cache-matched-key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
-          FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true }}
+          # PRs must embed the exact candidate JS bundle in a disposable APK; do not rely on an EAS update for CI validation.
+          FORCE_USER_APK_REBUILD: ${{ github.event_name == 'pull_request' || inputs.force_apk_rebuild == true }}
         run: |
           set -euo pipefail
           echo "reusable=false" >> "$GITHUB_OUTPUT"
@@ -1139,7 +1139,8 @@ jobs:
           cat mobile-e2e-evidence/user-e2e-build-info.txt
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
-        if: needs.classify-user-changes.outputs.ota == 'true'
+        # Pull requests build the current JS into a disposable APK; EAS channel publication is not part of PR validation.
+        if: needs.classify-user-changes.outputs.ota == 'true' && github.event_name != 'pull_request'
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
