@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(process.cwd(), "..");
-const shared = fs.readFileSync(path.join(root, ".github/workflows/shared/ota-release-procedure.yml"), "utf8");
+const shared = fs.readFileSync(path.join(root, ".github/workflows/shared-user-preview-ota.yml"), "utf8");
 const automatic = fs.readFileSync(path.join(root, ".github/workflows/user-preview-ota-update.yml"), "utf8");
 const manual = fs.readFileSync(path.join(root, ".github/workflows/mobile-workspace.yml"), "utf8");
 const releaseGuide = fs.readFileSync(path.join(root, "mobile/docs/update_apk.md"), "utf8");
@@ -16,7 +16,7 @@ function check(label, condition) {
 function includes(source, fragment) {
   return source.includes(fragment);
 }
-const reusable = "./.github/workflows/shared/ota-release-procedure.yml";
+const reusable = "./.github/workflows/shared-user-preview-ota.yml";
 const gh = "$" + "{{";
 
 check("shared workflow is callable via workflow_call", includes(shared, "workflow_call:"));
