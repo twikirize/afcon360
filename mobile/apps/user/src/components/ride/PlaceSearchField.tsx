@@ -29,13 +29,16 @@ type PlaceSearchFieldProps = {
   /** Lets the host screen react to the software keyboard taking the window. */
   onFocus?: () => void;
   onBlur?: () => void;
+  /** True when the current value is already a resolved Place selected elsewhere
+   *  on the screen (for example, from the rider's saved recent destinations). */
+  resolved?: boolean;
   /** Hides the label row above the input. The host screen names the field in
    *  the search header instead, which is what keeps a resting bar one line
    *  tall and its full width free for the value. */
   compact?: boolean;
 };
 
-export function PlaceSearchField({ label, value, placeholder, onValue, onSelect, accessory, leading, trailing, inputRef, onFocus, onBlur, compact = false }: PlaceSearchFieldProps) {
+export function PlaceSearchField({ label, value, placeholder, onValue, onSelect, accessory, leading, trailing, inputRef, onFocus, onBlur, compact = false, resolved = false }: PlaceSearchFieldProps) {
   const [searchState, setSearchState] = useState<PlaceSearchState>(EMPTY_PLACE_SEARCH_STATE);
   const selectedLabelQuery = useRef<string | null>(null);
   const query = value.trim().replace(/\s+/g, " ");
@@ -46,6 +49,12 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
 
   useEffect(() => {
     if (query.length < 2) {
+      setSearchState({ ...EMPTY_PLACE_SEARCH_STATE, query: queryKey });
+      return;
+    }
+
+    if (resolved) {
+      selectedLabelQuery.current = queryKey;
       setSearchState({ ...EMPTY_PLACE_SEARCH_STATE, query: queryKey });
       return;
     }
@@ -117,7 +126,7 @@ export function PlaceSearchField({ label, value, placeholder, onValue, onSelect,
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, queryKey]);
+  }, [query, queryKey, resolved]);
 
   const isUnavailableForTransport = (candidate: GeocodeCandidate) =>
     candidate.service_area?.enabled === true && candidate.service_area.supported === false;
