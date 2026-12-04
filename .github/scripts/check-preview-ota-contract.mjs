@@ -33,7 +33,7 @@ check("manual route exposes an explicit republish override", includes(manual, "f
 check("shared classifier compares the selected base to the exact selected source", includes(shared, 'git diff --name-only "$BASE" "$SOURCE"') && includes(shared, 'git merge-base --is-ancestor "$BASE" "$SOURCE"'));
 check("shared classifier blocks native-incompatible files", includes(shared, "native_exact") && includes(shared, "native_prefixes") && includes(shared, "native_extensions"));
 check("shared release gates typecheck and export both platforms", includes(shared, "pnpm user:typecheck") && includes(shared, "--platform android") && includes(shared, "--platform ios"));
-check("shared release gates verify the pinned installed Preview runtime", includes(shared, 'EXPECTED_PREVIEW_RUNTIME_VERSION: "1.0.3"') && includes(shared, "runtimeMatchesInstalledPreview"));
+check("shared release gates verify the pinned installed Preview runtime", includes(shared, 'EXPECTED_PREVIEW_RUNTIME_VERSION: "1.0.3"') && includes(shared, "runtimeMatchesInstalledPreview") && includes(shared, 'runtimePolicyUsesAppVersion: config.runtimeVersion?.policy === "appVersion"'));
 check("shared release gates enforce Preview identity and live API", includes(shared, "AFCON360 Preview") && includes(shared, "https://www.pamoja.space") && includes(shared, 'requestHeaders?.["expo-channel-name"]'));
 check("both entry paths serialize on one Preview release lane", includes(shared, "group: afcon360-user-preview-ota"));
 check("shared release checks EAS history before publishing", includes(shared, "eas-cli@latest update:list") && includes(shared, "duplicate=true") && includes(shared, "FORCE_REPUBLISH"));
