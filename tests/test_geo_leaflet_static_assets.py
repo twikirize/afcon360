@@ -6,6 +6,11 @@ def test_geo_blueprint_serves_vendored_leaflet(app, admin_client):
     routes = (
         "/geo/static/vendor/leaflet/1.9.4/leaflet.js",
         "/geo/static/vendor/leaflet/1.9.4/leaflet.css",
+        "/geo/static/vendor/leaflet/1.9.4/images/marker-icon.png",
+        "/geo/static/vendor/leaflet/1.9.4/images/marker-icon-2x.png",
+        "/geo/static/vendor/leaflet/1.9.4/images/marker-shadow.png",
+        "/geo/static/vendor/leaflet/1.9.4/images/layers.png",
+        "/geo/static/vendor/leaflet/1.9.4/images/layers-2x.png",
     )
 
     with preserved_module_flags(app):
