@@ -350,7 +350,7 @@ jobs:
             report="/tmp/preview-updates-${offset}.json"
             npx --yes eas-cli@latest update:list \
               --branch preview \
-              --platform android \
+              --platform all \
               --limit 50 \
               --offset "$offset" \
               --json > "$report"
