@@ -55,10 +55,17 @@ export function RideScreen() {
   const [dropoffText, setDropoffText] = useState("");
   const [pickup, setPickup] = useState<Place | null>(null);
   const [dropoff, setDropoff] = useState<Place | null>(null);
-  const [recentDestinations, setRecentDestinations] = useState<Place[]>([]);
   // Recents are scoped to the signed-in rider on this device; a guest never
-  // inherits another account's places.
+  // inherits another account's places. Carry the scope with the loaded value
+  // so an account switch cannot briefly render the previous rider's places.
   const recentScope = user?.public_id || "guest";
+  const [recentDestinationState, setRecentDestinationState] = useState<{
+    scope: string;
+    items: Place[];
+  }>({ scope: recentScope, items: [] });
+  const recentDestinations = recentDestinationState.scope === recentScope
+    ? recentDestinationState.items
+    : [];
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [reverseAttribution, setReverseAttribution] = useState<string | null>(null);
@@ -91,7 +98,7 @@ export function RideScreen() {
   useEffect(() => {
     let active = true;
     void loadRecentDestinations(recentScope).then(items => {
-      if (active) setRecentDestinations(items);
+      if (active) setRecentDestinationState({ scope: recentScope, items });
     });
     return () => {
       active = false;
@@ -125,7 +132,9 @@ export function RideScreen() {
       // Store only a real, resolved destination — not the transient
       // "Pinned location" placeholder that appears while reverse geocoding.
       if (place.source !== "map" || place.label !== "Pinned location") {
-        void rememberDestination(recentScope, place).then(items => setRecentDestinations(items));
+        void rememberDestination(recentScope, place).then(items => {
+          setRecentDestinationState({ scope: recentScope, items });
+        });
       }
     }
     resetCommitment();
