@@ -116,7 +116,6 @@ export function RideWhere({
   // room and the sheet keeps only its action bar, so the results the rider is
   // reading and the next step both stay on screen.
   const [activeField, setActiveField] = useState<"pickup" | "destination" | null>(null);
-  const searchMode = activeField !== null;
 
   const pickupInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const dropoffInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -137,6 +136,10 @@ export function RideWhere({
   // keyboard, so the overlay lifts by whatever the keyboard covers. When a
   // device does resize the window, the shrink is subtracted and nothing doubles.
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // A field can retain focus on Android even when the IME is not visible.
+  // Do not expand the search card or hide the booking sheet in that state:
+  // search mode is for an active on-screen keyboard, not focus by itself.
+  const searchMode = activeField !== null && keyboardHeight > 0;
   const idleWindowHeight = useRef(height);
   useEffect(() => {
     if (keyboardHeight === 0) idleWindowHeight.current = height;
