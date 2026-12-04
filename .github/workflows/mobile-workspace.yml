@@ -679,6 +679,44 @@ jobs:
               )
           PY
 
+      - name: Run destination-suggestion backend tests against PR source
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/afcon360_destination_suggestions_test
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/afcon360_destination_suggestions_test
+        run: |
+          python - <<'PY'
+          from sqlalchemy import create_engine, text
+
+          database_name = "afcon360_destination_suggestions_test"
+          admin = create_engine(
+              "postgresql://postgres:postgres@localhost:5432/postgres",
+              isolation_level="AUTOCOMMIT",
+          )
+          try:
+              with admin.connect() as connection:
+                  exists = connection.execute(
+                      text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                      {"name": database_name},
+                  ).scalar()
+                  if not exists:
+                      connection.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+          finally:
+              admin.dispose()
+          PY
+          # Use the PR checkout and its Alembic heads, not backend-main. These
+          # tests exercise the destination-suggestion service and route added
+          # by this PR; a main-only backend test cannot validate that code.
+          python -m flask --app 'app:create_app()' db upgrade
+          python - <<'PY'
+          from app import create_app
+          from app.models.system_config import SystemConfig
+
+          app = create_app()
+          with app.app_context():
+              SystemConfig.initialize_defaults()
+          PY
+          python -m pytest -q tests/transport/test_destination_suggestions.py
+
       - name: Seed one synthetic, non-MFA AFCON360 User
         run: python mobile/scripts/mobile-user-e2e-backend.py seed
 
