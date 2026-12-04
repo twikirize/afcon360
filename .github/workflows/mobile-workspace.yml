@@ -497,69 +497,24 @@ jobs:
           echo "PASS: Android native config plugins executed and DevLauncher fallback patch was applied."
 
   publish-preview-ota:
-    name: Publish User OTA update to preview channel
-    needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
+    name: Publish User OTA update to preview channel (manual)
+    uses: ./.github/workflows/shared/ota-release-procedure.yml
+    with:
+      git-ref: ${{ github.ref }}
+      message-suffix: "manual"
+      publish-channel: "preview"
+      publish-environment: "preview"
+      publish-platform: "all"
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      AFCON360_USER_EAS_PROJECT_ID: ${{ secrets.AFCON360_USER_EAS_PROJECT_ID }}
+    # Only run on manual dispatch with the flag enabled
     if: >-
       ${{
-        needs.classify-user-changes.outputs.ota == 'true' &&
-        needs.classify-user-changes.outputs.native != 'true' &&
-        needs.mobile-typecheck.result == 'success' &&
-        needs.user-prebuild-tests.result == 'success' &&
         github.event_name == 'workflow_dispatch' &&
-        github.ref_name == 'feat/native-user-app-integration-20261108' &&
-        inputs.publish_preview_ota == true
+        inputs.publish_preview_ota == true &&
+        github.ref_name == 'feat/native-user-app-integration-20261108'
       }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile
-    env:
-      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-      EXPO_NO_TELEMETRY: "1"
-      AFCON360_PREVIEW_BUILD: "true"
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22.13.1"
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10.12.4
-          run_install: false
-
-      - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
-
-      - name: Check EAS publishing credentials
-        id: eas-credentials
-        shell: bash
-        run: |
-          if [ -z "${EXPO_TOKEN:-}" ] || [ -z "${AFCON360_USER_EAS_PROJECT_ID:-}" ]; then
-            echo "::warning::Preview OTA was not published. Configure the EXPO_TOKEN secret and AFCON360_USER_EAS_PROJECT_ID repository variable."
-            echo "No OTA was published because EAS publishing credentials are incomplete." >> "$GITHUB_STEP_SUMMARY"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Publish JavaScript update to the preview channel
-        if: steps.eas-credentials.outputs.ready == 'true'
-        working-directory: mobile/apps/user
-        env:
-          AFCON360_PREVIEW_BUILD: "true"
-        run: >-
-          npx --yes eas-cli@latest update
-          --branch preview
-          --environment preview
-          --platform all
-          --message "AFCON360 User preview OTA ${GITHUB_SHA}"
-          --non-interactive
-
 
   user-prebuild-tests:
     name: User pre-build backend integration and session-security tests

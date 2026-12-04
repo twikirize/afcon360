@@ -1,0 +1,284 @@
+name: Shared OTA Release Procedure
+
+on:
+  workflow_call:
+    inputs:
+      git-ref:
+        description: "Git ref to checkout and publish (e.g., refs/heads/feat/native-user-app-integration-20261108 or a commit SHA)"
+        required: true
+        type: string
+      message-suffix:
+        description: "Optional suffix for the OTA message (e.g., 'manual' or 'auto')"
+        required: false
+        type: string
+        default: "auto"
+      publish-channel:
+        description: "EAS channel to publish to"
+        required: false
+        type: string
+        default: "preview"
+      publish-environment:
+        description: "EAS environment to publish to"
+        required: false
+        type: string
+        default: "preview"
+      publish-platform:
+        description: "Platform(s) to publish for"
+        required: false
+        type: string
+        default: "all"
+    secrets:
+      EXPO_TOKEN:
+        required: true
+      AFCON360_USER_EAS_PROJECT_ID:
+        required: true
+
+    outputs:
+      published-sha:
+        description: "Git SHA that was published"
+        value: ${{ jobs.ota-release.outputs.published-sha }}
+      published-group:
+        description: "EAS update group ID"
+        value: ${{ jobs.ota-release.outputs.published-group }}
+      published-runtime:
+        description: "Runtime version of published update"
+        value: ${{ jobs.ota-release.outputs.published-runtime }}
+
+jobs:
+  # Shared eligibility check: reject native-incompatible changes
+  check-eligibility:
+    name: Check OTA eligibility
+    runs-on: ubuntu-latest
+    outputs:
+      ota-compatible: ${{ steps.classify.outputs.ota }}
+      native-changes: ${{ steps.classify.outputs.native }}
+      e2e-harness: ${{ steps.classify.outputs.e2e_harness }}
+    steps:
+      - name: Check out source at input ref
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.git-ref }}
+
+      - name: Classify changed User files
+        id: classify
+        working-directory: mobile
+        run: |
+          # This mirrors the classify-user-changes job logic
+          # We check if there are native-incompatible changes
+          git diff --name-only HEAD~1..HEAD | grep -E '(app\.config\.ts|eas\.json|package\.json|pnpm-lock\.yaml|\.java$|\.kt$|\.swift$|\.mm$|\.h$|\.m$|android/|ios/)' && {
+            echo "native=true" >> $GITHUB_OUTPUT
+            echo "ota=false" >> $GITHUB_OUTPUT
+            echo "e2e_harness=false" >> $GITHUB_OUTPUT
+            exit 0
+          }
+          # Check for OTA-compatible changes
+          git diff --name-only HEAD~1..HEAD | grep -E '(mobile/apps/user/app/|mobile/apps/user/src/|mobile/apps/user/assets/|mobile/packages/core/src/|mobile/packages/core/assets/|mobile/packages/ui/src/|mobile/packages/ui/assets/)' && {
+            echo "native=false" >> $GITHUB_OUTPUT
+            echo "ota=true" >> $GITHUB_OUTPUT
+            echo "e2e_harness=false" >> $GITHUB_OUTPUT
+            exit 0
+          }
+          echo "native=false" >> $GITHUB_OUTPUT
+          echo "ota=false" >> $GITHUB_OUTPUT
+          echo "e2e_harness=false" >> $GITHUB_OUTPUT
+
+  # Shared release gate validation
+  validate-release-gates:
+    name: Validate release gates
+    needs: check-eligibility
+    if: ${{ needs.check-eligibility.outputs.ota-compatible == 'true' && needs.check-eligibility.outputs.native-changes == 'false' }}
+    runs-on: ubuntu-latest
+    outputs:
+      typecheck-passed: ${{ steps.typecheck.outputs.passed }}
+      export-android-passed: ${{ steps.export-android.outputs.passed }}
+      export-ios-passed: ${{ steps.export-ios.outputs.passed }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.git-ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Install workspace dependencies
+        working-directory: mobile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Type-check User app
+        id: typecheck
+        run: |
+          cd mobile
+          if pnpm user:typecheck; then
+            echo "passed=true" >> $GITHUB_OUTPUT
+          else
+            echo "passed=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Export User app for Android
+        id: export-android
+        run: |
+          cd mobile
+          if pnpm --filter @afcon360/user-app exec expo export --platform android --output-dir /tmp/afcon360-user-android; then
+            echo "passed=true" >> $GITHUB_OUTPUT
+          else
+            echo "passed=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Export User app for iOS
+        id: export-ios
+        run: |
+          cd mobile
+          if pnpm --filter @afcon360/user-app exec expo export --platform ios --output-dir /tmp/afcon360-user-ios; then
+            echo "passed=true" >> $GITHUB_OUTPUT
+          else
+            echo "passed=false" >> $GITHUB_OUTPUT
+            exit 1
+          fi
+
+      - name: Verify Expo SDK dependency compatibility
+        run: |
+          cd mobile
+          pnpm --filter @afcon360/user-app exec expo install --check
+
+  # Shared OTA publishing job
+  ota-release:
+    name: Publish OTA to Preview channel
+    needs: [check-eligibility, validate-release-gates]
+    if: ${{ needs.check-eligibility.outputs.ota-compatible == 'true' && needs.check-eligibility.outputs.native-changes == 'false' && needs.validate-release-gates.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      AFCON360_USER_EAS_PROJECT_ID: ${{ secrets.AFCON360_USER_EAS_PROJECT_ID }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    outputs:
+      published-sha: ${{ steps.publish.outputs.published-sha }}
+      published-group: ${{ steps.publish.outputs.published-group }}
+      published-runtime: ${{ steps.publish.outputs.published-runtime }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.git-ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Install workspace dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Verify Expo SDK dependency compatibility
+        run: pnpm --filter @afcon360/user-app exec expo install --check
+
+      - name: Set deterministic API target for Preview builds
+        working-directory: mobile/apps/user
+        run: |
+          set -euo pipefail
+          # Deterministic API target: always use the production Pamoja API for Preview builds
+          # This is set in the EAS project config and is the single source of truth
+          npx --yes eas-cli@latest env:set \
+            --name EXPO_PUBLIC_API_BASE_URL \
+            --value "https://www.pamoja.space" \
+            --environment preview \
+            --scope project \
+            --visibility plaintext \
+            --non-interactive
+
+      - name: Ensure preview channel and branch are aligned
+        working-directory: mobile/apps/user
+        run: |
+          set -euo pipefail
+          npx --yes eas-cli@latest branch:view preview --json >/dev/null 2>&1 || npx --yes eas-cli@latest branch:create preview --non-interactive
+          npx --yes eas-cli@latest channel:view preview --json >/dev/null 2>&1 || npx --yes eas-cli@latest channel:create preview --non-interactive
+          npx --yes eas-cli@latest channel:edit preview --branch preview --non-interactive
+
+      - name: Validate EAS credentials
+        id: eas-credentials
+        run: |
+          set -euo pipefail
+          test -n "${EXPO_TOKEN:-}" || { echo "::error::EXPO_TOKEN secret is required"; exit 1; }
+          test -n "${AFCON360_USER_EAS_PROJECT_ID:-}" || { echo "::error::AFCON360_USER_EAS_PROJECT_ID secret is required"; exit 1; }
+          [[ "${AFCON360_USER_EAS_PROJECT_ID}" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "::error::AFCON360_USER_EAS_PROJECT_ID must be a valid UUID"; exit 1; }
+          test -n "${EXPO_TOKEN:-}" || { echo "::error::EXPO_TOKEN secret is required"; exit 1; }
+          echo "ready=true" >> $GITHUB_OUTPUT
+
+      - name: Check for existing published commit (deduplication)
+        id: dedup-check
+        if: steps.eas-credentials.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          SHA="${{ github.sha }}"
+          # Check if this exact commit has already been published to the preview channel
+          npx --yes eas-cli@latest update:list --branch preview --platform android --limit 20 --json > /tmp/update-list.json
+          # Check if this SHA is already in the published list
+          if grep -q "${{ github.sha }}" /tmp/update-list.json; then
+            echo "duplicate=true" >> $GITHUB_OUTPUT
+            echo "Existing publish found for this commit. Skipping to prevent duplicate release." >> $GITHUB_STEP_SUMMARY
+          else
+            echo "duplicate=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Publish User JavaScript and asset update to Preview channel
+        id: publish
+        if: steps.eas-credentials.outputs.ready == 'true' && steps.dedup-check.outputs.duplicate != 'true'
+        working-directory: mobile/apps/user
+        run: |
+          set -euo pipefail
+          MSG="AFCON360 User preview OTA ${{ github.sha }}"
+          if [ "${{ inputs.message-suffix }}" != "auto" ]; then
+            MSG="${MSG} (${{ inputs.message-suffix }})"
+          fi
+          npx --yes eas-cli@latest update \
+            --branch preview \
+            --environment preview \
+            --platform all \
+            --message "${MSG}" \
+            --non-interactive
+
+      - name: Capture published update metadata
+        if: steps.eas-credentials.outputs.ready == 'true' && steps.dedup-check.outputs.duplicate != 'true'
+        run: |
+          set -euo pipefail
+          npx --yes eas-cli@latest update:list --branch preview --platform android --limit 5 --json > /tmp/latest-update.json
+          # Extract the latest update group and runtime
+          GROUP=$(node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync('/tmp/latest-update.json')); const g=d[0]?.group||d[0]?.groupId; console.log(g||'')")
+          RUNTIME=$(node -e "const fs=require('fs'); const d=JSON.parse(fs.readFileSync('/tmp/latest-update.json')); const r=d[0]?.runtimeVersion||d[0]?.runtime_version; console.log(r||'')")
+          echo "published-sha=${{ github.sha }}" >> $GITHUB_OUTPUT
+          echo "published-group=${GROUP}" >> $GITHUB_OUTPUT
+          echo "published-runtime=${RUNTIME}" >> $GITHUB_OUTPUT
+
+      - name: Report duplicate skip
+        if: steps.dedup-check.outputs.duplicate == 'true'
+        run: |
+          echo "Skipping publish: commit ${{ github.sha }} already published to preview channel." >> $GITHUB_STEP_SUMMARY
+          echo "published-sha=${{ github.sha }}" >> $GITHUB_OUTPUT
+          echo "published-group=duplicate-skipped" >> $GITHUB_OUTPUT
+          echo "published-runtime=duplicate-skipped" >> $GITHUB_OUTPUT
+
+  # Concurrency control to prevent concurrent publishes
+  concurrency:
+    group: afcon360-ota-preview-${{ inputs.git-ref }}
+    cancel-in-progress: false
