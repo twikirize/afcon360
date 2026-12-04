@@ -37,7 +37,7 @@ check("shared release gates typecheck and export both platforms", includes(share
 check("shared release gates verify the pinned installed Preview runtime", includes(shared, 'EXPECTED_PREVIEW_RUNTIME_VERSION: "1.0.3"') && includes(shared, "runtimeMatchesInstalledPreview") && includes(shared, 'runtimePolicyUsesAppVersion: config.runtimeVersion?.policy === "appVersion"'));
 check("shared release gates enforce Preview identity and live API", includes(shared, "AFCON360 Preview") && includes(shared, "https://www.pamoja.space") && includes(shared, 'requestHeaders?.["expo-channel-name"]'));
 check("both entry paths serialize on one Preview release lane", includes(shared, "group: afcon360-user-preview-ota"));
-check("shared release checks EAS history before publishing", includes(shared, "eas-cli@latest update:list") && includes(shared, "duplicate=true") && includes(shared, "FORCE_REPUBLISH"));
+check("shared release checks the documented EAS currentPage history before publishing", includes(shared, "eas-cli@latest update:list") && includes(shared, "root.currentPage") && includes(shared, "duplicate=true") && includes(shared, "FORCE_REPUBLISH"));
 const publishCommand = "npx --yes eas-cli@latest update " + String.fromCharCode(92) + "\n            --channel preview";
 check("exactly one publisher command exists in shared procedure", shared.includes(publishCommand) && shared.indexOf(publishCommand) === shared.lastIndexOf(publishCommand));
 const manualPublisherStart = manual.indexOf("  publish-preview-ota:");
