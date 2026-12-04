@@ -189,6 +189,19 @@ if (
   );
 }
 
+const e2eBackend = fs.readFileSync(
+  path.join(root, "scripts/mobile-user-e2e-backend.py"),
+  "utf8"
+);
+if (
+  !e2eBackend.includes('query_key = "".join(character for character in query if character.isalnum())') ||
+  !e2eBackend.includes('"afcon360e2edestination" in query_key')
+) {
+  missing.push(
+    "The GEO fixture must resolve both a typed synthetic token and the full place label returned by a recent-destination chip."
+  );
+}
+
 for (const legacy of contract.removedLegacyText ?? []) {
   if (journey.includes(legacy)) {
     missing.push("Android journey still expects removed legacy text: " + legacy);
