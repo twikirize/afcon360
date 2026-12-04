@@ -19,7 +19,7 @@ on:
       - "mobile/.npmrc"
       - ".github/workflows/mobile-workspace.yml"
       - ".github/workflows/user-preview-ota-update.yml"
-      - ".github/workflows/shared/ota-release-procedure.yml"
+      - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/scripts/check-preview-ota-contract.mjs"
       - "docs/engineering/AFCON360_MOBILE_UPDATE_REBUILD_CONSTITUTION.md"
   pull_request:
@@ -35,7 +35,7 @@ on:
       - "mobile/.npmrc"
       - ".github/workflows/mobile-workspace.yml"
       - ".github/workflows/user-preview-ota-update.yml"
-      - ".github/workflows/shared/ota-release-procedure.yml"
+      - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/scripts/check-preview-ota-contract.mjs"
       - "docs/engineering/AFCON360_MOBILE_UPDATE_REBUILD_CONSTITUTION.md"
   workflow_dispatch:
@@ -531,7 +531,7 @@ jobs:
         needs.mobile-typecheck.result == 'success' &&
         needs.user-prebuild-tests.result == 'success'
       }}
-    uses: ./.github/workflows/shared/ota-release-procedure.yml
+    uses: ./.github/workflows/shared-user-preview-ota.yml
     with:
       source_sha: ${{ github.sha }}
       base_sha: ${{ inputs.ota_base_sha }}
