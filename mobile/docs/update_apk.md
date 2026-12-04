@@ -253,7 +253,7 @@ bundle. **Both approved publishing routes are retained**, for different operatin
 | **Manual** | `workflow_dispatch` with `publish_preview_ota=true` | `.github/workflows/mobile-workspace.yml` | Deliberate or immediate publication of a selected, validated canonical-branch revision |
 
 Both wrappers call the single shared procedure:
-`.github/workflows/shared/ota-release-procedure.yml`.
+`.github/workflows/shared-user-preview-ota.yml`.
 
 That shared procedure is the release source of truth. Both routes use the same:
 
