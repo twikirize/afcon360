@@ -104,7 +104,11 @@ export function RideWhere({
   // navigation bar unless this screen owns the bottom inset itself.
   const insets = useSafeAreaInsets();
   const [activeField, setActiveField] = useState<"pickup" | "destination" | null>(null);
-  const searchMode = activeField !== null;
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Focus can survive an Android keyboard dismissal (or arrive without an IME
+  // being shown on older API levels). Search layout is active only while the
+  // software keyboard is actually visible, so the trip row and CTA stay usable.
+  const searchMode = activeField !== null && keyboardHeight > 0;
 
   // These heights are floors derived from what the sheet actually renders, never
   // ceilings, so a tall screen still gets the proportional sheet it was tuned on.
@@ -146,7 +150,6 @@ export function RideWhere({
   // This build draws edge to edge and its Android window is not resized for the
   // keyboard, so the overlay lifts by whatever the keyboard covers. When a
   // device does resize the window, the shrink is subtracted and nothing doubles.
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const idleWindowHeight = useRef(height);
   useEffect(() => {
     if (keyboardHeight === 0) idleWindowHeight.current = height;
