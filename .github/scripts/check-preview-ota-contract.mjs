@@ -40,7 +40,7 @@ check("shared release checks EAS history before publishing", includes(shared, "e
 const publishCommand = "npx --yes eas-cli@latest update " + String.fromCharCode(92) + "\n            --channel preview";
 check("exactly one publisher command exists in shared procedure", shared.includes(publishCommand) && shared.indexOf(publishCommand) === shared.lastIndexOf(publishCommand));
 const manualPublisherStart = manual.indexOf("  publish-preview-ota:");
-const manualPublisherEnd = manual.indexOf("\\n  user-prebuild-tests:", manualPublisherStart);
+const manualPublisherEnd = manual.indexOf("  user-prebuild-tests:", manualPublisherStart);
 const manualPublisherJob = manualPublisherStart >= 0 && manualPublisherEnd > manualPublisherStart
   ? manual.slice(manualPublisherStart, manualPublisherEnd)
   : "";
