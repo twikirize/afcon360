@@ -274,7 +274,7 @@ That shared procedure is the release source of truth. Both routes use the same:
 
 The manual workflow also runs the normal pre-build backend/session-security checks before the shared release procedure. Neither route publishes if the selected range contains native-incompatible changes. Such changes require a compatible native APK first; update the pinned Preview runtime only after that binary is built and installed.
 
-### 4.4 Automatic publish after a qualifying merge
+### 4.4 Automatic publishing after a qualifying merge
 
 1. A PR is merged or a qualifying change is pushed to `feat/native-user-app-integration-20261108`.
 2. The **User preview OTA update** workflow starts automatically.
