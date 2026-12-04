@@ -137,9 +137,15 @@ def start_geo_fixture_server() -> ThreadingHTTPServer:
                 self._json(404, {"error": "fixture route not found"})
                 return
             query = parse_qs(parsed.query).get("q", [""])[0].strip().lower()
+            # The normal typed-search path sends the synthetic token without
+            # spaces; a remembered destination chip re-resolves the full
+            # presentable label (including spaces and city/country). Match the
+            # same stable token in both forms so this fixture proves the real
+            # chip resolver rather than only the typed-query path.
+            query_key = "".join(character for character in query if character.isalnum())
             selected = (
-                places["pickup"] if "afcon360e2epickup" in query
-                else places["destination"] if "afcon360e2edestination" in query
+                places["pickup"] if "afcon360e2epickup" in query_key
+                else places["destination"] if "afcon360e2edestination" in query_key
                 else None
             )
             features = []
