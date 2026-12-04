@@ -85,6 +85,26 @@ if (
 }
 
 if (
+  !journey.includes("def page_scroll_band(") ||
+  !journey.includes("def swipe_page_body(") ||
+  !journey.includes("str(end_y), duration") ||
+  journey.includes("start_y = int(height * 0.82)") ||
+  !journeyTests.includes("test_android_17_band_is_measured_from_the_body")
+) {
+  missing.push(
+    "Android journey reveal gestures must be measured from the live scrollable body; a fixed display fraction starts below it on tall-inset screens."
+  );
+}
+
+if (
+  !journey.includes('wait_for_text_scrolling_to_top(\n            "Make more of the journey.",\n            timeout=20,')
+) {
+  missing.push(
+    "Explore normalization must assert only the page header; the Stays card is below the fold at page top on shorter viewports."
+  );
+}
+
+if (
   !journeyTests.includes("test_scroll_targets_inner_search_panel_not_outer_page") ||
   !journeyTests.includes("test_clipped_destination_is_revealed_before_it_is_tapped") ||
   !workflow.includes("python -m py_compile scripts/verify-user-authenticated-journey.py") ||
