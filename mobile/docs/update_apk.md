@@ -2,17 +2,24 @@
 
 A plain-English guide for developing, testing, and updating the Pamoja User app on Android.
 
-- Last updated: 26 November 2026
+- Last updated: 5 December 2026
 - Copied into this repository: 27 November 2026 (`mobile/docs/update_apk.md`)
 - Mobile project folder: `C:\Users\OBED\Desktop\afcon360-user-dev`
 - Backend project folder: `C:\Users\OBED\Desktop\afcon360_app`
 
-> **One fact in this guide is out of date: the runtime is 1.0.3, not 1.0.2.**
-> App version and preview runtime advanced to **1.0.3** (Android version code 16) on 27 November 2026,
-> because the rebuilt User home screen added three native modules: `react-native-svg`, `expo-blur` and
-> `expo-linear-gradient`. The 1.0.3 preview APK was built and installed that day. Wherever this guide
-> says `1.0.2`, read `1.0.3`; every mechanism described here is unchanged. See `../README.md`
-> ("Runtime version discipline: APK versus OTA").
+> **Current Preview runtime: 1.0.3.** The standalone Preview APK was rebuilt and installed at
+> version 1.0.3 (Android version code 16) after the native home-screen dependencies were added.
+> The release workflow pins this runtime and refuses to publish an OTA for a different runtime.
+>
+> **Important for the current phone rollout: no Metro.** The installed AFCON360 Preview app receives
+> compatible JavaScript updates through EAS OTA. Metro is only for the separate Developer app's local
+> coding loop; it is not part of this Preview release procedure. CI may run disposable APK-based tests,
+> but those APKs do not change the phone's delivery method.
+>
+> **Both Preview OTA publishers are intentional.** A qualifying push to the canonical Native User branch
+> can publish automatically. An authorised operator can also dispatch the manual publisher for a deliberate
+> release. Both use the same shared validation and publishing procedure; see section 4.3. They are not
+> competing implementations.
 >
 > **This guide is the procedure, not the gate.** Before a commit, and again before a build or publish,
 > run `docs/engineering/PRE_PR_CHECKS.md` (Part A for a commit, Part B for shipping). Commands run from
@@ -235,83 +242,65 @@ It is persistent: once the update is downloaded and applied, it works offline.
 | Native plugin or native code | No | Yes |
 | Backend/API only | No app update needed | No |
 
-### 4.3 How code reaches EAS
+### 4.3 How code reaches EAS — two harmonised publishers
 
-EAS does not watch GitHub or your laptop. Code reaches EAS only when something uploads it.
+EAS does not watch GitHub or your laptop. A workflow must validate and upload the selected JavaScript
+bundle. **Both approved publishing routes are retained**, for different operating needs:
 
-There are two uploaders:
+| Route | Trigger | Workflow | Use |
+|---|---|---|---|
+| **Automatic** | Qualifying push/merge to `feat/native-user-app-integration-20261108` | `.github/workflows/user-preview-ota-update.yml` | Normal delivery after reviewed changes reach the canonical branch |
+| **Manual** | `workflow_dispatch` with `publish_preview_ota=true` | `.github/workflows/mobile-workspace.yml` | Deliberate or immediate publication of a selected, validated canonical-branch revision |
 
-1. **Automatic (recommended): GitHub Actions**
-   - Merging or pushing to `feat/native-user-app-integration-20261108` triggers the workflow.
-   - Workflow file: `.github/workflows/user-preview-ota-update.yml`.
-   - It publishes to the `preview` channel.
-   - The update message includes the commit SHA.
+Both wrappers call the single shared procedure:
+`.github/workflows/shared-user-preview-ota.yml`.
 
-2. **Manual: your laptop**
-   - You run `eas update` from `mobile/apps/user`.
-   - It bundles the files currently on disk and uploads them.
-   - Useful when you want to test before merging.
+That shared procedure is the release source of truth. Both routes use the same:
 
-The automatic workflow only runs for these paths:
+- EAS project: `AFCON360_USER_EAS_PROJECT_ID` repository variable.
+- Publisher credential: `EXPO_TOKEN` repository secret.
+- Preview identity and runtime: package `space.pamoja.afcon360.user.preview`, runtime `1.0.3`.
+- API target: `https://www.pamoja.space`.
+- EAS target: channel `preview`, environment `preview`, platforms `all`.
+- Eligibility rules: JavaScript/assets may use OTA; native-incompatible changes are blocked.
+- Validation: Expo dependency check, User TypeScript check, Android and iOS exports, and resolved Preview identity/runtime verification.
+- Concurrency and duplicate protection: both publishers serialize on the same Preview release lane and check the EAS update history for the selected commit SHA.
 
-- `mobile/apps/user/app/**`
-- `mobile/apps/user/src/**`
-- `mobile/apps/user/assets/**`
-- `mobile/packages/core/src/**`
-- `mobile/packages/core/assets/**`
-- `mobile/packages/ui/src/**`
-- `mobile/packages/ui/assets/**`
+**Why keep both?** The automatic route handles ordinary release flow after a qualifying merge. The manual route is available when an operator has a reason to publish deliberately without waiting for a new merge event. One route does not replace the other.
 
-Changes to `app.config.ts`, `eas.json`, `package.json`, lockfiles, or native code do **not** trigger an OTA. Those need a new APK.
+**Duplicate handling:** when automatic and manual publishing target the same SHA, the first successful publisher wins. The other sees that the SHA is already in Preview history and skips. This avoids accidental duplicate updates. The manual workflow has `force_preview_ota_republish`, default `false`, for an intentional republish only.
 
-### 4.4 Automatic publish after a merge
+**Base SHA handling:** the automatic route classifies the complete push range using GitHub's `before` SHA. For a manual dispatch, `ota_base_sha` may be supplied when the selected branch tip contains several commits that should be classified together, or when a newly built/installed native APK establishes a new compatibility baseline. If left empty, the shared procedure uses the selected commit's first parent. A base SHA must be an ancestor of the selected commit.
 
-This is the normal flow:
+The manual workflow also runs the normal pre-build backend/session-security checks before the shared release procedure. Neither route publishes if the selected range contains native-incompatible changes. Such changes require a compatible native APK first; update the pinned Preview runtime only after that binary is built and installed.
 
-1. A PR is merged into `feat/native-user-app-integration-20261108`.
-2. GitHub Actions runs **User preview OTA update**.
-3. The workflow checks out the merged commit, installs dependencies, type-checks, and exports the bundles.
-4. It runs `eas update --channel preview --environment preview`.
-5. EAS stores the update with runtime `1.0.2`.
-6. The phone downloads it on the next online launch and applies it on the following launch.
+### 4.4 Automatic publishing after a qualifying merge
 
-The latest automatic update is:
+1. A PR is merged or a qualifying change is pushed to `feat/native-user-app-integration-20261108`.
+2. The **User preview OTA update** workflow starts automatically.
+3. It calls the shared procedure with the exact pushed commit and the push's `before` SHA.
+4. The shared procedure rejects native-incompatible changes, checks the app/runtime/API identity, runs TypeScript and Expo dependency checks, and exports Android and iOS.
+5. If eligible and not already published, it runs `eas update --channel preview --environment preview --platform all`.
+6. The installed Preview app downloads the compatible update online and applies it on the following launch.
 
-- Message: `AFCON360 User preview 17c99d1c...`
-- Commit: `17c99d1c` (the merged PR #144)
-- Channel: `preview`
-- Runtime: `1.0.2`
+A merge to the canonical branch is therefore the normal automatic trigger. Do not manually publish again just because the automatic run has completed; the SHA check will normally skip that duplicate.
 
-You do not run anything for this path. The merge is the trigger.
+### 4.5 Manual publishing when a deliberate release is needed
 
-### 4.5 Manual publish
+Use this route when an operator intentionally wants to publish the current selected canonical-branch revision through the same gates.
 
-Use this when you want to publish without merging, or when you need to test a local change on the Preview app.
+1. Open GitHub **Actions → Mobile workspace CI → Run workflow**.
+2. Select `feat/native-user-app-integration-20261108`.
+3. Set `publish_preview_ota=true`.
+4. Normally leave `ota_base_sha` blank. Supply the full base commit SHA only when you need the shared classifier to include a larger commit range or use a post-native-build compatibility baseline.
+5. Leave `force_preview_ota_republish=false` unless you explicitly intend to publish the same Git SHA again.
+6. Start the workflow and confirm the shared release job passed and published (or explicitly reported a duplicate skip).
 
-Copy the whole block:
+The `force_apk_rebuild` input is a separate CI test control. It does not change the Preview OTA delivery method and should remain false for ordinary JavaScript-only updates. The local-first Metro development-client APK/qualification jobs are also separate from this release path. A skipped Metro APK job is not a failure and does not mean the installed Preview app is being updated through Metro.
 
-```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
-$env:AFCON360_PREVIEW_BUILD="true"
-$env:AFCON360_RELEASE_BUILD="false"
-$env:AFCON360_DEVELOPMENT_CLIENT="false"
-$env:AFCON360_UPDATE_CHANNEL="preview"
-$env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
-$env:EXPO_PUBLIC_API_BASE_URL="https://www.pamoja.space"
-npx eas-cli update --channel preview --environment preview --platform android --message "describe the change" --non-interactive
-```
+**Do not run a laptop Metro session or manually invoke `eas update` for this controlled Preview release.** The workflow selects the exact source revision, validates it and records the result. The Preview app receives the update through EAS.
 
-Wait for the CLI to print `Published`.
-
-Then on the phone:
-
-1. Open **AFCON360 Preview** while online.
-2. Wait 10-20 seconds.
-3. Fully close the app.
-4. Reopen it.
-5. The new version is now active and will work offline.
-
-If you publish again later, repeat the same two-launch pattern.
+**Backend changes are separate:** EAS OTA carries JavaScript and compatible assets only. It cannot install Flask code, the GEO tile proxy, or server-hosted Leaflet files. Deploy and verify backend changes before publishing an app update that depends on them.
 
 ### 4.6 Why two launches?
 
@@ -329,7 +318,7 @@ Check these in order:
 2. **Is the phone online?** The update downloads only while online.
 3. **Did you close and reopen?** The update applies on the next launch.
 4. **Is the channel correct?** The Preview app uses `preview`.
-5. **Is the runtime correct?** The current non-release runtime is `1.0.2`.
+5. **Is the runtime correct?** The current non-release runtime is `1.0.3`.
 6. **Check the published updates:**
 
    ```powershell
@@ -348,17 +337,17 @@ A **channel** is the update stream the app listens to. Publishing to the wrong c
 
 | Build | Channel | Runtime |
 |---|---|---|
-| AFCON360 Preview | `preview` | `1.0.2` (app version) |
-| AFCON360 Developer | `user-development-client` | `1.0.2` (app version) |
-| `dev-apk` profile | `user-development` | `1.0.2` (app version) |
+| AFCON360 Preview | `preview` | `1.0.3` (app version) |
+| AFCON360 Developer | `user-development-client` | `1.0.3` (app version) |
+| `dev-apk` profile | `user-development` | `1.0.3` (app version) |
 | Production | `production` | native fingerprint |
 
 A **runtime** is a compatibility tag. An app only accepts updates built for its runtime.
 
-- Non-release builds (preview/development) use the app version: currently `1.0.2`.
+- Non-release builds (preview/development) use the app version: currently `1.0.3`.
 - Production uses the native fingerprint.
 
-**Important:** if you change native dependencies, bump `version` in `mobile/apps/user/app.config.ts` (for example `1.0.2` to `1.0.3`), build a new APK, and publish a new update. If you do not bump the version, the runtime stays the same and an old OTA could be served to a binary it no longer matches.
+**Important:** if you change native dependencies, bump `version` in `mobile/apps/user/app.config.ts` (for example `1.0.3` to `1.0.4`), build a new APK, and publish a new update. If you do not bump the version, the runtime stays the same and an old OTA could be served to a binary it no longer matches.
 
 ---
 
@@ -388,7 +377,7 @@ The preview profile sets:
 - App name: AFCON360 Preview
 - Package: `space.pamoja.afcon360.user.preview`
 - Channel: `preview`
-- Runtime: app version (`1.0.2`)
+- Runtime: app version (`1.0.3`)
 - Distribution: internal APK
 
 ### 5.2 Developer APK (Metro client)
@@ -404,7 +393,7 @@ The development profile sets:
 - App name: AFCON360 Developer
 - Package: `space.pamoja.afcon360.user.preview.dev`
 - Channel: `user-development-client`
-- Runtime: app version (`1.0.2`)
+- Runtime: app version (`1.0.3`)
 - Distribution: internal APK
 
 ### 5.3 Production build
@@ -430,7 +419,7 @@ Production uses the `production` channel and the native fingerprint runtime. Do 
 | Goal | What to do |
 |---|---|
 | See changes while coding | Developer app + Metro |
-| Put changes on the Preview app | Merge/push (CI publishes) or run manual `eas update`; then open Preview twice |
+| Put changes on the Preview app | Qualifying automatic merge/push or manual Mobile workspace CI dispatch; then open Preview twice |
 | Test offline behavior | Apply the update first, then turn off Wi-Fi/data and reopen |
 | Hand the phone to a tester | Use the Preview app; it works without the laptop |
 | Change a native library/permission/config | Build a new APK, install it, then publish an OTA if needed |
@@ -456,7 +445,7 @@ The simple rule:
 | Old code after closing Metro | You are in the Developer app | Expected; use the Preview app for persistence |
 | Preview still shows old code after publish | Update not applied | Open online, wait, close, reopen; check channel/runtime |
 | CI did not publish my change | Path filter or native-only change | Merge a JS/TS/asset change; native changes need an APK |
-| EAS says no update / wrong runtime | Channel or runtime mismatch | Preview = `preview` + `1.0.2`; check `app.config.ts` |
+| EAS says no update / wrong runtime | Channel or runtime mismatch | Preview = `preview` + `1.0.3`; check `app.config.ts` |
 | App crashes after an OTA | Bad update | Expo rolls back; fix and republish |
 | Preview has no Metro option | By design | Use the Developer app for Metro |
 | `expo install --check` says packages need updating | Dependency drift | Run `npx expo install --check`; native changes need a rebuild |
@@ -491,18 +480,12 @@ powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-met
 powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-dev.ps1 -ClearMetroCache
 ```
 
-### Publish a preview update manually
+### Publish a Preview OTA manually
 
-```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
-$env:AFCON360_PREVIEW_BUILD="true"
-$env:AFCON360_RELEASE_BUILD="false"
-$env:AFCON360_DEVELOPMENT_CLIENT="false"
-$env:AFCON360_UPDATE_CHANNEL="preview"
-$env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
-$env:EXPO_PUBLIC_API_BASE_URL="https://www.pamoja.space"
-npx eas-cli update --channel preview --environment preview --platform android --message "describe the change" --non-interactive
-```
+Use **GitHub Actions → Mobile workspace CI → Run workflow** on
+`feat/native-user-app-integration-20261108` with `publish_preview_ota=true`.
+The shared workflow owns the EAS credentials, API target, validation, duplicate protection and publish command.
+Do not run Metro or a separate laptop `eas update` for the installed Preview app.
 
 ### List preview updates
 
@@ -544,7 +527,7 @@ Look for:
 
 - `name: AFCON360 Preview`
 - `android.package: space.pamoja.afcon360.user.preview`
-- `runtimeVersion` policy: `appVersion` (resolves to `1.0.2`)
+- `runtimeVersion` policy: `appVersion` (resolves to `1.0.3`)
 - `updates.requestHeaders["expo-channel-name"]: preview`
 
 ---
@@ -566,8 +549,8 @@ Look for:
 
 ## 10. What changed and why
 
-- **Preview and development builds use the app version as the runtime** (`1.0.2`). This prevents a stale local `node_modules` from blocking an internal APK build. Production keeps the native fingerprint for safety.
+- **Preview and development builds use the app version as the runtime** (`1.0.3`). This prevents a stale local `node_modules` from blocking an internal APK build. Production keeps the native fingerprint for safety.
 - **Bump the app version when native dependencies change**, then build a new APK and publish a new update. Otherwise the runtime stays the same and an old OTA could reach a binary it no longer matches.
-- **Merging to the canonical branch publishes the preview OTA automatically** through GitHub Actions. You do not run anything for that path.
+- **Preview OTA has two approved entry points:** automatic publishing after a qualifying canonical-branch push, and manual publishing through Mobile workspace CI. Both call the shared release procedure and use SHA deduplication.
 - **The Preview app intentionally has no Metro controls.** It is the standalone/testing app. The Developer app is the Metro app.
 - **The current Preview APK already contains the new home screen in its built-in bundle.** If offline shows the old design, check which app you opened.

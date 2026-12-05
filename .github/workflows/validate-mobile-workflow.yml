@@ -6,12 +6,16 @@ on:
       - reconcile/user-local-files-20261121
     paths:
       - ".github/workflows/mobile-workspace.yml"
+      - ".github/workflows/user-preview-ota-update.yml"
+      - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/workflows/validate-mobile-workflow.yml"
   pull_request:
     branches:
       - feat/native-user-app-integration-20261108
     paths:
       - ".github/workflows/mobile-workspace.yml"
+      - ".github/workflows/user-preview-ota-update.yml"
+      - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/workflows/validate-mobile-workflow.yml"
   workflow_dispatch:
 
@@ -20,7 +24,7 @@ permissions:
 
 jobs:
   validate:
-    name: Parse and lint mobile-workspace.yml
+    name: Parse and lint User mobile workflows
     runs-on: ubuntu-latest
     steps:
       - name: Check out workflow source
@@ -37,5 +41,8 @@ jobs:
           set -euo pipefail
           go run github.com/rhysd/actionlint/cmd/actionlint@latest \
             -color \
-            .github/workflows/mobile-workspace.yml
-          echo "PASS: mobile-workspace.yml parses and passes actionlint."
+            .github/workflows/mobile-workspace.yml \
+            .github/workflows/user-preview-ota-update.yml \
+            .github/workflows/shared-user-preview-ota.yml \
+            .github/workflows/validate-mobile-workflow.yml
+          echo "PASS: the Mobile workspace, automatic Preview OTA, shared Preview OTA and workflow-validator files parse and pass actionlint."
