@@ -54,6 +54,21 @@ def transport_admin_dashboard():
         logger.exception("Transport Admin overview failed to build its context")
         abort(500)
 
+    try:
+        from app.auth.policy import can
+        from app.transport.models import get_setting
+
+        context["vehicle_verification_required"] = bool(
+            get_setting("require_vehicle_verification_for_go_live", False)
+        )
+        context["can_manage_transport_settings"] = bool(
+            can(current_user, "transport.settings")
+        )
+    except Exception:
+        logger.exception("Transport Admin settings summary failed to build")
+        context["vehicle_verification_required"] = False
+        context["can_manage_transport_settings"] = False
+
     return render_template("admin/transport_admin_dashboard.html", **context)
 
 
@@ -583,7 +598,15 @@ def transport_admin_analytics():
 def transport_admin_settings():
     """Transport admin settings."""
     try:
-        return render_template("admin/transport_admin/settings.html")
+        from app.transport.models import get_setting
+
+        vehicle_verification_required = bool(
+            get_setting("require_vehicle_verification_for_go_live", False)
+        )
+        return render_template(
+            "admin/transport_admin/settings.html",
+            vehicle_verification_required=vehicle_verification_required,
+        )
     except Exception as e:
         from app.utils.error_handler import log_error_to_audit
         from flask_login import current_user
@@ -595,3 +618,53 @@ def transport_admin_settings():
         )
         flash("Unable to load settings. Please try again later.", "warning")
         return redirect(url_for('admin.transport_admin_dashboard'))
+
+
+@admin_bp.route(
+    "/transport-admin/settings/vehicle-verification",
+    endpoint="transport_admin_toggle_vehicle_verification",
+    methods=["POST"],
+)
+@login_required
+@require_permission("transport.settings")
+def transport_admin_toggle_vehicle_verification():
+    """Toggle whether the assigned vehicle must be verified for driver go-live.
+
+    Vehicle registration requirements are not finalised, so this is OFF by
+    default. Transport admin / admin / super admin can turn it on once the
+    requirement is ready; drivers then cannot go online until their assigned
+    vehicle is insurance-verified and roadworthy.
+    """
+    from app.transport.models import (
+        get_setting,
+        init_transport_settings,
+        update_setting,
+    )
+
+    # Ensure the setting row exists on databases seeded before this flag was
+    # added (the seeder is idempotent and only creates missing keys).
+    init_transport_settings()
+
+    current_value = bool(
+        get_setting("require_vehicle_verification_for_go_live", False)
+    )
+    new_value = not current_value
+
+    updated = update_setting(
+        "require_vehicle_verification_for_go_live",
+        new_value,
+        modified_by=getattr(current_user, "id", None),
+    )
+    if updated:
+        flash(
+            "Vehicle verification is now "
+            + ("required for go-live." if new_value else "not required for go-live."),
+            "success",
+        )
+    else:
+        flash("Unable to update the vehicle verification setting.", "danger")
+
+    target = request.referrer
+    if not target or not target.startswith(request.host_url):
+        target = url_for("admin.transport_admin_settings")
+    return redirect(target)

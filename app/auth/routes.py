@@ -661,6 +661,7 @@ def verify_email_code():
     notification no longer hits a 405). POST validates the submitted code.
     """
     from app.auth.email import verify_email_code as verify_code, send_verification_email
+    from app.auth.email_verification_service import EmailVerificationService
     from app.identity.models.user import User
 
     if request.method == "GET":
@@ -670,7 +671,7 @@ def verify_email_code():
         # If user was redirected from login due to unverified email,
         # automatically send a new verification email
         if session.get("requires_email_verification"):
-            if user and user.email and not getattr(user, "email_verified", False):
+            if user and user.email and not EmailVerificationService.is_verified(user):
                 send_verification_email(user)
                 flash("A new verification code has been sent to your email.", "info")
             session.pop("requires_email_verification", None)
@@ -714,6 +715,7 @@ def verify_phone():
     """
     from app.auth.phone_verification import PhoneVerificationService
     from app.auth.config_model import AuthConfiguration
+    from app.auth.email_verification_service import EmailVerificationService
     from app.profile.models import get_profile_by_user
 
     profile = get_profile_by_user(current_user.public_id)
@@ -736,10 +738,7 @@ def verify_phone():
             "auth/verify_phone.html",
             phone_number=phone_number,
             email=user_email,
-            email_verified=bool(
-                getattr(current_user, "email_verified", False)
-                or getattr(current_user, "is_verified", False)
-            ),
+            email_verified=EmailVerificationService.is_verified(current_user),
             phone_verified=bool(getattr(current_user, "phone_verified", False)),
             phone_code_sent=bool(session.get("phone_verification_code_sent")),
             phone_verification_transport=phone_verification_transport,
@@ -783,14 +782,12 @@ def verify_phone():
 def resend_verification():
     """Resend a verification email to the current user."""
     from app.auth.email import send_verification_email
+    from app.auth.email_verification_service import EmailVerificationService
 
     if not current_user.is_authenticated:
         return redirect(url_for("auth.login"))
 
-    if (
-        getattr(current_user, "email_verified", False)
-        or getattr(current_user, "is_verified", False)
-    ):
+    if EmailVerificationService.is_verified(current_user):
         flash("Your email is already verified.", "info")
         return redirect(request.referrer or url_for("profile.account_overview"))
 
@@ -2050,14 +2047,12 @@ def get_active_channels(user) -> List[Dict[str, Any]]:
     phone step delivers its code to the user's already-verified email address.
     """
     from app.auth.config_model import AuthConfiguration
+    from app.auth.email_verification_service import EmailVerificationService
 
     cfg = AuthConfiguration.get_config()
     otp_channels = cfg.otp_channels or {}
     sms_delivery_enabled = AuthConfiguration._sms_delivery_enabled()
-    email_verified = bool(
-        getattr(user, "email_verified", False)
-        or getattr(user, "is_verified", False)
-    )
+    email_verified = EmailVerificationService.is_verified(user)
 
     channels = []
 

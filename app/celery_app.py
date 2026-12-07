@@ -207,6 +207,13 @@ def make_celery(app=None):
             "task": "transport.stall_recovery",
             "schedule": 120.0,  # every 2 minutes
         },
+        # Trip timeout recovery: IN_PROGRESS/PICKUP_ARRIVED/DRIVER_EN_ROUTE
+        # that exceed intelligent timeouts (estimated_duration * multiplier + buffer,
+        # capped at hard max). Cancels via canonical release path.
+        "transport-trip-timeout-recovery": {
+            "task": "transport.trip_timeout_recovery",
+            "schedule": 300.0,  # every 5 minutes
+        },
         # Scheduled-route execution (TH-3-D3): resolve due ScheduledRoutes
         # (next_departure passed, departure not yet claimed) into the canonical
         # dispatch chain. A minute cadence is tight enough to honour scheduled

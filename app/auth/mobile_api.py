@@ -60,11 +60,13 @@ def _validate_mobile_client(value: str) -> str:
 
 
 def _verify_login_eligibility(user, client: str):
+    from app.auth.email_verification_service import EmailVerificationService
+    
     if not getattr(user, "is_active", True) or getattr(user, "is_deleted", False):
         return _error("account_inactive", "This AFCON360 account is not active.", 403)
 
     if current_app.config.get("REQUIRE_EMAIL_VERIFICATION", False):
-        if not bool(getattr(user, "email_verified", False) or getattr(user, "is_verified", False)):
+        if not EmailVerificationService.is_verified(user):
             return _error("email_verification_required", "Verify your email address before signing in to the mobile app.", 403)
 
     if client == "driver":
@@ -862,7 +864,7 @@ def mobile_me():
             "username": user.username,
             "display_name": getattr(user, "display_name", None),
             "email": user.email,
-            "email_verified": bool(getattr(user, "email_verified", False) or getattr(user, "is_verified", False)),
+            "email_verified": EmailVerificationService.is_verified(user),
             "mfa_enabled": bool(getattr(user, "mfa_enabled", False)),
             "client": context["record"].get("client"),
             "contexts": contexts,

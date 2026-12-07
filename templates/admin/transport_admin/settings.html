@@ -36,6 +36,30 @@
         </div>
       </div>
 
+      <div class="card mb-4">
+        <div class="card-header">
+          <h5 class="mb-0">Vehicle Verification for Go-Live</h5>
+        </div>
+        <div class="card-body">
+          <p class="mb-2">
+            Current status:
+            <strong>{{ 'Required' if vehicle_verification_required else 'Not required' }}</strong>
+          </p>
+          <p class="text-muted">
+            When enabled, a driver cannot go online until their assigned vehicle is
+            insurance-verified and roadworthy. Vehicle registration requirements are
+            still being finalised, so this is OFF by default and vehicles currently pass
+            without insurance.
+          </p>
+          <form method="post" action="{{ url_for('admin.transport_admin_toggle_vehicle_verification') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-{{ 'warning' if vehicle_verification_required else 'primary' }}">
+              {{ 'Disable' if vehicle_verification_required else 'Enable' }} vehicle verification requirement
+            </button>
+          </form>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h5 class="mb-0">Transport Module Settings</h5>

@@ -569,19 +569,14 @@ class MatchingService:
             )
             # Eligibility is exact: the assigned physical vehicle must be
             # the requested class, be able to carry the party, and the driver
-            # must have opted into this service. Profile-class fallbacks and
-            # service-type score bonuses cannot make an incompatible driver
-            # dispatchable.
+            # must have opted into this service. The legacy
+            # DriverProfile.vehicle_classes declaration must not veto the
+            # currently assigned vehicle's class.
             if requested_class and actual_class != str(requested_class).lower():
                 continue
-            profile_classes = [
-                str(getattr(item, "value", item)).strip().lower()
-                for item in (driver.get("vehicle_classes") or [])
-            ]
             if (
                 not actual_class
                 or service_value not in service_types
-                or actual_class not in profile_classes
             ):
                 continue
             if passenger_count > int(driver.get("passenger_capacity") or 0):

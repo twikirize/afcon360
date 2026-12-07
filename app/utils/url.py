@@ -17,6 +17,59 @@ the single, standard way every module should build outward-facing URLs.
 from flask import current_app, has_request_context, request
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
+
+
+def is_placeholder_public_base(value, current_lan_ips=None):
+    """True when *value* should be treated as 'not really configured'.
+
+    The development launcher uses this to decide whether to derive
+    PUBLIC_BASE_URL dynamically from the laptop's current LAN/hotspot IP, so a
+    phone can reach the local dev server. It catches:
+
+    * empty / whitespace-only;
+    * the shared ``.env`` placeholder ``https://your-domain.com``;
+    * a ``REPLACE_...`` sentinel;
+    * loopback/unspecified hosts (``localhost``, ``127.0.0.1``, ``0.0.0.0``,
+      ``::1``) which a phone on the LAN can never reach;
+    * ``example.com`` / ``example.org`` documentation hosts;
+    * a *private* IPv4 that is no longer assigned to this machine (a stale
+      hotspot/LAN address), when ``current_lan_ips`` is supplied.
+
+    Public hostnames and the machine's current private IPs are kept.
+    """
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    v = (value or "").strip()
+    if not v:
+        return True
+    low = v.lower()
+    if "your-domain.com" in low:
+        return True
+    if v.upper().startswith("REPLACE_"):
+        return True
+
+    if low.startswith("http://") or low.startswith("https://"):
+        host = (urlsplit(v).hostname or "").lower()
+    else:
+        host = v.split("/", 1)[0].rsplit(":", 1)[0].lower()
+
+    if host in _LOOPBACK_HOSTS:
+        return True
+    if host.endswith("example.com") or host.endswith("example.org"):
+        return True
+
+    if current_lan_ips is not None:
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            return False  # a real hostname -> keep
+        if ip.is_private and str(ip) not in {str(x) for x in current_lan_ips}:
+            return True  # stale private address no longer on this machine
+    return False
+
+
 def get_public_base_url() -> str:
     """
     Return the canonical public base URL (no trailing slash).

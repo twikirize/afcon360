@@ -560,15 +560,13 @@ def verify_email(token: str) -> bool:
         if expected_nonce and data.get("nonce") != expected_nonce:
             return False
 
-    # Already verified
-    if getattr(user, "is_verified", False) and getattr(user, "email_verified_at", None):
+    from app.auth.email_verification_service import EmailVerificationService
+
+    # Already verified (canonical timestamp is the source of truth)
+    if EmailVerificationService.is_verified(user):
         return False
 
-    user.is_verified = True
-    if hasattr(user, "email_verified"):
-        user.email_verified = True
-    if hasattr(user, "email_verified_at"):
-        user.email_verified_at = datetime.now(timezone.utc)
+    EmailVerificationService.mark_verified(user, commit=False)
     if hasattr(user, "email_verify_nonce"):
         user.email_verify_nonce = None
 
@@ -1099,13 +1097,19 @@ def verify_user(user_id: str, verified: bool = True, actor_id: Optional[str] = N
 
     Emits: user.verified
     """
+    from app.auth.email_verification_service import EmailVerificationService
+    
     user = User.query.filter_by(public_id=user_id).first()
     if not user:
         return False
 
-    user.is_verified = verified
-    if verified and hasattr(user, "email_verified_at") and not user.email_verified_at:
-        user.email_verified_at = datetime.now(timezone.utc)
+    if verified:
+        changed = EmailVerificationService.mark_verified(user)
+        if not changed:
+            return False  # Already verified
+    else:
+        # Unverify - use the service to clear
+        EmailVerificationService.mark_unverified(user)
 
     _emit("user.verified", {
         "user_id": user.public_id,

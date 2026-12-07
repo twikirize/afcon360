@@ -233,7 +233,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-body);
     <a href="{{ url_for('auth.kyc_routes.kyc_upload') }}" class="alert-action">Re-submit →</a>
   </div>
   {% endif %}
-  {% if profile and not profile.email_verified %}
+  {% if not user.email_is_verified %}
   <div class="alert-banner warn" role="alert">
     <i class="fas fa-envelope"></i>
     <span>Your email address is unverified. Check your inbox or resend the verification link.</span>
@@ -286,7 +286,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-body);
             <span class="cred-value">{{ user.email or '—' }}</span>
           </div>
           <div class="cred-right">
-            {% if profile and profile.email_verified %}
+            {% if user.email_is_verified %}
               <span class="pill-ok"><i class="fas fa-check"></i> Verified</span>
             {% else %}
               <span class="pill-warn"><i class="fas fa-clock"></i> Unverified</span>
@@ -299,7 +299,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-body);
             <span class="cred-value">{{ user.phone or 'Not set' }}</span>
           </div>
           <div class="cred-right">
-            {% if profile and profile.phone_verified %}
+            {% if user.phone_verified_at %}
               <span class="pill-ok"><i class="fas fa-check"></i> Verified</span>
             {% else %}
               <a href="{{ url_for('auth.verify_phone') }}" class="link-btn"><i class="fas fa-arrow-right"></i> Verify</a>
@@ -341,7 +341,10 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-body);
     {# ── 2. Security ── #}
     <div class="acc-card">
       <div class="acc-card-head">
-        <span class="acc-card-title"><i class="fas fa-shield-alt"></i> Security</span>
+        <a href="{{ url_for('profile.account_security') }}" class="acc-card-title" style="text-decoration:none;color:inherit;display:inline-flex;align-items:center;gap:.4rem;">
+          <i class="fas fa-shield-alt"></i> Security
+        </a>
+        <a href="{{ url_for('profile.account_security') }}" class="btn-link" style="font-size:11px;"><i class="fas fa-shield-alt"></i> Full security audit</a>
       </div>
       <div class="acc-card-body">
         <div class="sec-row">
@@ -542,13 +545,13 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-body);
         </div>
 
         <div class="kyc-steps">
-          <div class="kyc-step {% if profile and profile.email_verified %}done{% else %}todo{% endif %}">
-            <span><i class="fas fa-envelope" style="margin-right:7px;"></i>Email verified</span>
-            <span class="kyc-step-check">{% if profile and profile.email_verified %}<i class="fas fa-check"></i>{% endif %}</span>
+          <div class="kyc-step {% if user.email_is_verified %}done{% else %}todo{% endif %}">
+            <span><i class="fas fa-envelope" style="margin-right:7px;"></i>Email verification</span>
+            <span class="kyc-step-check">{% if user.email_is_verified %}<i class="fas fa-check"></i>{% else %}<span style="font-size:.75rem;color:var(--ink-3);">Not verified</span>{% endif %}</span>
           </div>
-          <div class="kyc-step {% if profile and profile.phone_verified %}done{% else %}todo{% endif %}">
+          <div class="kyc-step {% if user.phone_verified_at %}done{% else %}todo{% endif %}">
             <span><i class="fas fa-phone" style="margin-right:7px;"></i>Phone verified</span>
-            <span class="kyc-step-check">{% if profile and profile.phone_verified %}<i class="fas fa-check"></i>{% endif %}</span>
+            <span class="kyc-step-check">{% if user.phone_verified_at %}<i class="fas fa-check"></i>{% endif %}</span>
           </div>
           <div class="kyc-step {% if profile and profile.id_document_url %}done{% else %}todo{% endif %}">
             <span><i class="fas fa-file-alt" style="margin-right:7px;"></i>Identity document</span>

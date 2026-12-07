@@ -134,11 +134,50 @@ def _sqla_after_cursor_execute(conn, cursor, statement, parameters, context, exe
 
 
 def _sqla_handle_error(exception_context):
+    """
+    Handle SQLAlchemy errors with automatic PostgreSQL connection recovery.
+    
+    When PostgreSQL closes the connection unexpectedly (e.g., server restart,
+    idle timeout, network partition), SQLAlchemy raises an OperationalError.
+    This handler attempts to invalidate the stale connection so the pool
+    creates a fresh one on the next checkout.
+    """
     if not has_request_context():
         return
     if hasattr(g, 'query_start') and g.query_start:
-        # Pop only the matching entry (LIFO) - don't clear entire stack
         g.query_start.pop()
+    
+    # Attempt connection recovery for PostgreSQL OperationalErrors
+    from sqlalchemy.exc import OperationalError, DisconnectionError
+    from sqlalchemy import event
+    from app.extensions import db
+    
+    exc = exception_context.original_exception
+    if exc is None:
+        exc = exception_context.chained_exception
+    
+    if isinstance(exc, (OperationalError, DisconnectionError)):
+        # Common PostgreSQL error codes for connection loss
+        error_msg = str(exc).lower()
+        if any(code in error_msg for code in [
+            'server closed the connection',
+            'connection lost',
+            'connection reset',
+            'connection refused',
+            'connection timed out',
+            'ssl connection has been closed',
+            'terminating connection',
+            'could not receive data from server',
+            'could not send data to server',
+            'lost connection',
+        ]):
+            # Invalidate all connections in the pool so new ones are created
+            try:
+                engine = db.engine
+                if engine and hasattr(engine, 'pool'):
+                    engine.pool.invalidate()
+            except Exception:
+                pass  # Best effort - don't mask original error
 
 
 def configure_logging():
@@ -433,13 +472,30 @@ def _redis_queue_allowed(async_mode=None) -> bool:
 
 
 def _database_name_for_display(uri):
-    """Return only the database name; never expose credentials or host details."""
+    """Return database name + host; never expose credentials."""
     if not uri:
         return "not configured"
     try:
-        return make_url(uri).database or "not specified"
+        parsed = make_url(uri)
+        db = parsed.database or "not specified"
+        host = parsed.host or "not specified"
+        return f"{db} @ {host}"
     except Exception:
         return "unparseable connection URL"
+
+
+def _get_actual_database_name(app):
+    """Query PostgreSQL for the actual connected database name."""
+    try:
+        with app.app_context():
+            from app.extensions import db
+            from sqlalchemy import text
+            result = db.session.execute(text('SELECT current_database()')).scalar()
+            if result:
+                return result
+    except Exception:
+        pass
+    return None
 
 
 def _resolve_startup_binding(app):
@@ -454,11 +510,12 @@ def _resolve_startup_binding(app):
 
     host = os.getenv("FLASK_HOST", "").strip()
     if not host:
-        allow_lan_debug = os.getenv("ALLOW_LAN_DEBUG", "").strip().lower() in ("1", "true", "yes")
-        if debug and not allow_lan_debug:
-            host = "127.0.0.1"
+        if ssl_enabled:
+            host = "0.0.0.0"
+        elif os.getenv("ALLOW_LAN_DEBUG", "").strip().lower() in ("1", "true", "yes"):
+            host = "0.0.0.0"
         else:
-            host = "0.0.0.0" if ssl_enabled else "127.0.0.1"
+            host = "127.0.0.1"
 
     try:
         port = int(os.getenv("FLASK_PORT", "5000"))
@@ -509,7 +566,14 @@ def _log_startup_configuration(app, project_root, redis_url, redis_ready):
     startup_log.info(f"  FLASK_ENV:     {flask_env}")
     startup_log.info(f"  Configuration: {env_file_label}")
     startup_log.info("Resolved configuration")
-    startup_log.info(f"  Database:      {_database_name_for_display(app.config.get('SQLALCHEMY_DATABASE_URI'))}")
+    db_uri = app.config.get('SQLALCHEMY_DATABASE_URI')
+    db_display = _database_name_for_display(db_uri)
+    db_source = "DATABASE_URL" if os.getenv("DATABASE_URL") else "DB_HOST/DB_NAME components"
+    actual_db = _get_actual_database_name(app)
+    if actual_db and actual_db != db_display.split(' @ ')[0]:
+        startup_log.info(f"  Database:      {db_display}  (via {db_source} in {env_file_label}) | Connected to: {actual_db}")
+    else:
+        startup_log.info(f"  Database:      {db_display}  (via {db_source} in {env_file_label})")
     startup_log.info(f"  Redis:         {redis_label}")
     startup_log.info(f"  Debug:         {debug}")
     startup_log.info(f"  Host:          {host}")
@@ -1760,6 +1824,8 @@ def create_app(config_object=None) -> Flask:
         app.register_blueprint(event_favorites_api_bp)
 
     if auth_kyc_bp:
+        app.register_blueprint(auth_kyc_bp)
+
         def _auth_kyc_upload_alias():
             return redirect(url_for('auth_kyc.overview'))
 

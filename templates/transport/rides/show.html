@@ -299,6 +299,12 @@
         {% endif %}
       </div>
       {% endif %}
+      {% if driver_override %}
+      <div class="ride-override-note" role="note" style="display:flex;gap:10px;align-items:flex-start;margin:12px 16px 16px;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e6;border-radius:10px;font-size:.85rem;color:#7a5a00;">
+        <i class="fa-solid fa-shield-halved"></i>
+        <div><strong>Service note:</strong> This driver is operating under an administrative override — a standard verification step is being temporarily waived by the platform.{% if driver_override.reason %} Reason: <em>{{ driver_override.reason }}</em>.{% endif %}</div>
+      </div>
+      {% endif %}
     </div>
     {% endif %}
 

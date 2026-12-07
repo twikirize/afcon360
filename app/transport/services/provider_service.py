@@ -14,7 +14,7 @@ import uuid
 import logging
 from functools import wraps
 from flask import current_app, request
-from sqlalchemy import or_, and_, func, case
+from sqlalchemy import or_, and_, func, case, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, load_only
 
@@ -23,7 +23,8 @@ from app.admin.models import ContentFlag
 from app.transport.models import (
     DriverProfile, OrganisationTransportProfile, Vehicle, ScheduledRoute,
     VerificationTier, ComplianceStatus, TransportSetting, Booking, BookingStatus,
-    Rating, organisation_drivers, VehicleClass, ProviderType, ServiceType
+    Rating, organisation_drivers, VehicleClass, ProviderType, ServiceType,
+    DriverVehicleHistory,
 )
 from app.identity.models.user import User
 from app.utils.enums import VerificationTier as CentralVerificationTier
@@ -922,6 +923,22 @@ class ProviderService:
                     'details': validation_errors,
                 }
 
+            # Check for duplicate license plate before attempting insert
+            license_plate = sanitized_data.get('license_plate', '').upper().strip()
+            if license_plate:
+                existing_vehicle = Vehicle.query.filter(
+                    Vehicle.license_plate == license_plate,
+                    Vehicle.is_deleted.is_(False)
+                ).first()
+                if existing_vehicle:
+                    return {
+                        'success': False,
+                        'details': {
+                            'license_plate': 'A vehicle with this license plate is already registered'
+                        },
+                        'code': 'DUPLICATE_LICENSE_PLATE'
+                    }
+
             # Generate identifiers
             qr_hash = self._generate_vehicle_qr_code(owner_type, owner_id, sanitized_data)
             verification_code = secrets.token_hex(3).upper()
@@ -943,7 +960,7 @@ class ProviderService:
                 qr_code_hash=qr_hash,
                 verification_code=verification_code,
                 is_trackable=SettingsService.is_feature_enabled('enable_live_tracking'),
-                status='active',
+                status='pending',  # newly registered vehicles are pending verification
                 is_available=True,
                 metadata={
                     'registered_internal': True,
@@ -1466,9 +1483,25 @@ class ProviderService:
             driver.is_available = projected_available
             updates['is_available'] = driver.is_available
 
+        # Check if this is an override-driven online transition before commit
+        meta = dict(driver.driver_metadata or {})
+        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
+        override_active = bool(isinstance(override, dict) and override.get("enabled"))
+        went_online_via_override = (
+            is_online is True and
+            override_active and
+            not driver.is_online  # was offline, now going online
+        )
+        override_reason = override.get("reason") if override_active else None
+        override_admin_id = override.get("by") if override_active else None
+
         db.session.commit()
         self._invalidate_driver_caches(driver_id)
         self._invalidate_available_drivers_cache()
+
+        # Send notifications if driver went online via admin override
+        if went_online_via_override:
+            self._notify_override_online(driver, override_reason, override_admin_id)
 
         return {
             'success': True,
@@ -1477,8 +1510,113 @@ class ProviderService:
                 'driver_id': driver_id,
                 'updates': updates,
                 'go_live': checklist.to_dict() if checklist else None,
-            },
+            }
         }
+
+    def _notify_override_online(self, driver, override_reason: str, override_admin_id: int):
+        """Send notification when driver goes online via admin override."""
+        try:
+            from app.notifications.services import NotificationService
+            from app.notifications.models import NotificationType, NotificationChannel
+            
+            # Notify the driver
+            NotificationService.send(
+                user_id=driver.user_id,
+                notification_type=NotificationType.SYSTEM_ALERT,
+                title="Admin Override Active - You Are Online",
+                message=(
+                    "You are now online via an admin override. "
+                    "This bypasses normal KYC, vehicle, and license checks. "
+                    f"Reason: {override_reason or 'Not specified'}"
+                ),
+                data={
+                    "override_reason": override_reason,
+                    "override_admin_id": override_admin_id,
+                    "driver_id": driver.id,
+                },
+                channels=[NotificationChannel.IN_APP, NotificationChannel.PUSH],
+                priority="high",
+                module="transport",
+                link="/transport/driver-dashboard",
+            )
+            
+            # Also notify the admin who enabled the override
+            if override_admin_id:
+                NotificationService.send(
+                    user_id=override_admin_id,
+                    notification_type=NotificationType.ADMIN_NOTIFICATION,
+                    title="Driver Online via Your Override",
+                    message=(
+                        f"Driver {driver.driver_code} (ID: {driver.id}) is now online "
+                        f"via the override you enabled. Reason: {override_reason or 'Not specified'}"
+                    ),
+                    data={
+                        "driver_id": driver.id,
+                        "driver_code": driver.driver_code,
+                        "override_reason": override_reason,
+                    },
+                    channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
+                    priority="normal",
+                    module="transport",
+                    link=f"/transport/admin/drivers/{driver.id}",
+                )
+        except Exception as e:
+            # Log but don't fail the status update if notification fails
+            logger.warning(f"Failed to send override online notification: {e}")
+
+    def _notify_override_enabled(self, driver, reason: str, admin_id: int):
+        """Send notification when admin enables override for a driver."""
+        try:
+            from app.notifications.services import NotificationService
+            from app.notifications.models import NotificationType, NotificationChannel
+            
+            # Notify the driver that an override has been enabled for them
+            NotificationService.send(
+                user_id=driver.user_id,
+                notification_type=NotificationType.SYSTEM_ALERT,
+                title="Admin Override Enabled on Your Account",
+                message=(
+                    "An admin has enabled an online override for your driver account. "
+                    "You can now go online even if you don't meet all normal requirements. "
+                    f"Reason: {reason or 'Not specified'}"
+                ),
+                data={
+                    "override_reason": reason,
+                    "override_admin_id": admin_id,
+                    "driver_id": driver.id,
+                },
+                channels=[NotificationChannel.IN_APP, NotificationChannel.PUSH, NotificationChannel.EMAIL],
+                priority="high",
+                module="transport",
+                link="/transport/driver-dashboard",
+            )
+            
+            # Also notify the admin who enabled the override
+            from app.identity.models.user import User
+            admin_user = db.session.get(User, admin_id)
+            if admin_user:
+                NotificationService.send(
+                    user_id=admin_id,
+                    notification_type=NotificationType.ADMIN_NOTIFICATION,
+                    title="Admin Override Enabled",
+                    message=(
+                        f"You have enabled an admin online override for driver "
+                        f"{driver.driver_code} (ID: {driver.id}). "
+                        f"Reason: {reason or 'Not specified'}"
+                    ),
+                    data={
+                        "driver_id": driver.id,
+                        "driver_code": driver.driver_code,
+                        "override_reason": reason,
+                    },
+                    channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
+                    priority="normal",
+                    module="transport",
+                    link=f"/transport/admin/drivers/{driver.id}",
+                )
+        except Exception as e:
+            # Log but don't fail the status update if notification fails
+            logger.warning(f"Failed to send override enabled notification: {e}")
 
     @monitor_endpoint("driver_admin_online_override")
     @rate_limit("driver_status_update", limit=60, period=60)
@@ -1582,6 +1720,10 @@ class ProviderService:
         db.session.commit()
         self._invalidate_driver_caches(driver_id)
         self._invalidate_available_drivers_cache()
+
+        # Send notifications when override is enabled
+        if enabled:
+            self._notify_override_enabled(driver, reason, actor_user_id)
 
         return {
             "success": True,
@@ -1731,7 +1873,14 @@ class ProviderService:
     @rate_limit("vehicle_status_update", limit=60, period=60)
     @require_permission('vehicle:update_status')
     def update_vehicle_status(self, vehicle_id: int, status: str) -> Dict[str, Any]:
-        """Update vehicle moderation status (approve / reject / suspend)."""
+        """Update vehicle moderation status (approve / reject / suspend).
+        
+        Setting status to 'active' requires:
+        - insurance_verified = True
+        - insurance_expiry not expired
+        - roadworthiness_expiry not expired
+        """
+        from datetime import datetime, timezone
         try:
             vehicle = db.session.get(Vehicle, vehicle_id)
             if not vehicle:
@@ -1742,7 +1891,7 @@ class ProviderService:
                 )
 
             action = status.lower().strip()
-            valid_statuses = ('active', 'pending', 'suspended', 'rejected',
+            valid_statuses = ('active', 'pending', 'clarification_requested', 'suspended', 'rejected',
                               'maintenance', 'retired')
             if action not in valid_statuses:
                 # Map common moderation strings to valid vehicle statuses
@@ -1757,6 +1906,53 @@ class ProviderService:
                         field="status",
                     )
                 action = mapped
+
+            # Setting to 'active' requires verification checks
+            if action == 'active':
+                now = datetime.now(timezone.utc)
+                
+                # Insurance must be verified and not expired
+                if not bool(getattr(vehicle, "insurance_verified", False)):
+                    raise ValidationError(
+                        message="Vehicle insurance must be verified before approval",
+                        field="insurance_verified",
+                    )
+                insurance_expiry = getattr(vehicle, "insurance_expiry", None)
+                if insurance_expiry is not None:
+                    try:
+                        if insurance_expiry.tzinfo is None:
+                            insurance_expiry = insurance_expiry.replace(tzinfo=timezone.utc)
+                        if insurance_expiry < now:
+                            raise ValidationError(
+                                message="Vehicle insurance has expired",
+                                field="insurance_expiry",
+                            )
+                    except ValidationError:
+                        raise
+                    except Exception:
+                        raise ValidationError(
+                            message="Invalid insurance expiry date",
+                            field="insurance_expiry",
+                        )
+                
+                # Roadworthiness must not be expired
+                roadworthiness_expiry = getattr(vehicle, "roadworthiness_expiry", None)
+                if roadworthiness_expiry is not None:
+                    try:
+                        if roadworthiness_expiry.tzinfo is None:
+                            roadworthiness_expiry = roadworthiness_expiry.replace(tzinfo=timezone.utc)
+                        if roadworthiness_expiry < now:
+                            raise ValidationError(
+                                message="Vehicle roadworthiness certificate has expired",
+                                field="roadworthiness_expiry",
+                            )
+                    except ValidationError:
+                        raise
+                    except Exception:
+                        raise ValidationError(
+                            message="Invalid roadworthiness expiry date",
+                            field="roadworthiness_expiry",
+                        )
 
             vehicle.status = action
             db.session.commit()
@@ -1841,8 +2037,41 @@ class ProviderService:
                 )
 
             if vehicle_class:
+                # Class-specific selection is determined by the actual
+                # currently assigned vehicle class, never by the legacy
+                # DriverProfile.vehicle_classes declaration. Require exactly
+                # one active assignment so an ambiguous driver cannot enter
+                # or duplicate supply.
+                class_value = str(
+                    getattr(vehicle_class, "value", vehicle_class)
+                ).strip().lower()
+                try:
+                    class_enum = VehicleClass(class_value)
+                except ValueError:
+                    return []
+
+                single_active_assignment = (
+                    select(DriverVehicleHistory.driver_id)
+                    .where(
+                        DriverVehicleHistory.ended_at.is_(None),
+                        DriverVehicleHistory.is_deleted.is_(False),
+                    )
+                    .group_by(DriverVehicleHistory.driver_id)
+                    .having(func.count(DriverVehicleHistory.id) == 1)
+                )
+                assigned_class_matches = (
+                    select(DriverVehicleHistory.driver_id)
+                    .join(Vehicle, Vehicle.id == DriverVehicleHistory.vehicle_id)
+                    .where(
+                        DriverVehicleHistory.ended_at.is_(None),
+                        DriverVehicleHistory.is_deleted.is_(False),
+                        Vehicle.is_deleted.is_(False),
+                        Vehicle.vehicle_class == class_enum,
+                    )
+                )
                 query = query.filter(
-                    DriverProfile.vehicle_classes.contains([vehicle_class])
+                    DriverProfile.id.in_(single_active_assignment),
+                    DriverProfile.id.in_(assigned_class_matches),
                 )
 
             drivers = query.limit(limit).all()

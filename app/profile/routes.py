@@ -279,10 +279,7 @@ def edit_profile():
         # Email-lock guard & change handling on User model
         new_email = editable_data.get('email')
         if new_email and new_email != current_user.email:
-            if (
-                bool(getattr(current_user, 'email_verified', False))
-                or getattr(current_user, 'email_verified_at', None) is not None
-            ):
+            if current_user.email_is_verified:
                 flash('Verified email cannot be changed.', 'danger')
                 return redirect(url_for('profile.edit_profile'))
             else:
@@ -365,13 +362,7 @@ def edit_profile():
     # override the current account verification state.
     user_row = User.query.filter_by(public_id=str(current_user.public_id)).first()
     user_email = user_row.email if user_row else None
-    user_email_verified = bool(
-        user_row
-        and (
-            getattr(user_row, 'email_verified', False)
-            or getattr(user_row, 'email_verified_at', None) is not None
-        )
-    )
+    user_email_verified = bool(user_row and user_row.email_is_verified)
     user_phone_verified = bool(
         user_row
         and (
@@ -580,7 +571,7 @@ def account_security():
     # 3. Account protection status
     mfa_active = bool(getattr(user, 'mfa_enabled', False))
     mfa_types = [m.mfa_type for m in getattr(user, 'mfa_secrets', []) or [] if getattr(m, 'is_active', False)]
-    email_verified = bool(getattr(user, 'email_verified', False))
+    email_verified = bool(getattr(user, 'email_is_verified', False))
     phone_verified = bool(getattr(user, 'phone_verified', False))
     has_pin = bool(getattr(user, 'transaction_pin_hash', None))
     is_locked = bool(user.locked_until and user.locked_until > now)
@@ -1046,7 +1037,7 @@ def download_data():
             'created_at': user.created_at.isoformat() if user.created_at else None,
             'last_login': user.last_login.isoformat() if user.last_login else None,
             'is_verified': user.is_verified,
-            'email_verified': user.email_verified,
+            'email_verified': user.email_is_verified,
             'phone_verified': user.phone_verified,
             'kyc_level': user.kyc_level,
             'failed_logins': user.failed_logins,

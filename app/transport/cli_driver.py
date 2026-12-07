@@ -383,7 +383,7 @@ def seed_test_driver():
                 vehicle_type="sedan",
                 vehicle_class=VehicleClass.COMFORT,
                 passenger_capacity=4,
-                status="active",
+                status="pending",
                 is_available=True,
             )
             db.session.add(vehicle)
@@ -394,7 +394,7 @@ def seed_test_driver():
                 raise click.ClickException(
                     f"vehicle {vehicle_plate} exists but is not owned "
                     "by the test driver; refusing to modify it")
-            vehicle.status = "active"
+            vehicle.status = "pending"
             vehicle.is_available = True
             vehicle.is_deleted = False
 

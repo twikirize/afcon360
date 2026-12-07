@@ -294,6 +294,13 @@
             }
             html += '</div>';
         }
+        if (display.override) {
+            var ov = display.override;
+            html += '<div class="ride-override-note" role="note" style="display:flex;gap:10px;align-items:flex-start;margin:12px 16px 16px;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e6;border-radius:10px;font-size:.85rem;color:#7a5a00;">' +
+                '<i class="fa-solid fa-shield-halved"></i><div><strong>Service note:</strong> This driver is operating under an administrative override — a standard verification step is being temporarily waived by the platform.' +
+                (ov.reason ? ' Reason: <em>' + esc(ov.reason) + '</em>.' : '') +
+                '</div></div>';
+        }
         html += '</div>';
         if (mount.innerHTML !== html) mount.innerHTML = html;
     }

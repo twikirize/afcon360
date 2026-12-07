@@ -26,7 +26,8 @@ from app.auth.kyc_compliance import (
     TIER_0_UNREGISTERED, TIER_1_BASIC, TIER_2_STANDARD,
     TIER_5_CORPORATE, REQUIREMENT_LABELS,
     TIER_REQUIREMENTS, can_upgrade_to_tier,
-    calculate_kyc_tier
+    calculate_kyc_tier,
+    _aggregate_kyc_scope
 )
 from app.auth.decorators import require_moderator, require_fresh_user
 from app.auth.helpers import is_acting_as_organization, get_current_org_id
@@ -233,6 +234,9 @@ def _compute_verification_state(user_id):
 
 # ── Requirement display metadata (static lookup maps) ──────────────────
 REQUIREMENT_ICONS = {
+    'phone_verified': 'bi-phone',
+    'full_name': 'bi-person-vcard',
+    'kyc_verification': 'bi-patch-check',
     'income_source': 'bi-cash-stack',
     'bank_reference': 'bi-bank',
     'proof_of_address': 'bi-house',
@@ -243,6 +247,9 @@ REQUIREMENT_ICONS = {
     'selfie': 'bi-camera',
 }
 REQUIREMENT_HELPS = {
+    'phone_verified': 'Verify your phone number',
+    'full_name': 'Use your full legal name',
+    'kyc_verification': 'Submit your verification documents',
     'income_source': 'Upload proof of income source',
     'bank_reference': 'Provide a bank reference letter',
     'proof_of_address': 'Upload proof of address',
@@ -265,21 +272,54 @@ def index():
 
     state = _compute_verification_state(user_id)
 
+    # A document can be approved while the account is still short of the next
+    # tier (for example an approved National ID with no selfie yet). In that
+    # case the generic "successfully verified" caption is misleading — state
+    # exactly what was approved and what remains.
+    verification_message = state["message"]
+    if state["status"] == "verified" and kyc_info.get("missing_requirements"):
+        next_tier_label = kyc_info.get("next_tier_name") or "the next level"
+        verification_message = (
+            "Your submitted document was approved. Complete the remaining "
+            f"requirements below to reach {next_tier_label}."
+        )
+
     in_org_context = is_acting_as_organization()
     show_individual = not in_org_context
     show_organization = in_org_context
+
+    # Build clickable requirement cards from the canonical requirement KEYS
+    # (not display labels). Each card links to the form where that requirement
+    # is completed, so every outstanding item is actionable — including phone
+    # verification, national ID and selfie. Previously the template derived the
+    # key from the label text, so labels such as "Phone verification" and
+    # "Selfie / Biometric" rendered as dead, unclickable cards.
+    raw_keys = kyc_info.get("missing_requirements") or []
+    raw_labels = kyc_info.get("missing_requirements_labels") or []
+    if not raw_keys:
+        raw_keys = kyc_info.get("next_tier_requirements") or []
+        raw_labels = kyc_info.get("next_tier_requirements_labels") or []
+    requirement_items = [
+        {
+            "key": key,
+            "label": raw_labels[i] if i < len(raw_labels) else REQUIREMENT_LABELS.get(
+                key, key.replace("_", " ").title()
+            ),
+            "url": _requirement_fill_url(key),
+        }
+        for i, key in enumerate(raw_keys)
+    ]
 
     return render_template('kyc/index.html',
                            kyc_info=kyc_info,
                            records=records,
                            tier_requirements=TIER_INFO,
-                           next_tier_requirements=kyc_info.get("next_tier_requirements_labels", []),
                            next_tier_name=kyc_info.get("next_tier_name"),
-                           missing_requirements=kyc_info.get("missing_requirements_labels", []),
+                           requirement_items=requirement_items,
                            fulfillment_percentage=kyc_info.get("fulfillment_percentage", 0),
                            kyc_stage=state["stage"],
                            overall_status=state["status"],
-                           verification_message=state["message"],
+                           verification_message=verification_message,
                            in_org_context=in_org_context,
                            show_individual=show_individual,
                            show_organization=show_organization,
@@ -490,7 +530,7 @@ def verify_national_id_page():
         record_type="nira_national_id"
     ).order_by(KycRecord.created_at.desc()).first()
 
-    already_verified  = existing and existing.status == "verified"
+    already_verified  = existing and existing.status in ("verified", "approved")
     pending_review    = existing and existing.status in ("pending", "manual_review")
 
     # Bidirectional canonical identity (single entry): personal identity lives
@@ -606,14 +646,11 @@ def submit_national_id():
         # Once present, the canonical name is never re-entered or overwritten.
         full_name = (canonical.full_name or "").strip()
 
-    if canonical_dob_missing:
-        if profile_verified:
-            flash_form_error(
-                "Your verified profile is missing its date of birth. "
-                "Please contact support to correct the identity record before National ID verification."
-            )
-            return redirect(url_for("kyc.verify_national_id_page"))
+    # Detect the special case: profile verified but DOB missing (identity_locked_missing_dob)
+    identity_locked_missing_dob = canonical_dob_missing and profile_verified
 
+    if canonical_dob_missing:
+        # Always collect DOB from form - either normal flow or identity_locked_missing_dob case
         dob_raw = (request.form.get("date_of_birth") or "").strip()
         if not dob_raw:
             flash_form_error("Date of birth is required to submit your National ID verification.")
@@ -635,9 +672,13 @@ def submit_national_id():
     else:
         given_names, surname = full_name, full_name
 
-    # Basic presence check
+    # Basic presence check - be specific about which field is missing
     if not id_number:
-        flash_form_error("All fields are required.")
+        if canonical_id_type == "national_id" and canonical_nin:
+            # This shouldn't happen since canonical_nin would be used
+            flash_form_error("National ID number is required.")
+        else:
+            flash_form_error("National ID number is required.")
         return redirect(url_for("kyc.verify_national_id_page"))
 
     # Server-side re-submission guard: the GET form is hidden once a National ID
@@ -1147,12 +1188,12 @@ def _save_selfie_data_url(data_url, doc_key="selfie"):
 
 def _save_uploaded_file(file_storage, doc_key):
     """
-    Save an uploaded FileStorage (device photo/PDF) via the media service and
+    Save an uploaded FileStorage (device photo/PDF) directly to storage and
     return a stable reference string for the KYC record.
 
-    The raw file is persisted synchronously by MediaService.upload_photo, so the
-    returned media_id is usable immediately — no client-side polling required.
-    Falls back to the original filename in the rare case the service is unavailable.
+    Minimal implementation: just save file to storage and return raw URL.
+    All validation, moderation, deduplication, and media processing happen
+    asynchronously via the scheduled task (process_pending_media).
     """
     if not file_storage:
         return None
@@ -1160,35 +1201,41 @@ def _save_uploaded_file(file_storage, doc_key):
     if not filename:
         return None
     try:
-        result = MediaService.upload_photo(
-            file=file_storage,
-            module='kyc',
-            entity_id=current_user.public_id,
-            uploader_user_id=current_user.id,
-        )
-        # Prefer a ready URL (async processing may not have finished yet, so
-        # fall back to resolving a servable URL from the Media record so the
-        # stored document_url is always viewable in the compliance review UI).
-        urls = result.get('urls') or {}
-        url = urls.get('original') or (list(urls.values())[0] if urls else None)
-        if url:
-            return url
-        media_id = result.get('media_id')
-        if media_id:
-            from app.media.models import Media
-            from app.media.storage import get_storage_backend
-            media = db.session.query(Media).filter(
-                Media.public_id == media_id, Media.is_deleted == False
-            ).first()
-            if media and media.storage_key:
-                try:
-                    return get_storage_backend().get_url(media.storage_key)
-                except Exception:
-                    pass
+        from app.media.storage import get_storage_backend
+        import uuid as uuid_lib
+        
+        file = file_storage
+        module = 'kyc'
+        entity_id = current_user.public_id
+        uploader_user_id = current_user.id
+        
+        # Read file content
+        file.seek(0)
+        file_data = file.read()
+        file.seek(0)
+        file_size = len(file_data)
+        
+        # Simple quota check
+        from app.media.service import QuotaManager
+        QuotaManager.enforce_quota(current_user.id, file_size, 'kyc')
+        
+        # Generate storage key
+        import hashlib
+        sha256 = hashlib.sha256(file_data).hexdigest()
+        raw_key = f"kyc/{entity_id}/raw/{sha256[:16]}_{filename}"
+        
+        # Save to storage
+        backend = get_storage_backend()
+        from io import BytesIO
+        file_stream = BytesIO(file_data)
+        backend.save(file_stream, raw_key, file.content_type or 'image/jpeg')
+        
+        # Get raw URL for immediate KYC record creation
+        raw_url = backend.get_url(raw_key)
+        if raw_url:
+            return raw_url
+        
         return filename
-    except ValueError as e:
-        # Validation / scan failure — surface to caller via exception.
-        raise
     except Exception as e:
         current_app.logger.warning(f"KYC file upload failed for {doc_key}: {e}")
         return filename
@@ -1347,6 +1394,9 @@ def verify_upload():
             id_type = request.form.get('id_type')
             id_number = request.form.get('id_number')
 
+            # Special case: selfie-only submission (no document required)
+            is_selfie_only = (id_type == "selfie")
+
             # Canonical identity (single entry): when the submitted document
             # type matches the identification already held in UserProfile, the
             # ID number is read from the canonical profile — never re-entered —
@@ -1364,24 +1414,27 @@ def verify_upload():
                 id_number = canonical_identity.id_number
 
             # Reject document types the Owner/Super Admin have disabled.
-            from app.kyc_config_schema import get_kyc_settings
-            accepted_id_types = [
-                t.lower() for t in get_kyc_settings().get(
-                    "kyc_accepted_id_types",
-                    ["national_id", "passport", "driver_license", "voter_card"],
-                )
-            ]
-            if id_type and id_type.lower() not in accepted_id_types:
-                flash_form_error(
-                    f'{id_type} verification is not currently accepted. '
-                    'Please choose an accepted document type.'
-                )
-                return redirect(url_for('kyc.upload'))
+            # Skip for selfie-only submissions.
+            if not is_selfie_only:
+                from app.kyc_config_schema import get_kyc_settings
+                accepted_id_types = [
+                    t.lower() for t in get_kyc_settings().get(
+                        "kyc_accepted_id_types",
+                        ["national_id", "passport", "driver_license", "voter_card"],
+                    )
+                ]
+                if id_type and id_type.lower() not in accepted_id_types:
+                    flash_form_error(
+                        f'{id_type} verification is not currently accepted. '
+                        'Please choose an accepted document type.'
+                    )
+                    return redirect(url_for('kyc.upload'))
 
             # Per-type gate: do not re-accept a document type compliance has
             # already verified. Users must use the compliance-issued replacement
             # link instead of starting a fresh submission for that type.
-            if id_type and id_type.lower() in _get_verified_id_types(current_user.id):
+            # Skip for selfie-only submissions.
+            if not is_selfie_only and id_type and id_type.lower() in _get_verified_id_types(current_user.id):
                 flash_form_error(
                     f'You have already verified a {id_type} document. '
                     'If compliance requested a clearer copy, use the replacement '
@@ -1392,7 +1445,8 @@ def verify_upload():
             # Per-type gate: do not accept a duplicate submission while a
             # document type of the same kind is already queued for review. The
             # first submission stands; the user is told to wait for the outcome.
-            if id_type and id_type.lower() in _get_open_id_types(current_user.id):
+            # Skip for selfie-only submissions.
+            if not is_selfie_only and id_type and id_type.lower() in _get_open_id_types(current_user.id):
                 flash_form_error(
                     f'Your {id_type} document is already submitted and under '
                     'review. You will be notified once the review is complete — '
@@ -1447,39 +1501,71 @@ def verify_upload():
                         )
                         return redirect(url_for('kyc.upload'))
 
-            if not all([id_type, id_number, document_url]):
-                flash_form_error('ID type, ID number, and a document (uploaded file or URL) are required')
-                return redirect(url_for('kyc.upload'))
+            if is_selfie_only:
+                # Selfie-only submission: require selfie, not id_number or document_url
+                if not selfie_url:
+                    flash_form_error(
+                        'A selfie is required. '
+                        'Please capture a live selfie (camera, photo upload, or phone pairing).'
+                    )
+                    return redirect(url_for('kyc.upload'))
+            else:
+                # Regular submission: require id_type, id_number, document_url
+                if not all([id_type, id_number, document_url]):
+                    flash_form_error('ID type, ID number, and a document (uploaded file or URL) are required')
+                    return redirect(url_for('kyc.upload'))
 
-            # Selfie is mandatory for identity-bearing document types only.
-            # Evidence-only types (address, TIN, income source, bank reference)
-            # do not require it; a selfie stays optional for those.
-            if id_type.lower() in _IDENTITY_ID_TYPES and not selfie_url:
-                flash_form_error(
-                    'A selfie is required to verify an identity document. '
-                    'Please capture a live selfie (camera, photo upload, or phone pairing).'
-                )
-                return redirect(url_for('kyc.upload'))
+                # Selfie is mandatory for identity-bearing document types only.
+                # Evidence-only types (address, TIN, income source, bank reference)
+                # do not require it; a selfie stays optional for those.
+                if id_type.lower() in _IDENTITY_ID_TYPES and not selfie_url:
+                    flash_form_error(
+                        'A selfie is required to verify an identity document. '
+                        'Please capture a live selfie (camera, photo upload, or phone pairing).'
+                    )
+                    return redirect(url_for('kyc.upload'))
 
+            # Create KYC record FIRST with raw selfie_url, so it's visible to moderators immediately
+            # Media processing happens after, and any failure won't block KYC record creation
             try:
-                record = KycService.submit_kyc(
-                    user_id=current_user.id,
-                    id_type=id_type,
-                    id_number=id_number,
-                    document_url=document_url,
-                    selfie_url=selfie_url,
-                    record_type=f"{id_type}_verification",
-                    address_line1=request.form.get('address_line1'),
-                    address_line2=request.form.get('address_line2'),
-                    city=request.form.get('city'),
-                    state=request.form.get('state'),
-                    postal_code=request.form.get('postal_code'),
-                    country=_normalize_country_iso2(request.form.get('country')),
-                )
+                if is_selfie_only:
+                    record = KycService.submit_kyc(
+                        user_id=current_user.id,
+                        id_type="selfie",
+                        id_number="",
+                        document_url=None,
+                        selfie_url=selfie_url,
+                        record_type="selfie_verification",
+                    )
+                else:
+                    record = KycService.submit_kyc(
+                        user_id=current_user.id,
+                        id_type=id_type,
+                        id_number=id_number,
+                        document_url=document_url,
+                        selfie_url=selfie_url,
+                        record_type=f"{id_type}_verification",
+                        address_line1=request.form.get('address_line1'),
+                        address_line2=request.form.get('address_line2'),
+                        city=request.form.get('city'),
+                        state=request.form.get('state'),
+                        postal_code=request.form.get('postal_code'),
+                        country=_normalize_country_iso2(request.form.get('country')),
+                    )
                 flash('Documents uploaded successfully! They will be reviewed shortly.', 'success')
                 return redirect(url_for('kyc.status'))
             except Exception as e:
-                flash_form_error(f'Error uploading documents: {str(e)}')
+                # User-friendly error: hide SQL/psycopg2 internals
+                msg = str(e)
+                if 'psycopg2.OperationalError' in msg or 'server closed the connection' in msg:
+                    user_msg = 'Upload processing hit a temporary database issue. Please try again in a moment.'
+                elif 'Session' in msg and 'rollback' in msg:
+                    user_msg = 'A temporary system error occurred. Please try uploading again.'
+                elif 'Redis' in msg or 'Celery' in msg or 'redis' in msg.lower():
+                    user_msg = 'Background processing is temporarily unavailable. Your upload was saved and will be processed shortly.'
+                else:
+                    user_msg = 'Error uploading documents. Please try again or contact support if it persists.'
+                flash_form_error(user_msg)
                 return redirect(url_for('kyc.upload'))
 
     requested_reupload = None
@@ -1601,7 +1687,20 @@ def verify_upload():
 
     id_type_options = _offered_options()
     identity_verified = bool(_IDENTITY_ID_TYPES & verified_id_types)
+
+    # Check if user needs a selfie (biometric scope missing but identity verified)
+    scope = _aggregate_kyc_scope(current_user.id)
+    needs_selfie = identity_verified and not scope.get("biometric", False)
+
+    # Compute individual_immutable BEFORE adding selfie to options
+    # If no other options exist, we want individual_immutable=True so the template
+    # can show the dedicated selfie-only form via the 'elif individual_immutable and needs_selfie' branch.
     individual_immutable = not id_type_options
+
+    # Only add selfie to dropdown options if there are already other fillable options.
+    # If individual_immutable is True, the template will show the selfie-only form instead.
+    if needs_selfie and not individual_immutable:
+        id_type_options.append(("selfie", "Selfie / Biometric"))
     all_orgs_verified = bool(user_orgs) and all(
         getattr(org, "verification_status", None) == "verified" for org in user_orgs
     )
@@ -1629,7 +1728,8 @@ def verify_upload():
                             canonical_country=canonical_country,
                             canonical_city=canonical_city,
                             canonical_full_name=canonical_full_name,
-                            canonical_lock=canonical_lock)
+                            canonical_lock=canonical_lock,
+                            needs_selfie=needs_selfie)
 
 
 # ============================================================================

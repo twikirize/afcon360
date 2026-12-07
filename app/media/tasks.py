@@ -14,6 +14,144 @@ from sqlalchemy import or_, select, func
 logger = logging.getLogger(__name__)
 
 
+def _process_media_core(media_id: int) -> Dict[str, Any]:
+    """
+    Core media processing logic - pure function, no Celery decorators.
+    Can be called from Celery task OR from sync fallback in upload.
+    Returns result dict; caller is responsible for db.session.commit().
+    
+    Full pipeline:
+    1. Acquire media record with lock
+    2. Skip if already ready
+    3. Check retry attempts
+    4. Update status to processing
+    5. Fetch raw file from storage
+    6. Process based on media type (photo/video/document)
+    7. Update media record with results
+    8. Audit completion (for KYC)
+    9. Return result dict
+    """
+    from app.media.models import Media, MediaProcessingJob
+    from app.media.processors.image import ImageProcessor
+    from app.media.storage import get_storage_backend
+    from app.audit.forensic_audit import ForensicAuditService
+
+    start_time = datetime.now(timezone.utc)
+
+    try:
+        # Get media record with lock to prevent concurrent processing
+        media = db.session.get(Media, media_id)
+        if not media:
+            logger.warning(f"Media {media_id} not found")
+            return {'error': 'Media not found', 'media_id': media_id, 'status': 'failed'}
+
+        # Skip if already processed successfully
+        if media.status == 'ready':
+            logger.info(f"Media {media_id} already processed")
+            return {'status': 'ready', 'urls': media.urls, 'skipped': True}
+
+        # Check if we've exceeded retry attempts
+        if media.processing_attempts >= 5:
+            logger.error(f"Media {media_id} exceeded max retry attempts")
+            media.status = 'failed'
+            media.error_message = 'Max retry attempts exceeded'
+            media.failed_at = datetime.now(timezone.utc)
+            return {'status': 'failed', 'error': 'Max retry attempts exceeded'}
+
+        # Increment attempt counter
+        media.processing_attempts = (media.processing_attempts or 0) + 1
+        media.processing_started_at = start_time
+        media.status = 'processing'
+        # Note: caller commits
+
+        logger.info(f"🔄 Processing media {media_id}, attempt {media.processing_attempts}")
+
+        # Get storage backend
+        backend = get_storage_backend()
+
+        # Determine processing strategy based on media type
+        if media.media_type == 'photo':
+            result = _process_photo(media, backend)
+        elif media.media_type == 'video_url':
+            result = _process_video_url(media)
+        elif media.media_type in ('document', 'pdf') or (media.mime_type and 'pdf' in media.mime_type):
+            result = _process_document(media, backend)
+        else:
+            # Fallback for generic documents/files
+            result = _process_document(media, backend)
+
+        # Update media record with successful result
+        media.status = 'ready'
+        media.urls = result.get('urls', {})
+        media.width = result.get('width', media.width)
+        media.height = result.get('height', media.height)
+        media.is_animated = result.get('is_animated', media.is_animated)
+        media.processing_completed_at = datetime.now(timezone.utc)
+        media.error_message = None
+        # Note: caller commits
+
+        # Audit completion
+        _audit_completion(media, result)
+
+        duration = (datetime.now(timezone.utc) - start_time).total_seconds()
+        logger.info(f"✅ Media {media_id} processed in {duration:.2f}s")
+
+        return {'status': 'ready', 'urls': media.urls}
+
+    except Exception as e:
+        logger.error(f"❌ Media {media_id} failed: {str(e)}")
+
+        # Update media state
+        media = db.session.get(Media, media_id)
+        if media:
+            media.error_message = str(e)
+            # In sync mode, we don't have self.request.retries
+            # Just mark as failed/pending based on error type
+            from app.media.tasks import _is_retryable_error
+            if _is_retryable_error(e):
+                media.status = 'pending'
+            else:
+                media.status = 'failed'
+                media.failed_at = datetime.now(timezone.utc)
+            # Note: caller commits
+
+        # Re-raise so caller knows it failed
+        raise
+
+
+# Original process_media_task now becomes thin wrapper
+@shared_task(
+    bind=True,
+    max_retries=5,
+    default_retry_delay=30,
+    acks_late=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,
+)
+@with_flask_app_context
+def process_media_task(self, media_id: int) -> Optional[Dict[str, Any]]:
+    """
+    Celery task wrapper - calls core logic and handles retries.
+    """
+    try:
+        result = _process_media_core(media_id)
+        db.session.commit()
+        return result
+    except Exception as e:
+        db.session.rollback()
+        # Determine if retry is appropriate
+        if _is_retryable_error(e) and self.request.retries < self.max_retries:
+            delay = min(30 * (2 ** self.request.retries), 600)
+            logger.warning(f"⏳ Retrying media {media_id} in {delay}s (attempt {self.request.retries + 1})")
+            raise self.retry(exc=e, countdown=delay)
+        # Permanent failure
+        logger.error(f"💀 Media {media_id} permanently failed: {str(e)}")
+        # Media state already updated in _process_media_core
+        db.session.commit()
+        return {'status': 'failed', 'error': str(e), 'media_id': media_id}
+
+
 @shared_task(
     bind=True,
     max_retries=5,

@@ -229,6 +229,19 @@ def super_dashboard():
         except Exception as e:
             logger.warning(f"Could not load KYC dashboard stats: {e}")
 
+        try:
+            from app.auth.policy import can
+            from app.transport.models import get_setting
+            vehicle_verification_required = bool(
+                get_setting("require_vehicle_verification_for_go_live", False)
+            )
+            can_manage_transport_settings = bool(
+                can(current_user, "transport.settings")
+            )
+        except Exception:
+            vehicle_verification_required = False
+            can_manage_transport_settings = False
+
         return render_template(
             "super_admin_dashboard.html",
             total_users=total_users,
@@ -260,6 +273,8 @@ def super_dashboard():
             unclaimed_count=unclaimed_count,
             readiness_issues_count=readiness_issues_count,
             home_feed_layout=SystemConfig.get('home_feed_layout', 'mixed'),
+            vehicle_verification_required=vehicle_verification_required,
+            can_manage_transport_settings=can_manage_transport_settings,
         )
     except Exception as e:
         db.session.rollback()
@@ -1240,6 +1255,25 @@ def update_transport_settings():
             transport_features["vehicle_requirements"]["max_vehicle_age"] = int(request.form.get("max_vehicle_age", 10))
             transport_features["vehicle_requirements"]["require_insurance"] = "require_insurance" in request.form
             transport_features["vehicle_requirements"]["require_inspection"] = "require_inspection" in request.form
+
+        # Persist the authoritative, DB-backed go-live vehicle verification flag.
+        # This is the same setting read by the transport go-live service; keeping
+        # the legacy feature dict above for compatibility, but the database
+        # TransportSetting is the single source of truth for the go-live gate.
+        try:
+            from app.transport.models import init_transport_settings, update_setting
+
+            init_transport_settings()
+            update_setting(
+                "require_vehicle_verification_for_go_live",
+                "require_vehicle_verification_for_go_live" in request.form,
+                modified_by=getattr(current_user, "id", None),
+            )
+        except Exception as setting_err:
+            logger.warning(
+                "Could not persist require_vehicle_verification_for_go_live: %s",
+                setting_err,
+            )
 
         flash("Transport settings updated successfully.", "success")
     except ValueError:

@@ -896,6 +896,11 @@ document.addEventListener('DOMContentLoaded', function() {
                            {% if transport_features.get('vehicle_requirements', {}).get('require_inspection') %}checked{% endif %}>
                     Require regular safety inspection
                   </label>
+                  <label class="sad-check">
+                    <input type="checkbox" id="require_vehicle_verification_for_go_live" name="require_vehicle_verification_for_go_live"
+                           {% if vehicle_verification_required %}checked{% endif %}>
+                    Require vehicle verification for go-live (DB-backed, insurance + roadworthiness)
+                  </label>
                 </div>
 
                 <button type="submit" class="sad-btn primary">

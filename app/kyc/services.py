@@ -111,12 +111,16 @@ class KycService:
             except Exception as e:
                 current_app.logger.warning(f"Could not log KYC submission: {e}")
 
-            # Log completion
-            ForensicAuditService.log_completion(
-                audit_id=audit_id,
-                status="completed",
-                result_details={"record_id": record.id, "status": "pending"}
-            )
+            # Log completion - wrap in try/except to prevent transaction rollback on audit failure
+            try:
+                ForensicAuditService.log_completion(
+                    audit_id=audit_id,
+                    status="completed",
+                    result_details={"record_id": record.id, "status": "pending"}
+                )
+            except Exception as audit_err:
+                current_app.logger.warning(f"Audit logging failed, but KYC record created: {audit_err}")
+                # Don't re-raise - KYC record is already committed
 
             return record
         except SQLAlchemyError as e:

@@ -285,15 +285,20 @@ class Config:
         "pool_size":        int(os.getenv("DB_POOL_SIZE",     "10")),
         "max_overflow":     int(os.getenv("DB_MAX_OVERFLOW",  "15")),
         "pool_timeout":     int(os.getenv("DB_POOL_TIMEOUT",  "30")),
-        "pool_recycle":     int(os.getenv("DB_POOL_RECYCLE",  "1800")),
+        "pool_recycle":     int(os.getenv("DB_POOL_RECYCLE",  "300")),  # 5 min recycle (was 1800)
         "pool_pre_ping":    True,
         "connect_args": {
             "options": (
                 "-c timezone=UTC "
                 "-c lock_timeout=5000 "
                 "-c statement_timeout=60000 "
-                "-c idle_in_transaction_session_timeout=60000"
-            )
+                "-c idle_in_transaction_session_timeout=30000"  # 30s (was 60000)
+            ),
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+            "application_name": "afcon360_app",
         }
     }
 

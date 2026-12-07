@@ -99,12 +99,14 @@ class MediaService:
     def upload_photo(cls, file, module: str, entity_id: str,
                      uploader_user_id: int, caption: str = None,
                      is_cover: bool = False, upload_session_id: str = None,
-                     category: str = 'other') -> dict:
+                     category: str = 'other', process_async: bool = True) -> dict:
         """
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
         uploader_user_id is the internal BIGINT (for DB FK only).
-        Returns: {'media_id': str, 'status': 'processing', 'poll_url': str}
+        process_async: if False, skip async processing and return raw URL immediately.
+                       Useful when caller needs raw URL immediately (e.g., KYC record creation).
+        Returns: {'media_id': str, 'status': 'processing'|'pending', 'poll_url': str, 'raw_url': str}
         """
         from app.media.models import Media
         from app.media.validators import UploadValidator
@@ -245,15 +247,54 @@ class MediaService:
                 }
             )
 
-        # 13. Queue async processing
-        task = process_media_task.delay(media.id)
+        # 13. Queue async processing (with full-pipeline sync fallback if Redis/Celery unavailable)
+        celery_task_id = None
+        processing_mode = 'async'
+        raw_url = None
+        
+        # Get raw URL for immediate use (e.g., KYC record creation)
+        backend = get_storage_backend()
+        raw_url = backend.get_url(raw_key)
+        
+        if process_async:
+            try:
+                task = process_media_task.delay(media.id)
+                celery_task_id = task.id
+            except Exception as exc:
+                # Redis/Celery unavailable — run FULL processing pipeline synchronously
+                current_app.logger.warning(f"Celery unavailable, processing media {media.id} synchronously (full pipeline): {exc}")
+                from app.media.tasks import _process_media_core
+                processing_mode = 'sync'
+                # CRITICAL: Start with a clean transaction state
+                db.session.rollback()
+                try:
+                    result = _process_media_core(media.id)
+                    # _process_media_core updates media object in-place; commit here
+                except Exception as sync_exc:
+                    current_app.logger.error(f"Synchronous full-pipeline processing failed: {sync_exc}")
+                    # Don't fail the upload - mark as pending for later retry
+                    media.status = 'pending'
+                    media.error_message = str(sync_exc)[:500]
+                    # Rollback to clear any invalid transaction state
+                    db.session.rollback()
+            else:
+                processing_mode = 'async'
+        else:
+            # Skip async processing - return raw URL immediately
+            processing_mode = 'sync'
+            celery_task_id = None
+            # Media stays in 'pending' status for later processing by scheduled task
+
+        # Commit media record
         db.session.commit()
 
         return {
             'media_id': public_id,
-            'status': 'processing',
+            'status': media.status,
             'poll_url': f"/api/media/status/{public_id}",
-            'celery_task_id': task.id,
+            'celery_task_id': celery_task_id,
+            'processing_mode': processing_mode,
+            'raw_url': raw_url,
             'quota_remaining': QuotaManager.get_quota_status(uploader_user_id, module)
         }
 

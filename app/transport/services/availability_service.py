@@ -379,7 +379,6 @@ def available_candidates(
     if class_value:
         stmt = stmt.where(
             Vehicle.vehicle_class == CentralVehicleClass(class_value),
-            DriverProfile.vehicle_classes.contains([class_value]),
         )
     if zone:
         stmt = stmt.where(DriverProfile.operational_zones.contains([str(zone)]))
@@ -396,9 +395,10 @@ def available_candidates(
             str(getattr(item, "value", item)).strip().lower()
             for item in (driver.service_types or [])
         ]
-        # Driver vehicle-class preferences are an additional eligibility
-        # gate, not a replacement for the actual active vehicle class.
-        if actual_class not in driver_classes or service_key not in driver_services:
+        # The actual assigned vehicle class determines supply eligibility.
+        # The legacy DriverProfile.vehicle_classes declaration must not veto
+        # the currently assigned vehicle's class.
+        if service_key not in driver_services:
             continue
         updated_at = driver.location_updated_at
         candidates.append({

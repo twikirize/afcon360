@@ -261,7 +261,7 @@ The shared read-only candidate source is `app/transport/services/availability_se
    - **Fleet-owned:** the organisation's transport profile is active, not deleted/suspended, APPROVED, accepts bookings, has the capability for the requested service, and the Driver is an active organisation member (`organisation_drivers.is_active=True`, `left_at IS NULL`).
    - **Marketplace-owned:** a current, non-deleted ACTIVE `VehicleContract` exists for this exact Driver, Vehicle and owner; `start_date` has arrived, `end_date` has not passed, and `actual_end_date` is null.
    - An unassigned marketplace listing, pending/suspended/expired contract, or an ownership/assignment mismatch is not Rider supply.
-5. Driver has opted into the requested service type and the assigned Vehicle's actual class is also present in the Driver's declared vehicle-class capabilities.
+5. Driver has opted into the requested service type. The assigned Vehicle's actual class determines the offered class; `DriverProfile.vehicle_classes` is a legacy declaration and must not veto the currently assigned vehicle's class.
 6. Both the Driver's maximum passenger capacity and the physical Vehicle's passenger capacity meet the requested party size. The response's luggage/capacity summary comes from eligible physical vehicles only.
 7. Driver location is canonical, valid and fresh within `TrackingService.LOCATION_TTL_SECONDS = 300` seconds.
 8. Neither Driver nor Vehicle is engaged on another booking whose status is in `ACTIVE_ASSIGNMENT_STATUSES`.
@@ -555,7 +555,7 @@ Constitutional boundary (AGENTS.md §17): a module MUST NOT become owner of anot
 4. Fare discovery creates no Booking, RideRequest, SearchCycle or OfferAttempt.
 5. The public response contains no Driver or Vehicle identifiers.
 6. Road distance/duration/provider/route identity remain bound to the signed quote; one supply snapshot is grouped by class before route measurement.
-7. Fleet membership, marketplace contract, class/service capability, location freshness, engagement and assignment ambiguity are part of the shared candidate predicate and must retain dedicated positive/negative cases as the transport source contract expands.
+7. Fleet membership, marketplace contract, service capability, actual assigned vehicle class, location freshness, engagement and assignment ambiguity are part of the shared candidate predicate and must retain dedicated positive/negative cases as the transport source contract expands. The driver's legacy profile vehicle-class declaration is not a supply predicate.
 
 `tests/test_transport_concurrent_claim.py` now protects exact active Driver–Vehicle assignment at claim, including rejecting a vehicle that is owned by the Driver but is not the Driver's current assigned vehicle. The request/booking confirmation service tests must also preserve the typed no-supply behavior if supply disappears before persistence, and RideRequest dispatch tests must preserve refreshed eligibility before each later offer.
 

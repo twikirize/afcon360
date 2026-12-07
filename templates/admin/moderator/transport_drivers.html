@@ -16,38 +16,110 @@
 <div class="heading-row">
   <div>
     <h1 class="page-heading">Transport Drivers</h1>
-    <p class="page-subheading">Review and moderate driver applications</p>
+    <p class="page-subheading">Comprehensive driver management with KYC, verification, and compliance overview</p>
   </div>
 </div>
 
-<!-- Status Filter Tabs -->
-<div class="tab-bar">
-  <a href="{{ url_for('admin.moderator.transport_drivers', status='all') }}" 
-     class="tab-link {% if current_status == 'all' %}active{% endif %}">
-    <i class="fas fa-list"></i> All Drivers
-  </a>
-  <a href="{{ url_for('admin.moderator.transport_drivers', status='pending') }}" 
-     class="tab-link {% if current_status == 'pending' %}active{% endif %}">
-    <i class="fas fa-clock"></i> Pending
-    {% if moderation_stats is defined and moderation_stats.pending_drivers %}
-    <span class="tab-count">{{ moderation_stats.pending_drivers }}</span>
-    {% endif %}
-  </a>
-  <a href="{{ url_for('admin.moderator.transport_drivers', status='basic_verified') }}" 
-     class="tab-link {% if current_status == 'basic_verified' %}active{% endif %}">
-    <i class="fas fa-check-circle"></i> Basic Verified
-  </a>
-  <a href="{{ url_for('admin.moderator.transport_drivers', status='platform_verified') }}" 
-     class="tab-link {% if current_status == 'platform_verified' %}active{% endif %}">
-    <i class="fas fa-shield-alt"></i> Platform Verified
-  </a>
-  <a href="{{ url_for('admin.moderator.transport_drivers', status='event_certified') }}" 
-     class="tab-link {% if current_status == 'event_certified' %}active{% endif %}">
-    <i class="fas fa-trophy"></i> Event Certified
-  </a>
+<!-- Quick Stats Bar -->
+<div class="stats-bar">
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.total if stats else drivers.total }}</span>
+    <span class="stat-label">Total Drivers</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.pending if stats else 0 }}</span>
+    <span class="stat-label">Pending</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.basic_verified if stats else 0 }}</span>
+    <span class="stat-label">Basic Verified</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.platform_verified if stats else 0 }}</span>
+    <span class="stat-label">Platform Verified</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.kyc_verified if stats else 0 }}</span>
+    <span class="stat-label">KYC Verified</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.kyc_pending if stats else 0 }}</span>
+    <span class="stat-label">KYC Pending</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.compliance_approved if stats else 0 }}</span>
+    <span class="stat-label">Compliance OK</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.compliance_suspended if stats else 0 }}</span>
+    <span class="stat-label">Suspended</span>
+  </div>
 </div>
 
-<!-- Search and Actions -->
+<!-- Filter Tabs -->
+<div class="tab-bar">
+  <!-- Verification Tier Filters -->
+  <div class="tab-group">
+    <span class="tab-group-label">Tier</span>
+    {% for value, label in tier_options %}
+    <a href="{{ url_for('admin.moderator.transport_drivers', status=value, compliance=current_compliance, kyc=current_kyc, sort=current_sort) }}" 
+       class="tab-link {% if current_status == value %}active{% endif %}">
+      {{ label }}
+      {% if stats and stats[value|replace('_', '_')] is defined and stats[value|replace('_', '_')] > 0 %}
+      <span class="tab-count">{{ stats[value|replace('_', '_')] }}</span>
+      {% elif stats and value == 'pending' and stats.pending > 0 %}
+      <span class="tab-count">{{ stats.pending }}</span>
+      {% elif stats and value == 'basic_verified' and stats.basic_verified > 0 %}
+      <span class="tab-count">{{ stats.basic_verified }}</span>
+      {% elif stats and value == 'platform_verified' and stats.platform_verified > 0 %}
+      <span class="tab-count">{{ stats.platform_verified }}</span>
+      {% elif stats and value == 'event_certified' and stats.event_certified > 0 %}
+      <span class="tab-count">{{ stats.event_certified }}</span>
+      {% endif %}
+    </a>
+    {% endfor %}
+  </div>
+  
+  <!-- Compliance Filters -->
+  <div class="tab-group">
+    <span class="tab-group-label">Compliance</span>
+    {% for value, label in compliance_options %}
+    <a href="{{ url_for('admin.moderator.transport_drivers', status=current_status, compliance=value, kyc=current_kyc, sort=current_sort) }}" 
+       class="tab-link {% if current_compliance == value %}active{% endif %}">
+      {{ label }}
+      {% if stats and value == 'approved' and stats.compliance_approved > 0 %}
+      <span class="tab-count">{{ stats.compliance_approved }}</span>
+      {% elif stats and value == 'pending_review' and stats.compliance_pending > 0 %}
+      <span class="tab-count">{{ stats.compliance_pending }}</span>
+      {% elif stats and value == 'suspended' and stats.compliance_suspended > 0 %}
+      <span class="tab-count">{{ stats.compliance_suspended }}</span>
+      {% endif %}
+    </a>
+    {% endfor %}
+  </div>
+  
+  <!-- KYC Filters -->
+  <div class="tab-group">
+    <span class="tab-group-label">KYC</span>
+    {% for value, label in kyc_options %}
+    <a href="{{ url_for('admin.moderator.transport_drivers', status=current_status, compliance=current_compliance, kyc=value, sort=current_sort) }}" 
+       class="tab-link {% if current_kyc == value %}active{% endif %}">
+      {{ label }}
+      {% if stats and value == 'verified' and stats.kyc_verified > 0 %}
+      <span class="tab-count">{{ stats.kyc_verified }}</span>
+      {% elif stats and value == 'pending' and stats.kyc_pending > 0 %}
+      <span class="tab-count">{{ stats.kyc_pending }}</span>
+      {% elif stats and value == 'rejected' and stats.kyc_rejected > 0 %}
+      <span class="tab-count">{{ stats.kyc_rejected }}</span>
+      {% elif stats and value == 'none' and stats.kyc_none > 0 %}
+      <span class="tab-count">{{ stats.kyc_none }}</span>
+      {% endif %}
+    </a>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Search and Advanced Filters -->
 <div class="panel">
   <div class="panel-header">
     <div class="panel-title">
@@ -58,18 +130,39 @@
   <div class="panel-body">
     <form method="GET" class="search-form">
       <div class="search-row">
-        <input type="text" name="search" placeholder="Search by driver code..." 
+        <input type="text" name="search" placeholder="Search by driver code, name, email, phone..." 
                value="{{ current_search }}" class="search-input">
+        
         <select name="status" class="filter-select">
-          <option value="all" {% if current_status == 'all' %}selected{% endif %}>All Status</option>
-          <option value="pending" {% if current_status == 'pending' %}selected{% endif %}>Pending</option>
-          <option value="basic_verified" {% if current_status == 'basic_verified' %}selected{% endif %}>Basic Verified</option>
-          <option value="platform_verified" {% if current_status == 'platform_verified' %}selected{% endif %}>Platform Verified</option>
-          <option value="event_certified" {% if current_status == 'event_certified' %}selected{% endif %}>Event Certified</option>
+          {% for value, label in tier_options %}
+          <option value="{{ value }}" {% if current_status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
         </select>
+        
+        <select name="compliance" class="filter-select">
+          {% for value, label in compliance_options %}
+          <option value="{{ value }}" {% if current_compliance == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        
+        <select name="kyc" class="filter-select">
+          {% for value, label in kyc_options %}
+          <option value="{{ value }}" {% if current_kyc == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        
+        <select name="sort" class="filter-select">
+          {% for value, label in sort_options %}
+          <option value="{{ value }}" {% if current_sort == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        
         <button type="submit" class="btn btn-primary">
-          <i class="fas fa-search"></i> Search
+          <i class="fas fa-search"></i> Apply
         </button>
+        <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-outline">
+          <i class="fas fa-times"></i> Clear
+        </a>
       </div>
     </form>
   </div>
@@ -97,28 +190,33 @@
               <th>Driver</th>
               <th>Contact</th>
               <th>Verification</th>
+              <th>KYC Status</th>
               <th>Compliance</th>
               <th>Vehicles</th>
+              <th>Bookings</th>
               <th>Joined</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {% for driver in drivers.items %}
+            {% set kyc_status = 'none' %}
+            {% set latest_kyc = driver.user.kyc_records|sort(attribute='created_at', reverse=true)|first if driver.user.kyc_records else none %}
+            {% if latest_kyc %}{% set kyc_status = latest_kyc.status %}{% endif %}
             <tr>
               <td>
                 <div class="user-info">
-                  <div class="user-avatar">{{ driver.first_name[0] }}{{ driver.last_name[0] }}</div>
+                  <div class="user-avatar">{{ driver.user.profile.full_name[0] if driver.user.profile and driver.user.profile.full_name else 'U' }}</div>
                   <div>
-                    <div class="user-name">{{ driver.first_name }} {{ driver.last_name }}</div>
+                    <div class="user-name">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</div>
                     <div class="user-code">{{ driver.driver_code }}</div>
                   </div>
                 </div>
               </td>
               <td>
                 <div class="contact-info">
-                  <div class="email">{{ driver.email }}</div>
-                  <div class="phone">{{ driver.phone }}</div>
+                  <div class="email">{{ driver.user.email }}</div>
+                  <div class="phone">{{ driver.user.phone }}</div>
                 </div>
               </td>
               <td>
@@ -127,16 +225,33 @@
                   else 'blue' if driver.verification_tier == 'basic_verified'
                   else 'green' if driver.verification_tier == 'platform_verified'
                   else 'purple' if driver.verification_tier == 'event_certified'
-                  else 'gray' }}">
+                  else 'gray' }} badge-lg">
                   {{ driver.verification_tier.replace('_', ' ').title() }}
                 </span>
+              </td>
+              <td>
+                <span class="badge badge-{{ 
+                  'green' if kyc_status == 'verified'
+                  else 'amber' if kyc_status == 'pending'
+                  else 'red' if kyc_status == 'rejected'
+                  else 'gray' }} badge-sm">
+                  {{ kyc_status|upper }}
+                </span>
+                {% if latest_kyc %}
+                <div class="kyc-meta">
+                  <small>{{ latest_kyc.created_at.strftime('%Y-%m-%d') }}</small>
+                  {% if latest_kyc.reviewed_by %}
+                  <small>by {{ latest_kyc.reviewed_by_user.username if latest_kyc.reviewed_by_user else 'system' }}</small>
+                  {% endif %}
+                </div>
+                {% endif %}
               </td>
               <td>
                 <span class="badge badge-{{ 
                   'green' if driver.compliance_status == 'approved'
                   else 'amber' if driver.compliance_status == 'pending_review'
                   else 'red' if driver.compliance_status == 'suspended'
-                  else 'gray' }}">
+                  else 'gray' }} badge-lg">
                   {{ driver.compliance_status.replace('_', ' ').title() }}
                 </span>
               </td>
@@ -147,6 +262,12 @@
                 </div>
               </td>
               <td>
+                <div class="booking-count">
+                  <i class="fas fa-calendar-alt"></i>
+                  {{ stats.total_bookings if stats else '—' }}
+                </div>
+              </td>
+              <td>
                 <div class="date-info">
                   {{ driver.created_at.strftime('%Y-%m-%d') }}
                 </div>
@@ -154,18 +275,26 @@
               <td>
                 <div class="action-buttons">
                   <a href="{{ url_for('admin.moderator.view_transport_driver', driver_id=driver.id) }}" 
-                     class="btn btn-xs btn-outline">
-                    <i class="fas fa-eye"></i> View
+                     class="btn btn-xs btn-outline" title="View Details">
+                    <i class="fas fa-eye"></i>
                   </a>
                   {% if driver.verification_tier == 'pending' %}
                   <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}" 
-                        style="display:inline;">
+                        style="display:inline;" title="Approve Driver">
                     <button type="submit" class="btn btn-xs btn-success" 
                             onclick="return confirm('Approve this driver?')">
-                      <i class="fas fa-check"></i> Approve
+                      <i class="fas fa-check"></i>
                     </button>
                   </form>
                   {% endif %}
+                  <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}" 
+                        style="display:inline;" title="Flag for Review">
+                    <input type="hidden" name="reason" value="Flagged for moderator review">
+                    <input type="hidden" name="priority" value="medium">
+                    <button type="submit" class="btn btn-xs btn-outline">
+                      <i class="fas fa-flag"></i>
+                    </button>
+                  </form>
                 </div>
               </td>
             </tr>
@@ -188,7 +317,7 @@
 <div class="pagination-wrapper">
   <div class="pagination">
     {% if drivers.has_prev %}
-      <a href="{{ url_for('admin.moderator.transport_drivers', page=drivers.prev_num, status=current_status, search=current_search) }}" 
+      <a href="{{ url_for('admin.moderator.transport_drivers', page=drivers.prev_num, status=current_status, compliance=current_compliance, kyc=current_kyc, sort=current_sort, search=current_search) }}" 
          class="pagination-link">
         <i class="fas fa-chevron-left"></i> Previous
       </a>
@@ -197,7 +326,7 @@
     {% for page_num in drivers.iter_pages() %}
       {% if page_num %}
         {% if page_num != drivers.page %}
-          <a href="{{ url_for('admin.moderator.transport_drivers', page=page_num, status=current_status, search=current_search) }}" 
+          <a href="{{ url_for('admin.moderator.transport_drivers', page=page_num, status=current_status, compliance=current_compliance, kyc=current_kyc, sort=current_sort, search=current_search) }}" 
              class="pagination-link">{{ page_num }}</a>
         {% else %}
           <span class="pagination-current">{{ page_num }}</span>
@@ -208,7 +337,7 @@
     {% endfor %}
     
     {% if drivers.has_next %}
-      <a href="{{ url_for('admin.moderator.transport_drivers', page=drivers.next_num, status=current_status, search=current_search) }}" 
+      <a href="{{ url_for('admin.moderator.transport_drivers', page=drivers.next_num, status=current_status, compliance=current_compliance, kyc=current_kyc, sort=current_sort, search=current_search) }}" 
          class="pagination-link">
         Next <i class="fas fa-chevron-right"></i>
       </a>
@@ -218,6 +347,116 @@
 {% endif %}
 
 <style nonce="{{ csp_nonce }}">
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.stat-value {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.stat-label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  text-align: center;
+}
+
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.tab-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 16px;
+  border-right: 1px solid var(--border);
+  margin-right: 8px;
+}
+
+.tab-group:last-child {
+  border-right: none;
+  margin-right: 0;
+  padding-right: 0;
+}
+
+.tab-group-label {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.tab-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+  background: transparent;
+  border: 1px solid transparent;
+  transition: all 0.2s;
+}
+
+.tab-link:hover {
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+.tab-link.active {
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.1);
+  border-color: var(--accent);
+}
+
+.tab-count {
+  background: var(--accent);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 10px;
+  min-width: 18px;
+  text-align: center;
+}
+
 .search-form {
   margin: 0;
 }
@@ -232,20 +471,33 @@
 .search-input {
   flex: 1;
   min-width: 200px;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--text);
+  font-size: 14px;
+}
+
+.search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15);
 }
 
 .filter-select {
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--text);
-  min-width: 150px;
+  min-width: 160px;
+  font-size: 13px;
+}
+
+.filter-select:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 
 .user-info {
@@ -293,7 +545,7 @@
   font-size: 12px;
 }
 
-.vehicle-count {
+.vehicle-count, .booking-count {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -335,9 +587,9 @@
 }
 
 .pagination-link {
-  padding: 6px 12px;
+  padding: 8px 14px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--text);
   text-decoration: none;
   font-size: 13px;
@@ -350,16 +602,16 @@
 }
 
 .pagination-current {
-  padding: 6px 12px;
+  padding: 8px 14px;
   background: var(--accent);
   color: white;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
 }
 
 .pagination-ellipsis {
-  padding: 6px 8px;
+  padding: 8px 10px;
   color: var(--muted);
 }
 
@@ -378,12 +630,22 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+.badge-sm {
+  padding: 2px 8px;
+  font-size: 10px;
+}
+
+.badge-lg {
+  padding: 5px 12px;
+  font-size: 13px;
 }
 
 .badge-amber { background: rgba(251,191,36,0.15); color: var(--amber); border: 1px solid rgba(251,191,36,0.25); }
@@ -392,5 +654,18 @@
 .badge-purple { background: rgba(196,181,253,0.15); color: var(--purple); border: 1px solid rgba(196,181,253,0.25); }
 .badge-red { background: rgba(248,113,113,0.15); color: var(--red); border: 1px solid rgba(248,113,113,0.25); }
 .badge-gray { background: rgba(107,107,128,0.15); color: var(--muted); border: 1px solid rgba(107,107,128,0.25); }
+
+.kyc-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.kyc-meta small {
+  white-space: nowrap;
+}
 </style>
 {% endblock %}
