@@ -44,20 +44,24 @@ def is_placeholder_public_base(value, current_lan_ips=None):
     v = (value or "").strip()
     if not v:
         return True
-    low = v.lower()
-    if "your-domain.com" in low:
-        return True
     if v.upper().startswith("REPLACE_"):
         return True
 
-    if low.startswith("http://") or low.startswith("https://"):
-        host = (urlsplit(v).hostname or "").lower()
-    else:
-        host = v.split("/", 1)[0].rsplit(":", 1)[0].lower()
+    # Parse the hostname, not the full URL string: placeholder text in a path,
+    # query, or lookalike hostname must never classify a real host as a placeholder.
+    candidate = v if "://" in v else f"//{v}"
+    try:
+        host = (urlsplit(candidate).hostname or "").rstrip(".").lower()
+    except ValueError:
+        host = ""
 
     if host in _LOOPBACK_HOSTS:
         return True
-    if host.endswith("example.com") or host.endswith("example.org"):
+    placeholder_domains = ("your-domain.com", "example.com", "example.org")
+    if any(
+        host == domain or host.endswith("." + domain)
+        for domain in placeholder_domains
+    ):
         return True
 
     if current_lan_ips is not None:

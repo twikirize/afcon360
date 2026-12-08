@@ -773,7 +773,7 @@ class ProviderService:
                     verification_tier=VerificationTier.BASIC_VERIFIED if auto_approve else VerificationTier.PENDING,
                     compliance_status=ComplianceStatus.APPROVED if auto_approve else ComplianceStatus.PENDING_REVIEW,
                     languages_spoken=sanitized_data.get('languages_spoken', ['en']),
-                    vehicle_classes=sanitized_data.get('vehicle_classes', [VehicleClass.COMFORT.value]),
+                    vehicle_classes=sanitized_data.get('vehicle_classes', []),
                     service_types=sanitized_data.get('service_types', [ServiceType.ON_DEMAND.value]),
                     operational_zones=sanitized_data.get('operational_zones', ['general']),
                     preferred_zones=sanitized_data.get('preferred_zones', []),

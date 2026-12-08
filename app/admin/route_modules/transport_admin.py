@@ -664,7 +664,6 @@ def transport_admin_toggle_vehicle_verification():
     else:
         flash("Unable to update the vehicle verification setting.", "danger")
 
-    target = request.referrer
-    if not target or not target.startswith(request.host_url):
-        target = url_for("admin.transport_admin_settings")
-    return redirect(target)
+    # Never redirect to the user-supplied Referer. It is not a trusted
+    # navigation target; return to the canonical settings page instead.
+    return redirect(url_for("admin.transport_admin_settings"))
