@@ -442,7 +442,7 @@ def _commit_driver_onboarding(user, data: Dict[str, Any]) -> Any:
             is_online=False,
             is_available=False,
             languages_spoken=['en'],
-            vehicle_classes=['comfort'],
+            vehicle_classes=[],
             service_types=['on_demand'],
             operational_zones=['general'],
             max_passenger_capacity=4,

@@ -14,7 +14,7 @@ import uuid
 import logging
 from functools import wraps
 from flask import current_app, request
-from sqlalchemy import or_, and_, func, case
+from sqlalchemy import or_, and_, func, case, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, load_only
 
@@ -23,7 +23,8 @@ from app.admin.models import ContentFlag
 from app.transport.models import (
     DriverProfile, OrganisationTransportProfile, Vehicle, ScheduledRoute,
     VerificationTier, ComplianceStatus, TransportSetting, Booking, BookingStatus,
-    Rating, organisation_drivers, VehicleClass, ProviderType, ServiceType
+    Rating, organisation_drivers, VehicleClass, ProviderType, ServiceType,
+    DriverVehicleHistory,
 )
 from app.identity.models.user import User
 from app.utils.enums import VerificationTier as CentralVerificationTier
@@ -772,7 +773,7 @@ class ProviderService:
                     verification_tier=VerificationTier.BASIC_VERIFIED if auto_approve else VerificationTier.PENDING,
                     compliance_status=ComplianceStatus.APPROVED if auto_approve else ComplianceStatus.PENDING_REVIEW,
                     languages_spoken=sanitized_data.get('languages_spoken', ['en']),
-                    vehicle_classes=sanitized_data.get('vehicle_classes', [VehicleClass.COMFORT.value]),
+                    vehicle_classes=sanitized_data.get('vehicle_classes', []),
                     service_types=sanitized_data.get('service_types', [ServiceType.ON_DEMAND.value]),
                     operational_zones=sanitized_data.get('operational_zones', ['general']),
                     preferred_zones=sanitized_data.get('preferred_zones', []),
@@ -1841,8 +1842,41 @@ class ProviderService:
                 )
 
             if vehicle_class:
+                # Class-specific selection is determined by the actual
+                # currently assigned vehicle class, never by the legacy
+                # DriverProfile.vehicle_classes declaration. Require exactly
+                # one active assignment so an ambiguous driver cannot enter
+                # or duplicate supply.
+                class_value = str(
+                    getattr(vehicle_class, "value", vehicle_class)
+                ).strip().lower()
+                try:
+                    class_enum = VehicleClass(class_value)
+                except ValueError:
+                    return []
+
+                single_active_assignment = (
+                    select(DriverVehicleHistory.driver_id)
+                    .where(
+                        DriverVehicleHistory.ended_at.is_(None),
+                        DriverVehicleHistory.is_deleted.is_(False),
+                    )
+                    .group_by(DriverVehicleHistory.driver_id)
+                    .having(func.count(DriverVehicleHistory.id) == 1)
+                )
+                assigned_class_matches = (
+                    select(DriverVehicleHistory.driver_id)
+                    .join(Vehicle, Vehicle.id == DriverVehicleHistory.vehicle_id)
+                    .where(
+                        DriverVehicleHistory.ended_at.is_(None),
+                        DriverVehicleHistory.is_deleted.is_(False),
+                        Vehicle.is_deleted.is_(False),
+                        Vehicle.vehicle_class == class_enum,
+                    )
+                )
                 query = query.filter(
-                    DriverProfile.vehicle_classes.contains([vehicle_class])
+                    DriverProfile.id.in_(single_active_assignment),
+                    DriverProfile.id.in_(assigned_class_matches),
                 )
 
             drivers = query.limit(limit).all()
