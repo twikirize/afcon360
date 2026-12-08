@@ -45,52 +45,15 @@
     </div>
   </div>
 
-  {# A verified identity is immutable. A missing immutable DOB needs assisted
-     correction, but we allow the user to provide DOB here for NIRA verification. #}
+  {# A verified identity is immutable. Missing DOB corrections require support. #}
   {% elif identity_locked_missing_dob %}
   <div class="kyc-status-card kyc-status--pending">
     <div class="kyc-status-icon">!</div>
     <div>
-      <strong>Date of birth required for NIRA verification</strong>
-      <p>Your identity is already verified, but your date of birth is needed to proceed with National ID verification against the NIRA database.</p>
+      <strong>Your identity is already verified</strong>
+      <p>Your verified identity cannot be changed through this form. Because your date of birth is missing, please contact support to correct your verified identity before continuing with National ID verification.</p>
     </div>
   </div>
-
-  <form class="kyc-form" method="POST" action="{{ url_for('kyc.submit_national_id') }}" novalidate>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-    <div class="kyc-info-strip">
-      <span>🔒 Your date of birth is required for NIRA verification. Your profile is already verified.</span>
-    </div>
-
-    <div class="form-group">
-      <label for="date_of_birth">
-        Date of birth
-        <span class="form-hint">Required — as shown on your National ID</span>
-      </label>
-      <input
-        type="date"
-        id="date_of_birth"
-        name="date_of_birth"
-        class="form-control"
-        {% if today %}max="{{ today }}"{% endif %}
-        required
-      >
-    </div>
-
-    <div class="kyc-consent">
-      <label class="checkbox-label">
-        <input type="checkbox" name="consent" required>
-        I confirm that the information provided is accurate and I consent to
-        verification against the NIRA database in accordance with the
-        <a href="#" target="_blank">Privacy Policy</a>.
-      </label>
-    </div>
-
-    <button type="submit" class="btn btn--primary btn--full">
-      Submit for Verification
-    </button>
-  </form>
 
   {# ── Submission form ─────────────────────────────────────────────────────── #}
   {% else %}
