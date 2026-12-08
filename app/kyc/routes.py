@@ -1198,58 +1198,48 @@ def _save_selfie_data_url(data_url, doc_key="selfie"):
 
 
 def _save_uploaded_file(file_storage, doc_key):
-    """
-    Save an uploaded FileStorage (device photo/PDF) directly to storage and
-    return a stable reference string for the KYC record.
-
-    Minimal implementation: just save file to storage and return raw URL.
-    All validation, moderation, deduplication, and media processing happen
-    asynchronously via the scheduled task (process_pending_media).
-    """
+    """Use the canonical media pipeline; never treat a filename as a saved file."""
     if not file_storage:
         return None
-    filename = getattr(file_storage, 'filename', '') or ''
+    filename = (getattr(file_storage, 'filename', '') or '').strip()
     if not filename:
         return None
+
     try:
-        from app.media.storage import get_storage_backend
-        import uuid as uuid_lib
-        
-        file = file_storage
-        module = 'kyc'
-        entity_id = current_user.public_id
-        uploader_user_id = current_user.id
-        
-        # Read file content
-        file.seek(0)
-        file_data = file.read()
-        file.seek(0)
-        file_size = len(file_data)
-        
-        # Simple quota check
-        from app.media.service import QuotaManager
-        QuotaManager.enforce_quota(current_user.id, file_size, 'kyc')
-        
-        # Generate storage key
-        import hashlib
-        sha256 = hashlib.sha256(file_data).hexdigest()
-        raw_key = f"kyc/{entity_id}/raw/{sha256[:16]}_{filename}"
-        
-        # Save to storage
-        backend = get_storage_backend()
-        from io import BytesIO
-        file_stream = BytesIO(file_data)
-        backend.save(file_stream, raw_key, file.content_type or 'image/jpeg')
-        
-        # Get raw URL for immediate KYC record creation
-        raw_url = backend.get_url(raw_key)
-        if raw_url:
-            return raw_url
-        
-        return filename
-    except Exception as e:
-        current_app.logger.warning(f"KYC file upload failed for {doc_key}: {e}")
-        return filename
+        result = MediaService.upload_photo(
+            file=file_storage,
+            module='kyc',
+            entity_id=current_user.public_id,
+            uploader_user_id=current_user.id,
+            category='other',
+            process_async=True,
+        )
+
+        # Normal uploads return the original URL. Deduplicated uploads return
+        # an existing media id, so resolve its original object URL explicitly.
+        raw_url = result.get('raw_url')
+        if not raw_url and result.get('media_id'):
+            from app.media.models import Media
+            from app.media.storage import get_storage_backend
+
+            media = db.session.query(Media).filter(
+                Media.public_id == result['media_id'],
+                Media.is_deleted == False,
+            ).first()
+            if media and media.storage_key:
+                raw_url = get_storage_backend().get_url(media.storage_key)
+
+        if not raw_url:
+            current_app.logger.error(
+                "KYC upload %s did not produce a durable media URL (filename=%s)",
+                doc_key,
+                filename,
+            )
+            return None
+        return raw_url
+    except Exception as exc:
+        current_app.logger.exception("KYC file upload failed for %s: %s", doc_key, exc)
+        return None
 
 
 @kyc_bp.route('/verify/upload', methods=['GET', 'POST'], endpoint='upload')
