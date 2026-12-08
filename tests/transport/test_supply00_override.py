@@ -154,6 +154,19 @@ def _make_verified_registration_profile(app, user_id):
 
 
 # ============================================================================
+def _admin_override_url(app, driver_id):
+    """Build the admin override URL using the driver's public code."""
+    from app.transport.models import DriverProfile
+
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(
+            id=driver_id,
+            is_deleted=False,
+        ).first()
+        assert driver is not None, f"Driver {driver_id} was not found"
+        return f"/api/transport/drivers/{driver.driver_code}/admin-online-override"
+
+
 # T1: claim + release preserves flags
 # ============================================================================
 def test_T1_claim_release_preserves_flags(app):

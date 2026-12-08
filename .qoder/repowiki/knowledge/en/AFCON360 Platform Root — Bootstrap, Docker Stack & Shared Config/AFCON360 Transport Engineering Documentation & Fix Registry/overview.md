@@ -1,0 +1,1 @@
+Documentation and fix registry for the AFCON360 transport subsystem, organizing architecture manifests, node contracts, evidence records, and operational runbooks under a fixed EGGE workflow.

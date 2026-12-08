@@ -1,0 +1,6 @@
+- Templates extend a role-specific base layout (e.g. `templates/admin/base.html`, `templates/wallet/base_wallet.html`, `templates/transport/base.html`) rather than duplicating `<html>/<head>/<body>` markup.
+- Reusable form fields are rendered through macros in `templates/macros/form_macros.html` (`form_group`, `select_group`, `textarea_group`) instead of hand-written input blocks.
+- Static resources are referenced via `url_for('static', filename=...)` so paths resolve correctly under any mounted URL prefix.
+- Feature-specific CSS and JS live under `static/css/modules/<feature>/` and `static/js/modules/<feature>/` mirroring the `templates/<feature>/` directory layout.
+- Per-page styling is injected through `{% block styles %}` / `{% block module_styles %}` in `templates/base.html` rather than adding global rules.
+- Dark mode and user/event themes are applied by swapping `<link id="...-theme-css">` elements driven by `static/js/global/theme-manager.js` and the `css/generated/global-theme.css` output.

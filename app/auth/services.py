@@ -633,6 +633,13 @@ def confirm_password_reset(token: str, new_password: str) -> bool:
     if hasattr(user, "password_reset_at"):
         user.password_reset_at = datetime.now(timezone.utc)
 
+    # A password reset must also clear any login lockout. A user who was locked
+    # out by failed attempts and then proved account ownership by resetting the
+    # password has satisfied the recovery requirement, so the lockout counter
+    # and expiry must not keep blocking sign-in with the new password.
+    user.failed_logins = 0
+    user.locked_until = None
+
     # Revoke all sessions on password change
     revoke_all_sessions_for_user(user.public_id)
 

@@ -408,50 +408,6 @@ def api_nearby_drivers():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@csrf.exempt
-@transport_bp.route("/api/vehicle/check-plate", methods=["GET"])
-@login_required
-@module_enabled_required("transport")
-def api_check_license_plate():
-    """Check if a license plate is already registered.
-    
-    Query params:
-        license_plate: The license plate to check
-    
-    Returns:
-        JSON with available (bool) and message (str)
-    """
-    license_plate = request.args.get("license_plate", "").strip().upper()
-    
-    if not license_plate:
-        return jsonify({"success": False, "error": "License plate is required"}), 400
-    
-    if len(license_plate) < 3:
-        return jsonify({"success": True, "available": True, "message": ""})
-    
-    try:
-        existing = Vehicle.query.filter(
-            Vehicle.license_plate == license_plate,
-            Vehicle.is_deleted.is_(False)
-        ).first()
-        
-        if existing:
-            return jsonify({
-                "success": True,
-                "available": False,
-                "message": f"A vehicle with license plate '{license_plate}' is already registered."
-            })
-        
-        return jsonify({
-            "success": True,
-            "available": True,
-            "message": "License plate is available."
-        })
-    except Exception as e:
-        logger.error(f"License plate check error: {e}")
-        return jsonify({"success": False, "error": "Failed to check license plate"}), 500
-
-
 # =========================================================================
 # Public / Fan-facing
 # =========================================================================
@@ -1520,20 +1476,6 @@ def rides_show(booking_reference):
                            f"lookup failed: {e}")
     driver_user = driver.user if driver is not None else None
 
-    # Rider-facing override transparency: when an admin has enabled the
-    # driver online override, the rider must see that a standard verification
-    # gate is being deliberately waived, and why. Only safe fields (reason,
-    # timestamp) cross to the rider — never the acting admin's internal id.
-    driver_override = None
-    if driver is not None:
-        _meta = getattr(driver, "driver_metadata", None)
-        _ov = _meta.get("admin_online_override") if isinstance(_meta, dict) else None
-        if isinstance(_ov, dict) and _ov.get("enabled"):
-            driver_override = {
-                "reason": (_ov.get("reason") or "").strip(),
-                "at": _ov.get("at"),
-            }
-
     # CANCEL-FEE-SCHEDULED-P1: the rider dialog must show the same fee the
     # server will charge, computed here — never re-derived in JavaScript.
     try:
@@ -1608,7 +1550,6 @@ def rides_show(booking_reference):
                          else (booking_model.service_type or "")),
         driver=driver,
         driver_user=driver_user,
-        driver_override=driver_override,
         vehicle=vehicle,
         tracking_allowed=tracking_allowed,
         tracking_booking_ref=tracking_booking_ref,
@@ -3047,46 +2988,30 @@ def vehicles_new():
 def register_vehicle():
     """Register a vehicle for transport service.
 
-    Vehicle registration is deliberately separated from the driver go-live
-    capability: an approved driver may register a vehicle BEFORE reaching the
-    Tier-2 KYC threshold. The Tier-2 gate is enforced when the driver attempts
-    to go online (``driver_go_live_kyc_qualified`` via ``can_go_live``), not
-    here. A non-driver personal vehicle keeps the existing Tier-3 threshold.
+    Driver-owned vehicle registration follows the Tier-2 driver go-live KYC
+    threshold. The driver profile does NOT need to be approved to register a vehicle.
+    Approval is enforced at go-live time (can_go_live gate).
+    A non-driver personal vehicle keeps the existing Tier-3 threshold.
     """
     svc = get_provider_service()
     driver = svc.get_driver_profile(current_user.id)
 
-    # Driver-owned vehicles are a post-approval step. Do not send a pending
-    # driver through KYC upgrade just to discover they are not approved yet.
-    if driver:
-        status = getattr(driver.compliance_status, "value", driver.compliance_status)
-        if str(status).lower() != "approved":
-            flash(
-                "Your driver profile must be approved before you can register a vehicle.",
-                "info",
-            )
-            return redirect(url_for("transport.driver_dashboard"))
+    required_tier = 2 if driver else 3
 
-    # Drivers may register vehicles regardless of KYC tier; the Tier-2 gate
-    # applies to going online, not to vehicle ownership/registration.
-    # Non-driver personal vehicles keep the Tier-3 threshold.
-    required_tier = None if driver else 3
-
-    if required_tier is not None:
-        from app.auth.kyc_compliance import calculate_kyc_tier
-        if calculate_kyc_tier(current_user.id)["tier"] < required_tier:
-            session["kyc_redirect_url"] = request.url
-            session["required_tier"] = required_tier
-            flash(
-                "Complete the required identity verification before registering this vehicle.",
-                "warning",
+    from app.auth.kyc_compliance import calculate_kyc_tier
+    if calculate_kyc_tier(current_user.id)["tier"] < required_tier:
+        session["kyc_redirect_url"] = request.url
+        session["required_tier"] = required_tier
+        flash(
+            "Complete the required identity verification before registering this vehicle.",
+            "warning",
+        )
+        return redirect(
+            url_for(
+                "kyc.upgrade",
+                purpose="driver" if driver else None,
             )
-            return redirect(
-                url_for(
-                    "kyc.upgrade",
-                    purpose=None,
-                )
-            )
+        )
 
     if request.method == "GET":
         return render_template(
@@ -3106,8 +3031,9 @@ def register_vehicle():
 
     try:
         # Vehicle ownership is independent of driver-workspace participation.
-        # Approved drivers register against their DriverProfile; users without
+        # Drivers register against their DriverProfile; users without
         # a driver profile may register a personally owned vehicle directly.
+        # Approval is NOT required for registration - enforced at go-live via can_go_live.
         owner_type = "driver" if driver else "user"
         owner_id = driver.id if driver else current_user.id
         result = svc.register_vehicle(
@@ -3239,9 +3165,33 @@ def vehicles_location(id):
 @module_enabled_required("transport")
 @login_required
 @require_profile_completion
-@require_kyc_tier(3)  # Tier 3 required to manage vehicles
 def vehicle_dashboard():
-    """Vehicle management dashboard"""
+    """Vehicle management dashboard.
+    
+    Drivers need Tier 2 (driver go-live threshold); non-drivers need Tier 3.
+    """
+    from app.auth.kyc_compliance import calculate_kyc_tier
+    from app.transport.services.provider_service import get_provider_service
+    
+    # Check if user has a driver profile to determine required tier
+    driver = get_provider_service().get_driver_profile(current_user.id)
+    required_tier = 2 if driver else 3
+    
+    kyc_info = calculate_kyc_tier(current_user.id)
+    if kyc_info["tier"] < required_tier:
+        session["kyc_redirect_url"] = request.url
+        session["required_tier"] = required_tier
+        flash(
+            f"Complete the required identity verification (Tier {required_tier}) to manage vehicles.",
+            "warning",
+        )
+        return redirect(
+            url_for(
+                "kyc.upgrade",
+                purpose="driver" if driver else None,
+            )
+        )
+
     try:
         vehicles = get_provider_service().get_user_vehicles(current_user.id)
     except Exception as e:
@@ -3453,16 +3403,7 @@ def analytics_performance():
 def settings_index():
     """Settings - admin only"""
     logger.info(f"Settings accessed by user_id={_uid()}")
-    from app.transport.models import get_setting, init_transport_settings
-
-    init_transport_settings()
-    vehicle_verification_required = bool(
-        get_setting("require_vehicle_verification_for_go_live", False)
-    )
-    return _json_or_template(
-        "transport/settings/index.html",
-        vehicle_verification_required=vehicle_verification_required,
-    )
+    return _json_or_template("transport/settings/index.html")
 
 
 # =========================================================================
@@ -3884,16 +3825,7 @@ def admin_incidents():
 def admin_settings():
     """Admin transport settings"""
     logger.info(f"Admin settings accessed by user_id={_uid()}")
-    from app.transport.models import get_setting, init_transport_settings
-
-    init_transport_settings()
-    vehicle_verification_required = bool(
-        get_setting("require_vehicle_verification_for_go_live", False)
-    )
-    return _json_or_template(
-        "transport/settings/index.html",
-        vehicle_verification_required=vehicle_verification_required,
-    )
+    return _json_or_template("transport/settings/index.html")
 
 
 # -------------------------------------------------------------------------

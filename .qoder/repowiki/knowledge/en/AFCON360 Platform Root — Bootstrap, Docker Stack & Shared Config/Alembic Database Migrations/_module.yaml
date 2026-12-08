@@ -1,0 +1,11 @@
+schema_version: 1
+module_path: migrations
+title: Alembic Database Migrations
+scope:
+    - migrations/
+source_files: []
+depends_on: []
+related_to:
+    - path: app
+    - path: scripts
+    - path: tests

@@ -574,10 +574,6 @@
                   <i class="bi bi-person-badge me-2"></i>My Account</a></li>
                 <li><a class="drop-item" href="{{ url_for('profile.my_public_profile') }}">
                   <i class="bi bi-person-circle me-2"></i>My Profile</a></li>
-                <li><a class="drop-item" href="{{ url_for('kyc.index') }}">
-                  <i class="bi bi-shield-check me-2"></i>Verification Hub</a></li>
-                <li><a class="drop-item" href="{{ url_for('profile.account_security') }}">
-                  <i class="bi bi-shield-lock me-2"></i>Security Center</a></li>
                 <li><hr class="drop-divider"></li>
                 <li>
                   <form method="POST" action="{{ url_for('auth.logout') }}">
@@ -692,12 +688,8 @@
           </a>
         {% endif %}
 
-        {# Dashboard or Create Account depending on state #}
-        {% if not nav_profile_completed %}
-          <a class="drawer-link drawer-link--primary" href="{{ url_for('onboarding.choose') }}">
-            <i class="bi bi-person-plus me-2"></i>Create Account
-          </a>
-        {% elif nav_in_org_context %}
+        {# Dashboard - always show for authenticated users #}
+        {% if nav_in_org_context %}
           <a class="drawer-link" href="{{ url_for('org.org_dashboard', org_id=nav_org_slug or nav_org_id) }}">
             <i class="bi bi-speedometer2 me-2"></i>Organisation Dashboard
           </a>
@@ -719,30 +711,13 @@
           {% endif %}
         </a>
 
-        {% if nav_profile_completed %}
+        {# My Account & My Profile - always show for authenticated users #}
           <a class="drawer-link" href="{{ url_for('profile.account_overview') }}">
             <i class="bi bi-person-badge me-2"></i>My Account
           </a>
           <a class="drawer-sub-link" href="{{ url_for('profile.my_public_profile') }}">
             <i class="bi bi-person-circle me-2"></i>My Profile
           </a>
-          <a class="drawer-sub-link" href="{{ url_for('kyc.index') }}">
-            <i class="bi bi-shield-check me-2"></i>Verification Hub
-          </a>
-          <a class="drawer-sub-link" href="{{ url_for('profile.account_security') }}">
-            <i class="bi bi-shield-lock me-2"></i>Security Center
-          </a>
-        {% else %}
-          <a class="drawer-link" href="{{ url_for('profile.my_public_profile') }}">
-            <i class="bi bi-person-circle me-2"></i>My Profile
-          </a>
-          <a class="drawer-sub-link" href="{{ url_for('kyc.index') }}">
-            <i class="bi bi-shield-check me-2"></i>Verification Hub
-          </a>
-          <a class="drawer-sub-link" href="{{ url_for('profile.account_security') }}">
-            <i class="bi bi-shield-lock me-2"></i>Security Center
-          </a>
-        {% endif %}
 
         <div class="drawer-divider"></div>
 

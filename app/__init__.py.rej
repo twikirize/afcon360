@@ -1,0 +1,16 @@
+diff a/app/__init__.py b/app/__init__.py	(rejected hunks)
+@@ -1946,6 +1946,14 @@ def create_app(config_object=None) -> Flask:
+     except Exception as e:
+         app.logger.error(f"❌ Failed to register health check endpoints: {e}")
+ 
++    # Discovery endpoints (for mobile app server auto-detection)
++    try:
++        from app.api.discovery import discovery_bp
++        app.register_blueprint(discovery_bp)
++        app.logger.info("✅ Discovery endpoints registered")
++    except Exception as e:
++        app.logger.error(f"❌ Failed to register discovery endpoints: {e}")
++
+     # JSON PIN API
+     try:
+         from app.wallet.routes_pin import pin_bp

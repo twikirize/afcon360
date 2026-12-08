@@ -2,7 +2,7 @@
 
 A plain-English guide for developing, testing, and updating the Pamoja User app on Android.
 
-- Last updated: 26 November 2026
+- Last updated: 1 December 2026
 - Mobile project folder: `C:\Users\OBED\Desktop\afcon360-user-dev`
 - Backend project folder: `C:\Users\OBED\Desktop\afcon360_app`
 
@@ -553,8 +553,86 @@ Look for:
 
 ## 10. What changed and why
 
-- **Preview and development builds use the app version as the runtime** (`1.0.2`). This prevents a stale local `node_modules` from blocking an internal APK build. Production keeps the native fingerprint for safety.
+- **Preview and development builds use the app version as the runtime** (`1.0.3`). This prevents a stale local `node_modules` from blocking an internal APK build. Production keeps the native fingerprint for safety.
 - **Bump the app version when native dependencies change**, then build a new APK and publish a new update. Otherwise the runtime stays the same and an old OTA could reach a binary it no longer matches.
 - **Merging to the canonical branch publishes the preview OTA automatically** through GitHub Actions. You do not run anything for that path.
 - **The Preview app intentionally has no Metro controls.** It is the standalone/testing app. The Developer app is the Metro app.
 - **The current Preview APK already contains the new home screen in its built-in bundle.** If offline shows the old design, check which app you opened.
+
+---
+
+## 11. Ride-screen OTA update — 1 December 2026 (work/pamoja-ride-screen-20261201)
+
+### 11.1 What was delivered
+New Pamoja ride picker (branch `work/pamoja-ride-screen-20261201`, commit `b7f8b881`):
+- Full-screen interactive map with genuine expo-blur glass panels
+- Pamoja brand pill at top (logomark + "Pamoja Rides")
+- Spacious floating pickup/destination fields with green/red pins
+- Dynamic recent destinations from SecureStore (no hardcoded places)
+- Forest-green "See Ride Options" primary CTA
+- Spacious Now/Later selector
+- No bottom tabs on ride screen; preserves Android system navigation
+
+### 11.2 Steps executed
+```powershell
+# 1. Ensure you are in the mobile checkout (never afcon360_app)
+cd C:\Users\OBED\Desktop\afcon360-user-dev
+
+# 2. Branch follows work/<slug>-YYYYMMDD convention
+git checkout work/pamoja-ride-screen-20261201
+
+# 3. Type-check first
+cd mobile/apps/user
+pnpm run typecheck
+
+# 4. Publish OTA to preview channel (runtime 1.0.3)
+$env:AFCON360_PREVIEW_BUILD="true"
+$env:AFCON360_RELEASE_BUILD="false"
+$env:AFCON360_DEVELOPMENT_CLIENT="false"
+$env:AFCON360_UPDATE_CHANNEL="preview"
+$env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
+$env:EXPO_PUBLIC_API_BASE_URL="https://www.pamoja.space"
+npx eas-cli update --channel preview --environment preview --platform android \
+  --message "ride picker: Pamoja brand shell, full-screen map, glass panels, recent destinations" \
+  --non-interactive
+```
+Output captured:
+- Update group ID: `56faede8-89dc-4d0f-90e8-0e00e7e64edc`
+- Android update ID: `01a231b0-8441-7994-a46d-a359739d452d`
+- Runtime: `1.0.3`
+
+### 11.3 Local API for device testing
+The phone must point at the laptop's LAN IP (changes per network). Do **not** hard-code IPs.
+
+```powershell
+# In afcon360_app (backend folder)
+$env:FLASK_DEBUG="false"; $env:FLASK_HOST="0.0.0.0"; $env:FLASK_PORT="5000"; $env:FLASK_SSL="none"
+$env:APP_ENV="local"; $env:FLASK_ENV="development"
+Start-Process -FilePath ".venv\Scripts\python.exe" -ArgumentList "app.py" -WorkingDirectory "." -WindowStyle Hidden
+```
+Wait for `curl http://127.0.0.1:5000/api/health/ready` → `{"status":"ready"}`.
+
+Find the laptop IPv4 on the same subnet as the phone:
+```powershell
+ipconfig | Select-String "IPv4.*192\.168"
+# Example: 192.168.137.1
+```
+Phone `adb shell ip addr show wlan0` confirms same subnet (e.g., 192.168.137.57).
+
+### 11.4 Device verification (AFCON360 Preview app)
+1. App → Connection settings → API server → `http://<laptop-lan-ip>:5000` → Save
+2. Force-stop app (swipe from recents)
+3. Open app — wait 10–20 s for background download
+4. Force-stop again
+5. Open again — new ride picker runs
+
+### 11.5 Known issue — map only, no input panels (fixed in follow-up OTA)
+After the first OTA applied, the ride screen showed the map but the pickup/destination glass panels and the Now/Later + CTA card were missing. Root cause: `GlassView` components with `flexShrink: 0` and `minHeight: 0` collapse to zero height when content-driven.
+
+**Fix applied** (commit `b7f8b881`, OTA group `bfff6ab4-6bce-4313-ac7d-e4d65e13cd5a`):
+- `tripCard`: `minHeight: 180` (two spacious fields + padding)
+- `actionCard`: `minHeight: 160` (ScheduleSelector + CTA)
+- `tripContent` / `actionContent`: removed `flex: 1` (not needed with explicit minHeight)
+- `tripScrollContent` / `actionScrollContent`: added `gap: 6` for field spacing
+
+**Device verification**: repeat the two-launch cycle (force-stop → open → force-stop → open) on the Preview app to receive this update.

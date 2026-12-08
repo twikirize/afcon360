@@ -997,15 +997,11 @@ class ProviderService:
         try:
             # Verify ownership
             if owner_type == 'driver':
-                # Check the owning DriverProfile exists and is approved
+                # Check the owning DriverProfile exists
+                # Approval is NOT required for registration - enforced at go-live via can_go_live
                 driver = db.session.get(DriverProfile, owner_id)
                 if not driver or driver.is_deleted:
                     raise ValidationError("Driver not found")
-
-                if driver.compliance_status != ComplianceStatus.APPROVED:
-                    raise ValidationError(
-                        "Driver must be approved to register vehicles"
-                    )
             elif owner_type == 'user':
                 # Check the owning User exists (personal, non-driver owner)
                 user = db.session.get(User, owner_id)

@@ -1,0 +1,1 @@
+pytest + SQLAlchemy Core/ORM against PostgreSQL; Flask test client; Flask-Migrate/Alembic for schema validation; Redis optionally enabled via `TEST_REDIS_URL` or `@pytest.mark.redis`; Playwright-style JS specs under `browser/`; advisory locks for cross-session DB serialization.

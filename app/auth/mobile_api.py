@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 from flask import Blueprint, current_app, g, jsonify, request, url_for
+from flask_limiter.errors import RateLimitExceeded
 from flask_limiter.util import get_remote_address
 
 from app.extensions import db, limiter
@@ -35,6 +36,67 @@ mobile_api_bp = Blueprint("mobile_api", __name__, url_prefix="/api/mobile/v1")
 # --- Helpers & Auth Guard ---
 def _error(code: str, message: str, status: int):
     return jsonify({"success": False, "code": code, "message": message}), status
+
+
+# The native sign-in used to answer every rejection with one sentence, so a rider
+# could not tell a typo from a lockout and kept retrying until the account locked
+# (the 401 -> 401 -> 423 sequence in the 2026-12-01 sign-in logs). These strings
+# mirror app/auth/routes.py, which is what the website already shows.
+_LOGIN_LOCKOUT_THRESHOLD = 5
+
+
+def _login_failure(result, payload):
+    """Explain a rejected native sign-in the way the web sign-in form does."""
+    from app.auth.services import AuthResult
+
+    user = (payload or {}).get("user")
+
+    if result == AuthResult.LOCKED:
+        locked_until = getattr(user, "locked_until", None)
+        if locked_until is not None:
+            if locked_until.tzinfo is None:
+                locked_until = locked_until.replace(tzinfo=timezone.utc)
+            remaining = locked_until - datetime.now(timezone.utc)
+            minutes = max(1, int(remaining.total_seconds() / 60) + 1)
+            return _error(
+                "account_locked",
+                f"Account locked due to too many failed attempts. Try again in {minutes} minute(s).",
+                423,
+            )
+        return _error("account_locked", "Account locked due to too many failed attempts. Try again later.", 423)
+
+    if result == AuthResult.INACTIVE:
+        return _error("account_inactive", "This account has been deactivated. Please contact support.", 403)
+
+    if result == AuthResult.INVALID_CREDENTIALS and user is not None:
+        remaining = max(0, _LOGIN_LOCKOUT_THRESHOLD - (getattr(user, "failed_logins", 0) or 0))
+        if remaining > 0:
+            return _error(
+                "invalid_credentials",
+                f"Invalid username or password. {remaining} attempt(s) remaining before lockout.",
+                401,
+            )
+        return _error("invalid_credentials", "Invalid username or password. Account will be locked.", 401)
+
+    return _error("invalid_credentials", "Invalid username or password.", 401)
+
+
+@mobile_api_bp.errorhandler(RateLimitExceeded)
+def _mobile_rate_limit_response(error):
+    """Return a 429 the app can explain: the app-wide handler carries no message."""
+    retry_after = 60
+    try:
+        retry_after = int(error.limit.limit.get_expiry())
+    except Exception:
+        pass
+    minutes = max(1, retry_after // 60)
+    body, status = _error(
+        "rate_limited",
+        f"Too many attempts right now. Try again in {minutes} minute(s).",
+        429,
+    )
+    body.headers["Retry-After"] = str(retry_after)
+    return body, status
 
 
 def _mobile_password_reset_rate_key():
@@ -337,9 +399,11 @@ def mobile_login():
         return jsonify(response), 202
 
     if result != AuthResult.SUCCESS or not payload or not payload.get("user"):
-        code = "account_locked" if result == AuthResult.LOCKED else "invalid_credentials"
-        status = 423 if result == AuthResult.LOCKED else 401
-        return _error(code, "Invalid username/email or password, or the account is temporarily unavailable.", status)
+        if result == AuthResult.SUCCESS:
+            # Success with no user is an internal fault, not a bad password.
+            logger.error("Native sign-in returned success without a user payload")
+            return _error("auth_service_unavailable", "Sign-in is temporarily unavailable. Try again.", 503)
+        return _login_failure(result, payload)
 
     user = payload["user"]
     eligible = _verify_login_eligibility(user, client)
