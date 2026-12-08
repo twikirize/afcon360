@@ -208,11 +208,14 @@ class DriverListResource(Resource):
         except (ValueError, TypeError):
             return {"success": False, "error": "max_luggage_capacity must be a valid integer"}, 400
 
-        # Validate vehicle classes
-        vehicle_classes = data.get("vehicle_classes", ["comfort"])
+        # Validate vehicle classes. The driver profile must not declare an
+        # assigned vehicle category; the currently assigned Vehicle is the only
+        # authority. Empty is valid; legacy non-empty values remain accepted
+        # for compatibility.
+        vehicle_classes = data.get("vehicle_classes", [])
         valid_vehicle_classes = {"economy", "comfort", "premium", "luxury", "van", "bus"}
-        if not isinstance(vehicle_classes, list) or not vehicle_classes:
-            return {"success": False, "error": "vehicle_classes must be a non-empty list"}, 400
+        if not isinstance(vehicle_classes, list):
+            return {"success": False, "error": "vehicle_classes must be a list"}, 400
         for vc in vehicle_classes:
             if vc.lower() not in valid_vehicle_classes:
                 return {"success": False, "error": f"Invalid vehicle class: {vc}. Valid: {sorted(valid_vehicle_classes)}"}, 400

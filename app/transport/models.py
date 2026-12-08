@@ -264,7 +264,9 @@ class DriverProfile(TransportBase, AuditMixin):
 
     # Capabilities and preferences
     languages_spoken = db.Column(JSONB, default=lambda: ['en'], nullable=False)
-    vehicle_classes = db.Column(JSONB, default=lambda: ['comfort'], nullable=False)
+    # Deprecated: the assigned Vehicle is the sole authority for the driver's
+    # vehicle class. Retained for compatibility; new profiles default to [].
+    vehicle_classes = db.Column(JSONB, default=lambda: [], nullable=False)
     service_types = db.Column(JSONB, default=lambda: ['on_demand'], nullable=False)
 
     operational_zones = db.Column(JSONB, default=lambda: [], nullable=False)

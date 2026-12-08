@@ -6,7 +6,7 @@ quote discovery remains side-effect-free and does not start matching.
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -319,8 +319,43 @@ def test_ride_options_excludes_reserved_vehicle(app, anonymous_client, db_sessio
         isolation.restore()
 
 
-def test_ride_options_excludes_vehicle_class_not_allowed_by_driver_profile(
+def test_new_driver_profile_does_not_default_to_comfort(app, db_session):
+    """Registration must not assign a vehicle class to the profile.
+
+    The assigned Vehicle is the only class authority; a new profile that
+    omits vehicle_classes must store an empty list, not an implicit Comfort.
+    """
+    from app.identity.models.user import User
+
+    uid = uuid.uuid4().hex[:8]
+    user = User(username=f"ro_def_{uid}",
+                email=f"ro_def_{uid}@test.example.com", is_active=True)
+    user.set_password("TestPassword123!")
+    db_session.add(user)
+    db_session.flush()
+
+    dp = DriverProfile(
+        user_id=user.id,
+        driver_code=f"RO-{uuid.uuid4().hex[:6].upper()}",
+        verification_tier=VerificationTier.PLATFORM_VERIFIED,
+        compliance_status=ComplianceStatus.APPROVED,
+        is_active=True, is_online=False, is_available=False,
+        max_passenger_capacity=4,
+        service_types=["on_demand"],
+    )
+    db_session.add(dp)
+    db_session.flush()
+    assert dp.vehicle_classes == []
+
+
+def test_ride_options_uses_assigned_vehicle_class_not_profile_declaration(
         app, anonymous_client, db_session):
+    """The assigned vehicle's class controls supply and fare.
+
+    Profile declares Comfort, the assigned vehicle is Premium. The Rider
+    must receive Premium at the existing Premium fare. The profile
+    declaration must neither veto nor relabel the assigned vehicle.
+    """
     location = {"latitude": 0.3136, "longitude": 32.5811}
     driver_id = _seed_driver(
         db_session, vehicle_class="comfort", driver_location=location
@@ -329,6 +364,203 @@ def test_ride_options_excludes_vehicle_class_not_allowed_by_driver_profile(
         db_session, driver_id, vehicle_class="premium",
         current_location=location,
     )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        response = anonymous_client.post(
+            "/api/transport/ride-options",
+            json={
+                "service_type": "on_demand",
+                "passenger_count": 1,
+                "pickup_latitude": 0.3136,
+                "pickup_longitude": 32.5811,
+                "dropoff_latitude": 0.32,
+                "dropoff_longitude": 32.59,
+            },
+        )
+        assert response.status_code == 200, response.get_data(as_text=True)
+        data = response.get_json()["data"]
+        assert {option["vehicle_class"] for option in data["options"]} == {
+            "premium"
+        }
+
+        from app.transport.services.fare_quote_service import (
+            load_fare_quote, money_amount,
+        )
+        with app.app_context():
+            quote = load_fare_quote(data["options"][0]["quote_token"])
+            expected = calculate_estimate(
+                service_type="on_demand",
+                vehicle_class="premium",
+                distance_km=data["distance_km"],
+                at=datetime.fromisoformat(quote["quoted_at"]),
+            )
+        assert quote["vehicle_class"] == "premium"
+        assert money_amount(quote["amount"]) == money_amount(expected["total"])
+    finally:
+        isolation.restore()
+
+
+def test_ride_options_does_not_admit_profile_class_without_actual_vehicle(
+        app, anonymous_client, db_session):
+    """Profile declares Premium, the assigned vehicle is Comfort.
+
+    The driver must be offered as Comfort only. The profile declaration
+    must not manufacture Premium supply.
+    """
+    location = {"latitude": 0.3136, "longitude": 32.5811}
+    driver_id = _seed_driver(
+        db_session, vehicle_class="premium", driver_location=location
+    )
+    _seed_vehicle(
+        db_session, driver_id, vehicle_class="comfort",
+        current_location=location,
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        response = anonymous_client.post(
+            "/api/transport/ride-options",
+            json={
+                "service_type": "on_demand",
+                "passenger_count": 1,
+                "pickup_latitude": 0.3136,
+                "pickup_longitude": 32.5811,
+                "dropoff_latitude": 0.32,
+                "dropoff_longitude": 32.59,
+            },
+        )
+        assert response.status_code == 200, response.get_data(as_text=True)
+        data = response.get_json()["data"]
+        assert {option["vehicle_class"] for option in data["options"]} == {
+            "comfort"
+        }
+    finally:
+        isolation.restore()
+
+
+def test_class_specific_dispatch_uses_assigned_vehicle_class(
+        app, db_session):
+    """Dispatch accepts the driver for the assigned class only."""
+    location = {"latitude": 0.3136, "longitude": 32.5811}
+    driver_id = _seed_driver(
+        db_session, vehicle_class="comfort", driver_location=location
+    )
+    _seed_vehicle(
+        db_session, driver_id, vehicle_class="premium",
+        current_location=location,
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        from app.transport.services.matching_service import MatchingService
+
+        premium = MatchingService.matchable_candidates_for_trip(
+            pickup_location=location,
+            service_type="on_demand",
+            vehicle_class="premium",
+            passenger_count=1,
+        )
+        comfort = MatchingService.matchable_candidates_for_trip(
+            pickup_location=location,
+            service_type="on_demand",
+            vehicle_class="comfort",
+            passenger_count=1,
+        )
+        assert driver_id in [candidate["driver_id"] for candidate in premium]
+        assert driver_id not in [candidate["driver_id"] for candidate in comfort]
+    finally:
+        isolation.restore()
+
+
+def test_legacy_nearby_drivers_uses_assigned_vehicle_class(
+        app, anonymous_client, db_session):
+    """The legacy class-filtered pool follows the assigned vehicle class."""
+    location = {"latitude": 0.3136, "longitude": 32.5811}
+    driver_id = _seed_driver(
+        db_session, vehicle_class="comfort", driver_location=location
+    )
+    _seed_vehicle(
+        db_session, driver_id, vehicle_class="premium",
+        current_location=location,
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        premium = anonymous_client.get(
+            "/transport/api/drivers/nearby",
+            query_string={"vehicle_class": "premium"},
+        )
+        assert premium.status_code == 200, premium.get_data(as_text=True)
+        premium_ids = [
+            item["driver_id"] for item in premium.get_json()["drivers"]
+        ]
+        assert driver_id in premium_ids
+
+        comfort = anonymous_client.get(
+            "/transport/api/drivers/nearby",
+            query_string={"vehicle_class": "comfort"},
+        )
+        assert comfort.status_code == 200, comfort.get_data(as_text=True)
+        comfort_ids = [
+            item["driver_id"] for item in comfort.get_json()["drivers"]
+        ]
+        assert driver_id not in comfort_ids
+    finally:
+        isolation.restore()
+
+
+def test_get_available_drivers_filters_by_assigned_vehicle_class(
+        app, db_session):
+    """The pool selector uses the assigned class, not the profile declaration."""
+    from app.transport.services.provider_service import ProviderService
+
+    location = {"latitude": 0.3136, "longitude": 32.5811}
+    driver_id = _seed_driver(
+        db_session, vehicle_class="comfort", driver_location=location
+    )
+    _seed_vehicle(
+        db_session, driver_id, vehicle_class="premium",
+        current_location=location,
+    )
+    isolation = _OnlineFleetIsolation({driver_id})
+    try:
+        with app.app_context():
+            service = ProviderService()
+            premium = service.get_available_drivers(vehicle_class="premium")
+            comfort = service.get_available_drivers(vehicle_class="comfort")
+
+        assert driver_id in [entry["driver_id"] for entry in premium]
+        assert driver_id not in [entry["driver_id"] for entry in comfort]
+
+        premium_entry = next(
+            entry for entry in premium if entry["driver_id"] == driver_id
+        )
+        assert premium_entry["vehicle"]["vehicle_class"] == "premium"
+        declared = [
+            str(getattr(item, "value", item))
+            for item in premium_entry["vehicle_classes"]
+        ]
+        assert declared == ["comfort"]
+    finally:
+        isolation.restore()
+
+
+def test_ride_options_still_excludes_stale_location(app, anonymous_client,
+                                                    db_session):
+    """A profile/vehicle class fix must not bypass location freshness."""
+    from app.extensions import db
+
+    location = {"latitude": 0.3136, "longitude": 32.5811}
+    driver_id = _seed_driver(
+        db_session, vehicle_class="comfort", driver_location=location
+    )
+    _seed_vehicle(
+        db_session, driver_id, vehicle_class="premium",
+        current_location=location,
+    )
+    driver = db.session.get(DriverProfile, driver_id)
+    driver.location_updated_at = datetime.now(timezone.utc) - timedelta(
+        minutes=10
+    )
+    db.session.commit()
+
     isolation = _OnlineFleetIsolation({driver_id})
     try:
         response = anonymous_client.post(
