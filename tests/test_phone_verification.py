@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import inspect
 from types import SimpleNamespace
 
@@ -38,6 +38,7 @@ def _user():
         public_id="user-public-id",
         email="person@example.com",
         email_verified=True,
+        email_verified_at=datetime.now(timezone.utc),
         is_verified=True,
         phone="+256700000001",
         phone_verified=False,
