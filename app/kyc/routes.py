@@ -637,6 +637,17 @@ def submit_national_id():
     ).lower()
     profile_verified = profile_status == "verified"
 
+    # A verified canonical identity is immutable. If its DOB is missing,
+    # correction must be handled by support; never accept a browser-supplied
+    # DOB or submit NIRA evidence using a value outside the canonical bank.
+    if canonical_dob_missing and profile_verified:
+        flash_form_error(
+            "Your identity is already verified, but its date of birth is missing. "
+            "Please contact support to correct your verified identity before "
+            "National ID verification can continue."
+        )
+        return redirect(url_for("kyc.verify_national_id_page"))
+
     if kyc_first:
         full_name = (request.form.get("full_name") or "").strip()
         if not full_name:
