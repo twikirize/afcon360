@@ -394,7 +394,7 @@ def test_national_id_locks_verified_profile_with_missing_dob(app, client, test_u
     page = _national_id_page(client)
     assert page.status_code == 200
     body = page.data.decode("utf-8")
-    assert "Identity record needs support" in body
+    assert "Your identity is already verified" in body
     assert 'name="date_of_birth"' not in body
 
     response = client.post(
