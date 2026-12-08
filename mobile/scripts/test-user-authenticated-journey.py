@@ -446,6 +446,7 @@ def make_location_prompt_tree(
     *,
     precise_checked: bool | None = True,
     apostrophe: str = "\u2019",
+    uppercase_buttons: bool = False,
 ) -> ET.Element:
     """Rebuild Android's location sheet exactly as UIAutomator reported it.
 
@@ -454,7 +455,13 @@ def make_location_prompt_tree(
     a pixel_7 / API 36 emulator. Only the focused window is dumped, so the rider
     card is absent from this hierarchy: that is the whole reason an unhandled
     sheet reads as a missing Pickup field.
+
+    ``uppercase_buttons`` reproduces the API 34 and API 37 dumps, where the same
+    three buttons are reported fully capitalised. The accuracy row stays
+    title-cased because that is how those releases report it too.
     """
+    cap = (lambda value: value.upper()) if uppercase_buttons else (lambda value: value)
+    deny_label = f"Don{apostrophe}t allow"
     accuracy = ""
     if precise_checked is not None:
         accuracy = (
@@ -472,11 +479,14 @@ def make_location_prompt_tree(
         f'text="Allow AFCON360 Preview to access this device{apostrophe}s location?" '
         'clickable="false" enabled="true" bounds="[133,725][947,858]" />'
         + accuracy
-        + '<node class="android.widget.Button" text="While using the app" '
+        + '<node class="android.widget.Button" '
+        f'text="{cap("While using the app")}" '
         'clickable="true" enabled="true" bounds="[133,1402][947,1549]" />'
-        '<node class="android.widget.Button" text="Only this time" '
+        '<node class="android.widget.Button" '
+        f'text="{cap("Only this time")}" '
         'clickable="true" enabled="true" bounds="[133,1559][947,1706]" />'
-        f'<node class="android.widget.Button" text="Don{apostrophe}t allow" '
+        '<node class="android.widget.Button" '
+        f'text="{cap(deny_label)}" '
         'clickable="true" enabled="true" bounds="[133,1716][947,1863]" />'
         "</hierarchy>"
     )
@@ -540,6 +550,54 @@ class RiderLocationPromptTests(unittest.TestCase):
             journey.location_prompt_is_visible(
                 make_location_prompt_tree(apostrophe="'")
             )
+        )
+
+    def test_capitalised_grant_buttons_are_still_found(self) -> None:
+        # CI proved the regression: android-14 and android-17 report the very same
+        # sheet as WHILE USING THE APP / ONLY THIS TIME / DON’T ALLOW. A
+        # case-sensitive matcher saw a visible sheet with no grant control and
+        # failed the journey on two of fourteen Android levels.
+        caps = make_location_prompt_tree(uppercase_buttons=True)
+        self.assertTrue(journey.location_prompt_is_visible(caps))
+        self.assertEqual(
+            journey.find_prompt_control(caps, "While using the app").attrib["bounds"],
+            "[133,1402][947,1549]",
+        )
+        self.assertEqual(
+            journey.find_prompt_control(caps, "WHILE USING THE APP").attrib["bounds"],
+            "[133,1402][947,1549]",
+        )
+
+    def test_folded_case_matching_stays_exact_rather_than_substring(self) -> None:
+        # Lowercasing must not turn "ALLOW" into a match for "DON’T ALLOW":
+        # tapping deny would fail the GEO leg on every Android level at once.
+        caps = make_location_prompt_tree(uppercase_buttons=True)
+        self.assertIsNone(journey.find_prompt_control(caps, "ALLOW"))
+        self.assertEqual(
+            journey.find_prompt_control(caps, "DON’T ALLOW").attrib["bounds"],
+            "[133,1716][947,1863]",
+        )
+        # The one-time grant is a real, tappable control: the matcher finds it, and
+        # it is the resolver's label set that refuses to tap it.
+        self.assertIsNotNone(journey.find_prompt_control(caps, "Only this time"))
+        self.assertNotIn("Only this time", journey.LOCATION_ALLOW_LABELS)
+
+    def test_capitalised_sheet_is_driven_to_a_grant(self) -> None:
+        caps = make_location_prompt_tree(uppercase_buttons=True)
+        gone = make_rider_rest_tree()
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey, "dump_tree", side_effect=[caps, gone]),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertTrue(journey.resolve_android_location_prompt(caps))
+
+        # Precise is already checked, so exactly one tap lands on the
+        # while-in-use button: centre of [133,1402][947,1549].
+        self.assertEqual(
+            [entry.args for entry in adb.call_args_list],
+            [("shell", "input", "tap", "540", "1475")],
         )
 
     def test_precise_default_is_answered_while_using_the_app_at_measured_bounds(self) -> None:

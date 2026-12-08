@@ -990,14 +990,19 @@ LOCATION_PROMPT_CAPTURES = 0
 
 
 def normalize_ui_text(value: str) -> str:
-    """Fold Android's typographic punctuation before comparing a control label.
+    """Fold the two ways Android decorates a system-dialog label.
 
-    The permission controller writes its question and its decline button with a
-    curly apostrophe (U+2019) rather than the ASCII one every other string in this
-    script is written with. A literal comparison silently misses the very control
-    the journey has to tap, and the failure reads as an unreachable screen.
+    Punctuation: the permission controller writes its question and its decline
+    button with a curly apostrophe (U+2019) rather than the ASCII one every other
+    string in this script is written with.
+
+    Case: the grant buttons are title-cased on some releases ("While using the
+    app") and fully capitalised on others ("WHILE USING THE APP", observed on the
+    API 34 and API 37 emulator images). A case-sensitive comparison finds the
+    button on one Android and reports the sheet as having no grant control at all
+    on another.
     """
-    return value.replace("\u2019", "'").replace("\u2018", "'").strip()
+    return value.replace("\u2019", "'").replace("\u2018", "'").strip().casefold()
 
 
 def location_prompt_is_visible(root: ET.Element) -> bool:
@@ -1007,19 +1012,19 @@ def location_prompt_is_visible(root: ET.Element) -> bool:
     Preview and production builds name themselves differently on one dialog.
     """
     for node in root.iter("node"):
-        value = normalize_ui_text(node_value(node)).lower()
+        value = normalize_ui_text(node_value(node))
         if "allow" in value and LOCATION_PROMPT_QUESTION in value:
             return True
     return False
 
 
 def find_prompt_control(root: ET.Element, label: str) -> ET.Element | None:
-    """Return the clickable, enabled node carrying an exact system-dialog label.
+    """Return the clickable, enabled node carrying a system-dialog label.
 
-    The label is folded with the same helper as the hierarchy text, so a caller
-    may spell a control either way Android printed it or the way this script
-    otherwise writes strings; matching must not depend on which apostrophe was
-    typed at the call site.
+    Both sides go through normalize_ui_text, so a control is found whichever
+    apostrophe Android printed and whichever letter case that release uses, and a
+    caller may spell the label either way. Comparison stays exact otherwise: an
+    uppercase "ALLOW" must not match "DON'T ALLOW".
 
     Never fall back to a non-clickable text node or a guessed coordinate: a tap
     that does not land on the control is how a stale dialog survives a verdict
