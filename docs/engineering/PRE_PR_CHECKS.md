@@ -292,7 +292,14 @@ The static contract test is `.github/scripts/check-preview-ota-contract.mjs`; it
 - [ ] The source is the exact commit being validated and published.
 - [ ] The complete change range is classified. The automatic route passes the push `before` SHA; the manual route accepts `ota_base_sha` when the selected source contains multiple unshipped commits or when a new native APK establishes a new compatibility baseline. If left blank, manual uses the selected commit's first parent.
 - [ ] Any native-incompatible change in the selected range blocks OTA. This includes app config, EAS build profiles, native modules/plugins/code, dependency manifests and lockfiles. A compatible APK/runtime must be built and installed before the release baseline is advanced.
-- [ ] Expo dependency compatibility, User TypeScript, Android export and iOS export checks pass.
+- [ ] User TypeScript, Android export and iOS export checks pass.
+- [ ] Expo dependency compatibility is reported and does not block. `expo install --check` exits non-zero whenever
+      upstream publishes newer recommended patches, even though the committed lockfile still pins the versions the
+      installed Preview binary was built with — that is an upgrade prompt, not a bundle/binary mismatch. It may not
+      gate a publish while no manifest or lockfile is in the published range. When one is, B3 already requires a
+      compatible APK first, and the classifier blocks the OTA. The lockfile-pinned install is what keeps the
+      exported bundle and the installed binary on the same Expo version; the step must stay visible as a warning
+      and a step-summary entry so the drift is recorded rather than silently ignored.
 - [ ] Resolved Expo config is verified as AFCON360 Preview: package `space.pamoja.afcon360.user.preview`, server selection enabled, configured EAS project and Preview channel.
 - [ ] Preview API target is exactly `https://www.pamoja.space`.
 - [ ] The published runtime matches the currently installed Preview binary. Current Preview runtime is `1.0.3`; the shared workflow pins this value and must be updated only after a matching Preview APK has been built and installed.
