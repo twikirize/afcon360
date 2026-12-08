@@ -1,0 +1,1 @@
+Comprehensive pytest suite for the Flask application, providing session-scoped database isolation, row-tracking cleanup, auth fixtures, and browser/Playwright/e2e tests across transport, wallet, notifications, and accommodation domains.

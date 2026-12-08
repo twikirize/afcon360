@@ -249,6 +249,7 @@ def _get_shell_context(user=None):
         resolve_effective_permissions,
     )
     from app.auth.policy import can_in_context
+    from app.profile.models import get_profile_by_user
 
     if user is None:
         user = User.query.options(joinedload(User.organisations)).get(current_user.id)
@@ -261,6 +262,12 @@ def _get_shell_context(user=None):
     except Exception as exc:
         logger.warning("Could not resolve context permissions for shell: %s", exc)
         effective_permissions = set()
+
+    # Profile completion status
+    profile_completed = False
+    if user:
+        profile = get_profile_by_user(user.public_id)
+        profile_completed = bool(profile and profile.profile_completed)
 
     def context_can(permission):
         return bool(user and active_context and can_in_context(user, permission, context=active_context))
@@ -291,6 +298,7 @@ def _get_shell_context(user=None):
             current_org_id=session.get('current_org_id'),
         ),
         'user_organisations': user.organisations if user else [],
+        'profile_completed': profile_completed,
     }
 
 

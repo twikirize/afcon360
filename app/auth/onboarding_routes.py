@@ -197,48 +197,6 @@ def choose_organisation():
 
 
 # ---------------------------------------------------------------------------
-# Standard User (1-step)
-# ---------------------------------------------------------------------------
-
-@onboarding_bp.route("/standard", methods=["GET", "POST"])
-@login_required
-def standard_onboarding():
-    """Simple 1-step standard user onboarding."""
-    from app.profile.models import get_profile_by_user
-    from app.identity.models.user import User
-
-    if request.method == "POST":
-        full_name = request.form.get("full_name", "").strip()
-        city = request.form.get("city", "").strip()
-        country = request.form.get("country", "").strip()
-
-        if not full_name:
-            flash("Full name is required.", "danger")
-            return render_template("onboarding/standard.html")
-
-        db_user = User.query.filter_by(public_id=str(current_user.public_id)).first()
-        if not db_user:
-            flash("Session error. Please log in again.", "danger")
-            return redirect(url_for("auth.login"))
-
-        with db_transaction("Standard onboarding - profile update"):
-            profile = get_profile_by_user(current_user.public_id)
-            if profile:
-                profile.full_name = full_name
-                profile.city = city or profile.city
-                profile.country = country or profile.country
-                profile.profile_completed = True
-                if not profile.display_name:
-                    profile.display_name = full_name
-
-        flash("Welcome to AFCON 360! Your profile is complete.", "success")
-        return redirect(url_for("user.dashboard"))
-
-    profile = get_profile_by_user(current_user.public_id)
-    return render_template("onboarding/standard.html", profile=profile)
-
-
-# ---------------------------------------------------------------------------
 # Driver onboarding (3-step wizard)
 # ---------------------------------------------------------------------------
 

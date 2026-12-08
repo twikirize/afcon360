@@ -1,0 +1,6 @@
+- Every fix produces exactly three sibling files named `Fix-X.Y-contract.md`, `Fix-X.Y-evidence.md`, and `Fix-X.Y-record.md` in `docs/transport/fixes/`, following the fixed nine-section contract template.
+- Contracts declare a single-sentence Guarantee in present tense, explicit Scope-In and Scope-Out file lists, an Interface Contract with exact signatures/columns, Proof of Done with concrete commands and expected output, and a Rollback section.
+- Node contracts in `docs/transport/nodes/` begin with a Previous Node line referencing the prior node's record and state the current Phase (e.g. CONTRACT, IMPLEMENTATION), and split scope into sequential follow-up nodes rather than one monolithic change.
+- Gate status is restricted to the four values PASS / FAIL / BLOCKED / DEFERRED, recorded in both the record file header and the manifest register.
+- Evidence files contain raw command output verbatim without summarization; screenshots are required only where the evidence matrix explicitly calls for them.
+- Residual risk and follow-ups are documented at the end of each record, distinguishing out-of-scope items that become future nodes from genuine post-release risks.

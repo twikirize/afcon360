@@ -176,14 +176,14 @@ def _dashboard_for_user(user) -> str:
     except Exception as exc:
         current_app.logger.debug("Canonical context redirect unavailable: %s", exc)
     
-    # STEP 2: Owner check
+    # STEP 2: Owner check (owners bypass onboarding gate)
     if hasattr(user, 'is_app_owner') and callable(user.is_app_owner):
         try:
             if user.is_app_owner():
                 return url_for("admin.owner.dashboard")
         except Exception as e:
             current_app.logger.warning(f"Error calling is_app_owner(): {e}")
-
+    
     # STEP 3: Build role set
     role_names = set()
     try:
@@ -202,12 +202,24 @@ def _dashboard_for_user(user) -> str:
                 pass
     except Exception as e:
         current_app.logger.warning(f"Error getting user roles: {e}")
-
-    # STEP 4: Owner role in names
+    
+    # STEP 4: Owner role in names (bypass onboarding gate)
     owner_roles = {'owner', 'app_owner', 'system_owner', 'platform_owner'}
     if any(owner_role in role_names for owner_role in owner_roles):
         return url_for("admin.owner.dashboard")
+    
+    # STEP 5: Org context
+    from flask import session
+    current_context = session.get("current_context", "individual")
+    current_org_id = session.get("current_org_id")
 
+    if current_context == "organization" and current_org_id:
+        try:
+            from app.auth.context import _organisation_public_id_to_slug
+            return url_for("org.dashboard", org_id=_organisation_public_id_to_slug(current_org_id))
+        except:
+            pass
+    
     # STEP 5: Org context
     from flask import session
     current_context = session.get("current_context", "individual")
@@ -221,7 +233,8 @@ def _dashboard_for_user(user) -> str:
             pass
 
     # STEP 6: System admin roles
-    if "super_admin" in role_names or "admin" in role_names:
+    admin_roles = {'super_admin', 'admin'}
+    if any(admin_role in role_names for admin_role in admin_roles):
         return url_for("admin.super_dashboard")
 
     if "org_admin" in role_names:
@@ -1198,9 +1211,24 @@ def login():
             # Use public_id explicitly since get_profile_by_user expects a string UUID
             profile = get_profile_by_user(user.public_id)
 
-            # If no profile exists or profile is not completed, set flag but allow login
+            # Auto-create profile if missing (for script-created accounts)
+            if not profile:
+                from app.profile.models import UserProfile
+                from app.extensions import db
+                profile = UserProfile(
+                    user_id=user.public_id,
+                    full_name=user.username,
+                    email=user.email,
+                    phone_number=user.phone,
+                    profile_completed=False
+                )
+                db.session.add(profile)
+                db.session.flush()
+                current_app.logger.info(f"Auto-created profile for user {user.public_id}")
+
+            # If profile is not completed, set flag but allow login
             # Profile completion is now optional, but some features may require it
-            if not profile or not profile.profile_completed:
+            if not profile.profile_completed:
                 session["profile_incomplete"] = True
                 # Don't flash a message here to avoid interrupting the login flow
                 # Users will see the message when they try to access features that require profile completion
@@ -1737,6 +1765,11 @@ def complete_profile():
 
         profile.full_name = full_name
         if phone_number:
+            # Check if phone number already exists in another profile
+            existing_profile = UserProfile.query.filter_by(phone_number=phone_number).first()
+            if existing_profile and existing_profile.user_id != user.public_id:
+                flash("This phone number is already associated with another account. Please use a different number.", "danger")
+                return render_template("kyc/complete_profile.html")
             profile.phone_number = phone_number
         profile.profile_completed = True
 

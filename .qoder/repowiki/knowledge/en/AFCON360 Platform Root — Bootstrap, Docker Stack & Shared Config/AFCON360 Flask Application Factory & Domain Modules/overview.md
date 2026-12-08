@@ -1,0 +1,1 @@
+Flask application factory that bootstraps extensions, config, blueprints and Celery worker for the AFCON360 multi-domain platform (auth, identity, wallet, transport, accommodation, events, notifications, media, admin).

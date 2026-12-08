@@ -1,0 +1,4 @@
+- Runtime behavior is selected via environment variables (`APP_ENV`, `CONTAINER_ROLE`, `FLASK_*`, `DB_*`, `REDIS_PASSWORD`, `FLASK_SSL`) rather than code branches, and `docker-compose.yml` injects them per service.
+- All domains register themselves as Flask blueprints inside the `app` package's `create_app()` factory instead of being imported directly at module scope.
+- Database access goes through SQLAlchemy models and Alembic revisions under `migrations/`, never ad-hoc SQL from scripts or routes.
+- Jinja templates and their paired CSS/JS live under `templates_and_static/` and are served read-only to containers via volume mounts.

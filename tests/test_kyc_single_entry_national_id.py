@@ -7,7 +7,11 @@ Contract under test (Canonical Identity Bank / bidirectional single entry):
   sees them rendered read-only on the NIRA page; the form never re-asks for
   surname / given_names / date_of_birth inputs.
 - KYC-first: a user with NO canonical full_name renders a collection form on
+<<<<<<< Updated upstream
   the NIRA page (full_name + required date_of_birth entered here once, written
+=======
+  the NIRA page (full_name + date_of_birth entered here once, written
+>>>>>>> Stashed changes
   to the canonical UserProfile, never re-asked anywhere). No redirect to the
   profile editor for a missing name. When the canonical bank holds a name but
   no date_of_birth, only the DOB input renders next to the read-only name.
@@ -338,6 +342,7 @@ def test_national_id_submit_backfills_missing_canonical_dob(app, client, test_us
     assert resp.status_code == 302
 
     with app.app_context():
+<<<<<<< Updated upstream
         from app.kyc.models import KycRecord
 
         merged = db.session.merge(test_user)
@@ -351,6 +356,8 @@ def test_national_id_submit_backfills_missing_canonical_dob(app, client, test_us
             "nationality": "UG",
         }
 
+=======
+>>>>>>> Stashed changes
         profile = get_profile_by_user(public_id)
         assert profile.date_of_birth == dt.date(1992, 6, 1)
         assert profile.full_name == "Gift Nakamya"
@@ -381,6 +388,7 @@ def test_national_id_submit_kyc_first_backfills_name_and_dob(app, client, test_u
         assert profile.full_name == "Constance Katushabe"
         assert profile.date_of_birth == dt.date(1988, 3, 14)
         assert not (profile.id_number or "").strip()
+<<<<<<< Updated upstream
 
 
 def test_national_id_locks_verified_profile_with_missing_dob(app, client, test_user):
@@ -409,3 +417,5 @@ def test_national_id_locks_verified_profile_with_missing_dob(app, client, test_u
     assert response.status_code == 200
     assert "Please contact support" in response.data.decode("utf-8")
 
+=======
+>>>>>>> Stashed changes

@@ -1,0 +1,5 @@
+- Each top-level script bootstraps the project root by calling `sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))` before importing from `app`.
+- Scripts that need the Flask app construct it via `from app import create_app` and run their work inside `with app.app_context():` rather than using a global app instance.
+- Read-only auditors (e.g. `db_audit.py`, `security/identity_audit.py`) explicitly document safety guarantees in their docstrings and avoid any write path, while mutating scripts clearly separate inspection from mutation.
+- Audit outputs are written as timestamped files under `reports/` (or `reports/security/`) using `datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')` for unique filenames.
+- Alembic-related helpers invoke `flask db ...` through `subprocess.run` instead of the Alembic API, centralizing revision creation and head-merge logic in `create_migration.py`.

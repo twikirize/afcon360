@@ -2989,22 +2989,12 @@ def register_vehicle():
     """Register a vehicle for transport service.
 
     Driver-owned vehicle registration follows the Tier-2 driver go-live KYC
-    threshold and remains unavailable until the DriverProfile is approved.
+    threshold. The driver profile does NOT need to be approved to register a vehicle.
+    Approval is enforced at go-live time (can_go_live gate).
     A non-driver personal vehicle keeps the existing Tier-3 threshold.
     """
     svc = get_provider_service()
     driver = svc.get_driver_profile(current_user.id)
-
-    # Driver-owned vehicles are a post-approval step. Do not send a pending
-    # driver through KYC upgrade just to discover they are not approved yet.
-    if driver:
-        status = getattr(driver.compliance_status, "value", driver.compliance_status)
-        if str(status).lower() != "approved":
-            flash(
-                "Your driver profile must be approved before you can register a vehicle.",
-                "info",
-            )
-            return redirect(url_for("transport.driver_dashboard"))
 
     required_tier = 2 if driver else 3
 
@@ -3041,8 +3031,9 @@ def register_vehicle():
 
     try:
         # Vehicle ownership is independent of driver-workspace participation.
-        # Approved drivers register against their DriverProfile; users without
+        # Drivers register against their DriverProfile; users without
         # a driver profile may register a personally owned vehicle directly.
+        # Approval is NOT required for registration - enforced at go-live via can_go_live.
         owner_type = "driver" if driver else "user"
         owner_id = driver.id if driver else current_user.id
         result = svc.register_vehicle(
@@ -3174,9 +3165,33 @@ def vehicles_location(id):
 @module_enabled_required("transport")
 @login_required
 @require_profile_completion
-@require_kyc_tier(3)  # Tier 3 required to manage vehicles
 def vehicle_dashboard():
-    """Vehicle management dashboard"""
+    """Vehicle management dashboard.
+    
+    Drivers need Tier 2 (driver go-live threshold); non-drivers need Tier 3.
+    """
+    from app.auth.kyc_compliance import calculate_kyc_tier
+    from app.transport.services.provider_service import get_provider_service
+    
+    # Check if user has a driver profile to determine required tier
+    driver = get_provider_service().get_driver_profile(current_user.id)
+    required_tier = 2 if driver else 3
+    
+    kyc_info = calculate_kyc_tier(current_user.id)
+    if kyc_info["tier"] < required_tier:
+        session["kyc_redirect_url"] = request.url
+        session["required_tier"] = required_tier
+        flash(
+            f"Complete the required identity verification (Tier {required_tier}) to manage vehicles.",
+            "warning",
+        )
+        return redirect(
+            url_for(
+                "kyc.upgrade",
+                purpose="driver" if driver else None,
+            )
+        )
+
     try:
         vehicles = get_provider_service().get_user_vehicles(current_user.id)
     except Exception as e:

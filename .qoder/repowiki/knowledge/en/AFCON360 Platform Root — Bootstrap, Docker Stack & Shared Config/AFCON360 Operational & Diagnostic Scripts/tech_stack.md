@@ -1,0 +1,1 @@
+Python 3 with Flask (`create_app`), SQLAlchemy/Alembic (`flask db`), psycopg2 for direct Postgres access, redis-py, Flask-SocketIO, Flask-Limiter, Celery; Bash + `docker`/`psql`/`redis-cli` for ops audit; PowerShell for git archive.

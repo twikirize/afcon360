@@ -1,0 +1,205 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: pr183-review
+nodes_managed: true
+exported_at: "2026-12-08T05:54:02Z"
+modules:
+    "":
+        dir_name: AFCON360 Platform Root — Bootstrap, Docker Stack & Shared Config
+        title: AFCON360 Platform Root — Bootstrap, Docker Stack & Shared Config
+        scope:
+            - README.md
+            - Dockerfile
+            - Dockerfile.production
+            - docker-compose.yml
+            - requirements.txt
+            - config.py
+            - app.py
+            - _conftest.py
+            - conftest.py
+            - .gitignore
+            - .pre-commit-config.yaml
+            - pyrightconfig.json
+            - .dockerignore
+            - .geminiignore
+            - AGENTS.md
+            - AGENTS_BRANCH_RULES.md
+            - AGENT_BRIEF_S_REMAINING.md
+            - AUTH_SECURITY_INSTRUCTIONS.md
+            - AUTH_SECURITY_REPORT.md
+            - BACKLOG.md
+            - DASHBOARD_RESTRUCTURING_PLAN.md
+            - DATABASE_SCALABILITY_ROADMAP.md
+            - DEVELOPMENT_ONLY.md
+            - DIAGNOSTIC_REPORT_E2E_DETACHEDINSTANCEERROR.md
+            - EVIDENCE_CODE_EXCERPTS.md
+            - EXECUTIVE_SUMMARY.md
+            - GEMINI.md
+            - HANDOVER.md
+            - IMPLEMENTATION_LOG.md
+            - IMPLEMENTATION_SUMMARY.md
+            - KILO_DIRECTIVE.md
+            - MEDIA_WALLET_FIX_REPORT.md
+            - PERFORMANCE_FIXES.md
+            - PROFILE_ACCOUNT_ROUTES_SPEC.md
+            - SESSION_4B1_CHRONICLE.md
+            - STAGE_4A_UNIVERSAL_PROVIDER_ARCHITECTURE_DECISION_REPORT.md
+            - STAGE_4B2_DISCOVERY_REPORT.md
+            - STAGE_4B5_TRANSPORT_PROVIDER_ARCHITECTURE_DECISION_REPORT.md
+            - STAGE_4B_ORGANISATION_CLASSIFICATION_ELIGIBILITY_RECONCILIATION.md
+            - STAGE_5_3_ACCOMMODATION_HANDOFF_VERIFICATION.md
+            - STAGE_5_4_ASSIGNMENT_BOOKING_SYNCHRONIZATION_AUDIT.md
+            - VERIFICATION_REPORT.md
+            - _diag_lock.py
+            - _landmine.txt
+            - _mail_flow_test.py
+            - _mail_test.py
+            - add_earnings_breakdown.py
+            - add_moderator_otp.py
+            - admin_route.py
+            - aider-nvidia.ps1
+            - apply_deprecations.py
+            - cleanup_stuck_booking.py
+            - cleanup_test_db.py
+            - db_system_hardening.md
+            - docker-entrypoint.sh
+            - enum_query.py
+            - env.example
+            - fb335177d8ffd3ba23b7c25404a12de9.jpg
+            - find_error.py
+            - fix_deprecations.ps1
+            - flow_trace.md
+            - generate_step1.py
+            - heads.txt
+            - images.jpg
+            - implement.md
+            - implement_events.md
+            - implement_host dashboard.md
+            - improve_dashboard.py
+            - inspect_db.sh
+            - investigate_status.py
+            - kilo_implement.md
+            - kiro_history.md
+            - lastgeminicli.md
+            - list_codes.py
+            - make_snippet.py
+            - mcp_server.py
+            - migrate_community.py
+            - migrate_routes2.py
+            - migrate_services.py
+            - notepad
+            - onyobr_260813-130932-951.pdf
+            - output.txt
+            - payment_methods_dump.txt
+            - register_trust_settings.py
+            - report.md
+            - run_project_audit.py
+            - scripts_tmp_check10.py
+            - scripts_tmp_check11.py
+            - scripts_tmp_check12.py
+            - scripts_tmp_check13.py
+            - scripts_tmp_check14.py
+            - scripts_tmp_check15.py
+            - scripts_tmp_check16.py
+            - scripts_tmp_check3.py
+            - scripts_tmp_check4.py
+            - scripts_tmp_check5.py
+            - scripts_tmp_check6.py
+            - scripts_tmp_check7.py
+            - scripts_tmp_check8.py
+            - scripts_tmp_check9.py
+            - session-ses_fd73.md
+            - simple_tests.py
+            - start-aider.ps1
+            - stress_testing.md
+            - test.pdf
+            - test_cap.py
+            - test_cap2.py
+            - test_logs.txt
+            - test_route.py
+            - testrun.txt
+            - trust_analysis_demo.py
+            - unified_section.html
+            - update_apk.md
+            - user_dashboard_refined_with_switcher.html
+            - validate_profile_pages.py
+            - verify_db.py
+            - verify_freeze.py
+            - verify_regulatory.py
+            - verify_status_case.py
+            - wallet-csrf-fix-report.md
+            - wallet_env_template.txt
+        source_files: []
+        children:
+            - app
+            - docs
+            - migrations
+            - scripts
+            - templates_and_static
+            - tests
+        depends_on: []
+        related_to: []
+    app:
+        dir_name: AFCON360 Flask Application Factory & Domain Modules
+        title: AFCON360 Flask Application Factory & Domain Modules
+        scope:
+            - app/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: migrations
+            - path: scripts
+    docs:
+        dir_name: AFCON360 Transport Engineering Documentation & Fix Registry
+        title: AFCON360 Transport Engineering Documentation & Fix Registry
+        scope:
+            - docs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    migrations:
+        dir_name: Alembic Database Migrations
+        title: Alembic Database Migrations
+        scope:
+            - migrations/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: app
+            - path: scripts
+            - path: tests
+    scripts:
+        dir_name: AFCON360 Operational & Diagnostic Scripts
+        title: AFCON360 Operational & Diagnostic Scripts
+        scope:
+            - scripts/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: app
+            - path: migrations
+    templates_and_static:
+        dir_name: Jinja Templates & Static Frontend Assets
+        title: Jinja Templates & Static Frontend Assets
+        scope:
+            - templates/
+            - static/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    tests:
+        dir_name: Pytest Test Suite & Isolation Infrastructure
+        title: Pytest Test Suite & Isolation Infrastructure
+        scope:
+            - tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: migrations

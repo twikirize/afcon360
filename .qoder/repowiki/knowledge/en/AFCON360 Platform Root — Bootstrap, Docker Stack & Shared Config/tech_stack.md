@@ -1,0 +1,1 @@
+Python Flask with Flask-SocketIO, PostgreSQL 15, Redis 7, Celery + Celery-Beat, Gunicorn, Nginx reverse proxy, Alembic for migrations, Pytest with Playwright for e2e, and Docker Compose for the full stack.

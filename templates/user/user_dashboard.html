@@ -7,6 +7,26 @@
 {% include 'components/kyc_ribbon.html' %}
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/modules/user/kyc-ribbon.js') }}"></script>
 
+{# ── PROFILE COMPLETION BANNER ───────────────────────────────────────── #}
+{% if not profile_completed %}
+<div class="dash-card" style="background: linear-gradient(135deg, rgba(var(--brand-accent-rgb, 255, 204, 0), 0.15), rgba(var(--brand-primary-rgb, 45, 90, 45), 0.1)); border: 1px solid rgba(var(--brand-accent-rgb, 255, 204, 0), 0.3); border-left: 4px solid var(--brand-accent, #ffcc00); margin-bottom: 20px;">
+    <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+        <div class="card-icon-wrapper" style="background: rgba(var(--brand-accent-rgb, 255, 204, 0), 0.2); color: var(--brand-accent-dark, #b38f00); margin-bottom: 0;">
+            <i class="fas fa-user-edit"></i>
+        </div>
+        <div style="flex: 1; min-width: 220px;">
+            <h4 style="font-size: 1rem; font-weight: 700; margin: 0; color: var(--color-text-primary);">Complete your profile</h4>
+            <p style="font-size: 13px; margin: 4px 0 0; color: var(--color-text-secondary);">
+                Add your details to unlock all features and personalize your AFCON 360 experience.
+            </p>
+        </div>
+        <a href="{{ url_for('profile.edit_profile') }}" class="btn-banner" style="background: var(--brand-accent, #ffcc00); color: var(--dark, #1a1a1a); font-weight: 700; padding: 8px 16px; border-radius: 25px; text-decoration: none; white-space: nowrap;">
+            <i class="bi bi-person-plus me-1"></i> Complete Profile →
+        </a>
+    </div>
+</div>
+{% endif %}
+
 {# ── BECOME A PARTNER CARD ──────────────────────────────────────────── #}
 <div class="dash-card" style="background: linear-gradient(135deg, #1D9E75, #0F5C4A); color: white; border: none; margin-bottom: 20px;">
     <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
