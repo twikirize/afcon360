@@ -33,15 +33,25 @@ from tests.conftest import _login_client
 
 
 def _delete(app, *ids_and_types):
-    """Remove notifications sent by override tests before deleting users."""
+    """Remove test notification audit children before deleting their parents/users."""
     user_ids = [oid for model, oid in ids_and_types if model is User]
     if user_ids:
-        from app.notifications.models import Notification
+        from app.notifications.models import Notification, NotificationLog
         with app.app_context():
-            Notification.query.filter(
-                Notification.user_id.in_(user_ids)
-            ).delete(synchronize_session=False)
-            db.session.flush()
+            notification_ids = [
+                row[0]
+                for row in db.session.query(Notification.id).filter(
+                    Notification.user_id.in_(user_ids)
+                ).all()
+            ]
+            if notification_ids:
+                NotificationLog.query.filter(
+                    NotificationLog.notification_id.in_(notification_ids)
+                ).delete(synchronize_session=False)
+                Notification.query.filter(
+                    Notification.id.in_(notification_ids)
+                ).delete(synchronize_session=False)
+            db.session.commit()
     _delete_base(app, *ids_and_types)
 
 
