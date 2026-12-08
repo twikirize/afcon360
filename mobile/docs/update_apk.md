@@ -448,7 +448,7 @@ The simple rule:
 | EAS says no update / wrong runtime | Channel or runtime mismatch | Preview = `preview` + `1.0.3`; check `app.config.ts` |
 | App crashes after an OTA | Bad update | Expo rolls back; fix and republish |
 | Preview has no Metro option | By design | Use the Developer app for Metro |
-| `expo install --check` says packages need updating | Dependency drift | Run `npx expo install --check`; native changes need a rebuild |
+| `expo install --check` says packages need updating | Dependency drift | Run `npx expo install --check`; native changes need a rebuild. Preview publishing reports this as a warning rather than blocking, because the committed lockfile still pins the Expo version the installed binary carries (see `docs/engineering/PRE_PR_CHECKS.md` B4) |
 
 ---
 
