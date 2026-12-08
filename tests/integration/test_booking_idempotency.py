@@ -47,11 +47,47 @@ def _get_user_id(app, test_user):
         return uid
 
 
-def _base_payload():
+def _create_fare_quote_token(app):
+    """Create a valid fare quote token for testing."""
+    from app.transport.services.fare_quote_service import issue_fare_quote
+    from app.transport.services.fare_service import calculate_estimate
+    from datetime import datetime
+    with app.app_context():
+        # quoted_at must be a naive datetime (local reference time) per booking_service.py validation
+        # Get the server-side estimate to ensure fare matches
+        quoted_at = datetime.now()
+        estimate = calculate_estimate(
+            service_type='on_demand',
+            vehicle_class='comfort',
+            distance_km=5.0,
+            at=quoted_at,
+        )
+        fare_amount = float(estimate['total'])
+        
+        return issue_fare_quote(
+            service_type='on_demand',
+            vehicle_class='comfort',
+            currency='USD',
+            amount=fare_amount,
+            fare_version=str(estimate.get('version', '1')),
+            pickup={'latitude': 0.3136, 'longitude': 32.5811},
+            dropoff={'latitude': 0.3476, 'longitude': 32.5825},
+            distance_km=5.0,
+            route_duration_s=600,
+            route_provider='test',
+            route_geometry=[
+                {'latitude': 0.3136, 'longitude': 32.5811},
+                {'latitude': 0.3476, 'longitude': 32.5825}
+            ],
+            quoted_at=quoted_at,  # naive datetime - local reference time
+        )
+
+
+def _base_payload(app=None):
     # C1 (Node 3): UI-LOC-02A requires resolved coordinates at creation.
     # The string fields remain the rider labels; the coordinates are the
     # resolved endpoints the contract now demands.
-    return {
+    payload = {
         "pickup_location": "Test Pickup",
         "dropoff_location": "Test Dropoff",
         "pickup_latitude": 0.3136,
@@ -66,6 +102,21 @@ def _base_payload():
         "vehicle_class": "comfort",
         "payment_method": "cash",
     }
+    # Add fare_quote_token and confirmed_fare_amount if app context is provided
+    if app:
+        from app.transport.services.fare_service import calculate_estimate
+        from datetime import datetime
+        with app.app_context():
+            quoted_at = datetime.now()
+            estimate = calculate_estimate(
+                service_type='on_demand',
+                vehicle_class='comfort',
+                distance_km=5.0,
+                at=quoted_at,
+            )
+            payload["fare_quote_token"] = _create_fare_quote_token(app)
+            payload["confirmed_fare_amount"] = f"{float(estimate['total']):.2f}"
+    return payload
 
 
 def _call_service(app, user_id, idem_key, payload=None):
@@ -76,7 +127,7 @@ def _call_service(app, user_id, idem_key, payload=None):
     """
     from app.transport.services.booking_service import BookingService
     with app.app_context():
-        data = _base_payload()
+        data = _base_payload(app)
         if payload:
             data.update(payload)
         data["idempotency_key"] = idem_key
@@ -96,6 +147,24 @@ def _count_bookings(app, idem_key, user_id):
         ).count()
 
 
+def _refresh_driver_location(app):
+    """Refresh the seeded driver's location to be within TTL."""
+    from app.transport.models import DriverProfile
+    from app.extensions import db
+    from datetime import datetime, timezone
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(is_deleted=False).first()
+        if driver:
+            driver.last_location = {
+                'latitude': 0.3136,
+                'longitude': 32.5811,
+                'accuracy': 5.0,
+                'updated_at': datetime.now(timezone.utc).isoformat()
+            }
+            driver.location_updated_at = datetime.now(timezone.utc)
+            db.session.commit()
+
+
 def _get_booking_reference(app, idem_key, user_id):
     from app.transport.models import Booking
     with app.app_context():
@@ -105,6 +174,15 @@ def _get_booking_reference(app, idem_key, user_id):
             is_deleted=False,
         ).first()
         return booking.booking_reference if booking else None
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh_driver_location(app):
+    """Ensure driver location is fresh before each test."""
+    _refresh_driver_location(app)
 
 
 def _cleanup_key(app, idem_key):
@@ -126,6 +204,10 @@ def _cleanup_key(app, idem_key):
 
 
 class TestBookingIdempotency:
+
+    def setup_method(self, method):
+        # Ensure driver location is fresh for each test
+        pass  # _refresh_driver_location is called by fixture
 
     def test_first_post_creates_booking(self, app, test_user):
         """First submission with a new key creates exactly one booking."""
@@ -334,10 +416,13 @@ class TestIdempotencyFingerprint:
         same time replays, a different time is rejected."""
         from datetime import datetime, timezone, timedelta
         from app.utils.exceptions import ValidationError
+        # Pickup location (0.3136, 32.5811) is in Kampala, Uganda (Africa/Kampala, UTC+3)
+        # Provide pickup_time with correct +03:00 offset
+        kampala_tz = timezone(timedelta(hours=3))
 
         user_id = _get_user_id(app, test_user)
         idem_key = _unique_key("p1-fp-scheduled")
-        sched = (datetime.now(timezone.utc) + timedelta(minutes=45)).isoformat()
+        sched = (datetime.now(kampala_tz) + timedelta(minutes=45)).isoformat()
 
         first = _call_service(
             app, user_id, idem_key,
@@ -350,7 +435,7 @@ class TestIdempotencyFingerprint:
         assert replay.get("success") is True
         assert replay["data"].get("idempotent_replay") is True
 
-        other = (datetime.now(timezone.utc) + timedelta(minutes=90)).isoformat()
+        other = (datetime.now(kampala_tz) + timedelta(minutes=90)).isoformat()
         with pytest.raises(ValidationError) as exc:
             _call_service(
                 app, user_id, idem_key,

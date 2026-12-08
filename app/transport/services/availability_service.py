@@ -378,7 +378,7 @@ def available_candidates(
     )
     if class_value:
         stmt = stmt.where(
-            Vehicle.vehicle_class == CentralVehicleClass(class_value),
+            Vehicle.vehicle_class == class_value,
         )
     if zone:
         stmt = stmt.where(DriverProfile.operational_zones.contains([str(zone)]))
