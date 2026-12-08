@@ -27,9 +27,22 @@ from tests.test_transport_concurrent_claim import (
     _create_user,
     _create_booking,
     _make_matchable_driver,
-    _delete,
+    _delete as _delete_base,
 )
 from tests.conftest import _login_client
+
+
+def _delete(app, *ids_and_types):
+    """Remove notifications sent by override tests before deleting users."""
+    user_ids = [oid for model, oid in ids_and_types if model is User]
+    if user_ids:
+        from app.notifications.models import Notification
+        with app.app_context():
+            Notification.query.filter(
+                Notification.user_id.in_(user_ids)
+            ).delete(synchronize_session=False)
+            db.session.flush()
+    _delete_base(app, *ids_and_types)
 
 
 def _driver_data(uid):
@@ -511,6 +524,17 @@ def test_T10_override_lets_driver_go_online(app, admin_client):
         drv.is_online = False
         drv.is_available = False
         drv.compliance_status = ComplianceStatus.PENDING_REVIEW
+        # Override may bypass pending compliance, but never missing driver
+        # certification/licence verification or an unverified assigned car.
+        drv.license_number = f"DL-{uuid.uuid4().hex[:8].upper()}"
+        drv.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        drv.license_verified = True
+        vehicle = db.session.get(Vehicle, veh_id)
+        vehicle.status = "active"
+        vehicle.insurance_verified = True
+        vehicle.insurance_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        vehicle.roadworthiness_certificate = "RW-T10-VERIFIED"
+        vehicle.roadworthiness_expiry = datetime.now(timezone.utc) + timedelta(days=365)
         db.session.commit()
 
     admin_client.post(
