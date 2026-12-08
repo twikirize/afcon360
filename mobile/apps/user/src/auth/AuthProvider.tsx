@@ -55,9 +55,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const retryRestoreSession = useCallback(async () => {
-    setLoading(true);
-    setRestoreError(null);
+  // `silent` is the resume path. Flipping `loading` again after the first boot
+  // swaps the mounted route group for PamojaLoader, so the half-filled form a
+  // rider is entering comes back empty. Only the first restore may gate the app.
+  const restoreSession = useCallback(async (silent = false) => {
+    const reportRestoreError = (message: string | null) => {
+      if (!silent) setRestoreError(message);
+    };
+    if (!silent) setLoading(true);
+    if (!silent) setRestoreError(null);
     try {
       const restored = await authClient.restoreSession();
       authClient.setOfflineReadOnly(false);
@@ -79,12 +85,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setLastVerifiedAt(cached.lastVerifiedAt);
             // A cached identity is an offline presentation state, not an
             // authentication error. Let the User tabs render their cached screens.
-            setRestoreError(null);
+            reportRestoreError(null);
           } else {
             setUser(null);
             setIsOffline(true);
             setLastVerifiedAt(null);
-            setRestoreError(
+            reportRestoreError(
               "Connection unavailable and no saved account snapshot exists. Reconnect to sign in."
             );
           }
@@ -95,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setOfflineStorageError(
             "Protected offline storage could not be opened. Reconnect to AFCON360 to continue."
           );
-          setRestoreError(
+          reportRestoreError(
             error instanceof Error ? error.message : "AFCON360 could not verify your saved session."
           );
         }
@@ -104,14 +110,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
         setIsOffline(false);
         setLastVerifiedAt(null);
-        setRestoreError(
+        reportRestoreError(
           error instanceof Error ? error.message : "AFCON360 could not verify your saved session."
         );
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [persistVerifiedIdentity]);
+
+  // The explicit "Retry saved session" action and the first boot keep the
+  // blocking gate; a resume must not.
+  const retryRestoreSession = useCallback(async () => {
+    await restoreSession();
+  }, [restoreSession]);
 
   useEffect(() => {
     authClient.setOfflineStateListener(offline => {
@@ -127,10 +139,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", state => {
-      if (state === "active") void retryRestoreSession();
+      // A resume (including the location permission dialog the locate control
+      // raises) re-verifies identity in place. It must never re-enter the boot
+      // gate: that replaced the open ride screen with the Pamoja loader and
+      // brought it back with every field empty.
+      if (state === "active") void restoreSession(true);
     });
     return () => subscription.remove();
-  }, [retryRestoreSession]);
+  }, [restoreSession]);
 
   const value = useMemo<AuthContextValue>(() => ({
     user,
