@@ -226,18 +226,18 @@ It is persistent: once the update is downloaded and applied, it works offline.
 
 EAS does not watch GitHub or your laptop. Code reaches EAS only when something uploads it.
 
-There are two uploaders:
+There are **two GitHub Actions publishers** (both target the `preview` channel with identical configuration):
 
-1. **Automatic (recommended): GitHub Actions**
-   - Merging or pushing to `feat/native-user-app-integration-20261108` triggers the workflow.
-   - Workflow file: `.github/workflows/user-preview-ota-update.yml`.
-   - It publishes to the `preview` channel.
-   - The update message includes the commit SHA.
+| Path | Trigger | Workflow | When to use |
+|------|---------|----------|-------------|
+| **Automatic** | Merge/push to `feat/native-user-app-integration-20261108` | `.github/workflows/user-preview-ota-update.yml` | Normal delivery; runs on qualifying push |
+| **Manual** | Workflow dispatch | `.github/workflows/mobile-workspace.yml` (`publish_preview_ota=true`) | Deliberate release; validated revision |
 
-2. **Manual: your laptop**
-   - You run `eas update` from `mobile/apps/user`.
-   - It bundles the files currently on disk and uploads them.
-   - Useful when you want to test before merging.
+**Both publishers use identical configuration:**
+- Channel: `preview`
+- Environment: `preview`
+- Platform: `all`
+- Message: `AFCON360 User preview OTA <commit-SHA>`
 
 The automatic workflow only runs for these paths:
 
@@ -250,6 +250,57 @@ The automatic workflow only runs for these paths:
 - `mobile/packages/ui/assets/**`
 
 Changes to `app.config.ts`, `eas.json`, `package.json`, lockfiles, or native code do **not** trigger an OTA. Those need a new APK.
+
+### 4.4 Automatic publish after a merge
+
+This is the normal flow:
+
+1. A PR is merged into `feat/native-user-app-integration-20261108`.
+2. GitHub Actions runs **User preview OTA update** (`.github/workflows/user-preview-ota-update.yml`).
+3. The workflow checks out the merged commit, installs dependencies, type-checks, and exports the bundles.
+4. It runs `eas update --channel preview --environment preview --platform all --message "AFCON360 User preview OTA <commit-SHA>"`.
+5. EAS stores the update with runtime `1.0.2`.
+6. The phone downloads it on the next online launch and applies it on the following launch.
+
+The latest automatic update is:
+
+- Message: `AFCON360 User preview 17c99d1c...`
+- Commit: `17c99d1c` (the merged PR #144)
+- Channel: `preview`
+- Runtime: `1.0.2`
+
+You do not run anything for this path. The merge is the trigger.
+
+### 4.5 Manual publish via Workflow Dispatch
+
+Use this when you want to publish a specific, validated revision without merging, or for a deliberate release.
+
+**On GitHub:** Actions → **Mobile workspace CI** → "Run workflow" → Branch: `feat/native-user-app-integration-20261108` → Check `publish_preview_ota = true` → "Run workflow".
+
+This runs the `publish-preview-ota` job in `.github/workflows/mobile-workspace.yml` which publishes to the same `preview` channel with the same message format.
+
+**From your laptop** (for local testing only, not production):
+
+```powershell
+cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+$env:AFCON360_PREVIEW_BUILD="true"
+$env:AFCON360_RELEASE_BUILD="false"
+$env:AFCON360_DEVELOPMENT_CLIENT="false"
+$env:AFCON360_UPDATE_CHANNEL="preview"
+$env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
+$env:EXPO_PUBLIC_API_BASE_URL="https://www.pamoja.space"
+npx eas-cli update --channel preview --environment preview --platform all --message "describe the change" --non-interactive
+```
+
+Wait for the CLI to print `Published`.
+
+Then on the phone:
+
+1. Open **AFCON360 Preview** while online.
+2. Wait 10-20 seconds.
+3. Fully close the app.
+4. Reopen it.
+5. The new version is now active and will work offline.
 
 ### 4.4 Automatic publish after a merge
 
