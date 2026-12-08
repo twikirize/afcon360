@@ -682,9 +682,14 @@ class Vehicle(TransportBase):
     maintenance_status = db.Column(db.String(20), default='ok')
 
     # Status
-    status = db.Column(db.String(20), default='active', nullable=False)
+    status = db.Column(db.String(20), default='pending', nullable=False)
     is_available = db.Column(db.Boolean, default=True, nullable=False, index=True)
     is_reserved = db.Column(db.Boolean, default=False, nullable=False)
+
+    # Clarification / resubmission tracking
+    clarification_reason = db.Column(db.Text, nullable=True)
+    clarification_requested_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    clarification_requested_by = db.Column(db.BigInteger, db.ForeignKey('users.id'), nullable=True)
 
     # Current assignment
     current_booking_id = db.Column(db.BigInteger) #Removed the foreign key db.ForeignKey("transport_bookings.id"))
@@ -2463,6 +2468,18 @@ def init_transport_settings():
             'data_type': 'boolean',
             'default_value': True,
             'requires_permission': 'provider:verify'
+        },
+        {
+            'key': 'require_vehicle_verification_for_go_live',
+            'value': False,  # OFF until vehicle registration requirements are finalised
+            'name': 'Vehicle Verification for Go-Live',
+            'description': 'Require the assigned vehicle to be insurance-verified and roadworthy before a driver can go online',
+            'category': 'provider',
+            'subcategory': 'verification',
+            'data_type': 'boolean',
+            'default_value': False,
+            'is_public': False,
+            'requires_permission': 'transport.settings'
         },
         {
             'key': 'auto_approve_providers',

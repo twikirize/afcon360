@@ -385,3 +385,15 @@ migration_sql.txt
 marketplace_code.txt
 my_code_changes.txt
 run_with_otel.py
+
+# Local investigation / one-off artifacts (never commit)
+_secret_exposure_probe.py
+_dsn_password_probe.py
+_pass_probe.py
+_pw_adjudicate.py
+_pw_line_verify.py
+_pw_object_census.py
+add_moderator_otp.py
+test_selfie.jpg
+test_selfie_real.jpg
+.qoder/

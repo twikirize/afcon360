@@ -1,4 +1,4 @@
-{% if current_user and current_user.is_authenticated and getattr(current_user, 'email_verified_at', None) is None %}
+{% if current_user and current_user.is_authenticated and not current_user.email_is_verified %}
 <div class="alert alert-warning alert-dismissible fade show m-3" role="alert">
     <strong>Account Verification Required:</strong> Your email address has not been verified yet. 
     <a href="{{ url_for('auth.verify_options') }}" class="alert-link">Verify your account now</a> to unlock all features.

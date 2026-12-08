@@ -496,17 +496,12 @@ class TrackingService:
                 if distance is None or distance > radius_km:
                     continue
 
-                current_vehicle = driver.current_vehicle
                 driver_data = {
                     'driver_id': driver.id,
                     'driver_code': driver.driver_code,
                     'distance_km': distance,
                     'location': driver.last_location,
-                    'vehicle_class': (
-                        current_vehicle.vehicle_class.value
-                        if current_vehicle and current_vehicle.vehicle_class
-                        else None
-                    ),
+                    'vehicle_class': driver.vehicle_classes[0] if driver.vehicle_classes else 'comfort',
                     'rating': float(driver.average_rating) if driver.average_rating else 0.0
                 }
                 nearby_drivers.append(driver_data)

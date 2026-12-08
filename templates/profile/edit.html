@@ -486,7 +486,11 @@ select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
       <div class="edit-card-body" style="display:grid;gap:.4rem;">
         <a href="{{ url_for('profile.account_overview') }}"
            style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink-2);text-decoration:none;padding:.5rem .25rem;border-bottom:1px solid var(--surface-2);">
-          <i class="fas fa-user-cog" style="color:var(--gold);width:16px;text-align:center;"></i> Account & security
+          <i class="fas fa-user-cog" style="color:var(--gold);width:16px;text-align:center;"></i> Account overview
+        </a>
+        <a href="{{ url_for('profile.account_security') }}"
+           style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink-2);text-decoration:none;padding:.5rem .25rem;border-bottom:1px solid var(--surface-2);">
+          <i class="fas fa-shield-alt" style="color:var(--gold);width:16px;text-align:center;"></i> Security & audit
         </a>
         <a href="{{ url_for('auth.verify_phone') if not user_phone_verified else '#' }}"
            style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--ink-2);text-decoration:none;padding:.5rem .25rem;border-bottom:1px solid var(--surface-2);">

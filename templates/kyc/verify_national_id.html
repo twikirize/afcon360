@@ -26,10 +26,10 @@
   <div class="kyc-status-card kyc-status--verified">
     <div class="kyc-status-icon">✓</div>
     <div>
-      <strong>Verification Complete</strong>
-      <p>Your National ID has been verified. You have Tier 2 access.</p>
+      <strong>National ID Verified</strong>
+      <p>Your National ID has been verified. {% if kyc_info.tier >= 2 %}You have {{ kyc_info.tier_name }} access.{% else %}Complete the remaining requirements to reach Tier 2.{% endif %}</p>
     </div>
-  </div>
+  </div
 
   {# ── Pending review ─────────────────────────────────────────────────────── #}
   {% elif pending_review %}
@@ -45,14 +45,13 @@
     </div>
   </div>
 
-  {# A verified identity is immutable. A missing immutable DOB needs assisted
-     correction, not another end-user identity edit. #}
+  {# A verified identity is immutable. Missing DOB corrections require support. #}
   {% elif identity_locked_missing_dob %}
   <div class="kyc-status-card kyc-status--pending">
     <div class="kyc-status-icon">!</div>
     <div>
-      <strong>Identity record needs support</strong>
-      <p>Your profile is already verified but its date of birth is missing. Please contact support to correct the canonical identity record before submitting National ID verification.</p>
+      <strong>Your identity is already verified</strong>
+      <p>Your verified identity cannot be changed through this form. Your date of birth is missing. Please contact support to correct your verified identity before continuing with National ID verification.</p>
     </div>
   </div>
 

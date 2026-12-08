@@ -3212,9 +3212,25 @@ def transport_moderation():
         status='disputed', is_deleted=False
     ).order_by(Booking.created_at.desc()).limit(5).all()
     
+    try:
+        from app.auth.policy import can
+        from app.transport.models import get_setting
+
+        vehicle_verification_required = bool(
+            get_setting("require_vehicle_verification_for_go_live", False)
+        )
+        can_manage_transport_settings = bool(
+            can(current_user, "transport.settings")
+        )
+    except Exception:
+        vehicle_verification_required = False
+        can_manage_transport_settings = False
+
     return render_template(
         'admin/moderator/transport.html',
         transport_stats=transport_stats,
+        vehicle_verification_required=vehicle_verification_required,
+        can_manage_transport_settings=can_manage_transport_settings,
         transport_flags=transport_flags,
         pending_drivers=pending_drivers,
         pending_vehicles=pending_vehicles,
@@ -3227,32 +3243,190 @@ def transport_moderation():
 @login_required
 @require_role(*_MOD)
 def transport_drivers():
-    """Transport driver moderation queue"""
+    """Transport driver moderation queue - comprehensive view with KYC and filters"""
     from app.transport.models import DriverProfile
+    from app.kyc.models import KycRecord
+    from app.admin.models import ContentFlag
+    from app.identity.models.verification import IndividualVerification
+    from sqlalchemy.orm import joinedload
     
-    status_filter = request.args.get('status', 'pending')
+    # Filters
+    status_filter = request.args.get('status', 'all')  # verification_tier filter
+    compliance_filter = request.args.get('compliance')  # compliance_status filter
+    kyc_filter = request.args.get('kyc')  # kyc status filter
     page = request.args.get('page', 1, type=int)
     search = request.args.get('search', '').strip()
+    sort_by = request.args.get('sort', 'created_desc')  # created_desc, created_asc, name_asc, name_desc, tier_asc, tier_desc
     
-    query = DriverProfile.query.filter_by(is_deleted=False)
+    # Build query with joins for KYC and verification info
+    query = db.session.query(DriverProfile).options(
+        joinedload(DriverProfile.user).joinedload('profile'),
+        joinedload(DriverProfile.user).joinedload('verifications'),
+        joinedload(DriverProfile.user).joinedload('kyc_records'),
+    ).filter(DriverProfile.is_deleted == False)
     
+    # Verification tier filter
     if status_filter and status_filter != 'all':
-        query = query.filter_by(verification_tier=status_filter)
+        query = query.filter(DriverProfile.verification_tier == status_filter)
     
+    # Compliance status filter
+    if compliance_filter and compliance_filter != 'all':
+        query = query.filter(DriverProfile.compliance_status == compliance_filter)
+    
+    # KYC filter - join to check latest KYC status
+    if kyc_filter and kyc_filter != 'all':
+        if kyc_filter == 'pending':
+            query = query.filter(
+                DriverProfile.user.has(
+                    db.exists().where(
+                        db.and_(
+                            KycRecord.user_id == User.id,
+                            KycRecord.status == 'pending'
+                        )
+                    )
+                )
+            )
+        elif kyc_filter == 'verified':
+            query = query.filter(
+                DriverProfile.user.has(
+                    db.exists().where(
+                        db.and_(
+                            KycRecord.user_id == User.id,
+                            KycRecord.status == 'verified'
+                        )
+                    )
+                )
+            )
+        elif kyc_filter == 'rejected':
+            query = query.filter(
+                DriverProfile.user.has(
+                    db.exists().where(
+                        db.and_(
+                            KycRecord.user_id == User.id,
+                            KycRecord.status == 'rejected'
+                        )
+                    )
+                )
+            )
+        elif kyc_filter == 'none':
+            query = query.filter(
+                ~DriverProfile.user.has(
+                    db.exists().where(KycRecord.user_id == User.id)
+                )
+            )
+    
+    # Search
     if search:
-        query = query.filter(
-            DriverProfile.driver_code.ilike(f'%{search}%')
+        query = query.join(User, DriverProfile.user_id == User.id).filter(
+            db.or_(
+                DriverProfile.driver_code.ilike(f'%{search}%'),
+                User.username.ilike(f'%{search}%'),
+                User.email.ilike(f'%{search}%'),
+                User.phone.ilike(f'%{search}%'),
+            )
         )
     
-    drivers = query.order_by(DriverProfile.created_at.desc()).paginate(
-        page=page, per_page=20, error_out=False
-    )
+    # Sorting
+    if sort_by == 'created_asc':
+        query = query.order_by(DriverProfile.created_at.asc())
+    elif sort_by == 'name_asc':
+        query = query.join(User, DriverProfile.user_id == User.id).order_by(User.username.asc())
+    elif sort_by == 'name_desc':
+        query = query.join(User, DriverProfile.user_id == User.id).order_by(User.username.desc())
+    elif sort_by == 'tier_asc':
+        query = query.order_by(DriverProfile.verification_tier.asc())
+    elif sort_by == 'tier_desc':
+        query = query.order_by(DriverProfile.verification_tier.desc())
+    else:  # created_desc (default)
+        query = query.order_by(DriverProfile.created_at.desc())
+    
+    drivers = query.paginate(page=page, per_page=20, error_out=False)
+    
+    # Stats for filter tabs
+    stats = {}
+    try:
+        base_q = DriverProfile.query.filter_by(is_deleted=False)
+        stats['total'] = base_q.count()
+        stats['pending'] = base_q.filter_by(verification_tier='pending').count()
+        stats['basic_verified'] = base_q.filter_by(verification_tier='basic_verified').count()
+        stats['platform_verified'] = base_q.filter_by(verification_tier='platform_verified').count()
+        stats['event_certified'] = base_q.filter_by(verification_tier='event_certified').count()
+        
+        stats['compliance_approved'] = base_q.filter_by(compliance_status='approved').count()
+        stats['compliance_pending'] = base_q.filter_by(compliance_status='pending_review').count()
+        stats['compliance_suspended'] = base_q.filter_by(compliance_status='suspended').count()
+        
+        # KYC stats
+        stats['kyc_verified'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+            db.exists().where(
+                db.and_(KycRecord.user_id == User.id, KycRecord.status == 'verified')
+            ),
+            DriverProfile.is_deleted == False
+        ).count()
+        stats['kyc_pending'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+            db.exists().where(
+                db.and_(KycRecord.user_id == User.id, KycRecord.status == 'pending')
+            ),
+            DriverProfile.is_deleted == False
+        ).count()
+        stats['kyc_rejected'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+            db.exists().where(
+                db.and_(KycRecord.user_id == User.id, KycRecord.status == 'rejected')
+            ),
+            DriverProfile.is_deleted == False
+        ).count()
+        stats['kyc_none'] = db.session.query(DriverProfile).filter(
+            ~DriverProfile.user.has(db.exists().where(KycRecord.user_id == User.id)),
+            DriverProfile.is_deleted == False
+        ).count()
+    except Exception:
+        stats = {}
+    
+    # Filter options for template
+    tier_options = [
+        ('all', 'All Tiers'),
+        ('pending', 'Pending'),
+        ('basic_verified', 'Basic Verified'),
+        ('platform_verified', 'Platform Verified'),
+        ('event_certified', 'Event Certified'),
+    ]
+    compliance_options = [
+        ('all', 'All Compliance'),
+        ('approved', 'Approved'),
+        ('pending_review', 'Pending Review'),
+        ('suspended', 'Suspended'),
+        ('rejected', 'Rejected'),
+        ('expired', 'Expired'),
+    ]
+    kyc_options = [
+        ('all', 'All KYC'),
+        ('verified', 'Verified'),
+        ('pending', 'Pending'),
+        ('rejected', 'Rejected'),
+        ('none', 'No KYC Record'),
+    ]
+    sort_options = [
+        ('created_desc', 'Newest First'),
+        ('created_asc', 'Oldest First'),
+        ('name_asc', 'Name A-Z'),
+        ('name_desc', 'Name Z-A'),
+        ('tier_asc', 'Tier A-Z'),
+        ('tier_desc', 'Tier Z-A'),
+    ]
     
     return render_template(
         'admin/moderator/transport_drivers.html',
         drivers=drivers,
         current_status=status_filter,
+        current_compliance=compliance_filter,
+        current_kyc=kyc_filter,
         current_search=search,
+        current_sort=sort_by,
+        tier_options=tier_options,
+        compliance_options=compliance_options,
+        kyc_options=kyc_options,
+        sort_options=sort_options,
+        stats=stats,
         title="Transport Drivers"
     )
 
@@ -3261,37 +3435,137 @@ def transport_drivers():
 @login_required
 @require_role(*_MOD)
 def transport_vehicles():
-    """Transport vehicle moderation queue"""
+    """Transport vehicle moderation queue - comprehensive view with filters"""
     from app.transport.models import Vehicle
+    from sqlalchemy.orm import joinedload
     
-    status_filter = request.args.get('status', 'pending')
+    # Filters
+    status_filter = request.args.get('status', 'all')  # vehicle status filter
+    owner_filter = request.args.get('owner')  # owner_type filter: driver, organisation, private
+    verification_filter = request.args.get('verification')  # verification_status filter
     page = request.args.get('page', 1, type=int)
     search = request.args.get('search', '').strip()
+    sort_by = request.args.get('sort', 'created_desc')
     
-    query = Vehicle.query.filter_by(is_deleted=False)
+    # Build query with joins for owner info
+    query = db.session.query(Vehicle).options(
+        joinedload(Vehicle.owner_driver).joinedload(DriverProfile.user),
+    ).filter(Vehicle.is_deleted == False)
     
+    # Vehicle status filter
     if status_filter and status_filter != 'all':
-        query = query.filter_by(status=status_filter)
+        query = query.filter(Vehicle.status == status_filter)
     
+    # Owner type filter
+    if owner_filter and owner_filter != 'all':
+        query = query.filter(Vehicle.owner_type == owner_filter)
+    
+    # Verification status filter
+    if verification_filter and verification_filter != 'all':
+        query = query.filter(Vehicle.verification_status == verification_filter)
+    
+    # Search
     if search:
         query = query.filter(
             db.or_(
                 Vehicle.make.ilike(f'%{search}%'),
                 Vehicle.model.ilike(f'%{search}%'),
                 Vehicle.license_plate.ilike(f'%{search}%'),
-                Vehicle.vehicle_type.ilike(f'%{search}%')
+                Vehicle.vehicle_type.ilike(f'%{search}%'),
+                Vehicle.registration_number.ilike(f'%{search}%'),
             )
         )
     
-    vehicles = query.order_by(Vehicle.created_at.desc()).paginate(
-        page=page, per_page=20, error_out=False
-    )
+    # Sorting
+    if sort_by == 'created_asc':
+        query = query.order_by(Vehicle.created_at.asc())
+    elif sort_by == 'name_asc':
+        query = query.order_by(Vehicle.make.asc(), Vehicle.model.asc())
+    elif sort_by == 'name_desc':
+        query = query.order_by(Vehicle.make.desc(), Vehicle.model.desc())
+    elif sort_by == 'plate_asc':
+        query = query.order_by(Vehicle.license_plate.asc())
+    elif sort_by == 'plate_desc':
+        query = query.order_by(Vehicle.license_plate.desc())
+    elif sort_by == 'status_asc':
+        query = query.order_by(Vehicle.status.asc())
+    elif sort_by == 'status_desc':
+        query = query.order_by(Vehicle.status.desc())
+    else:  # created_desc (default)
+        query = query.order_by(Vehicle.created_at.desc())
+    
+    vehicles = query.paginate(page=page, per_page=20, error_out=False)
+    
+    # Stats for filter tabs
+    stats = {}
+    try:
+        base_q = Vehicle.query.filter_by(is_deleted=False)
+        stats['total'] = base_q.count()
+        stats['pending'] = base_q.filter_by(status='pending').count()
+        stats['active'] = base_q.filter_by(status='active').count()
+        stats['inactive'] = base_q.filter_by(status='inactive').count()
+        stats['maintenance'] = base_q.filter_by(status='maintenance').count()
+        stats['retired'] = base_q.filter_by(status='retired').count()
+        stats['suspended'] = base_q.filter_by(status='suspended').count()
+        
+        stats['owner_driver'] = base_q.filter_by(owner_type='driver').count()
+        stats['owner_organisation'] = base_q.filter_by(owner_type='organisation').count()
+        stats['owner_private'] = base_q.filter_by(owner_type='private').count()
+        
+        stats['verification_pending'] = base_q.filter_by(verification_status='pending').count()
+        stats['verification_approved'] = base_q.filter_by(verification_status='approved').count()
+        stats['verification_rejected'] = base_q.filter_by(verification_status='rejected').count()
+        stats['verification_none'] = base_q.filter_by(verification_status=None).count()
+    except Exception:
+        stats = {}
+    
+    # Filter options for template
+    status_options = [
+        ('all', 'All Status'),
+        ('pending', 'Pending'),
+        ('active', 'Active'),
+        ('inactive', 'Inactive'),
+        ('maintenance', 'Maintenance'),
+        ('retired', 'Retired'),
+        ('suspended', 'Suspended'),
+    ]
+    owner_options = [
+        ('all', 'All Owners'),
+        ('driver', 'Driver'),
+        ('organisation', 'Organisation'),
+        ('private', 'Private'),
+    ]
+    verification_options = [
+        ('all', 'All Verification'),
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+        ('none', 'Not Submitted'),
+    ]
+    sort_options = [
+        ('created_desc', 'Newest First'),
+        ('created_asc', 'Oldest First'),
+        ('name_asc', 'Make/Model A-Z'),
+        ('name_desc', 'Make/Model Z-A'),
+        ('plate_asc', 'Plate A-Z'),
+        ('plate_desc', 'Plate Z-A'),
+        ('status_asc', 'Status A-Z'),
+        ('status_desc', 'Status Z-A'),
+    ]
     
     return render_template(
         'admin/moderator/transport_vehicles.html',
         vehicles=vehicles,
         current_status=status_filter,
+        current_owner=owner_filter,
+        current_verification=verification_filter,
         current_search=search,
+        current_sort=sort_by,
+        status_options=status_options,
+        owner_options=owner_options,
+        verification_options=verification_options,
+        sort_options=sort_options,
+        stats=stats,
         title="Transport Vehicles"
     )
 
@@ -3338,11 +3612,22 @@ def transport_bookings():
 @login_required
 @require_role(*_MOD)
 def view_transport_driver(driver_id):
-    """View transport driver details for moderation"""
-    from app.transport.models import DriverProfile
-    from app.admin.models import ContentFlag
+    """View transport driver details for moderation - comprehensive with KYC, verifications, compliance"""
+    from app.transport.models import DriverProfile, Vehicle, Booking
+    from app.admin.models import ContentFlag, ModerationLog
+    from app.kyc.models import KycRecord
+    from app.identity.individuals.individual_verification import IndividualVerification
+    from app.identity.models.organisation_member import OrganisationMember
+    from app.identity.models.organisation import Organisation
+    from app.audit.forensic_audit import ForensicAuditService
     
-    driver = DriverProfile.query.get_or_404(driver_id)
+    # Load driver with all relationships
+    driver = db.session.query(DriverProfile).options(
+        joinedload(DriverProfile.user).joinedload('profile'),
+        joinedload(DriverProfile.user).joinedload('verifications'),
+        joinedload(DriverProfile.user).joinedload('kyc_records'),
+        joinedload(DriverProfile.user).joinedload('documents'),
+    ).filter(DriverProfile.id == driver_id).first_or_404()
     
     # Get driver-related flags
     driver_flags = ContentFlag.query.filter_by(
@@ -3350,20 +3635,76 @@ def view_transport_driver(driver_id):
         entity_id=driver_id
     ).order_by(ContentFlag.created_at.desc()).all()
     
-    # Get driver vehicles
-    from app.transport.models import Vehicle
+    # Get driver vehicles with full details
     driver_vehicles = Vehicle.query.filter_by(
         owner_type='driver',
         owner_id=driver_id,
         is_deleted=False
-    ).all()
+    ).order_by(Vehicle.created_at.desc()).all()
     
     # Get driver bookings
-    from app.transport.models import Booking
     driver_bookings = Booking.query.filter_by(
         assigned_driver_id=driver_id,
         is_deleted=False
-    ).order_by(Booking.created_at.desc()).limit(10).all()
+    ).order_by(Booking.created_at.desc()).limit(20).all()
+    
+    # Get KYC records with full details
+    kyc_records = KycRecord.query.filter_by(
+        user_id=driver.user_id
+    ).order_by(KycRecord.created_at.desc()).all()
+    
+    # Get individual verifications (ID documents, etc.)
+    verifications = IndividualVerification.query.filter_by(
+        user_id=driver.user_id
+    ).order_by(IndividualVerification.requested_at.desc()).all()
+    
+    # Get moderation log entries for this driver
+    moderation_logs = ModerationLog.query.filter(
+        db.or_(
+            ModerationLog.entity_type == 'transport_driver',
+            ModerationLog.entity_type == 'driver',
+        ),
+        db.cast(ModerationLog.entity_id, db.String) == str(driver_id)
+    ).order_by(ModerationLog.created_at.desc()).limit(50).all()
+    
+    # Get forensic audit trail for this driver
+    audit_trail = []
+    try:
+        audit_trail = ForensicAuditService.get_timeline(
+            entity_type='transport_driver',
+            entity_id=str(driver_id),
+            limit=100
+        )
+    except Exception:
+        pass
+    
+    # Get organisation memberships for context
+    org_memberships = OrganisationMember.query.filter_by(
+        user_id=driver.user_id,
+        is_deleted=False
+    ).join(Organisation).all()
+    
+    # Get document uploads
+    from app.kyc.models import IndividualKYCDocument
+    documents = IndividualKYCDocument.query.filter_by(
+        user_id=driver.user_id
+    ).order_by(IndividualKYCDocument.created_at.desc()).all()
+    
+    # Stats for quick overview
+    stats = {
+        'total_bookings': Booking.query.filter_by(assigned_driver_id=driver_id, is_deleted=False).count(),
+        'completed_bookings': Booking.query.filter_by(assigned_driver_id=driver_id, status='completed', is_deleted=False).count(),
+        'cancelled_bookings': Booking.query.filter_by(assigned_driver_id=driver_id, status='cancelled', is_deleted=False).count(),
+        'disputed_bookings': Booking.query.filter_by(assigned_driver_id=driver_id, status='disputed', is_deleted=False).count(),
+        'total_vehicles': len(driver_vehicles),
+        'active_vehicles': len([v for v in driver_vehicles if v.status == 'active']),
+        'flags_open': len([f for f in driver_flags if f.status == 'open']),
+        'flags_total': len(driver_flags),
+        'kyc_records': len(kyc_records),
+        'latest_kyc': kyc_records[0] if kyc_records else None,
+        'verification_records': len(verifications),
+        'audit_entries': len(audit_trail),
+    }
     
     return render_template(
         'admin/moderator/transport_driver_view.html',
@@ -3371,6 +3712,13 @@ def view_transport_driver(driver_id):
         driver_flags=driver_flags,
         driver_vehicles=driver_vehicles,
         driver_bookings=driver_bookings,
+        kyc_records=kyc_records,
+        verifications=verifications,
+        moderation_logs=moderation_logs,
+        audit_trail=audit_trail,
+        org_memberships=org_memberships,
+        documents=documents,
+        stats=stats,
         title=f"Driver: {driver.driver_code}"
     )
 
@@ -3379,11 +3727,22 @@ def view_transport_driver(driver_id):
 @login_required
 @require_role(*_MOD)
 def view_transport_vehicle(vehicle_id):
-    """View transport vehicle details for moderation"""
-    from app.transport.models import Vehicle
-    from app.admin.models import ContentFlag
+    """View transport vehicle details for moderation - comprehensive with owner KYC, compliance, history"""
+    from app.transport.models import Vehicle, DriverVehicleHistory, Booking, DriverProfile
+    from app.admin.models import ContentFlag, ModerationLog
+    from app.kyc.models import KycRecord
+    from app.identity.individuals.individual_verification import IndividualVerification
+    from app.identity.models.organisation_member import OrganisationMember
+    from app.identity.models.organisation import Organisation
+    from app.audit.forensic_audit import ForensicAuditService
+    from sqlalchemy.orm import joinedload
     
-    vehicle = Vehicle.query.get_or_404(vehicle_id)
+    # Load vehicle with owner details
+    vehicle = db.session.query(Vehicle).options(
+        joinedload(Vehicle.owner_driver).joinedload(DriverProfile.user).joinedload(User.profile),
+        joinedload(Vehicle.owner_driver).joinedload(DriverProfile.user).joinedload(User.verifications),
+        joinedload(Vehicle.owner_driver).joinedload(DriverProfile.user).joinedload(User.kyc_records),
+    ).filter(Vehicle.id == vehicle_id).first_or_404()
     
     # Get vehicle-related flags
     vehicle_flags = ContentFlag.query.filter_by(
@@ -3391,17 +3750,67 @@ def view_transport_vehicle(vehicle_id):
         entity_id=vehicle_id
     ).order_by(ContentFlag.created_at.desc()).all()
     
-    # Get vehicle driver history
-    from app.transport.models import DriverVehicleHistory
+    # Get vehicle driver assignment history
     vehicle_history = DriverVehicleHistory.query.filter_by(
         vehicle_id=vehicle_id
-    ).order_by(DriverVehicleHistory.created_at.desc()).limit(10).all()
+    ).order_by(DriverVehicleHistory.created_at.desc()).all()
+    
+    # Get vehicle bookings/usage
+    vehicle_bookings = Booking.query.filter_by(
+        assigned_vehicle_id=vehicle_id,
+        is_deleted=False
+    ).order_by(Booking.created_at.desc()).limit(20).all()
+    
+    # Get forensic audit trail (ModerationLog is for content submissions only)
+    # Get forensic audit trail
+    audit_trail = []
+    try:
+        audit_trail = ForensicAuditService.get_timeline(
+            entity_type='transport_vehicle',
+            entity_id=str(vehicle_id),
+            limit=100
+        )
+    except Exception:
+        pass
+    
+    # Owner-specific data
+    owner_kyc_records = []
+    owner_verifications = []
+    owner_org = None
+    
+    if vehicle.owner_type == 'driver' and vehicle.owner_driver:
+        driver = vehicle.owner_driver
+        owner_kyc_records = KycRecord.query.filter_by(
+            user_id=driver.user_id
+        ).order_by(KycRecord.created_at.desc()).all()
+        owner_verifications = IndividualVerification.query.filter_by(
+            user_id=driver.user_id
+        ).order_by(IndividualVerification.requested_at.desc()).all()
+    elif vehicle.owner_type == 'organisation' and vehicle.owner_id:
+        owner_org = Organisation.query.get(vehicle.owner_id)
+    
+    # Stats for quick overview
+    stats = {
+        'total_bookings': Booking.query.filter_by(assigned_vehicle_id=vehicle_id, is_deleted=False).count(),
+        'completed_bookings': Booking.query.filter_by(assigned_vehicle_id=vehicle_id, status='completed', is_deleted=False).count(),
+        'flags_open': len([f for f in vehicle_flags if f.status == 'open']),
+        'flags_total': len(vehicle_flags),
+        'history_entries': len(vehicle_history),
+        'audit_entries': len(audit_trail),
+    }
     
     return render_template(
         'admin/moderator/transport_vehicle_view.html',
         vehicle=vehicle,
         vehicle_flags=vehicle_flags,
         vehicle_history=vehicle_history,
+        vehicle_bookings=vehicle_bookings,
+        moderation_logs=moderation_logs,
+        audit_trail=audit_trail,
+        owner_kyc_records=owner_kyc_records,
+        owner_verifications=owner_verifications,
+        owner_org=owner_org,
+        stats=stats,
         title=f"Vehicle: {vehicle.make} {vehicle.model}"
     )
 
@@ -3572,7 +3981,54 @@ def transport_moderate_action(entity_type, entity_id, action):
         db.session.commit()
         flash(f'{entity_type.capitalize()} rejected successfully.', 'success')
 
-    elif action == 'flag':
+    elif action == 'request_clarification':
+        reason = request.form.get('reason', '').strip()
+        if not reason:
+            flash('Clarification reason is required.', 'warning')
+            return redirect(redirect_url)
+
+        if entity_type == 'driver':
+            # For drivers, set verification_tier back to PENDING and add clarification reason
+            entity.verification_tier = VerificationTier.PENDING
+            from app.transport import get_provider_service
+            get_provider_service().update_driver_status(entity_id, 'rejected')
+            if hasattr(entity, 'rejection_reason'):
+                entity.rejection_reason = f'Clarification requested: {reason}'
+            _audit_moderation_reason('driver', entity_id, f'Clarification requested: {reason}')
+        elif entity_type == 'vehicle':
+            # Set vehicle status to clarification_requested and store reason
+            entity.status = 'clarification_requested'
+            entity.clarification_reason = reason
+            entity.clarification_requested_at = datetime.now(timezone.utc)
+            entity.clarification_requested_by = current_user.id
+            _audit_moderation_reason('vehicle', entity_id, f'Clarification requested: {reason}')
+        elif entity_type == 'booking':
+            # For bookings, we don't have a clarification state, so just reject
+            from app.transport.models import BookingStatus
+            from app.transport.services.assignment_service import DispatchClaimError
+            from app.transport.services.booking_service import BookingService
+            from app.utils.exceptions import NotFoundError, ValidationError
+
+            try:
+                BookingService.transition_status(
+                    entity_id,
+                    BookingStatus.CANCELLED,
+                    reason=f'Clarification requested: {reason}',
+                    initiated_by="moderator",
+                    actor=current_user,
+                )
+            except (ValidationError, DispatchClaimError, NotFoundError):
+                db.session.rollback()
+                flash(
+                    'Booking cannot be cancelled from its current state.',
+                    'warning',
+                )
+                return redirect(redirect_url)
+
+        db.session.commit()
+        flash(f'Clarification requested for {entity_type}. Driver/owner will be notified to resubmit.', 'success')
+
+    elif action == 'reject':
         reason = request.form.get('reason', '').strip()
         priority = request.form.get('priority', 'medium')
 

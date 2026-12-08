@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import inspect
 from types import SimpleNamespace
 
@@ -38,6 +38,7 @@ def _user():
         public_id="user-public-id",
         email="person@example.com",
         email_verified=True,
+        email_verified_at=datetime.now(timezone.utc),
         is_verified=True,
         phone="+256700000001",
         phone_verified=False,
@@ -426,6 +427,7 @@ def test_resend_email_from_phone_gate_opens_email_code_page_and_resumes_phone(mo
     user.is_authenticated = True
     user.is_verified = False
     user.email_verified = False
+    user.email_verified_at = None
     app = _request_app()
 
     monkeypatch.setattr(auth_routes, "current_user", user)

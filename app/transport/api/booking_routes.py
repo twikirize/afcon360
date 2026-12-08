@@ -255,11 +255,22 @@ def _rider_driver_display(booking):
             or getattr(driver, "driver_code", None) or "Driver")
     vehicle = getattr(booking, "vehicle", None)
     vehicle_class = getattr(vehicle, "vehicle_class", None)
+    # Rider transparency: an active admin online override must be visible to
+    # the rider (reason + timestamp only; never the acting admin's internal id).
+    _meta = getattr(driver, "driver_metadata", None)
+    _ov = _meta.get("admin_online_override") if isinstance(_meta, dict) else None
+    override = None
+    if isinstance(_ov, dict) and _ov.get("enabled"):
+        override = {
+            "reason": (_ov.get("reason") or "").strip(),
+            "at": _ov.get("at"),
+        }
     return {
         "name": name,
         "phone": getattr(user, "phone", None),
         "rating": (float(driver.average_rating)
                    if getattr(driver, "average_rating", None) else None),
+        "override": override,
         "vehicle": None if vehicle is None else {
             "make": getattr(vehicle, "make", None),
             "model": getattr(vehicle, "model", None),

@@ -1683,6 +1683,52 @@ class DriverStatusResource(Resource):
             )
             return {"success": False, "error": str(e)}, 500
 
+    @login_required
+    def get(self, driver_id):
+        """GET /api/transport/drivers/<int:driver_id>/status
+
+        Returns the driver's go-live eligibility checklist including
+        admin override status. Allows the driver (or admin) to see
+        whether they can go live, and if not, why not.
+        """
+        from app.transport.services.go_live_service import can_go_live
+
+        driver = DriverProfile.query.filter_by(
+            id=driver_id, is_deleted=False
+        ).first()
+        if driver is None:
+            return {"success": False, "error": "driver not found"}, 404
+
+        is_admin = has_global_role(current_user, "admin", "super_admin", "owner")
+        if driver.user_id != current_user.id and not is_admin:
+            return {
+                "success": False,
+                "error": "not allowed to view this driver's status",
+            }, 403
+
+        checklist = can_go_live(driver)
+        
+        # Include override details if active
+        meta = dict(driver.driver_metadata or {})
+        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
+        override_active = bool(isinstance(override, dict) and override.get("enabled"))
+        
+        return {
+            "success": True,
+            "data": {
+                "driver_id": driver_id,
+                "is_online": driver.is_online,
+                "is_available": driver.is_available,
+                "go_live": checklist.to_dict(),
+                "admin_override": {
+                    "active": override_active,
+                    "reason": override.get("reason") if override_active else None,
+                    "by": override.get("by") if override_active else None,
+                    "at": override.get("at") if override_active else None,
+                } if override_active else None,
+            }
+        }, 200
+
 
 class DriverVehicleSwitchResource(Resource):
     """POST /api/transport/drivers/<int:driver_id>/vehicles/switch

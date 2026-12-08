@@ -383,7 +383,9 @@ def test_national_id_submit_kyc_first_backfills_name_and_dob(app, client, test_u
         assert not (profile.id_number or "").strip()
 
 
-def test_national_id_locks_verified_profile_with_missing_dob(app, client, test_user):
+def test_national_id_locks_verified_profile_with_missing_dob(
+    app, client, test_user, monkeypatch
+):
     """A verified profile with missing DOB cannot collect or mutate it through KYC."""
     _pair_user_with_profile(
         app, test_user, full_name="Gift Nakamya", dob=None,
@@ -394,9 +396,20 @@ def test_national_id_locks_verified_profile_with_missing_dob(app, client, test_u
     page = _national_id_page(client)
     assert page.status_code == 200
     body = page.data.decode("utf-8")
-    assert "Identity record needs support" in body
+    assert "Your identity is already verified" in body
+    assert "Please contact support" in body
     assert 'name="date_of_birth"' not in body
 
+    from app.kyc import routes as kyc_routes
+
+    monkeypatch.setattr(
+        kyc_routes,
+        "verify_national_id",
+        lambda **_kwargs: pytest.fail(
+            "A verified identity with missing DOB must be referred to support, "
+            "not submitted to NIRA with a browser-supplied DOB."
+        ),
+    )
     response = client.post(
         "/kyc/verify/national-id",
         data={
@@ -408,4 +421,13 @@ def test_national_id_locks_verified_profile_with_missing_dob(app, client, test_u
     )
     assert response.status_code == 200
     assert "Please contact support" in response.data.decode("utf-8")
+
+    with app.app_context():
+        from app.kyc.models import KycRecord
+
+        merged = db.session.merge(test_user)
+        assert KycRecord.query.filter_by(
+            user_id=merged.id,
+            record_type="nira_national_id",
+        ).first() is None
 

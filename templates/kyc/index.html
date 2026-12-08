@@ -34,32 +34,20 @@
                 {% if next_tier_name %}To reach {{ next_tier_name }}, complete the following:{% else %}Your current verification level is the highest available level.{% endif %}
             </p>
             <ul class="kyc-requirement-card-list" id="kyc-requirement-list">
-                {% for requirement in (missing_requirements or next_tier_requirements) %}
-                    {% set req_lower = requirement|lower|replace(' ', '_') %}
-                    {% if req_lower in ['income_source', 'bank_reference', 'proof_of_address', 'tin', 'national_id', 'passport', 'driver_license', 'selfie'] %}
-                        <li>
-                            <a href="{{ url_for('kyc.upload', preselect=req_lower) }}"
-                               class="kyc-requirement-card-link"
-                               data-req="{{ req_lower }}">
-                                <span class="kyc-req-icon"><i class="bi {{ requirement_icons[req_lower] }}"></i></span>
-                                <span class="kyc-req-body">
-                                    <span class="kyc-req-name">{{ requirement }}</span>
-                                    <span class="kyc-req-help">{{ requirement_helps[req_lower] }}</span>
-                                </span>
-                                <span class="kyc-req-arrow"><i class="bi bi-arrow-right"></i></span>
-                                <span class="kyc-draft-badge badge rounded-pill bg-warning text-dark d-none">Draft saved</span>
-                            </a>
-                        </li>
-                    {% else %}
-                        <li>
-                            <span class="kyc-requirement-card-link kyc-requirement-card-disabled">
-                                <span class="kyc-req-body">
-                                    <span class="kyc-req-name">{{ requirement }}</span>
-                                </span>
-                                <span class="kyc-req-arrow"><i class="bi bi-check-lg text-success"></i></span>
+                {% for item in requirement_items %}
+                    <li>
+                        <a href="{{ item.url }}"
+                           class="kyc-requirement-card-link"
+                           data-req="{{ item.key }}">
+                            <span class="kyc-req-icon"><i class="bi {{ requirement_icons.get(item.key, 'bi-clipboard-check') }}"></i></span>
+                            <span class="kyc-req-body">
+                                <span class="kyc-req-name">{{ item.label }}</span>
+                                <span class="kyc-req-help">{{ requirement_helps.get(item.key, 'Open to complete this requirement') }}</span>
                             </span>
-                        </li>
-                    {% endif %}
+                            <span class="kyc-req-arrow"><i class="bi bi-arrow-right"></i></span>
+                            <span class="kyc-draft-badge badge rounded-pill bg-warning text-dark d-none">Draft saved</span>
+                        </a>
+                    </li>
                 {% else %}
                     <li>
                         <span class="kyc-requirement-card-link kyc-requirement-card-disabled">

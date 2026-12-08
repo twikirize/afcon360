@@ -41,7 +41,10 @@
         <p class="upgrade-card__desc">{{ upgrade.description }}</p>
         <ul class="req-list">
           {% for doc in upgrade.required_documents %}
-            <li>✓ {{ doc.replace('_', ' ').title() }}</li>
+            {% set doc_missing = doc in upgrade.missing_requirements %}
+            <li class="{{ 'req-missing' if doc_missing else 'req-done' }}">
+              {{ '○' if doc_missing else '✓' }} {{ doc.replace('_', ' ').title() }}
+            </li>
           {% endfor %}
         </ul>
         {% if upgrade.can_upgrade %}
@@ -107,6 +110,8 @@
   .upgrade-card__desc { font-size: 0.88rem; color: #4a6b58; margin: 0 0 0.75rem; }
   .req-list { list-style: none; padding: 0; margin: 0 0 1.25rem; font-size: 0.85rem; color: #2d7a4f; }
   .req-list li { padding: 0.2rem 0; }
+  .req-list .req-missing { color: #9a6a00; }
+  .req-list .req-done { color: #2d7a4f; }
   .btn--primary { display: inline-block; background: #1a3a2a; color: #fff; text-decoration: none; padding: 0.7rem 1.25rem; font-size: 0.9rem; font-weight: 600; border-radius: 5px; border: none; cursor: pointer; transition: background 0.15s; }
   .btn--primary:hover { background: #2d7a4f; }
   .btn--ghost { display: inline-block; background: transparent; color: #1a3a2a; text-decoration: none; padding: 0.6rem 1.1rem; font-size: 0.88rem; font-weight: 600; border-radius: 5px; border: 1.5px solid #1a3a2a; transition: background 0.15s; }

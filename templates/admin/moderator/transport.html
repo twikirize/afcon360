@@ -18,6 +18,38 @@
   </div>
 </div>
 
+<div class="panel">
+  <div class="panel-header">
+    <div class="panel-title">
+      <i class="fas fa-shield-alt" style="background:var(--amber-lt);color:var(--amber);"></i>
+      Vehicle Verification for Go-Live
+    </div>
+    <span class="badge badge-{{ 'green' if vehicle_verification_required else 'amber' }}">
+      {{ 'Required' if vehicle_verification_required else 'Not required' }}
+    </span>
+  </div>
+  <div class="panel-body">
+    <p style="color:var(--muted);font-size:13px;margin:0 0 12px;">
+      {% if vehicle_verification_required %}
+        Drivers cannot go online until their assigned vehicle is insurance-verified and roadworthy.
+      {% else %}
+        Drivers can go online with an assigned vehicle even if it is not yet insurance-verified. Enable this once vehicle registration requirements are finalised.
+      {% endif %}
+    </p>
+    {% if can_manage_transport_settings %}
+    <form method="POST" action="{{ url_for('admin.transport_admin_toggle_vehicle_verification') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-sm {{ 'btn-outline' if vehicle_verification_required else 'btn-primary' }}">
+        <i class="fas {{ 'fa-toggle-off' if vehicle_verification_required else 'fa-toggle-on' }}"></i>
+        {{ 'Disable vehicle verification' if vehicle_verification_required else 'Enable vehicle verification' }}
+      </button>
+    </form>
+    {% else %}
+    <p style="color:var(--muted);font-size:12px;margin:0;">Requires transport settings permission to change.</p>
+    {% endif %}
+  </div>
+</div>
+
 <!-- Transport Statistics -->
 <div class="stat-grid">
   <div class="stat-card">
@@ -130,8 +162,8 @@
                 <i class="fas fa-user"></i>
               </div>
               <div class="data-list-content">
-                <div class="data-list-title">{{ driver.first_name }} {{ driver.last_name }}</div>
-                <div class="data-list-subtitle">{{ driver.email }}</div>
+                <div class="data-list-title">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</div>
+                <div class="data-list-subtitle">{{ driver.user.email }}</div>
                 <div class="data-list-meta">
                   Applied {{ driver.created_at.strftime('%Y-%m-%d') }}
                 </div>

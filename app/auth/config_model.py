@@ -1,5 +1,9 @@
 from datetime import datetime, timezone
 import logging
+import os
+from typing import List, Dict, Any
+from sqlalchemy.engine import make_url
+from app.config import Config
 from sqlalchemy import (
     Column,
     Boolean,
@@ -22,41 +26,42 @@ class AuthConfiguration(BaseModel):
     Only accessible by app owner role.
     """
     __tablename__ = "auth_configurations"
-    
+    __table_args__ = {'extend_existing': True}
+
     # Google OAuth
     google_oauth_enabled = Column(Boolean, default=True, nullable=False)
     google_client_id = Column(String(255), nullable=True)
     google_client_secret = Column(String(255), nullable=True)
-    
+
     # SendGrid Email Service
     sendgrid_enabled = Column(Boolean, default=True, nullable=False)
     sendgrid_api_key = Column(String(255), nullable=True)
     sendgrid_from_email = Column(String(255), nullable=True)
     sendgrid_from_name = Column(String(255), default="AFCON360", nullable=True)
-    
+
     # Twilio SMS Service (Global)
     twilio_enabled = Column(Boolean, default=False, nullable=False)
     twilio_account_sid = Column(String(255), nullable=True)
     twilio_auth_token = Column(String(255), nullable=True)
     twilio_phone_number = Column(String(255), nullable=True)
-    
+
     # Africa's Talking SMS Service (Africa)
     africa_talking_enabled = Column(Boolean, default=False, nullable=False)
     africa_talking_username = Column(String(255), nullable=True)
     africa_talking_api_key = Column(String(255), nullable=True)
-    
+
     # SMS Routing Configuration
     sms_provider_preference = Column(
-        String(50), 
-        default='auto', 
+        String(50),
+        default='auto',
         nullable=False
     )  # Options: auto, twilio, africa_talking
     african_countries = Column(
-        JSON, 
+        JSON,
         default=lambda: ['UG', 'KE', 'TZ', 'RW', 'BI', 'CD', 'SS', 'ET', 'SO', 'DZ', 'AO', 'BW', 'NA', 'ZA', 'ZW', 'ZM', 'MW', 'MZ', 'NG', 'GH', 'CI', 'SN', 'ML', 'BF', 'NE', 'TD', 'SD', 'LY', 'EG', 'MA', 'TN', 'DZ'],
         nullable=False
     )
-    
+
     # Feature Flags - Verification Requirements
     email_verification_required = Column(Boolean, default=False, nullable=False)
     phone_verification_required = Column(Boolean, default=False, nullable=False)
@@ -71,25 +76,33 @@ class AuthConfiguration(BaseModel):
         default=lambda: ["booking", "payment"],
         nullable=False
     )
-    
+
     # Feature Flags - KYC Requirements
     kyc_required_for_tier_2 = Column(Boolean, default=True, nullable=False)
     kyc_required_for_tier_3 = Column(Boolean, default=True, nullable=False)
-    
+
     # Feature Flags - Signup Restrictions
     allow_email_password_signup = Column(Boolean, default=True, nullable=False)
     allow_google_oauth_signup = Column(Boolean, default=True, nullable=False)
-    
+
     # Rate Limiting
     email_verification_rate_limit = Column(Integer, default=5, nullable=False)  # Per hour
     sms_verification_rate_limit = Column(Integer, default=3, nullable=False)  # Per hour
-    
+
+    # Moderator OTP Access Configuration
+    moderator_otp_access_enabled = Column(Boolean, default=False, nullable=False)
+    moderator_otp_allowed_roles = Column(JSON, default=lambda: ['super_admin', 'owner'], nullable=False)
+    moderator_otp_audit_retention_days = Column(Integer, default=90, nullable=False)
+    moderator_otp_max_requests_per_hour = Column(Integer, default=10, nullable=False)
+    moderator_otp_require_reason = Column(Boolean, default=True, nullable=False)
+    moderator_otp_notify_user = Column(Boolean, default=True, nullable=False)
+
     # Audit fields
     updated_by = Column(Integer, ForeignKey('users.id'), nullable=True)
-    
+
     # Relationships
     updater = relationship('User', foreign_keys=[updated_by])
-    
+
     def __repr__(self):
         return f"<AuthConfiguration id={self.id} google_oauth={self.google_oauth_enabled}>"
 
@@ -152,7 +165,7 @@ class AuthConfiguration(BaseModel):
                 country_code = country
                 break
         return self.get_active_sms_provider(country_code)
-    
+
     def get_active_sms_provider(self, country_code):
         """
         Determine which SMS provider to use based on configuration and location.
@@ -198,9 +211,9 @@ class AuthConfiguration(BaseModel):
                 return 'twilio'
             elif africa_enabled:
                 return 'africa_talking'
-        
+
         return None
-    
+
     @classmethod
     def get_config(cls):
         """Get the current auth configuration (singleton pattern)"""
@@ -269,11 +282,6 @@ class AuthConfiguration(BaseModel):
                     return config
                 for field in encrypted_fields:
                     set_committed_value(config, field, stored.get(field))
-
-            register_secret_mapping({
-                field: getattr(config, field, None)
-                for field in encrypted_fields
-            })
         except Exception as exc:
             # During early bootstrap the shared settings table may not yet be
             # available. Keep existing legacy values readable until the owner
@@ -286,24 +294,16 @@ class AuthConfiguration(BaseModel):
                 'Encrypted auth provider settings unavailable (exception_type=%s)',
                 type(exc).__name__,
             )
-            try:
-                from app.utils.log_redaction import register_secret_mapping
-                register_secret_mapping({
-                    field: getattr(config, field, None)
-                    for field in encrypted_fields
-                })
-            except Exception:
-                pass
         return config
-    
+
     def to_dict(self, include_secrets=False):
         """
         Convert configuration to dictionary.
         Secrets are excluded by default for security.
-        
+
         Args:
             include_secrets: If True, include API keys and secrets
-            
+
         Returns:
             Dictionary representation
         """
@@ -328,7 +328,7 @@ class AuthConfiguration(BaseModel):
             'sms_verification_rate_limit': self.sms_verification_rate_limit,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
         }
-        
+
         if include_secrets:
             twilio_sid_configured = bool(self.twilio_account_sid)
             twilio_token_configured = bool(self.twilio_auth_token)
@@ -357,3 +357,129 @@ class AuthConfiguration(BaseModel):
             })
 
         return data
+
+    # ============================================================================
+    # MODERATOR OTP ACCESS HELPERS
+    # ============================================================================
+
+    @property
+    def moderator_otp_allowed_role_names(self) -> List[str]:
+        """Get list of role names allowed to access OTPs."""
+        roles = self.moderator_otp_allowed_roles or []
+        return roles if isinstance(roles, list) else ['super_admin', 'owner']
+
+    def is_moderator_otp_access_enabled(self) -> bool:
+        """Check if moderator OTP access is enabled."""
+        return bool(self.moderator_otp_access_enabled)
+
+    def get_moderator_otp_config(self) -> Dict[str, Any]:
+        """Get all moderator OTP access configuration."""
+        return {
+            'enabled': self.moderator_otp_access_enabled,
+            'allowed_roles': self.moderator_otp_allowed_roles,
+            'audit_retention_days': self.moderator_otp_audit_retention_days,
+            'max_requests_per_hour': self.moderator_otp_max_requests_per_hour,
+            'require_reason': self.moderator_otp_require_reason,
+            'notify_user': self.moderator_otp_notify_user,
+        }
+
+    def set_moderator_otp_config(self, config: Dict[str, Any]) -> None:
+        """Update moderator OTP access configuration."""
+        if 'enabled' in config:
+            self.moderator_otp_access_enabled = bool(config['enabled'])
+        if 'allowed_roles' in config:
+            self.moderator_otp_allowed_roles = list(config['allowed_roles'])
+        if 'audit_retention_days' in config:
+            self.moderator_otp_audit_retention_days = int(config['audit_retention_days'])
+        if 'max_requests_per_hour' in config:
+            self.moderator_otp_max_requests_per_hour = int(config['max_requests_per_hour'])
+        if 'require_reason' in config:
+            self.moderator_otp_require_reason = bool(config['require_reason'])
+        if 'notify_user' in config:
+            self.moderator_otp_notify_user = bool(config['notify_user'])
+
+
+# ============================================================================
+# TESTING CONFIGURATION
+# ============================================================================
+
+class TestingConfig(Config):
+    """
+    Testing configuration.
+    Uses a separate test database — NEVER the production DB.
+    """
+    TESTING = True
+    DEBUG   = True
+
+    _configured_test_database_url = os.getenv("TEST_DATABASE_URL")
+    if not _configured_test_database_url:
+        _base_database_url = os.getenv("DATABASE_URL")
+        if _base_database_url:
+            _parsed_database_url = make_url(_base_database_url)
+            _database_name = _parsed_database_url.database or "afcon360"
+            _parsed_database_url = _parsed_database_url.set(
+                database=f"{_database_name}_test"
+            )
+            _configured_test_database_url = str(_parsed_database_url)
+        else:
+            _configured_test_database_url = "postgresql://localhost:5432/afcon360_test"
+
+    SQLALCHEMY_DATABASE_URI = _configured_test_database_url
+
+    WTF_CSRF_ENABLED = False
+    SERVER_NAME          = "localhost.localdomain"
+    PREFERRED_URL_SCHEME = "http"
+    APPLICATION_ROOT     = "/"
+
+    # Disable expensive infrastructure for unit tests
+    SESSION_TYPE      = "simple"
+    SESSION_REDIS_URL = None
+    SESSION_COOKIE_SECURE = False
+    RATELIMIT_ENABLED = False
+
+    SECURITY_PASSWORD_SALT = "test-salt-only-not-for-production"
+
+    MODULE_FLAGS = {
+        "geo":            True,
+        "wallet":         True,
+        "tourism":        True,
+        "transport":      True,
+        "accommodation":  True,
+        "tournament":     True,
+        "events":         True,
+        "agents":         False,
+        "admin":          True,
+    }
+
+    # Disable strict email validation for tests
+    EMAIL_VALIDATE_MX = False
+    EMAIL_ALLOW_ROLE_ACCOUNTS = True
+    EMAIL_ALLOW_DISPOSABLE = True
+
+
+# ============================================================================
+# CONFIG REGISTRY  — used by app factory
+# ============================================================================
+
+config_map = {
+    "local":          Config,
+    "phone-preview":  Config,   # TEMPORARY: phone preview env — remove before deployment
+    "docker":         Config,
+    "prod":           Config,
+    "testing":        TestingConfig,
+    "development":    Config,   # fallback alias
+    "production":     Config,   # fallback alias
+}
+
+def get_config(app_env: str | None = None) -> Config:
+    """
+    Return the correct config class for the current environment.
+
+    Usage in app factory:
+        from app.config import get_config
+        app.config.from_object(get_config())
+    """
+    env = app_env or os.getenv("APP_ENV") or os.getenv("FLASK_ENV", "local")
+    cfg = config_map.get(env, Config)
+    cfg.validate_for_production()
+    return cfg
