@@ -427,6 +427,7 @@ def test_resend_email_from_phone_gate_opens_email_code_page_and_resumes_phone(mo
     user.is_authenticated = True
     user.is_verified = False
     user.email_verified = False
+    user.email_verified_at = None
     app = _request_app()
 
     monkeypatch.setattr(auth_routes, "current_user", user)
