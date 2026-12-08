@@ -99,8 +99,20 @@ export function AuthLink({ label, onPress }: { label: string; onPress(): void })
   return <Pressable accessibilityRole="link" onPress={onPress} style={styles.link}><Text style={styles.linkText}>{label}</Text></Pressable>;
 }
 
-export function AuthNotice({ children }: { children: ReactNode }) {
-  return <View style={styles.notice}><Text style={styles.noticeText}>{children}</Text></View>;
+export function AuthNotice({ children, tone = "warning" }: { children: ReactNode; tone?: "warning" | "danger" }) {
+  // "danger" is for a rejected action whose text is the server's explanation.
+  // It stays on screen the way the website's flash message does, instead of
+  // interrupting with a modal that loses the server's wording.
+  const danger = tone === "danger";
+  return (
+    <View
+      style={[styles.notice, danger && styles.noticeDanger]}
+      accessibilityRole={danger ? "alert" : undefined}
+      accessibilityLiveRegion="polite"
+    >
+      <Text style={styles.noticeText}>{children}</Text>
+    </View>
+  );
 }
 
 
@@ -331,6 +343,7 @@ const styles = StyleSheet.create({
   link: { paddingVertical: 7, alignSelf: "flex-start" },
   linkText: { color: palette.greenDark, fontSize: 13, fontWeight: "800" },
   notice: { padding: 13, borderRadius: 13, backgroundColor: palette.warningSoft },
+  noticeDanger: { backgroundColor: "#FDECE9" },
   noticeText: { color: palette.ink, fontSize: 13, lineHeight: 19 },
   helpText: { color: palette.muted, fontSize: 12, lineHeight: 18 },
   error: { color: "#B42318", fontSize: 12, lineHeight: 18 }

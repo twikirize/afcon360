@@ -25,7 +25,6 @@ on:
       - "docs/engineering/AFCON360_MOBILE_UPDATE_REBUILD_CONSTITUTION.md"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [feat/native-user-app-integration-20261108]
     paths:
       - "mobile/apps/user/**"
       - "mobile/packages/**"
@@ -661,6 +660,44 @@ jobs:
               )
           PY
 
+      - name: Run destination-suggestion backend tests against PR source
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/afcon360_destination_suggestions_test
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/afcon360_destination_suggestions_test
+        run: |
+          python - <<'PY'
+          from sqlalchemy import create_engine, text
+
+          database_name = "afcon360_destination_suggestions_test"
+          admin = create_engine(
+              "postgresql://postgres:postgres@localhost:5432/postgres",
+              isolation_level="AUTOCOMMIT",
+          )
+          try:
+              with admin.connect() as connection:
+                  exists = connection.execute(
+                      text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                      {"name": database_name},
+                  ).scalar()
+                  if not exists:
+                      connection.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+          finally:
+              admin.dispose()
+          PY
+          # Use the PR checkout and its Alembic heads, not backend-main. These
+          # tests exercise the destination-suggestion service and route added
+          # by this PR; a main-only backend test cannot validate that code.
+          python -m flask --app 'app:create_app()' db upgrade
+          python - <<'PY'
+          from app import create_app
+          from app.models.system_config import SystemConfig
+
+          app = create_app()
+          with app.app_context():
+              SystemConfig.initialize_defaults()
+          PY
+          python -m pytest -q tests/transport/test_destination_suggestions.py
+
       - name: Seed one synthetic, non-MFA AFCON360 User
         run: python mobile/scripts/mobile-user-e2e-backend.py seed
 
@@ -810,7 +847,8 @@ jobs:
           USER_APK_CACHE_MATCHED_KEY: ${{ steps.user-apk-cache.outputs.cache-matched-key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
-          FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true }}
+          # PRs must embed the exact candidate JS bundle in a disposable APK; do not rely on an EAS update for CI validation.
+          FORCE_USER_APK_REBUILD: ${{ github.event_name == 'pull_request' || inputs.force_apk_rebuild == true }}
         run: |
           set -euo pipefail
           echo "reusable=false" >> "$GITHUB_OUTPUT"
@@ -1120,7 +1158,8 @@ jobs:
           cat mobile-e2e-evidence/user-e2e-build-info.txt
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
-        if: needs.classify-user-changes.outputs.ota == 'true'
+        # Pull requests build the current JS into a disposable APK; EAS channel publication is not part of PR validation.
+        if: needs.classify-user-changes.outputs.ota == 'true' && github.event_name != 'pull_request'
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

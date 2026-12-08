@@ -13,6 +13,9 @@ type GlassViewProps = {
   dark?: boolean;
   blurAmount?: number;
   blurTarget?: RefObject<ComponentRef<typeof View>>;
+  /** Overrides the base wash. Panels that carry small text over a map use a
+   *  stronger tint so the copy stays legible on devices without native blur. */
+  tint?: string;
 };
 
 /**
@@ -27,8 +30,9 @@ export function GlassView({
   dark = false,
   blurAmount = 22,
   blurTarget,
+  tint: tintOverride,
 }: GlassViewProps) {
-  const tint = dark ? "rgba(10,16,26,0.45)" : "rgba(255,255,255,0.52)";
+  const tint = tintOverride ?? (dark ? "rgba(10,16,26,0.45)" : "rgba(255,255,255,0.52)");
   const sheen: [string, string] = dark
     ? ["rgba(255,255,255,0.18)", "rgba(255,255,255,0.02)"]
     : ["rgba(255,255,255,0.70)", "rgba(255,255,255,0.08)"];
