@@ -383,116 +383,156 @@ def serve_local_file(filename: str):
 # ============================================================================
 # CHUNKED / RESUMABLE UPLOAD ENDPOINTS
 # ============================================================================
-# For large files on unreliable connections (African markets).
-# Uses a simple chunked upload protocol with Redis for session state.
+# PostgreSQL is the durable session/progress source. Redis is not involved.
 
 @media_bp.route('/upload/chunk/init', methods=['POST'])
 @login_required
 @limiter.limit("10 per minute")
 def init_chunked_upload():
-    """
-    Initialize a chunked upload session.
-    Returns upload_id for subsequent chunk uploads.
-    """
-    from app.media.service import MediaService
+    """Create a durable resumable-upload session."""
+    from datetime import datetime, timedelta, timezone
+    from app.media.models import MediaUploadSession
     from app.media.utils.quota_manager import QuotaManager
 
-    data = request.get_json() or request.form
+    data = request.get_json(silent=True) or request.form
     module = data.get('module')
     entity_id = data.get('entity_id')
-    filename = data.get('filename')
-    total_size = int(data.get('total_size', 0))
-    total_chunks = int(data.get('total_chunks', 0))
+    filename = (data.get('filename') or '').strip()
+    try:
+        total_size = int(data.get('total_size', 0))
+        total_chunks = int(data.get('total_chunks', 0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'total_size and total_chunks must be integers'}), 400
 
     if not all([module, entity_id, filename, total_size, total_chunks]):
         return jsonify({'error': 'Missing required fields'}), 400
+    if total_size <= 0 or total_chunks <= 0 or total_chunks > 5000 or total_chunks > total_size:
+        return jsonify({'error': 'Invalid upload size or chunk count'}), 400
 
-    # Validate module
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
         return jsonify({'error': f"Unknown module: {module}"}), 400
+    if not _can_manage_entity_media(module, entity_id, current_user):
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
-    # Check file size
     max_size = module_config.get('max_size', 20 * 1024 * 1024)
     if total_size > max_size:
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
-
-    # Check quota
     try:
         QuotaManager.enforce_quota(current_user.id, total_size, module)
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
-    # Create upload session
     upload_id = str(uuid_lib.uuid4())
-
-    # Store session in Redis (or DB for persistence)
-    from app.extensions import redis_client
-    session_data = {
-        'module': module,
-        'entity_id': entity_id,
-        'filename': filename,
-        'total_size': total_size,
-        'total_chunks': total_chunks,
-        'uploaded_chunks': 0,
-        'user_id': current_user.id,
-        'content_type': data.get('content_type', 'application/octet-stream'),
-    }
-    redis_client.setex(
-        f"upload_session:{upload_id}",
-        3600,  # 1 hour expiry
-        str(session_data)  # Simple serialization; use JSON in production
+    upload_session = MediaUploadSession(
+        public_id=upload_id,
+        module=module,
+        entity_id=entity_id,
+        filename=filename[:255],
+        content_type=(data.get('content_type') or 'application/octet-stream')[:100],
+        total_size=total_size,
+        total_chunks=total_chunks,
+        uploaded_by=current_user.id,
+        status='uploading',
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
     )
+    db.session.add(upload_session)
+    db.session.commit()
 
     return jsonify({
         'upload_id': upload_id,
         'total_chunks': total_chunks,
-        'chunk_size': total_size // total_chunks if total_chunks > 0 else 0
-    }), 200
+        'chunk_size': (total_size + total_chunks - 1) // total_chunks,
+        'expires_at': upload_session.expires_at.isoformat(),
+    }), 201
 
 
 @media_bp.route('/upload/chunk/<upload_id>', methods=['PUT'])
 @login_required
 @limiter.limit("100 per minute")
 def upload_chunk(upload_id: str):
-    """
-    Upload a single chunk of a file.
-    """
-    from app.extensions import redis_client
+    """Store or replace one chunk idempotently; persist its manifest in PostgreSQL."""
+    from datetime import datetime, timedelta, timezone
+    from hashlib import sha256
+    from io import BytesIO
+    from app.media.models import MediaUploadSession, MediaUploadChunk
+    from app.media.storage import get_storage_backend
 
     if 'chunk' not in request.files:
         return jsonify({'error': 'No chunk provided'}), 400
+    try:
+        chunk_index = int(request.form.get('chunk_index', -1))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'chunk_index must be an integer'}), 400
 
-    chunk = request.files['chunk']
-    chunk_index = int(request.form.get('chunk_index', 0))
-
-    # Get session
-    session_key = f"upload_session:{upload_id}"
-    session_data = redis_client.get(session_key)
-    if not session_data:
-        return jsonify({'error': 'Upload session expired or not found'}), 404
-
-    # In production, use proper JSON serialization
-    import ast
-    session = ast.literal_eval(session_data.decode())
-
-    # Verify user
-    if session['user_id'] != current_user.id:
+    upload_session = db.session.query(MediaUploadSession).filter(
+        MediaUploadSession.public_id == upload_id,
+        MediaUploadSession.is_deleted == False,
+    ).with_for_update().first()
+    if not upload_session:
+        return jsonify({'error': 'Upload session not found'}), 404
+    if upload_session.uploaded_by != current_user.id:
         return jsonify({'error': 'Unauthorized'}), 403
 
-    # Store chunk (in production, use temporary file or S3 multipart)
-    chunk_key = f"chunks/{upload_id}/{chunk_index}"
+    expires_at = upload_session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= datetime.now(timezone.utc):
+        return jsonify({'error': 'Upload session expired'}), 410
+    if upload_session.status != 'uploading':
+        return jsonify({'error': 'Upload session is not accepting chunks'}), 409
+    if chunk_index < 0 or chunk_index >= upload_session.total_chunks:
+        return jsonify({'error': 'chunk_index is outside the upload session'}), 400
+
+    chunk = request.files['chunk']
+    payload = chunk.read()
+    if not payload:
+        return jsonify({'error': 'Chunk is empty'}), 400
+    if len(payload) > upload_session.total_size:
+        return jsonify({'error': 'Chunk is larger than the complete upload'}), 400
+
+    existing = db.session.query(MediaUploadChunk).filter_by(
+        session_id=upload_session.id,
+        chunk_index=chunk_index,
+    ).first()
+    other_chunks = db.session.query(MediaUploadChunk).filter(
+        MediaUploadChunk.session_id == upload_session.id,
+        MediaUploadChunk.chunk_index != chunk_index,
+    ).all()
+    if sum(row.file_size for row in other_chunks) + len(payload) > upload_session.total_size:
+        return jsonify({'error': 'Uploaded chunks exceed the declared file size'}), 400
+
+    storage_key = f"chunks/{upload_id}/{chunk_index}"
     backend = get_storage_backend()
-    backend.save(chunk, chunk_key, chunk.content_type or 'application/octet-stream')
+    backend.save(
+        BytesIO(payload),
+        storage_key,
+        chunk.content_type or upload_session.content_type or 'application/octet-stream',
+    )
 
-    # Update progress
-    session['uploaded_chunks'] = session.get('uploaded_chunks', 0) + 1
-    redis_client.setex(session_key, 3600, str(session))
+    digest = sha256(payload).hexdigest()
+    if existing:
+        existing.storage_key = storage_key
+        existing.file_size = len(payload)
+        existing.sha256_hash = digest
+    else:
+        db.session.add(MediaUploadChunk(
+            session_id=upload_session.id,
+            chunk_index=chunk_index,
+            storage_key=storage_key,
+            file_size=len(payload),
+            sha256_hash=digest,
+        ))
+    upload_session.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    db.session.commit()
 
+    uploaded_count = db.session.query(MediaUploadChunk.id).filter_by(
+        session_id=upload_session.id
+    ).count()
     return jsonify({
         'chunk_index': chunk_index,
-        'uploaded': session['uploaded_chunks'],
-        'total': session['total_chunks']
+        'uploaded': uploaded_count,
+        'total': upload_session.total_chunks,
     }), 200
 
 
@@ -500,87 +540,176 @@ def upload_chunk(upload_id: str):
 @login_required
 @limiter.limit("10 per minute")
 def complete_chunked_upload(upload_id: str):
-    """
-    Assemble chunks into final file and process.
-    """
+    """Assemble verified chunks and hand off to the canonical media service."""
+    from datetime import datetime, timedelta, timezone
+    from hashlib import sha256
+    import io
+    from app.media.models import Media, MediaUploadSession, MediaUploadChunk
     from app.media.service import MediaService
     from app.media.storage import get_storage_backend
-    from app.extensions import redis_client
-    import io
 
-    session_key = f"upload_session:{upload_id}"
-    session_data = redis_client.get(session_key)
-    if not session_data:
-        return jsonify({'error': 'Upload session expired or not found'}), 404
-
-    import ast
-    session = ast.literal_eval(session_data.decode())
-
-    if session['user_id'] != current_user.id:
+    upload_session = db.session.query(MediaUploadSession).filter(
+        MediaUploadSession.public_id == upload_id,
+        MediaUploadSession.is_deleted == False,
+    ).with_for_update().first()
+    if not upload_session:
+        return jsonify({'error': 'Upload session not found'}), 404
+    if upload_session.uploaded_by != current_user.id:
         return jsonify({'error': 'Unauthorized'}), 403
 
-    if session['uploaded_chunks'] != session['total_chunks']:
-        return jsonify({'error': 'Not all chunks uploaded'}), 400
+    if upload_session.status == 'completed' and upload_session.media_public_id:
+        media = db.session.query(Media).filter(
+            Media.public_id == upload_session.media_public_id,
+            Media.is_deleted == False,
+        ).first()
+        if not media:
+            return jsonify({'error': 'Completed upload media is no longer available'}), 410
+        return jsonify({
+            'media_id': media.public_id,
+            'status': media.status,
+            'poll_url': f"/api/media/status/{media.public_id}",
+            'idempotent_replay': True,
+        }), 202
 
-    # Assemble chunks
+    # Recover a completion interrupted after MediaService committed its row.
+    prior_media = db.session.query(Media).filter(
+        Media.upload_session_id == upload_session.public_id,
+        Media.is_deleted == False,
+    ).first()
+    if prior_media:
+        upload_session.status = 'completed'
+        upload_session.media_public_id = prior_media.public_id
+        upload_session.completed_at = datetime.now(timezone.utc)
+        upload_session.expires_at = datetime.now(timezone.utc) + timedelta(days=1)
+        db.session.commit()
+        return jsonify({
+            'media_id': prior_media.public_id,
+            'status': prior_media.status,
+            'poll_url': f"/api/media/status/{prior_media.public_id}",
+            'idempotent_replay': True,
+        }), 202
+
+    now = datetime.now(timezone.utc)
+    expires_at = upload_session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        return jsonify({'error': 'Upload session expired'}), 410
+    if upload_session.status == 'assembling':
+        updated_at = upload_session.updated_at
+        if updated_at and updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        if updated_at and updated_at > now - timedelta(minutes=5):
+            return jsonify({'error': 'Upload completion is already in progress'}), 409
+        upload_session.status = 'uploading'
+    if upload_session.status != 'uploading':
+        return jsonify({'error': 'Upload session cannot be completed'}), 409
+
+    chunks = db.session.query(MediaUploadChunk).filter_by(
+        session_id=upload_session.id
+    ).order_by(MediaUploadChunk.chunk_index.asc()).all()
+    if len(chunks) != upload_session.total_chunks:
+        return jsonify({'error': 'Not all chunks have been uploaded'}), 400
+    if [row.chunk_index for row in chunks] != list(range(upload_session.total_chunks)):
+        return jsonify({'error': 'Upload contains missing chunk indexes'}), 400
+    if sum(row.file_size for row in chunks) != upload_session.total_size:
+        return jsonify({'error': 'Uploaded bytes do not match the declared file size'}), 400
+
+    session_pk = upload_session.id
+    session_snapshot = {
+        'module': upload_session.module,
+        'entity_id': upload_session.entity_id,
+        'filename': upload_session.filename,
+        'content_type': upload_session.content_type,
+        'total_chunks': upload_session.total_chunks,
+        'total_size': upload_session.total_size,
+        'public_id': upload_session.public_id,
+    }
+    chunk_snapshot = [
+        {
+            'storage_key': row.storage_key,
+            'file_size': row.file_size,
+            'sha256_hash': row.sha256_hash,
+        }
+        for row in chunks
+    ]
+    upload_session.status = 'assembling'
+    db.session.commit()
+
     backend = get_storage_backend()
     assembled = io.BytesIO()
-
-    for i in range(session['total_chunks']):
-        chunk_key = f"chunks/{upload_id}/{i}"
-        chunk_data = backend.get_raw(chunk_key)
-        if chunk_data:
-            assembled.write(chunk_data.read())
-
-    assembled.seek(0)
-
-    # Create file-like object
-    class ChunkedFile:
-        def __init__(self, data, filename, content_type):
-            self.data = data
-            self.filename = filename
-            self.content_type = content_type
-            self.content_length = len(data.getvalue())
-
-        def read(self, size=-1):
-            return self.data.read(size)
-
-        def seek(self, pos):
-            return self.data.seek(pos)
-
-        def tell(self):
-            return self.data.tell()
-
-    chunked_file = ChunkedFile(
-        assembled,
-        session['filename'],
-        session.get('content_type', 'application/octet-stream')
-    )
-
     try:
+        for row in chunk_snapshot:
+            chunk_stream = backend.get_raw(row['storage_key'])
+            if not chunk_stream:
+                raise ValueError("A stored upload chunk is missing")
+            payload = chunk_stream.read()
+            if (
+                len(payload) != row['file_size']
+                or sha256(payload).hexdigest() != row['sha256_hash']
+            ):
+                raise ValueError("A stored upload chunk failed its integrity check")
+            assembled.write(payload)
+        if assembled.tell() != session_snapshot['total_size']:
+            raise ValueError("Assembled upload size does not match the declaration")
+        assembled.seek(0)
+
+        class ChunkedFile:
+            def __init__(self, data, filename, content_type):
+                self.data = data
+                self.filename = filename
+                self.content_type = content_type
+                self.content_length = len(data.getvalue())
+
+            def read(self, size=-1):
+                return self.data.read(size)
+
+            def seek(self, pos, whence=0):
+                return self.data.seek(pos, whence)
+
+            def tell(self):
+                return self.data.tell()
+
         result = MediaService.upload_photo(
-            file=chunked_file,
-            module=session['module'],
-            entity_id=session['entity_id'],
+            file=ChunkedFile(
+                assembled,
+                session_snapshot['filename'],
+                session_snapshot['content_type'],
+            ),
+            module=session_snapshot['module'],
+            entity_id=session_snapshot['entity_id'],
             uploader_user_id=current_user.id,
-            upload_session_id=upload_id
+            upload_session_id=session_snapshot['public_id'],
         )
+    except ValueError as exc:
+        db.session.rollback()
+        current = db.session.get(MediaUploadSession, session_pk)
+        if current and current.status == 'assembling':
+            current.status = 'uploading'
+            current.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+            db.session.commit()
+        return jsonify({'error': str(exc)}), 400
+    except Exception as exc:
+        current_app.logger.exception("Chunked upload completion failed: %s", exc)
+        db.session.rollback()
+        current = db.session.get(MediaUploadSession, session_pk)
+        if current and current.status == 'assembling':
+            current.status = 'uploading'
+            current.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+            db.session.commit()
+        return jsonify({'error': 'Upload could not be completed'}), 500
 
-        # Clean up chunks
-        for i in range(session['total_chunks']):
-            try:
-                backend.delete(f"chunks/{upload_id}/{i}")
-            except Exception:
-                pass
-        redis_client.delete(session_key)
+    current = db.session.get(MediaUploadSession, session_pk)
+    if current:
+        current.status = 'completed'
+        current.media_public_id = result.get('media_id')
+        current.completed_at = datetime.now(timezone.utc)
+        current.expires_at = datetime.now(timezone.utc) + timedelta(days=1)
+        db.session.commit()
 
-        return jsonify(result), 202
-
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
-    except Exception as e:
-        current_app.logger.exception(f"Chunked upload complete error: {e}")
-        return jsonify({'error': 'Upload failed'}), 500
+    # The later cleanup task removes these objects; cleanup failure cannot turn
+    # a successfully persisted upload into an HTTP error.
+    return jsonify(result), 202
 
 
 @media_bp.route('/presign/<module>', methods=['POST'])
@@ -648,7 +777,7 @@ def presign(module: str):
         module=module,
         entity_id=entity_id,
         uploaded_by=current_user.id,
-        media_type='photo',
+        media_type=('document' if content_type.split(';')[0].strip() == 'application/pdf' else 'photo'),
         storage_key=storage_key,
         storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
         original_filename=filename,
@@ -670,12 +799,10 @@ def presign(module: str):
 @login_required
 @limiter.limit("30 per minute")
 def confirm_upload(media_public_id: str):
-    """
-    Client calls this after a successful direct-to-storage upload to trigger
-    async processing (resize/transcode) and final association.
-    """
+    """Confirm storage, then enqueue or process without depending on Redis."""
+    from datetime import datetime, timezone
     from app.media.models import Media
-    from app.media.tasks import process_media_task
+    from app.media.tasks import process_media_task, process_media_inline
     from app.media.storage import get_storage_backend
 
     media = db.session.query(Media).filter(
@@ -687,21 +814,40 @@ def confirm_upload(media_public_id: str):
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to manage this property media'}), 403
 
-    # Validate the file actually landed in storage.
     backend = get_storage_backend()
     if not backend.exists(media.storage_key):
         return jsonify({'error': 'File not found in storage'}), 409
 
     media.status = 'pending'
+    media.processing_enqueued_at = datetime.now(timezone.utc)
     db.session.commit()
-    task = process_media_task.delay(media.id)
 
+    celery_task_id = None
+    processing_mode = 'async'
+    try:
+        task = process_media_task.delay(media.id)
+        celery_task_id = task.id
+    except Exception as exc:
+        current_app.logger.warning(
+            "Celery publish unavailable for confirmed media %s; processing inline: %s",
+            media.id,
+            exc,
+        )
+        processing_mode = 'sync_fallback'
+        media.processing_enqueued_at = None
+        db.session.commit()
+        process_media_inline(media.id)
+
+    db.session.refresh(media)
     return jsonify({
         'media_id': media.public_id,
-        'status': 'processing',
+        'status': media.status,
         'poll_url': f"/api/media/status/{media.public_id}",
-        'celery_task_id': task.id,
+        'celery_task_id': celery_task_id,
+        'processing_mode': processing_mode,
     }), 202
+
+
 @login_required
 def get_quota():
     """Get current user's storage quota status."""

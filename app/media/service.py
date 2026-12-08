@@ -110,6 +110,8 @@ class MediaService:
         """
         from app.media.models import Media
         from app.media.validators import UploadValidator
+        from app.media.validators import sniff_type
+        from werkzeug.utils import secure_filename
         from app.media.processors.image import ImageProcessor
         from app.media.storage import get_storage_backend
         from app.media.tasks import process_media_task
@@ -122,6 +124,12 @@ class MediaService:
         is_valid, error = UploadValidator.validate(file, module, module_config)
         if not is_valid:
             raise ValueError(error)
+
+        file.seek(0)
+        actual_mime_type = sniff_type(file.read(32)) or (file.content_type or 'application/octet-stream').split(';')[0]
+        file.seek(0)
+        media_type = 'document' if actual_mime_type == 'application/pdf' else 'photo'
+        safe_filename = secure_filename(getattr(file, 'filename', '') or '')[:255] or 'upload'
 
         # 2. Check quota
         if file.content_length is not None:
@@ -199,9 +207,9 @@ class MediaService:
 
         # 10. Save raw file to storage
         backend = get_storage_backend()
-        raw_key = f"{module}/{entity_id}/raw/{sha256[:16]}_{file.filename}"
+        raw_key = f"{module}/{entity_id}/raw/{sha256[:16]}_{safe_filename}"
         file.seek(0)
-        backend.save(file, raw_key, file.content_type)
+        backend.save(file, raw_key, actual_mime_type)
 
         # 11. Create Media record
         public_id = str(uuid_lib.uuid4())
@@ -210,12 +218,12 @@ class MediaService:
             module=module,
             entity_id=entity_id,
             uploaded_by=uploader_user_id,
-            media_type='photo',
+            media_type=media_type,
             storage_key=raw_key,
             storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
-            original_filename=file.filename,
+            original_filename=safe_filename,
             file_size=file_size,
-            mime_type=file.content_type,
+            mime_type=actual_mime_type,
             width=width,
             height=height,
             is_animated=is_animated,
@@ -247,50 +255,53 @@ class MediaService:
                 }
             )
 
-        # 13. Queue async processing (with full-pipeline sync fallback if Redis/Celery unavailable)
-        celery_task_id = None
-        processing_mode = 'async'
-        raw_url = None
-        
-        # Get raw URL for immediate use (e.g., KYC record creation)
-        backend = get_storage_backend()
-        raw_url = backend.get_url(raw_key)
-        
-        if process_async:
-            try:
-                task = process_media_task.delay(media.id)
-                celery_task_id = task.id
-            except Exception as exc:
-                # Redis/Celery unavailable — run FULL processing pipeline synchronously
-                current_app.logger.warning(f"Celery unavailable, processing media {media.id} synchronously (full pipeline): {exc}")
-                from app.media.tasks import _process_media_core
-                processing_mode = 'sync'
-                # CRITICAL: Start with a clean transaction state
-                db.session.rollback()
-                try:
-                    result = _process_media_core(media.id)
-                    # _process_media_core updates media object in-place; commit here
-                except Exception as sync_exc:
-                    current_app.logger.error(f"Synchronous full-pipeline processing failed: {sync_exc}")
-                    # Don't fail the upload - mark as pending for later retry
-                    media.status = 'pending'
-                    media.error_message = str(sync_exc)[:500]
-                    # Rollback to clear any invalid transaction state
-                    db.session.rollback()
-            else:
-                processing_mode = 'async'
-        else:
-            # Skip async processing - return raw URL immediately
-            processing_mode = 'sync'
-            celery_task_id = None
-            # Media stays in 'pending' status for later processing by scheduled task
+        # 13. Commit the media record before publishing to the optional broker.
+        from datetime import datetime, timezone
 
-        # Commit media record
-        db.session.commit()
+        media_id = media.id
+        raw_url = backend.get_url(raw_key)
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            try:
+                backend.delete(raw_key)
+            except Exception:
+                current_app.logger.warning(
+                    "Could not remove orphan media object %s after DB commit failure",
+                    raw_key,
+                    exc_info=True,
+                )
+            raise
+
+        celery_task_id = None
+        processing_mode = 'pending'
+        if process_async:
+            media.processing_enqueued_at = datetime.now(timezone.utc)
+            db.session.commit()
+            try:
+                task = process_media_task.delay(media_id)
+                celery_task_id = task.id
+                processing_mode = 'async'
+            except Exception as exc:
+                current_app.logger.warning(
+                    "Celery unavailable for media %s; using inline fallback: %s",
+                    media_id,
+                    exc,
+                )
+                media.processing_enqueued_at = None
+                db.session.commit()
+                from app.media.tasks import process_media_inline
+                processing_mode = 'sync_fallback'
+                process_media_inline(media_id)
+
+        media = db.session.get(Media, media_id)
+        if media is not None:
+            db.session.refresh(media)
 
         return {
             'media_id': public_id,
-            'status': media.status,
+            'status': media.status if media else 'pending',
             'poll_url': f"/api/media/status/{public_id}",
             'celery_task_id': celery_task_id,
             'processing_mode': processing_mode,

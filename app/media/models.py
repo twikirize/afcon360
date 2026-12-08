@@ -136,8 +136,9 @@ class MediaSettings(BaseModel):
         # Try Redis cache first
         try:
             from app.extensions import redis_client
-            if redis_client:
-                cached = redis_client.get(_CACHE_KEY)
+            cache_client = redis_client.optional_cache_client
+            if cache_client is not None:
+                cached = cache_client.get(_CACHE_KEY)
                 if cached:
                     data = json.loads(cached)
                     obj = cls()
@@ -169,13 +170,14 @@ class MediaSettings(BaseModel):
         """Write settings to Redis cache."""
         try:
             from app.extensions import redis_client
-            if redis_client:
+            cache_client = redis_client.optional_cache_client
+            if cache_client is not None:
                 data = {
                     c.key: getattr(row, c.key)
                     for c in cls.__table__.columns
                     if not c.key.startswith('_')
                 }
-                redis_client.setex(_CACHE_KEY, _CACHE_TTL, json.dumps(data, default=str))
+                cache_client.setex(_CACHE_KEY, _CACHE_TTL, json.dumps(data, default=str))
         except Exception as e:
             log.debug(f"MediaSettings cache write failed: {e}")
 
@@ -184,8 +186,9 @@ class MediaSettings(BaseModel):
         """Clear the Redis cache - call after saving changes."""
         try:
             from app.extensions import redis_client
-            if redis_client:
-                redis_client.delete(_CACHE_KEY)
+            cache_client = redis_client.optional_cache_client
+            if cache_client is not None:
+                cache_client.delete(_CACHE_KEY)
         except Exception:
             pass
 
@@ -248,6 +251,8 @@ class Media(BaseModel):
     # Processing tracking - ✅ FIX: Add server_default for NOT NULL columns
     processing_attempts = Column(Integer, default=0, nullable=False, server_default='0')
     processing_started_at = Column(DateTime(timezone=True), nullable=True)
+    # Durable timestamp for the last Celery publish attempt.
+    processing_enqueued_at = Column(DateTime(timezone=True), nullable=True)
     processing_completed_at = Column(DateTime(timezone=True), nullable=True)
     failed_at = Column(DateTime(timezone=True), nullable=True)
     error_message = Column(Text, nullable=True)
@@ -344,4 +349,66 @@ class MediaProcessingJob(BaseModel):
     __table_args__ = (
         Index("ix_mpj_celery_task", "celery_task_id"),
         Index("ix_mpj_media_id", "media_id"),
+    )
+
+class MediaUploadSession(BaseModel):
+    """PostgreSQL-backed manifest for a resumable media upload."""
+
+    __tablename__ = "media_upload_sessions"
+
+    public_id = Column(String(64), nullable=False)
+    module = Column(String(50), nullable=False)
+    entity_id = Column(String(64), nullable=False)
+    filename = Column(String(255), nullable=False)
+    content_type = Column(
+        String(100), nullable=False, default="application/octet-stream"
+    )
+    total_size = Column(Integer, nullable=False)
+    total_chunks = Column(Integer, nullable=False)
+    uploaded_by = Column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    status = Column(String(20), nullable=False, default="uploading")
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    media_public_id = Column(String(64), nullable=True)
+
+    chunks = relationship(
+        "MediaUploadChunk",
+        backref="upload_session",
+        cascade="all, delete-orphan",
+        order_by="MediaUploadChunk.chunk_index",
+    )
+
+    __table_args__ = (
+        UniqueConstraint("public_id", name="uq_media_upload_sessions_public_id"),
+        Index(
+            "ix_media_upload_sessions_owner_status_expiry",
+            "uploaded_by", "status", "expires_at",
+        ),
+        Index("ix_media_upload_sessions_status_expiry", "status", "expires_at"),
+        Index("ix_media_upload_sessions_media_public_id", "media_public_id"),
+    )
+
+
+class MediaUploadChunk(BaseModel):
+    """One stored chunk; unique session/index makes retries idempotent."""
+
+    __tablename__ = "media_upload_chunks"
+
+    session_id = Column(
+        BigInteger,
+        ForeignKey("media_upload_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    chunk_index = Column(Integer, nullable=False)
+    storage_key = Column(String(500), nullable=False)
+    file_size = Column(Integer, nullable=False)
+    sha256_hash = Column(String(64), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id", "chunk_index",
+            name="uq_media_upload_chunks_session_index",
+        ),
     )

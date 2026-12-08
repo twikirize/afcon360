@@ -1,7 +1,6 @@
 # app/media/tasks.py
 
 from celery import shared_task
-from celery.exceptions import MaxRetriesExceededError
 from app.extensions import db
 from app.tasks.context import with_flask_app_context
 from PIL import Image as PILImage
@@ -9,262 +8,168 @@ import logging
 import io
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional
-from sqlalchemy import or_, select, func
+from sqlalchemy import or_, select, func, and_
 
 logger = logging.getLogger(__name__)
 
 
 def _process_media_core(media_id: int) -> Dict[str, Any]:
-    """
-    Core media processing logic - pure function, no Celery decorators.
-    Can be called from Celery task OR from sync fallback in upload.
-    Returns result dict; caller is responsible for db.session.commit().
-    
-    Full pipeline:
-    1. Acquire media record with lock
-    2. Skip if already ready
-    3. Check retry attempts
-    4. Update status to processing
-    5. Fetch raw file from storage
-    6. Process based on media type (photo/video/document)
-    7. Update media record with results
-    8. Audit completion (for KYC)
-    9. Return result dict
-    """
-    from app.media.models import Media, MediaProcessingJob
-    from app.media.processors.image import ImageProcessor
-    from app.media.storage import get_storage_backend
-    from app.audit.forensic_audit import ForensicAuditService
+    """Claim one media row and process it once, using PostgreSQL as authority.
 
-    start_time = datetime.now(timezone.utc)
+    The short claim transaction is committed before image/document work. A
+    duplicate delivery sees the fresh processing lease and exits instead of
+    processing the same object concurrently.
+    """
+    from app.media.models import Media
+    from app.media.storage import get_storage_backend
+
+    now = datetime.now(timezone.utc)
+    media = db.session.execute(
+        select(Media).where(Media.id == media_id).with_for_update()
+    ).scalar_one_or_none()
+    if not media:
+        return {"status": "failed", "error": "Media not found", "media_id": media_id}
+    if media.status == "ready":
+        return {"status": "ready", "urls": media.urls, "skipped": True}
+
+    # The worker has one slot. Keep a lease longer than its 30-minute hard task
+    # limit so the recovery sweep cannot start a duplicate long-running job.
+    lease_cutoff = now - timedelta(minutes=35)
+    if (
+        media.status == "processing"
+        and media.processing_started_at
+        and media.processing_started_at > lease_cutoff
+    ):
+        return {"status": "processing", "skipped": True}
+
+    if (media.processing_attempts or 0) >= 5:
+        media.status = "failed"
+        media.error_message = "Max retry attempts exceeded"
+        media.failed_at = now
+        media.processing_enqueued_at = None
+        db.session.commit()
+        return {"status": "failed", "error": media.error_message, "media_id": media_id}
+
+    media.processing_attempts = (media.processing_attempts or 0) + 1
+    media.processing_started_at = now
+    media.processing_enqueued_at = None
+    media.status = "processing"
+    db.session.commit()
+
+    # Do expensive storage/image work outside the claim transaction.
+    media = db.session.get(Media, media_id)
+    backend = get_storage_backend()
+    if media.media_type == "photo":
+        result = _process_photo(media, backend)
+    elif media.media_type == "video_url":
+        result = _process_video_url(media)
+    elif media.media_type in ("document", "pdf") or (
+        media.mime_type and "pdf" in media.mime_type
+    ):
+        result = _process_document(media, backend)
+    else:
+        result = _process_document(media, backend)
+
+    completed = db.session.execute(
+        select(Media).where(Media.id == media_id).with_for_update()
+    ).scalar_one_or_none()
+    if not completed:
+        raise RuntimeError(f"Media {media_id} disappeared during processing")
+    if completed.status == "ready":
+        return {"status": "ready", "urls": completed.urls, "skipped": True}
+
+    completed.status = "ready"
+    completed.urls = result.get("urls", {})
+    completed.width = result.get("width", completed.width)
+    completed.height = result.get("height", completed.height)
+    completed.is_animated = result.get("is_animated", completed.is_animated)
+    completed.processing_completed_at = datetime.now(timezone.utc)
+    completed.processing_enqueued_at = None
+    completed.error_message = None
+    completed.failed_at = None
+    db.session.commit()
 
     try:
-        # Get media record with lock to prevent concurrent processing
-        media = db.session.get(Media, media_id)
-        if not media:
-            logger.warning(f"Media {media_id} not found")
-            return {'error': 'Media not found', 'media_id': media_id, 'status': 'failed'}
+        _audit_completion(completed, result)
+    except Exception:
+        logger.warning("Media completion audit failed for %s", media_id, exc_info=True)
 
-        # Skip if already processed successfully
-        if media.status == 'ready':
-            logger.info(f"Media {media_id} already processed")
-            return {'status': 'ready', 'urls': media.urls, 'skipped': True}
-
-        # Check if we've exceeded retry attempts
-        if media.processing_attempts >= 5:
-            logger.error(f"Media {media_id} exceeded max retry attempts")
-            media.status = 'failed'
-            media.error_message = 'Max retry attempts exceeded'
-            media.failed_at = datetime.now(timezone.utc)
-            return {'status': 'failed', 'error': 'Max retry attempts exceeded'}
-
-        # Increment attempt counter
-        media.processing_attempts = (media.processing_attempts or 0) + 1
-        media.processing_started_at = start_time
-        media.status = 'processing'
-        # Note: caller commits
-
-        logger.info(f"🔄 Processing media {media_id}, attempt {media.processing_attempts}")
-
-        # Get storage backend
-        backend = get_storage_backend()
-
-        # Determine processing strategy based on media type
-        if media.media_type == 'photo':
-            result = _process_photo(media, backend)
-        elif media.media_type == 'video_url':
-            result = _process_video_url(media)
-        elif media.media_type in ('document', 'pdf') or (media.mime_type and 'pdf' in media.mime_type):
-            result = _process_document(media, backend)
-        else:
-            # Fallback for generic documents/files
-            result = _process_document(media, backend)
-
-        # Update media record with successful result
-        media.status = 'ready'
-        media.urls = result.get('urls', {})
-        media.width = result.get('width', media.width)
-        media.height = result.get('height', media.height)
-        media.is_animated = result.get('is_animated', media.is_animated)
-        media.processing_completed_at = datetime.now(timezone.utc)
-        media.error_message = None
-        # Note: caller commits
-
-        # Audit completion
-        _audit_completion(media, result)
-
-        duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-        logger.info(f"✅ Media {media_id} processed in {duration:.2f}s")
-
-        return {'status': 'ready', 'urls': media.urls}
-
-    except Exception as e:
-        logger.error(f"❌ Media {media_id} failed: {str(e)}")
-
-        # Update media state
-        media = db.session.get(Media, media_id)
-        if media:
-            media.error_message = str(e)
-            # In sync mode, we don't have self.request.retries
-            # Just mark as failed/pending based on error type
-            from app.media.tasks import _is_retryable_error
-            if _is_retryable_error(e):
-                media.status = 'pending'
-            else:
-                media.status = 'failed'
-                media.failed_at = datetime.now(timezone.utc)
-            # Note: caller commits
-
-        # Re-raise so caller knows it failed
-        raise
+    return {"status": "ready", "urls": completed.urls}
 
 
-# Original process_media_task now becomes thin wrapper
+def _record_media_processing_failure(media_id: int, error: Exception) -> str:
+    """Persist retryable/permanent state after the work transaction is rolled back."""
+    from app.media.models import Media
+
+    db.session.rollback()
+    media = db.session.execute(
+        select(Media).where(Media.id == media_id).with_for_update()
+    ).scalar_one_or_none()
+    if not media:
+        return "missing"
+    if media.status == "ready":
+        return "ready"
+
+    retryable = _is_retryable_error(error) and (media.processing_attempts or 0) < 5
+    media.status = "pending" if retryable else "failed"
+    media.error_message = str(error)[:2000]
+    media.processing_enqueued_at = None
+    if retryable:
+        media.failed_at = None
+    else:
+        media.failed_at = datetime.now(timezone.utc)
+    db.session.commit()
+    return media.status
+
+
+def process_media_inline(media_id: int) -> Dict[str, Any]:
+    """Use the current request process when Redis/Celery publish is unavailable."""
+    try:
+        return _process_media_core(media_id)
+    except Exception as exc:
+        logger.warning(
+            "Inline media processing failed for %s; keeping durable retry state: %s",
+            media_id,
+            exc,
+            exc_info=True,
+        )
+        status = _record_media_processing_failure(media_id, exc)
+        return {
+            "status": status,
+            "error": str(exc)[:500],
+            "media_id": media_id,
+        }
+
+
 @shared_task(
+    name="app.media.tasks.process_media_task",
     bind=True,
     max_retries=5,
     default_retry_delay=30,
     acks_late=True,
-    autoretry_for=(Exception,),
-    retry_backoff=True,
-    retry_backoff_max=600,
+    reject_on_worker_lost=True,
 )
 @with_flask_app_context
 def process_media_task(self, media_id: int) -> Optional[Dict[str, Any]]:
-    """
-    Celery task wrapper - calls core logic and handles retries.
-    """
+    """Celery wrapper for the same PostgreSQL-claimed processing path."""
     try:
-        result = _process_media_core(media_id)
-        db.session.commit()
-        return result
-    except Exception as e:
-        db.session.rollback()
-        # Determine if retry is appropriate
-        if _is_retryable_error(e) and self.request.retries < self.max_retries:
+        return _process_media_core(media_id)
+    except Exception as exc:
+        logger.error("Media processing failed for %s: %s", media_id, exc, exc_info=True)
+        status = _record_media_processing_failure(media_id, exc)
+        if (
+            status == "pending"
+            and _is_retryable_error(exc)
+            and self.request.retries < self.max_retries
+        ):
+            from app.media.models import Media
+            media = db.session.get(Media, media_id)
+            if media:
+                media.processing_enqueued_at = datetime.now(timezone.utc)
+                db.session.commit()
             delay = min(30 * (2 ** self.request.retries), 600)
-            logger.warning(f"⏳ Retrying media {media_id} in {delay}s (attempt {self.request.retries + 1})")
-            raise self.retry(exc=e, countdown=delay)
-        # Permanent failure
-        logger.error(f"💀 Media {media_id} permanently failed: {str(e)}")
-        # Media state already updated in _process_media_core
-        db.session.commit()
-        return {'status': 'failed', 'error': str(e), 'media_id': media_id}
-
-
-@shared_task(
-    bind=True,
-    max_retries=5,
-    default_retry_delay=30,
-    acks_late=True,
-    autoretry_for=(Exception,),
-    retry_backoff=True,
-    retry_backoff_max=600,
-)
-@with_flask_app_context
-def process_media_task(self, media_id: int) -> Optional[Dict[str, Any]]:
-    """
-    Process a media item with comprehensive retry and error handling.
-
-    Features:
-    - Exponential backoff with jitter
-    - Tracks processing attempts and timing
-    - Handles storage failures gracefully
-    - Self-healing for stuck tasks
-    - Detailed audit trail
-    """
-    from app.media.models import Media, MediaProcessingJob
-    from app.media.processors.image import ImageProcessor
-    from app.media.storage import get_storage_backend
-    from app.audit.forensic_audit import ForensicAuditService
-
-    start_time = datetime.now(timezone.utc)
-
-    try:
-        # Get media record with lock to prevent concurrent processing
-        media = db.session.get(Media, media_id)
-        if not media:
-            logger.warning(f"Media {media_id} not found")
-            return {'error': 'Media not found', 'media_id': media_id}
-
-        # Skip if already processed successfully
-        if media.status == 'ready':
-            logger.info(f"Media {media_id} already processed")
-            return {'status': 'ready', 'urls': media.urls, 'skipped': True}
-
-        # Check if we've exceeded retry attempts
-        if media.processing_attempts >= 5:
-            logger.error(f"Media {media_id} exceeded max retry attempts")
-            media.status = 'failed'
-            media.error_message = 'Max retry attempts exceeded'
-            media.failed_at = datetime.now(timezone.utc)
-            db.session.commit()
-            return {'status': 'failed', 'error': 'Max retry attempts exceeded'}
-
-        # Increment attempt counter
-        media.processing_attempts = (media.processing_attempts or 0) + 1
-        media.processing_started_at = start_time
-        media.status = 'processing'
-        db.session.commit()
-
-        logger.info(f"🔄 Processing media {media_id}, attempt {media.processing_attempts}")
-
-        # Get storage backend
-        backend = get_storage_backend()
-
-        # Determine processing strategy based on media type
-        if media.media_type == 'photo':
-            result = _process_photo(media, backend)
-        elif media.media_type == 'video_url':
-            result = _process_video_url(media)
-        elif media.media_type in ('document', 'pdf') or (media.mime_type and 'pdf' in media.mime_type):
-            result = _process_document(media, backend)
-        else:
-            # Fallback for generic documents/files
-            result = _process_document(media, backend)
-
-        # Update media record with successful result
-        media.status = 'ready'
-        media.urls = result.get('urls', {})
-        media.width = result.get('width', media.width)
-        media.height = result.get('height', media.height)
-        media.is_animated = result.get('is_animated', media.is_animated)
-        media.processing_completed_at = datetime.now(timezone.utc)
-        media.error_message = None
-        db.session.commit()
-
-        # Audit completion
-        _audit_completion(media, result)
-
-        duration = (datetime.now(timezone.utc) - start_time).total_seconds()
-        logger.info(f"✅ Media {media_id} processed in {duration:.2f}s")
-
-        return {'status': 'ready', 'urls': media.urls}
-
-    except Exception as e:
-        logger.error(f"❌ Media {media_id} failed: {str(e)}")
-
-        # Update media state
-        media = db.session.get(Media, media_id)
-        if media:
-            media.error_message = str(e)
-            if self.request.retries >= self.max_retries:
-                media.status = 'failed'
-                media.failed_at = datetime.now(timezone.utc)
-            else:
-                media.status = 'pending'
-            db.session.commit()
-
-        # Determine if retry is appropriate
-        if _is_retryable_error(e) and self.request.retries < self.max_retries:
-            # Exponential backoff with jitter
-            delay = min(30 * (2 ** self.request.retries), 600)
-            logger.warning(f"⏳ Retrying media {media_id} in {delay}s (attempt {self.request.retries + 1})")
-            raise self.retry(exc=e, countdown=delay)
-
-        # Permanent failure
-        logger.error(f"💀 Media {media_id} permanently failed: {str(e)}")
-        return {'status': 'failed', 'error': str(e), 'media_id': media_id}
+            raise self.retry(exc=exc, countdown=delay)
+        return {"status": status, "error": str(exc)[:500], "media_id": media_id}
 
 
 def _process_photo(media, backend) -> Dict[str, Any]:
@@ -397,95 +302,116 @@ def _audit_completion(media, result):
         logger.warning(f"Failed to log audit: {e}")
 
 
-@shared_task
+@shared_task(name="app.media.tasks.process_pending_media")
 @with_flask_app_context
-def process_pending_media():
-    """
-    Scheduled self-healing task to find and reprocess stuck media.
-    Runs every 2 minutes to ensure no tasks are left in limbo.
-    """
+def process_pending_media(batch_size: int = 20):
+    """Republish durable pending rows when the existing Celery worker is healthy."""
     from app.media.models import Media
 
-    logger.info("🔄 Running pending media cleanup...")
+    now = datetime.now(timezone.utc)
+    pending_cutoff = now - timedelta(minutes=3)
+    processing_cutoff = now - timedelta(minutes=35)
+    limit = max(1, min(int(batch_size), 50))
 
-    # Find stuck pending media (older than 3 minutes)
-    pending_cutoff = datetime.now(timezone.utc) - timedelta(minutes=3)
-    pending_media = db.session.scalars(
+    candidates = db.session.scalars(
         select(Media)
         .where(
-            Media.status == 'pending',
-            Media.created_at < pending_cutoff,
+            or_(
+                and_(
+                    Media.status == "pending",
+                    Media.created_at < pending_cutoff,
+                    or_(
+                        Media.processing_enqueued_at.is_(None),
+                        Media.processing_enqueued_at < pending_cutoff,
+                    ),
+                ),
+                and_(
+                    Media.status == "processing",
+                    Media.processing_started_at < processing_cutoff,
+                ),
+            ),
             or_(Media.processing_attempts.is_(None), Media.processing_attempts < 5),
         )
         .order_by(Media.created_at.asc())
-        .limit(50)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
     ).all()
 
-    # Find stuck processing media (older than 8 minutes)
-    processing_cutoff = datetime.now(timezone.utc) - timedelta(minutes=8)
-    processing_media = db.session.scalars(
-        select(Media)
-        .where(
-            Media.status == 'processing',
-            Media.processing_started_at < processing_cutoff,
-            or_(Media.processing_attempts.is_(None), Media.processing_attempts < 5),
+    queued = 0
+    for row in candidates:
+        media_id = row.id
+        row.status = "pending"
+        row.processing_enqueued_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            process_media_task.delay(media_id)
+            queued += 1
+        except Exception as exc:
+            logger.warning(
+                "Could not publish media recovery task for %s; row remains pending: %s",
+                row.public_id,
+                exc,
+            )
+            db.session.rollback()
+            current = db.session.get(Media, media_id)
+            if current and current.status != "ready":
+                current.status = "pending"
+                current.processing_enqueued_at = None
+                db.session.commit()
+
+    counts = {
+        status: (
+            db.session.scalar(
+                select(func.count()).select_from(Media).where(Media.status == status)
+            ) or 0
         )
-        .order_by(Media.processing_started_at.asc())
-        .limit(30)
-    ).all()
-
-    total_recovered = 0
-
-    # Re-queue pending media
-    for row in pending_media:
-        logger.info(f"🔄 Re-queuing pending media: {row.public_id} (attempt {row.processing_attempts or 0 + 1})")
-        try:
-            row.status = 'pending'
-            row.processing_attempts = (row.processing_attempts or 0) + 1
-            process_media_task.delay(row.id)
-            total_recovered += 1
-        except Exception as e:
-            logger.error(f"Failed to re-queue {row.public_id}: {e}")
-
-    # Re-queue stuck processing media
-    for row in processing_media:
-        logger.info(
-            f"🔄 Re-queuing stuck processing media: {row.public_id} (attempt {row.processing_attempts or 0 + 1})")
-        try:
-            row.status = 'pending'
-            row.processing_attempts = (row.processing_attempts or 0) + 1
-            process_media_task.delay(row.id)
-            total_recovered += 1
-        except Exception as e:
-            logger.error(f"Failed to re-queue {row.public_id}: {e}")
-
-    db.session.commit()
-
-    # Get current counts for monitoring
-    def count_status(status: str) -> int:
-        return db.session.scalar(
-            select(func.count()).select_from(Media).where(Media.status == status)
-        ) or 0
-
-    pending_count = count_status('pending')
-    processing_count = count_status('processing')
-    failed_count = count_status('failed')
-    ready_count = count_status('ready')
-
-    logger.info(f"📊 Media status: Ready: {ready_count}, Pending: {pending_count}, "
-                f"Processing: {processing_count}, Failed: {failed_count}")
-    logger.info(f"✅ Recovered {total_recovered} stuck media items")
-
-    return {
-        'recovered': total_recovered,
-        'counts': {
-            'ready': ready_count,
-            'pending': pending_count,
-            'processing': processing_count,
-            'failed': failed_count
-        },
-        'timestamp': datetime.now(timezone.utc).isoformat()
+        for status in ("ready", "pending", "processing", "failed")
     }
+    return {
+        "recovered": queued,
+        "counts": counts,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@shared_task(name="app.media.tasks.cleanup_expired_upload_sessions")
+@with_flask_app_context
+def cleanup_expired_upload_sessions(batch_size: int = 50):
+    """Delete expired chunk objects and manifests in bounded batches."""
+    from app.media.models import MediaUploadSession, MediaUploadChunk
+    from app.media.storage import get_storage_backend
+
+    now = datetime.now(timezone.utc)
+    limit = max(1, min(int(batch_size), 100))
+    sessions = db.session.scalars(
+        select(MediaUploadSession)
+        .where(MediaUploadSession.expires_at < now)
+        .order_by(MediaUploadSession.expires_at.asc())
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    ).all()
+    backend = get_storage_backend()
+    removed = 0
+    for session in sessions:
+        chunks = db.session.query(MediaUploadChunk).filter_by(
+            session_id=session.id
+        ).all()
+        cleanup_ok = True
+        for chunk in chunks:
+            try:
+                backend.delete(chunk.storage_key)
+            except Exception:
+                cleanup_ok = False
+                logger.warning(
+                    "Could not remove expired upload chunk %s",
+                    chunk.storage_key,
+                    exc_info=True,
+                )
+        if cleanup_ok:
+            db.session.delete(session)
+            removed += 1
+    db.session.commit()
+    return {"removed": removed, "checked": len(sessions)}
 
 
 @shared_task
