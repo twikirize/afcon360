@@ -141,18 +141,35 @@ def visible_text() -> str:
     return tree_text(dump_tree())
 
 
-def wait_for_text(*needles: str, timeout: int = 35, label: str = "screen") -> str:
+def wait_for_text(
+    *needles: str,
+    timeout: int = 35,
+    label: str = "screen",
+    resolve_location_prompt: bool = False,
+) -> str:
+    """Wait for app text, optionally answering a blocking system location sheet.
+
+    UIAutomator reports the focused window only, so an OS permission sheet does
+    not merely hide the expected text: it replaces it. A wait left unattended
+    therefore times out naming dialog buttons instead of the screen it was
+    checking. Where a screen is known to raise one, answer it and re-measure.
+    """
     deadline = time.monotonic() + timeout
     last = ""
     while time.monotonic() < deadline:
         try:
-            last = visible_text()
+            root = dump_tree()
         except Exception:
             time.sleep(1)
             continue
+        last = tree_text(root)
         if all(needle in last for needle in needles):
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
+        if resolve_location_prompt and resolve_android_location_prompt(root):
+            # The sheet owned the window, so this hierarchy proved nothing about
+            # the app screen. Take a fresh one immediately.
+            continue
         time.sleep(1)
     raise AssertionError(
         f"Timed out waiting for {label}: {needles}. Last visible hierarchy:\n{last[:6000]}"
@@ -959,6 +976,210 @@ def dismiss_aosp_keyboard_contacts_prompt(timeout: int = 5) -> bool:
     return False
 
 
+LOCATION_PROMPT_QUESTION = "access this device's location"
+LOCATION_PRECISE_LABEL = "Precise"
+# Android renamed this grant across releases. While-in-use is required in every
+# case: "Only this time" / "Allow this time only" lapse inside one journey, and a
+# lapsed grant re-raises the sheet on top of a later fare or status assertion.
+LOCATION_ALLOW_LABELS = (
+    "While using the app",
+    "Allow only while using the app",
+    "ALLOW",
+)
+LOCATION_PROMPT_CAPTURES = 0
+
+
+def normalize_ui_text(value: str) -> str:
+    """Fold the two ways Android decorates a system-dialog label.
+
+    Punctuation: the permission controller writes its question and its decline
+    button with a curly apostrophe (U+2019) rather than the ASCII one every other
+    string in this script is written with.
+
+    Case: the grant buttons are title-cased on some releases ("While using the
+    app") and fully capitalised on others ("WHILE USING THE APP", observed on the
+    API 34 and API 37 emulator images). A case-sensitive comparison finds the
+    button on one Android and reports the sheet as having no grant control at all
+    on another.
+    """
+    return value.replace("\u2019", "'").replace("\u2018", "'").strip().casefold()
+
+
+def location_prompt_is_visible(root: ET.Element) -> bool:
+    """True only for Android's runtime location permission sheet.
+
+    Match the question Android asks rather than the app name inside it: the
+    Preview and production builds name themselves differently on one dialog.
+    """
+    for node in root.iter("node"):
+        value = normalize_ui_text(node_value(node))
+        if "allow" in value and LOCATION_PROMPT_QUESTION in value:
+            return True
+    return False
+
+
+def find_prompt_control(root: ET.Element, label: str) -> ET.Element | None:
+    """Return the clickable, enabled node carrying a system-dialog label.
+
+    Both sides go through normalize_ui_text, so a control is found whichever
+    apostrophe Android printed and whichever letter case that release uses, and a
+    caller may spell the label either way. Comparison stays exact otherwise: an
+    uppercase "ALLOW" must not match "DON'T ALLOW".
+
+    Never fall back to a non-clickable text node or a guessed coordinate: a tap
+    that does not land on the control is how a stale dialog survives a verdict
+    that it was handled.
+    """
+    wanted = normalize_ui_text(label)
+    for node in root.iter("node"):
+        text_value = normalize_ui_text(node.attrib.get("text", ""))
+        description = normalize_ui_text(node.attrib.get("content-desc", ""))
+        if text_value != wanted and description != wanted:
+            continue
+        if node.attrib.get("clickable") != "true":
+            continue
+        if node.attrib.get("enabled") == "false":
+            continue
+        if bounds_center(node.attrib.get("bounds", "")) is None:
+            continue
+        return node
+    return None
+
+
+def tap_prompt_control(root: ET.Element, labels: str | tuple[str, ...]) -> bool:
+    """Tap the first verified control carrying one of ``labels``, or report none.
+
+    Label sets let one helper serve the wording Android changed between releases
+    without ever falling back to an unverified coordinate.
+    """
+    if isinstance(labels, str):
+        labels = (labels,)
+    for label in labels:
+        node = find_prompt_control(root, label)
+        if node is None:
+            continue
+        center = bounds_center(node.attrib.get("bounds", ""))
+        if center is None:
+            continue
+        print(
+            "ANDROID_LOCATION_PROMPT_TAP: "
+            + json.dumps(
+                {
+                    "label": label,
+                    "class": node.attrib.get("class", ""),
+                    "checked": node.attrib.get("checked", ""),
+                    "bounds": node.attrib.get("bounds", ""),
+                    "center": list(center),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+        run_adb("shell", "input", "tap", str(center[0]), str(center[1]))
+        time.sleep(0.7)
+        return True
+    return False
+
+
+def capture_location_prompt() -> None:
+    """Keep visual proof that the first-use permission flow was really driven.
+
+    The screenshot is the only artifact that distinguishes an answered sheet from
+    a skipped one. A failing screencap must not fail the journey, so report it.
+    """
+    global LOCATION_PROMPT_CAPTURES
+    LOCATION_PROMPT_CAPTURES += 1
+    name = f"06a-android-location-permission-{LOCATION_PROMPT_CAPTURES}"
+    try:
+        save_screen(name)
+    except Exception as error:
+        print(
+            f"WARN: could not capture the Android location sheet as {name}: "
+            f"{type(error).__name__}: {error}",
+            flush=True,
+        )
+
+
+def resolve_android_location_prompt(root: ET.Element, dismiss_timeout: int = 12) -> bool:
+    """Drive the rider screen's first-use location sheet the way a rider does.
+
+    RideScreen asks for while-in-use location once when the booking screen opens;
+    that is the intended product flow, so it is settled on screen rather than
+    hidden by granting the permission from ADB before launch. Choose Precise,
+    then allow while using the app, then prove the sheet closed.
+
+    "While using the app" is deliberate: "Only this time" lets the grant lapse
+    inside the same journey, so a later fix would re-raise the sheet on top of a
+    fare or status assertion. Every step fails closed on unverified state.
+    """
+    if not location_prompt_is_visible(root):
+        return False
+    capture_location_prompt()
+
+    # An Android image with no accuracy row grants outright; where the row is
+    # present, require it to report Precise instead of trusting the default.
+    precise = find_prompt_control(root, LOCATION_PRECISE_LABEL)
+    if precise is None:
+        print(
+            "ANDROID_LOCATION_PROMPT: this Android image exposes no "
+            "Precise/Approximate selector.",
+            flush=True,
+        )
+    elif precise.attrib.get("checked") == "true":
+        print("ANDROID_LOCATION_PROMPT: Precise accuracy is already selected.", flush=True)
+    else:
+        tap_prompt_control(root, LOCATION_PRECISE_LABEL)
+        select_deadline = time.monotonic() + 8
+        while True:
+            root = dump_tree()
+            precise = find_prompt_control(root, LOCATION_PRECISE_LABEL)
+            if precise is not None and precise.attrib.get("checked") == "true":
+                print("PASS: Android location sheet set to Precise accuracy.", flush=True)
+                break
+            if not location_prompt_is_visible(root):
+                raise AssertionError(
+                    "The Android location sheet closed while Precise accuracy was "
+                    "being selected, so the grant was never driven through the UI. "
+                    "Visible hierarchy:\n" + tree_text(root)[:2000]
+                )
+            if time.monotonic() >= select_deadline:
+                raise AssertionError(
+                    "The Android location sheet did not report Precise accuracy "
+                    "after the selector was tapped. Visible hierarchy:\n"
+                    + tree_text(root)[:2000]
+                )
+            time.sleep(0.4)
+
+    root = dump_tree()
+    if not location_prompt_is_visible(root):
+        raise AssertionError(
+            "The Android location sheet closed before an explicit grant was tapped, "
+            "so the first-use flow was not completed through the UI. "
+            "Visible hierarchy:\n" + tree_text(root)[:2000]
+        )
+    if not tap_prompt_control(root, LOCATION_ALLOW_LABELS):
+        raise AssertionError(
+            "The Android location sheet is visible but exposes no tappable "
+            "while-in-use grant control. Visible hierarchy:\n" + tree_text(root)[:2000]
+        )
+
+    deadline = time.monotonic() + dismiss_timeout
+    while time.monotonic() < deadline:
+        root = dump_tree()
+        if not location_prompt_is_visible(root):
+            print(
+                "ANDROID_SYSTEM_PERMISSION_HANDLED: granted while-in-use location "
+                "through the Android sheet.",
+                flush=True,
+            )
+            return True
+        time.sleep(0.4)
+    raise AssertionError(
+        "The Android location permission sheet remained visible after "
+        "'While using the app' was tapped. Visible hierarchy:\n" + tree_text(root)[:2000]
+    )
+
+
 def save_screen(name: str) -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     data = subprocess.run(
@@ -1105,26 +1326,6 @@ def wait_for_android_package_manager(timeout: int = 120, stable_checks: int = 3)
     )
 
 
-def grant_ride_location_permission() -> None:
-    """Settle ride location before launch.
-
-    RideScreen asks for "while using the app" location once when the booking
-    screen opens. That is correct first-run behaviour, but the sheet would land
-    on top of the resting booking card this journey asserts, so the answer is
-    recorded before the app is started.
-    """
-    for permission in (
-        "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.ACCESS_COARSE_LOCATION",
-    ):
-        output = run_adb("shell", "pm", "grant", PACKAGE, permission, check=False).strip()
-        print(
-            "ANDROID_RIDE_LOCATION_PERMISSION: "
-            f"{permission.rsplit('.', 1)[-1]} -> {output or 'granted'}",
-            flush=True,
-        )
-
-
 def install_user_apk_with_retries(apk_path: str, attempts: int = 3) -> None:
     """Retry only when Android's Package Manager Binder service has broken."""
     for attempt in range(1, attempts + 1):
@@ -1162,7 +1363,9 @@ def main() -> None:
     wait_for_android_package_manager()
     run_adb("reverse", "tcp:5000", "tcp:5000")
     install_user_apk_with_retries(APK_PATH)
-    grant_ride_location_permission()
+    # Location is deliberately not pre-granted before launch. RideScreen raises
+    # Android's while-in-use prompt when the booking screen first opens and the
+    # journey answers that sheet on screen; see resolve_android_location_prompt.
     run_adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
     wait_for_text("Make every", "THE WORLD, OPEN TO YOU", timeout=45, label="signed-out curated Pamoja Home")
@@ -1320,6 +1523,7 @@ def main() -> None:
         *required_ride_text,
         timeout=35,
         label="current AFCON360 rider request screen",
+        resolve_location_prompt=True,
     )
     if "Map unavailable" in ride_screen_text:
         # This is an intentional, recoverable state in the current UI. Keep
@@ -1386,6 +1590,7 @@ def main() -> None:
         *required_ride_text,
         timeout=35,
         label="native Rider form before a real place search",
+        resolve_location_prompt=True,
     )
 
     tap_edit_field("Pickup")
@@ -1450,6 +1655,7 @@ def main() -> None:
         *required_ride_text,
         timeout=35,
         label="Rider form before destination suggestion verification",
+        resolve_location_prompt=True,
     )
     clear_edit_field("Destination")
     # The chip may be below the search card's current viewport while the

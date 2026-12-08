@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -439,6 +440,328 @@ class ExploreNormalizationTests(unittest.TestCase):
             journey.return_to_explore()
 
         self.assertEqual(restore.call_args.args, ("Make more of the journey.",))
+
+
+def make_location_prompt_tree(
+    *,
+    precise_checked: bool | None = True,
+    apostrophe: str = "\u2019",
+    uppercase_buttons: bool = False,
+) -> ET.Element:
+    """Rebuild Android's location sheet exactly as UIAutomator reported it.
+
+    Bounds, classes, clickable/checked flags and the curly apostrophe are copied
+    from the real GrantPermissionsActivity dump captured by the failed CI job on
+    a pixel_7 / API 36 emulator. Only the focused window is dumped, so the rider
+    card is absent from this hierarchy: that is the whole reason an unhandled
+    sheet reads as a missing Pickup field.
+
+    ``uppercase_buttons`` reproduces the API 34 and API 37 dumps, where the same
+    three buttons are reported fully capitalised. The accuracy row stays
+    title-cased because that is how those releases report it too.
+    """
+    cap = (lambda value: value.upper()) if uppercase_buttons else (lambda value: value)
+    deny_label = f"Don{apostrophe}t allow"
+    accuracy = ""
+    if precise_checked is not None:
+        accuracy = (
+            f'<node class="android.widget.RadioButton" text="Precise" '
+            f'clickable="true" enabled="true" checkable="true" '
+            f'checked="{"true" if precise_checked else "false"}" '
+            f'bounds="[157,921][498,1334]" />'
+            '<node class="android.widget.RadioButton" text="Approximate" '
+            'clickable="true" enabled="true" checkable="true" '
+            'checked="false" bounds="[582,921][923,1334]" />'
+        )
+    return ET.fromstring(
+        "<hierarchy>"
+        '<node class="android.widget.TextView" '
+        f'text="Allow AFCON360 Preview to access this device{apostrophe}s location?" '
+        'clickable="false" enabled="true" bounds="[133,725][947,858]" />'
+        + accuracy
+        + '<node class="android.widget.Button" '
+        f'text="{cap("While using the app")}" '
+        'clickable="true" enabled="true" bounds="[133,1402][947,1549]" />'
+        '<node class="android.widget.Button" '
+        f'text="{cap("Only this time")}" '
+        'clickable="true" enabled="true" bounds="[133,1559][947,1706]" />'
+        '<node class="android.widget.Button" '
+        f'text="{cap(deny_label)}" '
+        'clickable="true" enabled="true" bounds="[133,1716][947,1863]" />'
+        "</hierarchy>"
+    )
+
+
+def make_rider_rest_tree() -> ET.Element:
+    """A fragment of the resting booking card the journey asserts."""
+    return ET.fromstring(
+        '<hierarchy><node class="android.widget.EditText" text="Search pickup" '
+        'content-desc="Pickup" clickable="true" enabled="true" '
+        'bounds="[170,380][900,470]" /></hierarchy>'
+    )
+
+
+def clock_that_stops_after(ticks: int):
+    """Return a monotonic() stand-in that advances once the wait has polled.
+
+    The tail repeats forever, so a helper that polls one more or one fewer time
+    than expected reaches the deadline instead of raising StopIteration.
+    """
+    values = itertools.chain(
+        itertools.repeat(0.0, ticks),
+        itertools.repeat(10_000.0),
+    )
+    return lambda: next(values)
+
+
+class RiderLocationPromptTests(unittest.TestCase):
+    """The rider screen's first-use location sheet must be driven, not dodged."""
+
+    def test_location_is_not_pre_granted_before_launch(self) -> None:
+        # `pm grant` before launch answers the sheet without ever showing it, so
+        # the journey would silently stop covering the first-use permission flow
+        # that RideScreen deliberately implements. Guard the replacement.
+        self.assertFalse(hasattr(journey, "grant_ride_location_permission"))
+
+    def test_a_plain_screen_is_not_mistaken_for_the_permission_sheet(self) -> None:
+        root = make_rider_rest_tree()
+        self.assertFalse(journey.location_prompt_is_visible(root))
+        with patch.object(journey, "run_adb") as adb:
+            self.assertFalse(journey.resolve_android_location_prompt(root))
+        adb.assert_not_called()
+
+    def test_another_apps_permission_sheet_is_not_treated_as_location(self) -> None:
+        # The AOSP keyboard contacts prompt is denied by its own handler; a
+        # location-only matcher must never claim it.
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.TextView" '
+            'text="Allow Android Keyboard (AOSP) to access your contacts?" '
+            'clickable="false" bounds="[100,700][900,800]" /></hierarchy>'
+        )
+        self.assertFalse(journey.location_prompt_is_visible(root))
+
+    def test_curly_apostrophe_sheet_is_detected_despite_ascii_mismatch(self) -> None:
+        # The real dump spells device’s with U+2019; an ASCII-only comparison
+        # used to be the difference between a handled sheet and a timeout.
+        self.assertTrue(
+            journey.location_prompt_is_visible(make_location_prompt_tree())
+        )
+        self.assertTrue(
+            journey.location_prompt_is_visible(
+                make_location_prompt_tree(apostrophe="'")
+            )
+        )
+
+    def test_capitalised_grant_buttons_are_still_found(self) -> None:
+        # CI proved the regression: android-14 and android-17 report the very same
+        # sheet as WHILE USING THE APP / ONLY THIS TIME / DON’T ALLOW. A
+        # case-sensitive matcher saw a visible sheet with no grant control and
+        # failed the journey on two of fourteen Android levels.
+        caps = make_location_prompt_tree(uppercase_buttons=True)
+        self.assertTrue(journey.location_prompt_is_visible(caps))
+        self.assertEqual(
+            journey.find_prompt_control(caps, "While using the app").attrib["bounds"],
+            "[133,1402][947,1549]",
+        )
+        self.assertEqual(
+            journey.find_prompt_control(caps, "WHILE USING THE APP").attrib["bounds"],
+            "[133,1402][947,1549]",
+        )
+
+    def test_folded_case_matching_stays_exact_rather_than_substring(self) -> None:
+        # Lowercasing must not turn "ALLOW" into a match for "DON’T ALLOW":
+        # tapping deny would fail the GEO leg on every Android level at once.
+        caps = make_location_prompt_tree(uppercase_buttons=True)
+        self.assertIsNone(journey.find_prompt_control(caps, "ALLOW"))
+        self.assertEqual(
+            journey.find_prompt_control(caps, "DON’T ALLOW").attrib["bounds"],
+            "[133,1716][947,1863]",
+        )
+        # The one-time grant is a real, tappable control: the matcher finds it, and
+        # it is the resolver's label set that refuses to tap it.
+        self.assertIsNotNone(journey.find_prompt_control(caps, "Only this time"))
+        self.assertNotIn("Only this time", journey.LOCATION_ALLOW_LABELS)
+
+    def test_capitalised_sheet_is_driven_to_a_grant(self) -> None:
+        caps = make_location_prompt_tree(uppercase_buttons=True)
+        gone = make_rider_rest_tree()
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey, "dump_tree", side_effect=[caps, gone]),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertTrue(journey.resolve_android_location_prompt(caps))
+
+        # Precise is already checked, so exactly one tap lands on the
+        # while-in-use button: centre of [133,1402][947,1549].
+        self.assertEqual(
+            [entry.args for entry in adb.call_args_list],
+            [("shell", "input", "tap", "540", "1475")],
+        )
+
+    def test_precise_default_is_answered_while_using_the_app_at_measured_bounds(self) -> None:
+        dialog = make_location_prompt_tree(precise_checked=True)
+        gone = make_rider_rest_tree()
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey, "dump_tree", side_effect=[dialog, gone]),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertTrue(journey.resolve_android_location_prompt(dialog))
+
+        # Already checked, so Precise is left alone and only the grant is tapped:
+        # centre of [133,1402][947,1549].
+        self.assertEqual(
+            [entry.args for entry in adb.call_args_list],
+            [("shell", "input", "tap", "540", "1475")],
+        )
+
+    def test_approximate_default_is_switched_to_precise_before_granting(self) -> None:
+        dialog = make_location_prompt_tree(precise_checked=False)
+        confirmed = make_location_prompt_tree(precise_checked=True)
+        gone = make_rider_rest_tree()
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(
+                journey, "dump_tree", side_effect=[confirmed, confirmed, gone]
+            ),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertTrue(journey.resolve_android_location_prompt(dialog))
+
+        # Centre of the Precise radio [157,921][498,1334], then the grant.
+        self.assertEqual(
+            [entry.args for entry in adb.call_args_list],
+            [
+                ("shell", "input", "tap", "327", "1127"),
+                ("shell", "input", "tap", "540", "1475"),
+            ],
+        )
+
+    def test_sheet_without_an_accuracy_row_grants_directly(self) -> None:
+        # Older Android images ask the same question with no Precise/Approximate
+        # row, so a missing selector must not be reported as a missing control.
+        dialog = make_location_prompt_tree(precise_checked=None)
+        gone = make_rider_rest_tree()
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey, "dump_tree", side_effect=[dialog, gone]),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            self.assertTrue(journey.resolve_android_location_prompt(dialog))
+
+        self.assertEqual(
+            [entry.args for entry in adb.call_args_list],
+            [("shell", "input", "tap", "540", "1475")],
+        )
+
+    def test_never_taps_only_this_time_or_deny(self) -> None:
+        # "Only this time" lets the grant lapse mid-journey and "Don't allow"
+        # breaks the GEO flow. Both are real, tappable controls on the sheet, so
+        # the guard has to be the label set rather than a lucky absence.
+        dialog = make_location_prompt_tree()
+        self.assertEqual(
+            journey.find_prompt_control(dialog, "Only this time").attrib["bounds"],
+            "[133,1559][947,1706]",
+        )
+        self.assertEqual(
+            journey.find_prompt_control(dialog, "Don\u2019t allow").attrib["bounds"],
+            "[133,1716][947,1863]",
+        )
+        # The same control is found whichever apostrophe the call site typed.
+        self.assertEqual(
+            journey.find_prompt_control(dialog, "Don't allow").attrib["bounds"],
+            "[133,1716][947,1863]",
+        )
+        for forbidden in ("Only this time", "Allow this time only", "Deny"):
+            self.assertNotIn(forbidden, journey.LOCATION_ALLOW_LABELS)
+
+    def test_a_sheet_offering_only_a_one_time_grant_fails_closed(self) -> None:
+        # Silently accepting "Only this time" would pass this stage and then
+        # re-raise the sheet on top of a later fare or status assertion, so an
+        # image that exposes no while-in-use grant must stop the journey here.
+        one_time_only = ET.fromstring(
+            "<hierarchy>"
+            '<node class="android.widget.TextView" '
+            'text="Allow AFCON360 Preview to access this device\u2019s location?" '
+            'clickable="false" bounds="[133,725][947,858]" />'
+            '<node class="android.widget.Button" text="Only this time" '
+            'clickable="true" enabled="true" bounds="[133,1559][947,1706]" />'
+            "</hierarchy>"
+        )
+        with (
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey, "dump_tree", return_value=one_time_only),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(AssertionError, "no tappable"):
+                journey.resolve_android_location_prompt(one_time_only)
+        adb.assert_not_called()
+
+    def test_fails_closed_when_the_sheet_survives_the_grant(self) -> None:
+        dialog = make_location_prompt_tree()
+        with (
+            patch.object(journey, "run_adb"),
+            patch.object(journey, "dump_tree", return_value=dialog),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(2)),
+        ):
+            with self.assertRaisesRegex(
+                AssertionError, "remained visible after"
+            ):
+                journey.resolve_android_location_prompt(dialog, dismiss_timeout=8)
+
+    def test_wait_resolves_the_sheet_then_asserts_the_real_rider_screen(self) -> None:
+        # This is the exact CI shape: the rider card is present in the app but
+        # unreadable while the sheet owns the focused window.
+        dialog = make_location_prompt_tree()
+        state = {"granted": False}
+
+        def fake_dump():
+            return make_rider_rest_tree() if state["granted"] else dialog
+
+        def fake_adb(*args):
+            if args[:3] == ("shell", "input", "tap") and args[4] == "1475":
+                state["granted"] = True
+            return ""
+
+        with (
+            patch.object(journey, "dump_tree", side_effect=fake_dump),
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+        ):
+            text = journey.wait_for_text(
+                "Pickup",
+                timeout=20,
+                label="current AFCON360 rider request screen",
+                resolve_location_prompt=True,
+            )
+
+        self.assertTrue(state["granted"])
+        self.assertIn("Pickup", text)
+
+    def test_other_waits_never_touch_a_permission_sheet(self) -> None:
+        # Opt-in only: Home, Wallet and Account assertions must not start tapping
+        # system dialogs, which would mask an app that really lost its screen.
+        dialog = make_location_prompt_tree()
+        with (
+            patch.object(journey, "dump_tree", return_value=dialog),
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey, "save_screen"),
+            patch.object(journey.time, "sleep"),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(4)),
+        ):
+            with self.assertRaisesRegex(AssertionError, "Timed out waiting for"):
+                journey.wait_for_text("Pickup", timeout=20, label="rider screen")
+
+        adb.assert_not_called()
 
 
 if __name__ == "__main__":
