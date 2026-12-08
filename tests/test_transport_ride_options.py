@@ -319,6 +319,35 @@ def test_ride_options_excludes_reserved_vehicle(app, anonymous_client, db_sessio
         isolation.restore()
 
 
+def test_new_driver_profile_does_not_default_to_comfort(app, db_session):
+    """Registration must not assign a vehicle class to the profile.
+
+    The assigned Vehicle is the only class authority; a new profile that
+    omits vehicle_classes must store an empty list, not an implicit Comfort.
+    """
+    from app.identity.models.user import User
+
+    uid = uuid.uuid4().hex[:8]
+    user = User(username=f"ro_def_{uid}",
+                email=f"ro_def_{uid}@test.example.com", is_active=True)
+    user.set_password("TestPassword123!")
+    db_session.add(user)
+    db_session.flush()
+
+    dp = DriverProfile(
+        user_id=user.id,
+        driver_code=f"RO-{uuid.uuid4().hex[:6].upper()}",
+        verification_tier=VerificationTier.PLATFORM_VERIFIED,
+        compliance_status=ComplianceStatus.APPROVED,
+        is_active=True, is_online=False, is_available=False,
+        max_passenger_capacity=4,
+        service_types=["on_demand"],
+    )
+    db_session.add(dp)
+    db_session.flush()
+    assert dp.vehicle_classes == []
+
+
 def test_ride_options_uses_assigned_vehicle_class_not_profile_declaration(
         app, anonymous_client, db_session):
     """The assigned vehicle's class controls supply and fare.
