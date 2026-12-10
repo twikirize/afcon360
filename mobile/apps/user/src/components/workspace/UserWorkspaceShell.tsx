@@ -378,12 +378,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   drawerLayer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 20,
     flexDirection: "row",
   },
   drawerScrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(12, 28, 18, 0.42)",
   },
   drawerSidebar: {
