@@ -7,7 +7,7 @@ import {
   View
 } from "react-native";
 import * as WebBrowser from "expo-web-browser";
-import { useRouter } from "expo-router";
+import { useRouter, useSegments } from "expo-router";
 import { palette as basePalette } from "@afcon360/mobile-ui";
 import { PamojaScreen as AppScreen, PamojaPageHeader as PageHeader } from "../../src/components/PamojaScreen";
 import { useAuth } from "../../src/auth/AuthProvider";
@@ -94,6 +94,8 @@ function accountInitials(value: string): string {
 
 export default function Account() {
   const router = useRouter();
+  const segments = useSegments();
+  const inWorkspace = segments[0] === "(workspace)";
   const { user, logout } = useAuth();
   const [websiteBaseUrl, setWebsiteBaseUrl] = useState("https://www.pamoja.space");
 
@@ -171,6 +173,37 @@ export default function Account() {
         title="Your account."
         description="Manage your profile, personal settings, preferences and security."
       />
+
+      {!inWorkspace ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open the website-style account workspace preview"
+          onPress={() => router.push("/(workspace)" as never)}
+          style={({ pressed }) => ({
+            minHeight: 58,
+            borderRadius: 14,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            backgroundColor: pressed ? "#E0EFE4" : "#EAF4ED",
+            borderWidth: 1,
+            borderColor: "#D5E7D9",
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            opacity: pressed ? 0.85 : 1,
+          })}
+        >
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={{ color: "#0E5B36", fontSize: 13, fontWeight: "900" }}>
+              Try the workspace navigation
+            </Text>
+            <Text style={{ color: "#587263", fontSize: 11, lineHeight: 16 }}>
+              Home, Events, Wallet, Rides, Stays, Tourism and Account in a left pane.
+            </Text>
+          </View>
+          <Text style={{ color: "#0E5B36", fontSize: 19, fontWeight: "900" }}>›</Text>
+        </Pressable>
+      ) : null}
 
       <View style={styles.profileHero}>
         <Pressable onPress={handleAvatarPress} style={styles.avatar} accessibilityLabel="AFCON360 avatar">
