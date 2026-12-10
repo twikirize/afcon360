@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Slot, usePathname, useRouter } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 type WorkspaceItem = {
   label: string;
@@ -148,6 +148,7 @@ export function UserWorkspaceShell() {
   const router = useRouter();
   const pathname = usePathname();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const wideLayout = width >= 820;
 
@@ -167,7 +168,7 @@ export function UserWorkspaceShell() {
   };
 
   return (
-    <View style={styles.shell}>
+    <View style={[styles.shell, !wideLayout ? styles.mobileShell : null]}>
       {wideLayout ? (
         <SafeAreaView style={styles.desktopSidebar} edges={["top", "left", "bottom"]}>
           <NavigationPanel
@@ -237,6 +238,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     backgroundColor: "#F5F6F2",
   },
+  mobileShell: { flexDirection: "column" },
   desktopSidebar: {
     width: 252,
     flexShrink: 0,
@@ -307,7 +309,7 @@ const styles = StyleSheet.create({
   menuLabel: {
     color: "#4E5B52",
     fontSize: 13,
-    fontWeight: "650",
+    fontWeight: "600",
     flex: 1,
   },
   menuLabelActive: { color: "#FFFFFF", fontWeight: "900" },
@@ -347,10 +349,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#F5F6F2",
   },
   mobileToolbar: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
     zIndex: 2,
     minHeight: 62,
     flexDirection: "row",
