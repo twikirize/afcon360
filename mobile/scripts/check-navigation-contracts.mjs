@@ -63,6 +63,8 @@ const nativeInternalRoutes = [
   // Account workspace mirrors the website's left navigation while reusing
   // the existing native service screens in the right content pane.
   ["apps/user/app/(tabs)/account.tsx", 'router.push("/(workspace)" as never)'],
+  ["apps/user/app/(tabs)/account.tsx", 'title="Open full dashboard"'],
+  ["apps/user/app/(tabs)/account.tsx", 'title="Dashboard"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<Slot />'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/events"'],
