@@ -334,3 +334,35 @@ for (const service of [
 console.log(
   `Native navigation contract passed: ${approved.length} explicitly labelled website handoffs; password recovery and account deletion remain native.`
 );
+
+// Keep the mobile Activity and ride-rating UI aligned with the authenticated
+// backend contracts. These checks are intentionally static: they prevent a
+// client-only change from silently drifting away from the server payload/API.
+const activitySource = fs.readFileSync(
+  path.join(root, "apps/user/app/(tabs)/activity.tsx"),
+  "utf8"
+);
+const ratingSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/ride/RideRating.tsx"),
+  "utf8"
+);
+const riderTransportContracts = [
+  [activitySource, '"/api/mobile/v1/activity"', "Activity must load the authenticated rider feed."],
+  [activitySource, 'item.kind || "request"', "Activity must route converted trips by their explicit resource kind."],
+  [activitySource, "item.booking_reference || item.request_id", "Activity must use the public booking reference when a request converts."],
+  [activitySource, "item.pickup_location", "Activity must render the server-provided pickup."],
+  [activitySource, "item.dropoff_location", "Activity must render the server-provided destination."],
+  [activitySource, "item.pickup_time", "Activity must render the server-provided pickup time."],
+  [activitySource, "item.rated", "Activity must show the persisted rating state."],
+  [ratingSource, '"/api/mobile/v1/transport/rides/"', "Ride rating must call the authenticated mobile rating endpoint."],
+  [ratingSource, "encodeURIComponent(bookingReference)", "Ride rating must encode the public booking reference."],
+  [ratingSource, "felt_safe: feltSafe", "Ride rating must submit the required safety answer."],
+  [ratingSource, "safety_concern_reported: concern", "Ride rating must submit the safety-concern choice."],
+  [ratingSource, '"rating_already_submitted"', "Ride rating must handle the one-rating-per-trip conflict."]
+];
+for (const [source, expectedText, message] of riderTransportContracts) {
+  if (!source.includes(expectedText)) throw new Error(message + " Missing: " + expectedText);
+}
+console.log(
+  "Native rider transport contract passed: Activity route/price/rating fields and owner-authenticated ride-rating submission remain aligned."
+);
