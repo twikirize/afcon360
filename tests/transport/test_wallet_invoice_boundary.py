@@ -898,11 +898,6 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
         )
         monkeypatch.setattr(
             MarketplaceInvoiceService,
-            "_serialize_user",
-            staticmethod(lambda user_id, include_wallet=False: {"user_id": user_id}),
-        )
-        monkeypatch.setattr(
-            MarketplaceInvoiceService,
             "_method_details",
             staticmethod(lambda invoice: {"method": invoice.payment_method}),
         )
@@ -919,6 +914,7 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
 
         assert certificate["success"] is True
         assert certificate["data"]["parties"]["payee"]["user_id"] == driver_user_id
+        assert certificate["data"]["parties"]["payee"]["name"] == driver_user.username
         assert (
             MarketplaceInvoiceService._transport_assigned_driver_user_id(invoice)
             == driver_user_id
