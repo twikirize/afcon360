@@ -423,6 +423,11 @@ class PaymentService:
                 request_metadata = ride_request.request_metadata or {}
                 expected_invoice_id = request_metadata.get("wallet_invoice_id")
                 expected_reference = ride_request.public_id
+                if int(ride_request.user_id) != int(booking.user_id):
+                    raise MarketplaceInvoiceError(
+                        "invoice_booking_link_mismatch",
+                        "The originating ride request belongs to a different rider.",
+                    )
                 expected_amount = Decimal(str(ride_request.fare_estimate_amount)).quantize(
                     Decimal("0.01")
                 )
