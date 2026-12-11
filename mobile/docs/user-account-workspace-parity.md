@@ -1,65 +1,64 @@
 # Native User account-workspace parity
 
-**Work branch:** \`feat/native-user-account-workspace-20261210\`  
-**Parent:** \`feat/native-user-app-integration-20261108\`  
-**Purpose:** introduce the signed-in User website's left-navigation/right-content workspace as an additive native experience. This branch is isolated and must not be merged without review and explicit approval.
+**Integrated work branch:** `integration/native-user-account-ride-parity-20261211`  
+**Pull request:** #194 (draft; do not merge without approval)  
+**Parent:** `feat/native-user-app-integration-20261108`  
+**Purpose:** provide one authenticated native User workspace with the same left-navigation/right-content pattern as the signed-in website, while routing each item to its real module screen or explicitly identified website destination.
 
 ## Website reference
 
 The signed-in website shell is defined by:
 
-- \`templates/user/base_user_dashboard.html\` — left navigation and right content pane.
-- \`templates/user/user_dashboard.html\` — Home and Events sections.
-- \`static/js/modules/user/dashboard-shell.js\` — in-pane navigation, pane loading, browser history and mobile drawer behavior.
+- `templates/user/base_user_dashboard.html` — left navigation and right content pane.
+- `templates/user/user_dashboard.html` — Home and Events sections.
+- `static/js/modules/user/dashboard-shell.js` — in-pane navigation, pane loading, browser history and mobile drawer behavior.
 
-The website's main service links are Home, Events, Wallet, Rides, Stays and Tourism. The lower account group contains Public Profile, Account, Edit Profile and Settings. The website loads selected content in the right pane without navigating away from the shell.
+The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Become a Partner, Public Profile, Account, Edit Profile and Settings.
 
-## Native implementation
+## Native navigation and destination map
 
-The new route group \`mobile/apps/user/app/(workspace)/\` is an authenticated, additive shell. It is opened only by an explicit **Try the workspace navigation** action in the existing signed-in Account screen; the app's normal launch route and existing bottom-tab navigation are unchanged.
-
-- Wider screens use a persistent left navigation pane.
-- Phone screens use an off-canvas drawer with a scrim, matching the website's responsive pattern.
-- Selecting a menu item replaces the right-hand route while the shell stays mounted.
-- A return-to-app action exits the preview to the existing native Home experience.
-- Existing native Home, Events, Wallet, Rides, Stays, Account and Settings screens are reused instead of creating parallel data or transaction logic.
-
-## Service readiness and hand-offs
-
-| Workspace destination | Native behavior on this branch |
+| Workspace item | Actual destination |
 |---|---|
-| Home | Reuses the existing native Home screen. |
-| Events | Reuses the existing native Events screen and its current API client/commitment rules. |
-| Wallet | Reuses the existing canonical Wallet client and native Wallet screen. |
-| Rides | Reuses the native Rider screen; quote, route, payment and request authority remain server-side. |
-| Stays | Reuses the existing native Stays screen and its current API client. |
-| Tourism | Shows a truthful native availability notice and offers an explicit, labelled website hand-off. |
-| Public Profile | Keeps the destination in the right pane and offers an explicit website hand-off; native profile APIs/screens are not claimed. |
-| Account | Reuses the existing native Account screen. Its existing account/security website hand-offs are unchanged. |
-| Edit Profile | Offers an explicit website hand-off until the native profile-edit contract exists. |
-| Settings | Reuses the existing native app Settings screen. |
+| Home | Existing native User Home dashboard. |
+| Events | Existing native Events screen in dashboard mode. The signed-in user's ticket registrations, status/payment state and QR ticket view appear first; event discovery and registration remain available below. |
+| Wallet | Existing native Wallet tab and canonical Wallet API. This reuses the app's already implemented Wallet; it does not create a second wallet. |
+| Rides | Existing authenticated Activity / My Rides dashboard, loading the user's ride requests and bookings from `/api/mobile/v1/activity`. Each ride opens its existing status/detail route. **Book a ride** links to the existing server-authoritative ride booking flow. |
+| Stays | Existing native Stays screen in dashboard mode. The signed-in guest's accommodation bookings appear first, with the real property search, quote and booking flow below. |
+| Tourism | Explicit, labelled hand-off to the live Pamoja Tourism service at `/tourism`. No native customer tourism-booking API/dashboard is exposed by the current mobile contract, so the app does not show fabricated bookings or a placeholder dashboard. |
+| Become a Partner | Explicit, labelled hand-off to the existing partner onboarding route at `/onboarding/choose`. No parallel native partner application is created. |
+| Public Profile | Explicit hand-off to the existing public profile at `/profile/me`. |
+| Account | Existing native Account tab, including the account/security controls and existing labelled account-page hand-offs. |
+| Edit Profile | Explicit hand-off to the existing profile editor at `/profile/edit` until a native profile-edit API contract is available. |
+| Settings | Explicit hand-off to the exact user-dashboard settings pane at `/settings-pane`. Native app version/update and preview connection controls remain under Account → App settings. |
 
-The workspace does not pretend that a website hand-off is a native implementation. The installed app's existing service screens may still be subject to their separately documented backend/API and device acceptance gates.
+## Workspace behavior
 
-## Test path
+- The workspace is opened only by the existing **Account → Dashboard → Open full dashboard** action. The app does not create a second install, EAS project, login or Wallet.
+- Wider screens use a persistent left navigation pane.
+- Phone screens use an off-canvas drawer with a scrim.
+- Selecting a native destination changes the right-hand route while the workspace shell stays mounted.
+- Website-only destinations remain in the right pane as clearly labelled hand-offs and open only after an explicit tap.
+- Returning to app Home exits the workspace and returns to the existing native tabs.
 
-1. Install/run a build made from this feature branch.
-2. Sign in and open the existing **Account** tab.
-3. Tap **Try the workspace navigation**.
-4. Verify the left-pane destinations, right-pane changes, active selection, phone drawer behavior, screen safe areas, Android back behavior and return-to-app action.
-5. Check the existing navigation contract and full Mobile workspace CI on the draft PR.
+## Validation plan
 
-## Explicit boundaries
+1. Run `node mobile/scripts/check-navigation-contracts.mjs`.
+2. Run the User app TypeScript check and full Mobile workspace CI on the current PR head.
+3. On an authenticated Android device, select every navigation item and verify:
+   - Events shows the user's tickets/QR section first and can browse events.
+   - Wallet opens the existing Wallet, not a duplicate.
+   - Rides shows the user's trips, opens trip details, and Book a ride opens the current ride flow.
+   - Stays shows the user's bookings first and still allows property search/booking.
+   - Tourism, Partner, Public Profile, Edit Profile and Settings open their exact labelled Pamoja destinations.
+   - Account uses the existing Account tab and its app settings remain available.
+   - Home returns the existing native User Home dashboard.
+4. Verify wide-screen persistence, phone drawer behavior, active route indication, Android Back and return-to-app Home.
 
-- No changes to website templates, Flask routes, backend APIs, models, migrations, production configuration or database.
-- No change to the existing app launch route or the existing tab navigator.
-- No automatic website opening. Website destinations require an explicit user tap and are visibly labelled.
-- No APK publication, Preview OTA publication, production deployment, PR merge or application-store action is part of this work.
-- The draft PR is an integration/test link to the canonical Native User branch, not approval to merge.
+## Boundaries and remaining integration gates
 
-
-## Backend integration dependencies
-
-- The native integration base receives the timestamp-only `/api/mobile/v1/auth/me` correction through PR #196. PR #195 is the corresponding correction on backend `main`; merging #195 alone did not update this native integration base.
-- The ride-rating UI is only a client surface. The backend rating endpoint, input validation, race-safe aggregate refresh and their PostgreSQL tests must be merged separately before this UI is released.
-- Re-run Mobile workspace CI against the updated `feat/native-user-app-integration-20261108` base and complete the authenticated Android journey before considering this PR ready to merge or publish.
+- Flask/PostgreSQL remains authoritative. No client-side balance, fare, availability or booking calculations are introduced.
+- No website templates, Flask routes, APIs, models, migrations, backend tests or production configuration are changed in this mobile PR.
+- The native profile editor and tourism customer-booking dashboard are not claimed as native features without their corresponding API contracts.
+- Any required backend contract correction is a separate PR against backend `main`; this branch remains native-client-only.
+- No APK publication, OTA publication, production deployment, PR merge or store action is included.
+- The authenticated Android device journey remains a release gate; passing static checks/CI alone is not device acceptance.
