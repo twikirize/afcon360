@@ -406,7 +406,7 @@ jobs:
 
             echo "Upgrading disposable $database to head"
             python -m flask --app 'app:create_app()' db upgrade head
-            verify_revision "$database" "20261211120000"
+            verify_revision "$database" "20261208220000"
           }
 
           # Reproduce the exact production and test migration start points.
