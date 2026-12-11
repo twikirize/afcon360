@@ -118,8 +118,16 @@ jobs:
               mobile/packages/*)
                 shared=true
                 case "$path" in
-                  */package.json) requires_new_binary=true ;;
-                  *.ts|*.tsx|*.js|*.jsx|*.json|*.css) has_driver_javascript=true ;;
+                  */package.json|*/android/*|*/ios/*|*.podspec|*.gradle|*.kt|*.java|*.swift|*.m|*.mm|*.h|*.cpp|*.plist|*.entitlements|*.xcconfig|*.xml|*/expo-module.config.*|*/app.plugin.js)
+                    requires_new_binary=true
+                    ;;
+                  *.ts|*.tsx|*.js|*.jsx|*.css|*.json|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.svg|*.ttf|*.otf)
+                    has_driver_javascript=true
+                    ;;
+                  *)
+                    # Unknown shared-package content is treated as native-sensitive.
+                    requires_new_binary=true
+                    ;;
                 esac
                 ;;
               mobile/package.json|mobile/pnpm-lock.yaml|mobile/pnpm-workspace.yaml|mobile/.npmrc|.easignore)
@@ -141,13 +149,14 @@ jobs:
               mobile/apps/driver/app.config.ts|mobile/apps/driver/eas.json|mobile/apps/driver/package.json|mobile/apps/driver/android/*|mobile/apps/driver/ios/*|mobile/apps/driver/plugins/*)
                 requires_new_binary=true
                 ;;
-            esac
-
-            case "$path" in
-              mobile/apps/driver/app/*|mobile/apps/driver/src/*)
+              mobile/apps/driver/*)
                 case "$path" in
-                  *.ts|*.tsx|*.js|*.jsx|*.json|*.css)
+                  *.ts|*.tsx|*.js|*.jsx|*.json|*.css|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.svg|*.ttf|*.otf)
                     has_driver_javascript=true
+                    ;;
+                  *)
+                    # Treat unclassified app assets/configuration conservatively.
+                    requires_new_binary=true
                     ;;
                 esac
                 ;;
