@@ -926,7 +926,7 @@ def mobile_me():
             "username": user.username,
             "display_name": getattr(user, "display_name", None),
             "email": user.email,
-            "email_verified": bool(getattr(user, "email_verified", False) or getattr(user, "is_verified", False)),
+            "email_verified": getattr(user, "email_verified_at", None) is not None,
             "mfa_enabled": bool(getattr(user, "mfa_enabled", False)),
             "client": context["record"].get("client"),
             "contexts": contexts,
