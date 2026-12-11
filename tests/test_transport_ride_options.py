@@ -636,7 +636,10 @@ def test_ride_options_fails_closed_when_road_routing_is_unavailable(
     payload = response.get_json()
     assert payload["code"] == "ROUTING_UNAVAILABLE"
     assert payload["success"] is False
-    assert "straight" not in payload["error"].lower()
+    assert payload["error"] == (
+        "We could not confirm the road route for this journey, so no price can be "
+        "shown yet. Please try again in a moment."
+    )
 
 
 def test_ride_options_missing_pickup_coords(app, anonymous_client):
