@@ -675,3 +675,63 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         )
         assert replay["already_processed"] is True
         assert len(calls) == 1
+
+
+def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms(
+    app, test_user, monkeypatch
+):
+    """Settlement must reuse the request-time invoice, not recreate booking terms."""
+    from types import SimpleNamespace
+    from app.transport.services.payment_service import PaymentService
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        ride_request_reference = "ride-request-" + uuid.uuid4().hex
+        booking_reference = "BOOK-" + uuid.uuid4().hex
+        invoice = _create_invoice(
+            payer_id,
+            method="wallet",
+            amount="25.00",
+            reference=ride_request_reference,
+        )
+
+        booking = SimpleNamespace(
+            user_id=payer_id,
+            booking_reference=booking_reference,
+            currency="USD",
+            booking_metadata={"wallet_invoice_id": str(invoice.id)},
+        )
+        payment_record = SimpleNamespace(
+            wallet_invoice_id=None,
+            payment_method_details={"created_at_request": True},
+        )
+
+        # The live session is used only to accept the transport-side references;
+        # these SimpleNamespace objects deliberately avoid creating unrelated rows.
+        session = db.session()
+        monkeypatch.setattr(session, "add", lambda _row: None)
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "create_invoice",
+            lambda *args, **kwargs: pytest.fail(
+                "an existing Wallet invoice must never be recreated with booking terms"
+            ),
+        )
+
+        reused = PaymentService._ensure_wallet_invoice_for_booking(
+            booking,
+            payment_record,
+            Decimal("30.00"),  # completion-time amount must not rewrite the quote
+            "wallet",
+        )
+
+        assert reused.id == invoice.id
+        assert reused.service_reference == ride_request_reference
+        assert reused.amount == Decimal("25.00")
+        assert payment_record.wallet_invoice_id == invoice.id
+        assert booking.booking_metadata["wallet_invoice_id"] == str(invoice.id)
+        assert MarketplaceInvoice.query.filter_by(
+            service_code="transport",
+            service_reference=ride_request_reference,
+        ).count() == 1
