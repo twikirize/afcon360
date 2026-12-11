@@ -136,22 +136,29 @@ class PaymentService:
                     booking, payment_record, final_price, payment_method
                 )
             except Exception as exc:
-                from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
                 if isinstance(exc, MarketplaceInvoiceError):
                     raise ValidationError(message=exc.message, field="payment_method") from exc
                 raise
 
             wallet_txn_id = None
             payment_processed = False
+            # Wallet's invoice terms are immutable and authoritative. Transport
+            # must settle against those exact terms rather than the booking
+            # reference, because the invoice was created against the ride
+            # request at confirmation time.
+            settlement_reference = invoice.service_reference
+            settlement_amount = Decimal(str(invoice.amount))
+            settlement_currency = str(invoice.currency)
+            settlement_payer_id = int(invoice.payer_user_id)
             if payment_method == "cash":
                 try:
                     settlement = MarketplaceInvoiceService.settle_after_completion(
                         invoice_id=invoice.id,
-                        payer_user_id=booking.user_id,
+                        payer_user_id=settlement_payer_id,
                         service_code="transport",
-                        service_reference=booking.booking_reference,
-                        amount=final_price,
-                        currency=str(getattr(booking.currency, "value", booking.currency)),
+                        service_reference=settlement_reference,
+                        amount=settlement_amount,
+                        currency=settlement_currency,
                         request_id=request_id,
                     )
                 except MarketplaceInvoiceError as exc:
@@ -194,11 +201,11 @@ class PaymentService:
                 try:
                     settlement = MarketplaceInvoiceService.settle_after_completion(
                         invoice_id=invoice.id,
-                        payer_user_id=booking.user_id,
+                        payer_user_id=settlement_payer_id,
                         service_code="transport",
-                        service_reference=booking.booking_reference,
-                        amount=final_price,
-                        currency=str(getattr(booking.currency, "value", booking.currency)),
+                        service_reference=settlement_reference,
+                        amount=settlement_amount,
+                        currency=settlement_currency,
                         request_id=request_id,
                     )
                 except MarketplaceInvoiceError as exc:
@@ -383,26 +390,29 @@ class PaymentService:
 
         metadata = dict(booking.booking_metadata or {})
         raw_invoice_id = payment_record.wallet_invoice_id or metadata.get("wallet_invoice_id")
-        key = "transport-booking:%s" % booking.booking_reference
+        invoice = None
         if raw_invoice_id:
+            # The ride-level invoice created at request time is the immutable
+            # payment contract. It is keyed to the ride request reference and
+            # must never be re-created with booking-level terms, which would
+            # conflict with Wallet's idempotency guard.
             invoice = MarketplaceInvoiceService.get_invoice(raw_invoice_id)
-            key = invoice.idempotency_key
-
-        invoice = MarketplaceInvoiceService.create_invoice(
-            idempotency_key=key,
-            service_code="transport",
-            service_reference=booking.booking_reference,
-            payer_user_id=booking.user_id,
-            amount=amount,
-            currency=str(getattr(booking.currency, "value", booking.currency)),
-            payment_method=payment_method,
-            settlement_timing="pay_on_completion",
-            metadata={
-                "booking_reference": booking.booking_reference,
-                "booking_id": str(booking.id),
-            },
-            commit=True,
-        )
+        if invoice is None:
+            invoice = MarketplaceInvoiceService.create_invoice(
+                idempotency_key="transport-booking:%s" % booking.booking_reference,
+                service_code="transport",
+                service_reference=booking.booking_reference,
+                payer_user_id=booking.user_id,
+                amount=amount,
+                currency=str(getattr(booking.currency, "value", booking.currency)),
+                payment_method=payment_method,
+                settlement_timing="pay_on_completion",
+                metadata={
+                    "booking_reference": booking.booking_reference,
+                    "booking_id": str(booking.id),
+                },
+                commit=True,
+            )
         payment_record.wallet_invoice_id = invoice.id
         payment_details = dict(payment_record.payment_method_details or {})
         payment_details["wallet_invoice_id"] = str(invoice.id)
