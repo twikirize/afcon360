@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Dict, Optional, Tuple
 
+from sqlalchemy import text
+
 from app.celery_app import celery_app
 from app.extensions import db
 
@@ -156,7 +158,7 @@ def _get_alert_days() -> int:
     return max(1, min(configured, 365))
 
 
-def run_document_expiry_sweep(*, now: Optional[datetime] = None) -> Dict[str, int]:
+def _run_document_expiry_sweep_locked(*, now: Optional[datetime] = None) -> Dict[str, int]:
     """Run one bounded-by-current-records sweep; markers advance only on delivery.
 
     NotificationService returns None when delivery is suppressed or fails.
@@ -185,7 +187,6 @@ def run_document_expiry_sweep(*, now: Optional[datetime] = None) -> Dict[str, in
             DriverProfile.license_expiry.isnot(None),
             DriverProfile.license_expiry <= threshold,
         )
-        .with_for_update(skip_locked=True)
         .all()
     )
     result["drivers_scanned"] = len(drivers)
@@ -314,6 +315,49 @@ def run_document_expiry_sweep(*, now: Optional[datetime] = None) -> Dict[str, in
 
     db.session.commit()
     return result
+
+
+def run_document_expiry_sweep(*, now: Optional[datetime] = None) -> Dict[str, int]:
+    """Serialize daily sweeps across workers with a session-level PG lock.
+
+    NotificationService commits internally while sending. A separate pinned
+    connection keeps this advisory lock alive across those commits, ensuring
+    two overlapping workers cannot both send before the dedupe marker commits.
+    Non-PostgreSQL test/development engines run without the PG-specific lock.
+    """
+    lock_connection = db.engine.connect()
+    lock_acquired = False
+    lock_key = 470_606_634_328_075_6816
+    try:
+        if lock_connection.dialect.name == "postgresql":
+            lock_acquired = bool(
+                lock_connection.execute(
+                    text("SELECT pg_try_advisory_lock(:lock_key)"),
+                    {"lock_key": lock_key},
+                ).scalar()
+            )
+            if not lock_acquired:
+                return {
+                    "drivers_scanned": 0,
+                    "vehicles_scanned": 0,
+                    "license_expiring": 0,
+                    "license_expired": 0,
+                    "vehicle_document_expiring": 0,
+                    "errors": 0,
+                    "skipped": 1,
+                }
+        return _run_document_expiry_sweep_locked(now=now)
+    finally:
+        if lock_acquired:
+            try:
+                lock_connection.execute(
+                    text("SELECT pg_advisory_unlock(:lock_key)"),
+                    {"lock_key": lock_key},
+                )
+            finally:
+                lock_connection.close()
+        else:
+            lock_connection.close()
 
 
 @celery_app.task(name="transport.document_expiry_sweep", bind=True)
