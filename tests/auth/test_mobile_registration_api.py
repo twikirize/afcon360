@@ -1561,3 +1561,38 @@ def test_account_closure_scrubs_archived_posts_and_media_identifiers(app, monkey
     assert media.uploaded_by is None
     assert media.entity_id == "anonymized"
     assert media.module == "anonymized"
+
+
+def test_native_me_uses_canonical_email_verification_service(client, monkeypatch):
+    """The native /auth/me identity response uses the canonical timestamp check."""
+    from datetime import datetime, timezone
+    from app.auth import context as auth_context
+    from app.auth import mobile_api
+
+    user = SimpleNamespace(
+        public_id="native-me-public-id",
+        username="native_me_user",
+        display_name="Native Me",
+        email="native-me@example.test",
+        email_verified=True,  # The legacy flag must not override the timestamp.
+        email_verified_at=None,
+        mfa_enabled=False,
+    )
+    bearer_context = {"user": user, "record": {"client": "user"}}
+    monkeypatch.setattr(
+        mobile_api,
+        "require_mobile_context",
+        lambda expected_client=None: (bearer_context, None),
+    )
+    monkeypatch.setattr(auth_context, "get_available_contexts", lambda _user: [])
+
+    response = client.get("/api/mobile/v1/auth/me", headers={"Authorization": "Bearer native-test-access-token"})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["data"]["public_id"] == user.public_id
+    assert response.get_json()["data"]["email_verified"] is False
+
+    # Only the canonical timestamp changes the verification result.
+    user.email_verified_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    response = client.get("/api/mobile/v1/auth/me", headers={"Authorization": "Bearer native-test-access-token"})
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["data"]["email_verified"] is True
