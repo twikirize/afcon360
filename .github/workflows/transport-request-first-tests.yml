@@ -233,6 +233,7 @@ jobs:
           scripts/probe_booking_modes.py
           scripts/seed_and_probe.py
           app/tasks/transport_recovery.py
+          app/tasks/transport_expiry.py
           app/tasks/transport_permission_purge.py
           app/transport/services/offer_service.py
           app/tasks/webhook_processor.py
@@ -250,6 +251,8 @@ jobs:
           app/utils/validators.py
           tests/test_transport_booking_route_path.py
           tests/test_transport_ride_options.py
+          tests/transport/test_driver_self_location_api.py
+          tests/transport/test_driver_document_expiry_notifications.py
           tests/test_ui11_booking_flash_copy.py
           tests/test_transport_request_tracker_copy.py
           tests/test_transport_cash_confirmation_semantics.py
