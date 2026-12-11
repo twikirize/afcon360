@@ -362,6 +362,10 @@ jobs:
           version: 10.12.4
           run_install: false
 
+      - name: Install the tested Driver workspace before EAS config resolution
+        working-directory: mobile
+        run: pnpm install --no-frozen-lockfile
+
       - name: Publish only to the isolated Driver preview channel
         working-directory: mobile/apps/driver
         env:
