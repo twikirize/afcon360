@@ -56,3 +56,10 @@ The workspace does not pretend that a website hand-off is a native implementatio
 - No automatic website opening. Website destinations require an explicit user tap and are visibly labelled.
 - No APK publication, Preview OTA publication, production deployment, PR merge or application-store action is part of this work.
 - The draft PR is an integration/test link to the canonical Native User branch, not approval to merge.
+
+
+## Backend integration dependencies
+
+- The native integration base receives the timestamp-only `/api/mobile/v1/auth/me` correction through PR #196. PR #195 is the corresponding correction on backend `main`; merging #195 alone did not update this native integration base.
+- The ride-rating UI is only a client surface. The backend rating endpoint, input validation, race-safe aggregate refresh and their PostgreSQL tests must be merged separately before this UI is released.
+- Re-run Mobile workspace CI against the updated `feat/native-user-app-integration-20261108` base and complete the authenticated Android journey before considering this PR ready to merge or publish.
