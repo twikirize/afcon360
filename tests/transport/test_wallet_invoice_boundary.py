@@ -920,3 +920,19 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
             == driver_user_id
         )
 
+        unrelated_user = User(
+            username=f"unrelated_certificate_{suffix}",
+            email=f"unrelated_certificate_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        unrelated_user.set_password("TestPass123!")
+        db.session.add(unrelated_user)
+        db.session.commit()
+        with pytest.raises(MarketplaceInvoiceError) as denied:
+            MarketplaceInvoiceService.get_payment_certificate(
+                invoice_id,
+                requesting_user_id=unrelated_user.id,
+            )
+        assert denied.value.code == "access_denied"
+
