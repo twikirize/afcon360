@@ -57,7 +57,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: pamoja-driver-ci-${gh} github.event.pull_request.number || github.ref }}
+  group: pamoja-driver-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -65,22 +65,22 @@ jobs:
     name: Driver branch scope and change classification
     runs-on: ubuntu-24.04
     outputs:
-      shared: ${gh} steps.scope.outputs.shared }}
-      publish_ota: ${gh} steps.scope.outputs.publish_ota }}
+      shared: ${{ steps.scope.outputs.shared }}
+      publish_ota: ${{ steps.scope.outputs.publish_ota }}
     steps:
       - name: Check out full source history
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${gh} github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Reject changes outside the Driver app boundary
         id: scope
         shell: bash
         env:
-          BASE_SHA: ${gh} github.event.pull_request.base.sha || github.event.before || '' }}
-          HEAD_SHA: ${gh} github.event.pull_request.head.sha || github.sha }}
-          EVENT_NAME: ${gh} github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
@@ -183,7 +183,7 @@ jobs:
       - name: Check out Driver source
         uses: actions/checkout@v7
         with:
-          ref: ${gh} github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -266,18 +266,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: pamoja-driver-expo-exports-${gh} github.run_id }}
+          name: pamoja-driver-expo-exports-${{ github.run_id }}
           path: |
-            ${gh} runner.temp }}/driver-android-export/
-            ${gh} runner.temp }}/driver-ios-export/
-            ${gh} runner.temp }}/driver-expo-config.json
+            ${{ runner.temp }}/driver-android-export/
+            ${{ runner.temp }}/driver-ios-export/
+            ${{ runner.temp }}/driver-expo-config.json
           if-no-files-found: warn
           retention-days: 14
 
   shared-compatibility:
     name: Shared mobile package compatibility with User app
     needs: scope
-    if: ${gh} needs.scope.outputs.shared == 'true' }}
+    if: ${{ needs.scope.outputs.shared == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -287,7 +287,7 @@ jobs:
       - name: Check out the exact shared change
         uses: actions/checkout@v7
         with:
-          ref: ${gh} github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -323,7 +323,7 @@ jobs:
   publish-driver-preview-ota:
     name: Publish Driver preview OTA after all tests pass
     needs: [scope, driver-quality, shared-compatibility]
-    if: ${gh} needs.scope.result == 'success' && needs.driver-quality.result == 'success' && (needs.shared-compatibility.result == 'success' || needs.shared-compatibility.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
+    if: ${{ needs.scope.result == 'success' && needs.driver-quality.result == 'success' && (needs.shared-compatibility.result == 'success' || needs.shared-compatibility.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -332,7 +332,7 @@ jobs:
       - name: Verify the trusted Driver branch and Expo credentials
         shell: bash
         env:
-          EXPO_TOKEN: ${gh} secrets.EXPO_TOKEN }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_PROJECT_ID: "4196f859-ddbd-47b1-82e6-8bc441ede17b"
         run: |
           set -euo pipefail
@@ -349,7 +349,7 @@ jobs:
       - name: Check out the exact tested Driver commit
         uses: actions/checkout@v7
         with:
-          ref: ${gh} github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -365,7 +365,7 @@ jobs:
       - name: Publish only to the isolated Driver preview channel
         working-directory: mobile/apps/driver
         env:
-          EXPO_TOKEN: ${gh} secrets.EXPO_TOKEN }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           set -euo pipefail
           export AFCON360_PREVIEW_BUILD=true
@@ -406,11 +406,11 @@ jobs:
     steps:
       - name: Require all applicable Driver checks to pass
         env:
-          SCOPE_RESULT: ${gh} needs.scope.result }}
-          DRIVER_RESULT: ${gh} needs.driver-quality.result }}
-          SHARED_RESULT: ${gh} needs.shared-compatibility.result }}
-          OTA_RESULT: ${gh} needs.publish-driver-preview-ota.result }}
-          PUBLISH_OTA: ${gh} needs.scope.outputs.publish_ota }}
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          DRIVER_RESULT: ${{ needs.driver-quality.result }}
+          SHARED_RESULT: ${{ needs.shared-compatibility.result }}
+          OTA_RESULT: ${{ needs.publish-driver-preview-ota.result }}
+          PUBLISH_OTA: ${{ needs.scope.outputs.publish_ota }}
         run: |
           set -euo pipefail
           [[ "$SCOPE_RESULT" == "success" ]] || { echo "::error::Driver scope check did not pass."; exit 1; }
