@@ -3,6 +3,7 @@ import { ActivityIndicator, AppState, Pressable, Text, View } from "react-native
 import { useRouter } from "expo-router";
 import { palette as basePalette } from "@afcon360/mobile-ui";
 import {
+  PamojaActionButton as ActionButton,
   PamojaEmptyState as EmptyState,
   PamojaScreen as AppScreen,
   PamojaPageHeader as PageHeader,
@@ -82,6 +83,7 @@ export default function Activity() {
   return <AppScreen>
     <PageHeader eyebrow="Your activity" title="Your rides and bookings." description="Your recent ride requests and confirmed transport bookings are loaded from AFCON360." />
     <Panel>
+      <ActionButton label="Book a ride" onPress={() => router.push("/(service)/ride" as never)} />
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <SectionTitle>Recent rides</SectionTitle>
         <Pressable onPress={() => { setLoading(true); void load(); }}><Text style={{ color: palette.greenDark, fontWeight: "800" }}>Refresh</Text></Pressable>
