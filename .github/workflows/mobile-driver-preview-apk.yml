@@ -5,15 +5,19 @@ name: AFCON360 Driver trusted preview APK
 on:
   push:
     branches:
-      - feat/native-driver-workspace-parity-20261109
       - feat/native-driver-app-integration-20261108
     paths:
       - "mobile/apps/driver/app.config.ts"
       - "mobile/apps/driver/eas.json"
       - "mobile/apps/driver/package.json"
+      - "mobile/apps/driver/android/**"
+      - "mobile/apps/driver/ios/**"
+      - "mobile/apps/driver/plugins/**"
+      - "mobile/package.json"
       - "mobile/pnpm-lock.yaml"
       - "mobile/pnpm-workspace.yaml"
-      - "mobile/packages/**"
+      - "mobile/.npmrc"
+      - "mobile/packages/**/package.json"
       - ".easignore"
       - ".github/workflows/mobile-driver-preview-apk.yml"
 
