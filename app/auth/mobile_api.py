@@ -1052,6 +1052,7 @@ def mobile_user_activity():
                 "amount": float(amount) if amount is not None else None,
                 "currency": str(currency) if currency is not None else None,
             },
+            "rated": getattr(booking, "rating", None) is not None,
         })
 
     # Each source is queried newest-first; merge and sort on the server so
