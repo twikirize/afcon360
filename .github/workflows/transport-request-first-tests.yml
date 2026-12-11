@@ -411,6 +411,9 @@ jobs:
               tests/test_transport_admin_canonical_overview.py
               tests/test_url_utils.py
               tests/transport/test_road_distance_service.py
+              # Rider ratings: ownership, validation, driver aggregate locking,
+              # and the native/web API contract run on PostgreSQL 15 and 18.
+              tests/transport/test_rider_booking_rating.py
               tests/test_transport_road_route_preview_frontend.py
               tests/transport/test_ride_request_create.py
               tests/transport/test_driver_offer_contract.py
