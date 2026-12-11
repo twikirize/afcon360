@@ -572,6 +572,21 @@ def test_twin_vehicle_clarification_uses_nullable_fields_without_invalid_status(
     assert vehicle.clarification_requested_at is not None
     assert vehicle.clarification_requested_by == moderator.id
 
+    rejected = _twin(
+        authed,
+        "vehicle",
+        vid,
+        "reject",
+        data={"reason": "Insurance evidence was not supplied"},
+    )
+    assert rejected.status_code == 302
+    db_session.expire_all()
+    vehicle = db_session.get(Vehicle, vid)
+    assert vehicle.status == "rejected"
+    assert vehicle.clarification_reason is None
+    assert vehicle.clarification_requested_at is None
+    assert vehicle.clarification_requested_by is None
+
 
 
 def test_driver_verification_page_receives_selected_driver_context(
