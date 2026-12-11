@@ -49,16 +49,16 @@ def upgrade():
             "processing_enqueued_at": "TIMESTAMP WITH TIME ZONE",
         },
         "media_upload_sessions": {
-            "public_id": "VARCHAR",
+            "public_id": "VARCHAR(64)",
             "uploaded_by": "BIGINT",
-            "status": "VARCHAR",
+            "status": "VARCHAR(20)",
             "expires_at": "TIMESTAMP WITH TIME ZONE",
         },
         "media_upload_chunks": {
             "session_id": "BIGINT",
             "chunk_index": "INTEGER",
-            "storage_key": "VARCHAR",
-            "sha256_hash": "VARCHAR",
+            "storage_key": "VARCHAR(500)",
+            "sha256_hash": "VARCHAR(64)",
         },
     }
 
