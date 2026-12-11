@@ -845,6 +845,7 @@ def mobile_me():
     context = g._afcon360_mobile_auth_context
     user = context["user"]
     from app.auth.context import get_available_contexts
+    from app.auth.email_verification_service import EmailVerificationService
     contexts = []
     try:
         for item in get_available_contexts(user):
