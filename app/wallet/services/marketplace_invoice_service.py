@@ -863,6 +863,10 @@ class MarketplaceInvoiceService:
                 # Payee (cash receipt)
                 elif invoice.cash_received_by_user_id == requesting_user_id:
                     allowed = True
+                # Payee (assigned transport driver). Transport invoices may
+                # reference either the Booking or its originating RideRequest.
+                elif cls._transport_assigned_driver_user_id(invoice) == requesting_user_id:
+                    allowed = True
                 # Platform roles
                 elif hasattr(requestor, 'has_global_role'):
                     try:
@@ -992,6 +996,42 @@ class MarketplaceInvoiceService:
         return data
 
     @classmethod
+    def _transport_assigned_driver_user_id(cls, invoice: MarketplaceInvoice) -> Optional[int]:
+        """Resolve the assigned driver's account for either Transport invoice key.
+
+        Existing invoices can be keyed to a booking reference or to the public
+        ID of the ride request that produced the booking. Only an assigned
+        DriverProfile can view the certificate; a request without a booking or
+        assigned driver grants no access.
+        """
+        if invoice.service_code != "transport":
+            return None
+
+        from app.transport.models import Booking, DriverProfile, RideRequest
+
+        booking = Booking.query.filter_by(
+            booking_reference=invoice.service_reference,
+            is_deleted=False,
+        ).first()
+        if booking is None:
+            ride_request = RideRequest.query.filter_by(
+                public_id=invoice.service_reference,
+                is_deleted=False,
+            ).first()
+            if ride_request is not None:
+                booking = Booking.query.filter_by(
+                    ride_request_id=ride_request.id,
+                    is_deleted=False,
+                ).first()
+
+        if booking is None or not booking.assigned_driver_id:
+            return None
+        driver_profile = db.session.get(DriverProfile, booking.assigned_driver_id)
+        if driver_profile is None:
+            return None
+        return int(driver_profile.user_id)
+
+    @classmethod
     def _resolve_payee(cls, invoice: MarketplaceInvoice) -> Dict[str, Any]:
         """Best-effort resolution of the payee (driver/host/provider)."""
         # 1. Cash receipt directly records driver
@@ -999,18 +1039,14 @@ class MarketplaceInvoiceService:
             driver = cls._serialize_user(invoice.cash_received_by_user_id)
             driver["source"] = "cash_receipt"
             return driver
-        
-        # 2. Try to resolve from service_reference via the owning module
-        # Transport: service_reference = booking_reference → Booking.assigned_driver_id
-        if invoice.service_code == "transport":
-            from app.transport.models import Booking
-            booking = Booking.query.filter_by(booking_reference=invoice.service_reference, is_deleted=False).first()
-            if booking and booking.assigned_driver_id:
-                from app.transport.models import DriverProfile
-                driver_profile = db.session.get(DriverProfile, booking.assigned_driver_id)
-                if driver_profile:
-                    return cls._serialize_user(driver_profile.user_id)
-        
+
+        # 2. Resolve the assigned Transport driver from either supported key.
+        driver_user_id = cls._transport_assigned_driver_user_id(invoice)
+        if driver_user_id is not None:
+            driver = cls._serialize_user(driver_user_id)
+            driver["source"] = "assigned_driver"
+            return driver
+
         # 3. Accommodation/Events: service_reference = booking_id / registration_id
         #    (implement per module as needed)
         
