@@ -836,3 +836,54 @@ def test_T17_admin_vehicle_detail_uses_public_reference(app, admin_client):
         (Vehicle, veh_id),
         (User, user_id),
     )
+
+
+def test_override_notifications_link_to_public_driver_detail_route(
+    app, db_session, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.identity.models.user import User
+    from app.notifications.services import NotificationService
+    from app.transport.services.provider_service import ProviderService
+
+    uid = uuid.uuid4().hex[:8]
+    admin = User(
+        username=f"override_admin_{uid}",
+        email=f"override_admin_{uid}@example.test",
+        is_verified=True,
+        is_active=True,
+    )
+    admin.set_password("TestPass123!")
+    db_session.add(admin)
+    db_session.commit()
+
+    sent = []
+    monkeypatch.setattr(
+        NotificationService,
+        "send",
+        staticmethod(lambda **kwargs: sent.append(kwargs)),
+    )
+
+    driver = SimpleNamespace(
+        id=987654,
+        user_id=987655,
+        driver_code="DRV-PUBLIC-OVERRIDE",
+    )
+    service = ProviderService.__new__(ProviderService)
+
+    with app.app_context():
+        service._notify_override_enabled(driver, "controlled verification", admin.id)
+        service._notify_override_online(driver, "controlled verification", admin.id)
+
+    expected_link = "/transport/admin/drivers/DRV-PUBLIC-OVERRIDE/detail"
+    driver_notifications = [
+        item for item in sent if item.get("user_id") == driver.user_id
+    ]
+    admin_notifications = [
+        item for item in sent if item.get("user_id") == admin.id
+    ]
+    assert len(driver_notifications) == 2
+    assert len(admin_notifications) == 2
+    assert all(item.get("link") == expected_link for item in admin_notifications)
+
