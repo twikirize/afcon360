@@ -88,6 +88,11 @@ logs/
 # -------------------------
 # Backups & Temp Files
 # -------------------------
+# Database dump archives are sensitive data, never source files.
+backups/
+*.dump
+*.dump.*
+*.sql.gz
 backups_today/
 model_backups/
 templates_backup/
