@@ -63,7 +63,7 @@ function registrationPrice(registration: NativeEventRegistration): string {
     : `${registration.amount} ${registration.currency}`;
 }
 
-export default function Events() {
+export default function Events({ dashboardMode = false }: { dashboardMode?: boolean } = {}) {
   const params = useLocalSearchParams<{ query?: string }>();
   const router = useRouter();
   const { user } = useAuth();
@@ -180,15 +180,57 @@ export default function Events() {
     }
   };
 
+  const ticketHistoryPanel = user ? (
+    <Panel>
+            <SectionTitle>Your tickets</SectionTitle>
+            {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>Ticket history is unavailable: {registrationsError}</Text> : null}
+            {registrationsLoading ? <ActivityIndicator color={palette.green} /> : null}
+            {!registrationsLoading && registrations.length ? registrations.map((ticket) => (
+              <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
+                <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.event.name || "Event ticket"}</Text>
+                <Text style={{ color: palette.muted }}>{ticket.ticket_type} · {ticket.registration_reference}</Text>
+                <Text style={{ color: palette.muted }}>{ticket.event.city}, {ticket.event.country}</Text>
+                <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
+                <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                  <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
+                  <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
+                </View>
+                <ActionButton
+                  label={visibleTicket === ticket.registration_reference ? "Hide QR ticket" : "Show QR ticket"}
+                  onPress={() => setVisibleTicket((current) => current === ticket.registration_reference ? null : ticket.registration_reference)}
+                />
+                {visibleTicket === ticket.registration_reference ? (
+                  <View style={{ alignItems: "center", gap: 8, padding: 12 }}>
+                    <Image source={{ uri: ticket.qr_code }} style={{ width: 220, height: 220 }} resizeMode="contain" />
+                    <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.ticket_number}</Text>
+                    <Text style={{ color: palette.muted, fontSize: 12 }}>Present this QR code at the event entrance.</Text>
+                  </View>
+                ) : null}
+              </View>
+            )) : registrationsError || registrationsLoading ? null : (
+              <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
+            )}
+            <ActionButton label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"} disabled={registrationsLoading} onPress={() => void loadRegistrations()} />
+          </Panel>
+  ) : null;
+
   return (
     <AppScreen>
       <PageHeader
-        eyebrow="Events and tickets"
-        title="Be there for the moments."
-        description="Discover published events, check ticket availability and register for free tickets in AFCON360."
+        eyebrow={dashboardMode ? "My events and tickets" : "Events and tickets"}
+        title={dashboardMode ? "Your event dashboard." : "Be there for the moments."}
+        description={dashboardMode
+          ? "Review your registrations and QR tickets, then browse upcoming events."
+          : "Discover published events, check ticket availability and register for tickets in AFCON360."}
       />
 
-      <ServiceHeroAccent serviceKey="events" title="Discover events" subtitle="Search, register, get QR tickets" />
+      <ServiceHeroAccent
+        serviceKey="events"
+        title={dashboardMode ? "Your tickets and events" : "Discover events"}
+        subtitle={dashboardMode ? "Your registrations, QR tickets and event discovery" : "Search, register, get QR tickets"}
+      />
+
+      {dashboardMode ? ticketHistoryPanel : null}
 
       {error ? <Panel><Text style={{ color: "#9A342D", lineHeight: 20 }}>{error}</Text></Panel> : null}
       {notice ? <Panel><Text style={{ color: palette.green, lineHeight: 20, fontWeight: "800" }}>{notice}</Text></Panel> : null}
@@ -290,37 +332,7 @@ export default function Events() {
         />
       )}
 
-      {user ? <Panel>
-        <SectionTitle>Your tickets</SectionTitle>
-        {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>Ticket history is unavailable: {registrationsError}</Text> : null}
-        {registrationsLoading ? <ActivityIndicator color={palette.green} /> : null}
-        {!registrationsLoading && registrations.length ? registrations.map((ticket) => (
-          <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
-            <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.event.name || "Event ticket"}</Text>
-            <Text style={{ color: palette.muted }}>{ticket.ticket_type} · {ticket.registration_reference}</Text>
-            <Text style={{ color: palette.muted }}>{ticket.event.city}, {ticket.event.country}</Text>
-            <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
-            <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-              <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
-              <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
-            </View>
-            <ActionButton
-              label={visibleTicket === ticket.registration_reference ? "Hide QR ticket" : "Show QR ticket"}
-              onPress={() => setVisibleTicket((current) => current === ticket.registration_reference ? null : ticket.registration_reference)}
-            />
-            {visibleTicket === ticket.registration_reference ? (
-              <View style={{ alignItems: "center", gap: 8, padding: 12 }}>
-                <Image source={{ uri: ticket.qr_code }} style={{ width: 220, height: 220 }} resizeMode="contain" />
-                <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.ticket_number}</Text>
-                <Text style={{ color: palette.muted, fontSize: 12 }}>Present this QR code at the event entrance.</Text>
-              </View>
-            ) : null}
-          </View>
-        )) : registrationsError || registrationsLoading ? null : (
-          <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
-        )}
-        <ActionButton label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"} disabled={registrationsLoading} onPress={() => void loadRegistrations()} />
-      </Panel> : null}
+{!dashboardMode ? ticketHistoryPanel : null}
     </AppScreen>
   );
 }
