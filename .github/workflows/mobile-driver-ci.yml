@@ -99,7 +99,7 @@ jobs:
             exit 1
           fi
 
-          changed="$(git diff --name-only --diff-filter=ACMRT "$BASE_SHA...$HEAD_SHA")"
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
           if [[ -z "$changed" ]]; then
             echo "::error::No changed paths were returned for the event."
             exit 1
@@ -323,7 +323,7 @@ jobs:
   publish-driver-preview-ota:
     name: Publish Driver preview OTA after all tests pass
     needs: [scope, driver-quality, shared-compatibility]
-    if: ${{ needs.scope.result == 'success' && needs.driver-quality.result == 'success' && (needs.shared-compatibility.result == 'success' || needs.shared-compatibility.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
+    if: ${{ always() && needs.scope.result == 'success' && needs.driver-quality.result == 'success' && (needs.shared-compatibility.result == 'success' || needs.shared-compatibility.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
