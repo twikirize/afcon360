@@ -907,7 +907,6 @@ def mobile_me():
     context = g._afcon360_mobile_auth_context
     user = context["user"]
     from app.auth.context import get_available_contexts
-    from app.auth.email_verification_service import EmailVerificationService
     contexts = []
     try:
         for item in get_available_contexts(user):
@@ -927,7 +926,7 @@ def mobile_me():
             "username": user.username,
             "display_name": getattr(user, "display_name", None),
             "email": user.email,
-            "email_verified": EmailVerificationService.is_verified(user),
+            "email_verified": getattr(user, "email_verified_at", None) is not None,
             "mfa_enabled": bool(getattr(user, "mfa_enabled", False)),
             "client": context["record"].get("client"),
             "contexts": contexts,
