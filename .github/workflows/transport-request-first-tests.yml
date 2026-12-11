@@ -391,6 +391,8 @@ jobs:
             -c "CREATE DATABASE afcon360_rehearsal_from_prod_test"
           psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
             -c "CREATE DATABASE afcon360_rehearsal_from_test_test"
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
+            -c "CREATE DATABASE afcon360_rehearsal_from_local_test"
 
           verify_revision() {
             local database="$1"
