@@ -226,6 +226,11 @@ jobs:
         working-directory: mobile
         run: pnpm driver:typecheck
 
+      - name: Set up Python for Driver test harness checks
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: Syntax-check the Driver authenticated-journey harness
         working-directory: mobile
         run: python -m py_compile scripts/mobile-driver-e2e-backend.py scripts/verify-driver-authenticated-journey.py
