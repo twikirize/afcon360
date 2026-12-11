@@ -90,12 +90,17 @@ class AuthConfiguration(BaseModel):
     sms_verification_rate_limit = Column(Integer, default=3, nullable=False)  # Per hour
 
     # Moderator OTP Access Configuration
-    moderator_otp_access_enabled = Column(Boolean, default=False, nullable=False)
-    moderator_otp_allowed_roles = Column(JSON, default=lambda: ['super_admin', 'owner'], nullable=False)
-    moderator_otp_audit_retention_days = Column(Integer, default=90, nullable=False)
-    moderator_otp_max_requests_per_hour = Column(Integer, default=10, nullable=False)
-    moderator_otp_require_reason = Column(Boolean, default=True, nullable=False)
-    moderator_otp_notify_user = Column(Boolean, default=True, nullable=False)
+    moderator_otp_access_enabled = Column(Boolean, default=False, server_default='false', nullable=False)
+    moderator_otp_allowed_roles = Column(
+        JSON,
+        default=lambda: ['super_admin', 'owner'],
+        server_default='["super_admin", "owner"]',
+        nullable=False,
+    )
+    moderator_otp_audit_retention_days = Column(Integer, default=90, server_default='90', nullable=False)
+    moderator_otp_max_requests_per_hour = Column(Integer, default=10, server_default='10', nullable=False)
+    moderator_otp_require_reason = Column(Boolean, default=True, server_default='true', nullable=False)
+    moderator_otp_notify_user = Column(Boolean, default=True, server_default='true', nullable=False)
 
     # Audit fields
     updated_by = Column(Integer, ForeignKey('users.id'), nullable=True)

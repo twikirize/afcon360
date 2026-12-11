@@ -2491,9 +2491,17 @@ def drivers_location(id):
 @login_required
 @admin_required
 def drivers_verification(id):
-    """Driver verification details"""
+    """Render the selected driver's verification record for an administrator."""
+    driver_model = DriverProfile.query.filter_by(
+        id=id,
+        is_deleted=False,
+    ).first_or_404()
     logger.info(f"Driver verification {id} accessed by user_id={_uid()}")
-    return _json_or_template("transport/drivers/verification.html", id=id)
+    return _json_or_template(
+        "transport/drivers/verification.html",
+        driver=driver_model,
+        id=id,
+    )
 
 
 # Driver Workspace -- Active Trip derivation (presentation-only).

@@ -1558,7 +1558,7 @@ class ProviderService:
                     channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
                     priority="normal",
                     module="transport",
-                    link=f"/transport/admin/drivers/{driver.id}",
+                    link=f"/transport/admin/drivers/{driver.driver_code}/detail",
                 )
         except Exception as e:
             # Log but don't fail the status update if notification fails
@@ -1612,7 +1612,7 @@ class ProviderService:
                     channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
                     priority="normal",
                     module="transport",
-                    link=f"/transport/admin/drivers/{driver.id}",
+                    link=f"/transport/admin/drivers/{driver.driver_code}/detail",
                 )
         except Exception as e:
             # Log but don't fail the status update if notification fails

@@ -3897,6 +3897,12 @@ def transport_moderate_action(entity_type, entity_id, action):
                 entity.verified_at = datetime.now(timezone.utc)
         elif entity_type == 'vehicle':
             entity.status = 'active'
+            # A clarification is stored in its dedicated nullable fields; do not
+            # encode it in Vehicle.status (VARCHAR(20)). Clear the open request
+            # only after the vehicle is approved.
+            entity.clarification_reason = None
+            entity.clarification_requested_at = None
+            entity.clarification_requested_by = None
             # Add verified_at field if it exists
             if hasattr(entity, 'verified_at'):
                 entity.verified_at = datetime.now(timezone.utc)
@@ -3950,6 +3956,11 @@ def transport_moderate_action(entity_type, entity_id, action):
             _audit_moderation_reason('driver', entity_id, reason)
         elif entity_type == 'vehicle':
             entity.status = 'rejected'
+            # The rejection supersedes any open clarification request. Its
+            # reason is retained in the moderation audit trail above the model.
+            entity.clarification_reason = None
+            entity.clarification_requested_at = None
+            entity.clarification_requested_by = None
             # Add rejection_reason field if it exists
             if hasattr(entity, 'rejection_reason'):
                 entity.rejection_reason = reason
@@ -3997,8 +4008,9 @@ def transport_moderate_action(entity_type, entity_id, action):
                 entity.rejection_reason = f'Clarification requested: {reason}'
             _audit_moderation_reason('driver', entity_id, f'Clarification requested: {reason}')
         elif entity_type == 'vehicle':
-            # Set vehicle status to clarification_requested and store reason
-            entity.status = 'clarification_requested'
+            # Vehicle.status is VARCHAR(20), so the 23-character
+            # 'clarification_requested' value cannot be persisted. The
+            # existing nullable clarification fields are the canonical record.
             entity.clarification_reason = reason
             entity.clarification_requested_at = datetime.now(timezone.utc)
             entity.clarification_requested_by = current_user.id

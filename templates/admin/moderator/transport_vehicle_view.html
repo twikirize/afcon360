@@ -21,7 +21,7 @@
     <p class="page-subheading">License Plate: {{ vehicle.license_plate }} | VIN: {{ vehicle.vin_number or 'N/A' }}</p>
   </div>
   <div class="action-buttons">
-    {% if vehicle.status == 'pending' %}
+    {% if vehicle.status == 'pending' and not vehicle.clarification_requested_at %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='approve') }}" style="display:inline;">
       <button type="submit" class="btn btn-success" onclick="return confirm('Approve this vehicle?')">
         <i class="fas fa-check"></i> Approve Vehicle
@@ -39,7 +39,7 @@
         <i class="fas fa-comment-dots"></i> Request Clarification
       </button>
     </form>
-    {% elif vehicle.status == 'clarification_requested' %}
+    {% elif vehicle.clarification_requested_at %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='approve') }}" style="display:inline;">
       <button type="submit" class="btn btn-success" onclick="return confirm('Approve this vehicle after clarification?')">
         <i class="fas fa-check"></i> Approve After Clarification
@@ -168,13 +168,13 @@
               else 'amber' if vehicle.status == 'pending'
               else 'blue' if vehicle.status == 'maintenance'
               else 'red' if vehicle.status == 'rejected'
-              else 'purple' if vehicle.status == 'clarification_requested'
+              else 'purple' if vehicle.clarification_requested_at
               else 'gray' }} badge-lg">
-              {{ vehicle.status.replace('_', ' ').title() }}
+              {{ 'Clarification requested' if vehicle.clarification_requested_at else vehicle.status.replace('_', ' ').title() }}
             </span>
           </div>
         </div>
-        {% if vehicle.status == 'clarification_requested' and vehicle.clarification_reason %}
+        {% if vehicle.clarification_requested_at and vehicle.clarification_reason %}
         <div class="info-item">
           <div class="info-label">Clarification Requested</div>
           <div class="info-value">
