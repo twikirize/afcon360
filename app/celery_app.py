@@ -87,6 +87,7 @@ def make_celery(app=None):
             "app.tasks.backup_tasks",
             "app.events.tasks",
             "app.tasks.transport_recovery",
+            "app.tasks.transport_expiry",
             "app.tasks.transport_permission_purge",
             "app.tasks.account_closure",
             # add future task modules here
@@ -175,6 +176,12 @@ def make_celery(app=None):
         "transport-permission-purge-expired": {
             "task": "app.tasks.transport_permission_purge.purge_expired_transport_permissions",
             "schedule": 86400.0,  # once per day
+        },
+
+        # --- Transport driver / vehicle document expiry notices (daily) ---
+        "transport-document-expiry-sweep": {
+            "task": "transport.document_expiry_sweep",
+            "schedule": 86400.0,
         },
 
         # --- Account closure finalization (hourly) ---
