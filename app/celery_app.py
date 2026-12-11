@@ -99,6 +99,14 @@ def make_celery(app=None):
 
     # Beat schedule - periodic tasks
     celery.conf.beat_schedule = {
+        "media-process-pending": {
+            "task": "app.media.tasks.process_pending_media",
+            "schedule": 120.0,
+        },
+        "media-cleanup-expired-upload-sessions": {
+            "task": "app.media.tasks.cleanup_expired_upload_sessions",
+            "schedule": 3600.0,
+        },
         "process-webhook-events": {
             "task": "wallet.process_webhook_events",
             "schedule": 60.0,  # every 60 seconds
@@ -268,6 +276,15 @@ def make_celery(app=None):
         # startup instead of failing immediately (e.g. Redis not up yet
         # when a container restarts) ---
         broker_connection_retry_on_startup=True,
+        # Publishers must fail quickly; PostgreSQL keeps the job durable.
+        broker_connection_timeout=0.75,
+        broker_transport_options={
+            "socket_connect_timeout": 0.75,
+            # Longer than Redis BRPOP polling so the single worker stays stable.
+            "socket_timeout": 3.0,
+            "retry_on_timeout": False,
+        },
+        task_publish_retry=False,
 
         # --- sane prod defaults ---
         task_track_started=True,
@@ -298,6 +315,8 @@ def make_celery(app=None):
             "notifications.*":  {"queue": "bulk"},
             "accommodation.*":  {"queue": "bulk"},
             "media.*":          {"queue": "bulk"},
+            # Shared-task inferred names use the fully-qualified module path.
+            "app.media.tasks.*": {"queue": "bulk"},
             "backup.*":         {"queue": "bulk"},
             # Catch-all so a new module is never silently on the wrong queue.
             "*":                {"queue": "default"},
