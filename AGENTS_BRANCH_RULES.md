@@ -1,7 +1,7 @@
-> **ARCHIVED / SCOPE WARNING — 27 November 2026**
-> This is a historical branch-constitution snapshot for the separate React Native User-app checkout at `C:\Users\OBED\Desktop\afcon360-user-dev` only.
-> It does **not** govern the `afcon360_app` backend checkout or this repository's `main` branch. In particular, its statements to “NEVER enter” `afcon360_app` and “No PRs to `main`” must not be applied to backend work in this repository.
-> Treat all branch names, PR numbers, CI gates, and local-state descriptions below as dated historical context; verify current repository policy before acting.
+> **CURRENT POLICY — 11 December 2026**
+> This repository currently has 3 protected branches: `main`, `feat/native-user-app-integration-20261108`, and `feat/native-driver-app-integration-20261108`.
+> Direct commits, force-pushes, and deletions to protected branches are forbidden. Changes must enter them through a pull request unless the explicit rules for that target say otherwise.
+> All branch names, PR numbers, CI gates, and local-state descriptions below remain task-specific historical context; verify current repository policy before acting.
 
 ---
 # AFCON360 React Native User App — Branch Constitution for Agents
@@ -14,15 +14,17 @@
 
 ---
 
-## 1. Branch Structure — Immutable
+## 1. Protected Branch Structure
 
 | Role | Branch | Purpose |
 |------|--------|---------|
-| **Protected Baseline** | `feat/native-user-app-integration-20261108` | Stable integration destination. **Never commit directly.** All changes enter via PR. |
-| **Retained Working Branch** | `reconcile/user-local-files-20261121` | Cumulative development branch. **All active work happens here.** |
-| **Consolidation Route** | PR #128 | Open PR: `reconcile/user-local-files-20261121` → `feat/native-user-app-integration-20261108`. Must pass all required checks before merge. |
+| **Protected Baseline** | `main` | Website/backend integration destination. Force-pushes, deletions, and direct commits are blocked; native app files require the branch-boundary status check. |
+| **Protected Baseline** | `feat/native-user-app-integration-20261108` | Native User integration destination. Force-pushes and deletions are blocked; changes enter through a PR. |
+| **Protected Baseline** | `feat/native-driver-app-integration-20261108` | Native Driver integration destination. Force-pushes and deletions are blocked; changes enter through a PR. |
+| **Task Working Branch** | `reconcile/user-local-files-20261121` | Historical retained branch for the reconciliation task. It is not the universal branch for every repository task. |
+| **Historical Consolidation Route** | PR #128 | Historical PR from `reconcile/user-local-files-20261121` to `feat/native-user-app-integration-20261108`. PR #128 and its status are dated and must be verified rather than assumed current. |
 
-**No other branches** are authorized for User app development. Do not create, push, or merge to any other branch.
+Use an explicitly authorized task or `work/<feature-slug>-YYYYMMDD` branch for new work. Do not create or push branches outside the current task's scope.
 
 ---
 
@@ -30,9 +32,9 @@
 
 | Problem | Solution |
 |---------|----------|
-| Multiple competing branches (`feat/native-mobile-apps-20261104`, `feat/native-user-app-integration-20261108`, `feat/user-offline-first-foundation-20261117`, etc.) caused confusion about which was "main" | Single protected baseline (`feat/native-user-app-integration-20261108`) is the **only** integration target |
-| Work was fragmented across branches, hard to track | Single working branch (`reconcile/user-local-files-20261121`) accumulates **all** cumulative changes |
-| No clear merge gate | PR #128 with **required CI checks** is the only path to baseline |
+| Multiple competing branches (`feat/native-mobile-apps-20261104`, `feat/native-user-app-integration-20261108`, `feat/user-offline-first-foundation-20261117`, etc.) caused confusion about integration targets | Each protected baseline now has an explicit role: `main`, Native User, or Native Driver |
+| Work was fragmented across branches, hard to track | Use a single explicitly authorized task branch for the duration of one task |
+| No clear merge gate | PR review and the required checks for the selected protected target are mandatory |
 | Agents worked in wrong repo (`afcon360_app` instead of `afcon360-user-dev`) | This constitution locks workspace to `C:\Users\OBED\Desktop\afcon360-user-dev` |
 
 ---
@@ -45,15 +47,17 @@ ALWAYS work in: C:\Users\OBED\Desktop\afcon360-user-dev
 NEVER enter:    C:\Users\OBED\Desktop\afcon360_app (or any other directory)
 ```
 
-### 3.2 Branch Discipline
+### 3.2 Protected Branch Rules
 | Action | Rule |
 |--------|------|
-| **Current branch** | Must be `reconcile/user-local-files-20261121` |
-| **Commits** | Make only on `reconcile/user-local-files-20261121` |
-| **Push** | Push only to `origin/reconcile/user-local-files-20261121` |
-| **PR target** | Only PR #128 (or its successor) targeting `feat/native-user-app-integration-20261108` |
-| **Direct commits to baseline** | **FORBIDDEN** — `feat/native-user-app-integration-20261108` is protected |
-| **Merge to baseline** | Only via PR #128 after **all required checks pass** |
+| **Current branch** | Use the branch explicitly assigned to the task. For this User reconciliation task, use `reconcile/user-local-files-20261121`; otherwise use a scoped `work/<feature-slug>-YYYYMMDD` branch. |
+| **Commits** | Commit only to the current task branch. Never commit directly to a protected branch. |
+| **Push** | Push only to `origin` for the current task branch. Never force-push or delete a protected branch. |
+| **PR target** | Target the baseline that owns the change: `feat/native-user-app-integration-20261108` for Native User work, `feat/native-driver-app-integration-20261108` for Native Driver work, or `main` for website/backend work. |
+| **Direct commits to protected branches** | **FORBIDDEN** — `main`, `feat/native-user-app-integration-20261108`, and `feat/native-driver-app-integration-20261108` are protected. |
+| **Merge to protected branches** | Only through a PR after that target's required checks and human review pass. |
+
+The 3 protected branches have distinct purposes and must not be used interchangeably. Do not assume PR #128 is the PR for a new task, and do not push another branch's changes into a protected branch outside the PR workflow.
 
 ### 3.3 Required CI Checks (must pass before PR merge)
 | Check Job | Purpose |
@@ -103,14 +107,15 @@ The local workspace runs a **live Metro + Flask + ADB reverse tunnel** stack:
 ## 5. Agent Workflow — Standard Loop
 
 ```
-1. cd C:\Users\OBED\Desktop\afcon360-user-dev
-2. git status                     # Verify branch + local changes
-3. Do authorized work on reconcile/user-local-files-20261121
+1. cd to the checkout and run git status
+2. Confirm the current task branch; use reconcile/user-local-files-20261121 only for that reconciliation task
+3. Do authorized work on the explicitly assigned task branch
 4. git add <specific files>       # Never 'git add .' blindly
 5. git commit -m "type(scope): message"
-6. git push origin reconcile/user-local-files-20261121
-7. Verify PR #128 checks pass
-8. Merge PR #128 only when ALL required checks green
+6. git push origin <task-branch>
+7. Open a PR targeting the branch that owns the change
+8. Verify that target's required checks pass
+9. Merge only when the PR checks and human review are complete
 ```
 
 ---
@@ -130,9 +135,9 @@ The local workspace runs a **live Metro + Flask + ADB reverse tunnel** stack:
 
 | Command | Purpose |
 |---------|---------|
-| `git branch --show-current` | Confirm on `reconcile/user-local-files-20261121` |
+| `git branch --show-current` | Confirm the explicitly assigned task branch |
 | `git status --short` | See 6 modified + 11 untracked (expected) |
-| `gh pr view 128 --repo twikirize/afcon360 --json statusCheckRollup` | Check PR gates |
+| `gh pr view <number> --repo twikirize/afcon360 --json statusCheckRollup` | Check the current PR gates |
 | `cat metro_status.json` | Verify Metro running |
 
 ---
@@ -158,7 +163,7 @@ GitHub branch protection on that branch requires changes to arrive via pull requ
 
 **Runtime file guard:** never stage `metro_status.json`, `metro_trigger.json`, or other runtime artifacts. Use explicit file paths in `git add`.
 
-**No PRs to `main`** — the native app branch-boundary guard (AGENTS.md §53.3) auto-rejects them.
+**Native app work must not enter `main` without a reviewed PR that passes the branch-boundary guard.** Changes in native app paths are checked by the repository ruleset and will be rejected where the guard is applicable.
 
 ---
 
