@@ -318,10 +318,10 @@ export default function Account() {
         description="Open your AFCON360 activity and available workspaces"
       >
         <WebsiteMenuRow
-          title="Open dashboard"
-          description="View your event schedule, registrations, tickets, activity and discovery feed"
+          title="Open full dashboard"
+          description="Open Home, Events, Wallet, Rides, Stays, Tourism and your account pages in the left-navigation workspace"
           symbol="▦"
-          onPress={() => router.push("/(tabs)/index" as never)}
+          onPress={() => router.push("/(workspace)" as never)}
           external={false}
           last
         />

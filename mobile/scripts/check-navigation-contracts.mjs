@@ -17,6 +17,11 @@ const approved = [
   ["apps/user/app/(service)/settings.tsx", "Linking.openURL(officialDownloadsUrl)", "Open official downloads"],
   ["apps/user/app/(service)/settings.tsx", "WebBrowser.openBrowserAsync(officialDownloadsUrl)", "Open official downloads"],
   ["apps/user/app/(tabs)/explore.tsx", 'WebBrowser.openBrowserAsync(SITE + "/tourism")', "Explore tourism on website"],
+  // Not a website handoff: the dialler. The rider's trip record exposes the
+  // assigned driver's number exactly as /transport/rides/<reference> does, and
+  // handing it to the platform dialler keeps the call off the app's network.
+  ["apps/user/app/(service)/ride-status/[reference].tsx", 'Linking.openURL("tel:" + trip.driverPhone)', "Call your driver"],
+  ["apps/user/src/components/workspace/AccountWebsiteHandoff.tsx", "WebBrowser.openBrowserAsync(target.toString())", "Open on Pamoja website"],
   ["apps/user/app/server-settings.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
   ["apps/user/app/connection.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
 ];
@@ -58,6 +63,34 @@ const nativeInternalRoutes = [
   ["apps/user/app/(service)/ride-status/[reference].tsx", "export default function RideStatusScreen()"],
   ["apps/user/app/(service)/delete-account.tsx", "export default function DeleteAccountScreen()"],
   ["apps/user/app/(service)/adventure.tsx", "export default function Adventure()"],
+
+  // Account workspace mirrors the website's left navigation while reusing
+  // the existing native service screens in the right content pane.
+  ["apps/user/app/(tabs)/account.tsx", 'router.push("/(workspace)" as never)'],
+  ["apps/user/app/(tabs)/account.tsx", 'title="Open full dashboard"'],
+  ["apps/user/app/(tabs)/account.tsx", 'title="Dashboard"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<Slot />'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/events"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/wallet"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/rides"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/stays"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/tourism"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/public-profile"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/account"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/edit-profile"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/settings"'],
+  ["apps/user/app/(workspace)/_layout.tsx", '<Redirect href="/login" />'],
+  ["apps/user/app/(workspace)/index.tsx", 'export { default } from "../(tabs)/index";'],
+  ["apps/user/app/(workspace)/events.tsx", 'export { default } from "../(service)/events";'],
+  ["apps/user/app/(workspace)/wallet.tsx", 'export { default } from "../(tabs)/wallet";'],
+  ["apps/user/app/(workspace)/rides.tsx", 'export { default } from "../(service)/ride";'],
+  ["apps/user/app/(workspace)/stays.tsx", 'export { default } from "../(service)/stays";'],
+  ["apps/user/app/(workspace)/account.tsx", 'export { default } from "../(tabs)/account";'],
+  ["apps/user/app/(workspace)/settings.tsx", 'export { default } from "../(service)/settings";'],
+  ["apps/user/app/(workspace)/tourism.tsx", 'websitePath="/tourism"'],
+  ["apps/user/app/(workspace)/public-profile.tsx", 'websitePath="/profile/me"'],
+  ["apps/user/app/(workspace)/edit-profile.tsx", 'websitePath="/profile/edit"'],
 
   // Discovery/commitment boundary. The web serves these pages to anonymous
   // visitors and fences only the reader's own records, so each screen must
