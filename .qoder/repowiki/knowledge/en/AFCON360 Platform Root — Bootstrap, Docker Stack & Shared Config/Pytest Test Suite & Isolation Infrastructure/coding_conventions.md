@@ -1,6 +1,0 @@
-- Tests use the shared `client`, `authenticated_client`, `admin_client`, `host_client`, `journey`, and `db_session` fixtures from `tests/conftest.py` rather than constructing their own Flask clients or DB sessions.
-- Test data is created inside the test function and committed; the autouse `_isolate_db` fixture automatically rolls back uncommitted work and deletes committed rows inserted during the test.
-- Configuration-only or import-only tests are marked with `@pytest.mark.no_database` to bypass the DB isolation and config-snapshot fixtures.
-- Cross-thread tests that manage their own SQLAlchemy engines are marked `@pytest.mark.threaded` so the row-tracking cleanup does not interfere.
-- Domain-specific fixtures live in a `conftest.py` co-located with the domain package (e.g. `tests/wallet/conftest.py`) and extend the shared root conftest without redefining the base fixtures.
-- Differential/oracle tests compare new behavior against a legacy reference implementation defined inline (e.g. `_legacy_reference`, `_matrix`) within the same test file.

@@ -1,1 +1,0 @@
-Alembic + Flask-Migrate on PostgreSQL; the active chain uses Flask-SQLAlchemy engine discovery compatible with both Flask-SQLAlchemy <3 and >=3; the candidate path uses `sqlalchemy.NullPool` with a 5-second connect timeout and pins PostgreSQL 18.4.

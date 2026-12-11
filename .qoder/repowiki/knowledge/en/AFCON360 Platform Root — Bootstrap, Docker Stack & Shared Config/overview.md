@@ -1,1 +1,0 @@
-Top-level orchestration surface that boots the AFCON360 Flask platform via `app.py`, wires environment-driven config from `config.py`, and defines the Docker Compose stack running web, Celery, PostgreSQL, Redis and Nginx together.

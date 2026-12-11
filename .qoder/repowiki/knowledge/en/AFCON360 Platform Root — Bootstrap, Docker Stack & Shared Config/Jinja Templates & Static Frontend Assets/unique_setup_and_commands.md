@@ -1,1 +1,0 @@
-No build step lives in this module — CSS/JS are served as-is. The only generated artifact is `static/css/generated/global-theme.css`, which is produced by the application's theme pipeline and referenced by `templates/base.html` via `url_for('static', filename='css/generated/global-theme.css')`.

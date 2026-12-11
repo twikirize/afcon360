@@ -1,1 +1,0 @@
-Standalone Python, Bash and PowerShell utilities for database auditing, schema inspection, Alembic migration scaffolding, seeding, role provisioning, CI smoke tests, and pre-release host audits.

@@ -1,1 +1,0 @@
-Flask + Flask-Login + Flask-WTF CSRF + Flask-Migrate (Alembic) + SQLAlchemy + Flask-Limiter + Flask-Caching (Redis/SimpleCache) + Flask-Mail + Flask-SocketIO + Celery (broker/backend = Redis) + Redis + PostgreSQL (libpq pgpass-based passwordless URIs) + Jinja2 with a custom encoding-safe FileSystemLoader + Pillow for image metadata extraction in media processing.

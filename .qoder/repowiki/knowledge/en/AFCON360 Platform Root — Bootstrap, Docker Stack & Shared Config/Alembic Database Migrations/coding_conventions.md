@@ -1,4 +1,0 @@
-- Migration filenames use either a timestamp prefix (`YYYYMMDDHHMMSS_...`) or a short UUID-style hash followed by a descriptive slug.
-- Static baselines are stored as large string constants (e.g. `_SCHEMA_SQL`) inside a single migration file with explicit provenance comments recording source database, Alembic revision, PostgreSQL version, and normalized SHA-256.
-- Environment entry points guard against unsafe targets by raising `RuntimeError` when backend, host, database suffix, or server version does not match the expected policy.
-- Autogeneration configuration centralizes `compare_type=True`, `compare_foreign_key_constraints=True`, `render_as_batch=True`, and `include_object=lambda: True` in `env.py` rather than per-migration.

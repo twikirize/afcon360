@@ -1,9 +1,0 @@
-schema_version: 1
-module_path: templates_and_static
-title: Jinja Templates & Static Frontend Assets
-scope:
-    - templates/
-    - static/
-source_files: []
-depends_on: []
-related_to: []
