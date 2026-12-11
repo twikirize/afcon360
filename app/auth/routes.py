@@ -1211,7 +1211,6 @@ def login():
             # Auto-create profile if missing (for script-created accounts)
             if not profile:
                 from app.profile.models import UserProfile
-                from app.extensions import db
                 profile = UserProfile(
                     user_id=user.public_id,
                     full_name=user.username,

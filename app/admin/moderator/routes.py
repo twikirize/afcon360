@@ -3247,7 +3247,6 @@ def transport_drivers():
     from app.transport.models import DriverProfile
     from app.kyc.models import KycRecord
     from app.admin.models import ContentFlag
-    from app.identity.models.verification import IndividualVerification
     from sqlalchemy.orm import joinedload
     
     # Filters
@@ -3260,9 +3259,9 @@ def transport_drivers():
     
     # Build query with joins for KYC and verification info
     query = db.session.query(DriverProfile).options(
-        joinedload(DriverProfile.user).joinedload('profile'),
-        joinedload(DriverProfile.user).joinedload('verifications'),
-        joinedload(DriverProfile.user).joinedload('kyc_records'),
+        joinedload(DriverProfile.user).joinedload(User.profile),
+        joinedload(DriverProfile.user).joinedload(User.verifications),
+        joinedload(DriverProfile.user).joinedload(User.kyc_records),
     ).filter(DriverProfile.is_deleted == False)
     
     # Verification tier filter
@@ -3614,19 +3613,20 @@ def transport_bookings():
 def view_transport_driver(driver_id):
     """View transport driver details for moderation - comprehensive with KYC, verifications, compliance"""
     from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.admin.models import ContentFlag, ModerationLog
+    from app.admin.models import ContentFlag
     from app.kyc.models import KycRecord
     from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.organisation_member import OrganisationMember
     from app.identity.models.organisation import Organisation
     from app.audit.forensic_audit import ForensicAuditService
+    from sqlalchemy.orm import joinedload
     
     # Load driver with all relationships
     driver = db.session.query(DriverProfile).options(
-        joinedload(DriverProfile.user).joinedload('profile'),
-        joinedload(DriverProfile.user).joinedload('verifications'),
-        joinedload(DriverProfile.user).joinedload('kyc_records'),
-        joinedload(DriverProfile.user).joinedload('documents'),
+        joinedload(DriverProfile.user).joinedload(User.profile),
+        joinedload(DriverProfile.user).joinedload(User.verifications),
+        joinedload(DriverProfile.user).joinedload(User.kyc_records),
+        joinedload(DriverProfile.user).joinedload(User.documents),
     ).filter(DriverProfile.id == driver_id).first_or_404()
     
     # Get driver-related flags
@@ -3658,14 +3658,10 @@ def view_transport_driver(driver_id):
         user_id=driver.user_id
     ).order_by(IndividualVerification.requested_at.desc()).all()
     
-    # Get moderation log entries for this driver
-    moderation_logs = ModerationLog.query.filter(
-        db.or_(
-            ModerationLog.entity_type == 'transport_driver',
-            ModerationLog.entity_type == 'driver',
-        ),
-        db.cast(ModerationLog.entity_id, db.String) == str(driver_id)
-    ).order_by(ModerationLog.created_at.desc()).limit(50).all()
+    # Transport moderation actions live in the forensic audit trail, not
+    # ModerationLog (which is scoped to content_submissions). Keep the template
+    # variable defined so the log panel renders its empty state.
+    moderation_logs = []
     
     # Get forensic audit trail for this driver
     audit_trail = []
@@ -3729,7 +3725,7 @@ def view_transport_driver(driver_id):
 def view_transport_vehicle(vehicle_id):
     """View transport vehicle details for moderation - comprehensive with owner KYC, compliance, history"""
     from app.transport.models import Vehicle, DriverVehicleHistory, Booking, DriverProfile
-    from app.admin.models import ContentFlag, ModerationLog
+    from app.admin.models import ContentFlag
     from app.kyc.models import KycRecord
     from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.organisation_member import OrganisationMember
@@ -3761,7 +3757,10 @@ def view_transport_vehicle(vehicle_id):
         is_deleted=False
     ).order_by(Booking.created_at.desc()).limit(20).all()
     
-    # Get forensic audit trail (ModerationLog is for content submissions only)
+    # ModerationLog is scoped to content_submissions; transport vehicle
+    # moderation is covered by the forensic audit trail below.
+    moderation_logs = []
+
     # Get forensic audit trail
     audit_trail = []
     try:

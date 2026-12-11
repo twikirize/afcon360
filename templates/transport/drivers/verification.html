@@ -53,6 +53,14 @@
           {% if driver.license_verified %}
             Verified {{ driver.license_verified_at.strftime('%d %b %Y') if driver.license_verified_at else '' }}
           {% else %}Awaiting verification{% endif %}
+          {% if not driver.license_verified %}
+            <form action="" method="post" class="w-100" style="margin-top:8px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="action" value="verify_license">
+              <button type="submit" class="btn btn-primary btn-sm w-100" style="font-size:0.75rem;">Verify Licence</button>
+              <small class="text-muted d-block mt-1">Records your review against this driver's licence</small>
+            </form>
+          {% endif %}
           {% if driver.license_expiry %} · Expires {{ driver.license_expiry.strftime('%d %b %Y') }}{% endif %}
         </div>
       </div>
@@ -68,6 +76,14 @@
           {% if driver.police_clearance_verified %}
             Verified {{ driver.police_clearance_date.strftime('%d %b %Y') if driver.police_clearance_date else '' }}
           {% else %}Not submitted{% endif %}
+          {% if not driver.police_clearance_verified %}
+            <form action="" method="post" class="w-100" style="margin-top:8px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="action" value="verify_police">
+              <button type="submit" class="btn btn-primary btn-sm w-100" style="font-size:0.75rem;">Verify Police Clearance</button>
+              <small class="text-muted d-block mt-1">Records your review of the clearance document</small>
+            </form>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -81,6 +97,14 @@
         <div class="vf-desc">
           Status: {{ driver.background_check_status|default('pending')|title }}
           {% if driver.background_check_reference %} · Ref: {{ driver.background_check_reference }}{% endif %}
+          {% if not driver.background_check_status == 'approved' %}
+            <form action="" method="post" class="w-100" style="margin-top:8px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="action" value="verify_background">
+              <button type="submit" class="btn btn-primary btn-sm w-100" style="font-size:0.75rem;">Approve Background Check</button>
+              <small class="text-muted d-block mt-1">Records the background check as reviewed</small>
+            </form>
+          {% endif %}
         </div>
       </div>
     </div>

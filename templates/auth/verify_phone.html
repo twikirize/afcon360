@@ -35,7 +35,7 @@
       {% if not email_verified %}
       <div class="alert alert-warning" role="alert">
         Verify your account email before continuing with phone verification.
-        <a href="{{ url_for('auth.resend_verification') }}">Resend the email verification code</a>.
+        <a href="{{ url_for('auth.verify_email_code') }}">Verify your email</a>.
       </div>
       {% elif phone_verified %}
       <div class="alert alert-success" role="status">

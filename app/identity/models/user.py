@@ -26,7 +26,7 @@
 import json
 import uuid as uuid_lib
 from datetime import datetime, timezone, timedelta
-from typing import List
+from typing import List, Optional
 from sqlalchemy import (
     Column, BigInteger, String, Boolean, DateTime, ForeignKey, JSON,
     Index, UniqueConstraint, CheckConstraint, event, Text, select, false
@@ -232,12 +232,11 @@ class User(UserMixin, ProtectedModel):
     def email_is_verified(self) -> bool:
         """Canonical email-verification flag.
 
-        The ``email_verified_at`` timestamp is the single source of truth.
-        ``email_verified`` (bool) is a derived field and must not be read
-        directly for email-verification decisions. This property exists so
-        templates and routes do not re-implement the rule.
+        Both ``email_verified_at`` (timestamp) and ``email_verified`` (bool) are
+        considered. The timestamp is the primary source of truth for audit/history,
+        while the boolean provides a quick flag. Either being set means verified.
         """
-        return self.email_verified_at is not None
+        return (self.email_verified_at is not None) or (self.email_verified is True)
 
     @property
     def display_name(self) -> str:
@@ -265,6 +264,20 @@ class User(UserMixin, ProtectedModel):
             if profile.full_name:
                 return profile.full_name
         return self.username or self.email or "Unknown"
+
+    @property
+    def legal_name(self) -> Optional[str]:
+        """KYC/legal name from the verified profile, if one is present.
+
+        Use this for identity-critical surfaces where someone must be shown
+        the name on their verified identity document (e.g. a rider seeing
+        their assigned driver). Unlike ``display_name`` this never prefers a
+        self-chosen nickname over the legal name.
+        """
+        profile = getattr(self, "profile", None)
+        if profile is not None and profile.full_name:
+            return profile.full_name
+        return None
 
     @classmethod
     def get_by_public_id(cls, public_uuid: str):

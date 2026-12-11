@@ -54,7 +54,9 @@
 {% endif %}
 
 {% if not is_pane %}
-<div class="t-shell ck-shell">
+{# data-ck-home lets pages that reuse this shell but are not the SPA dashboard
+   turn the pane buttons into real navigation (see the fallback below). #}
+<div class="t-shell ck-shell" data-ck-home="{{ safe_url('transport.driver_dashboard') }}">
 
   <!-- ==================== LEFT PANE — Driver Workspace nav ==================== -->
   <aside class="ck-pane" id="ckPane" aria-label="Driver workspace">
@@ -273,6 +275,30 @@
         if (isMobile()) closePane();
       });
     });
+
+    /* ==================================================
+       Pane nav on non-dashboard pages
+       The [data-ck-nav] buttons are a client-side panel
+       switcher, and the switcher lives only in
+       driver-dashboard.js, which only the dashboard loads.
+       Any other page reusing this shell (go-live checklist,
+       register vehicle, vehicle dashboard/marketplace) has
+       no .ck-panel to switch, so those buttons would be
+       inert. Navigate to the dashboard workspace instead.
+       The dashboard keeps its own in-page switching because
+       this block does not install when panels are present.
+       ================================================== */
+    if (!document.querySelector('.ck-panel')) {
+      var paneHome = document.querySelector('.ck-shell');
+      var homeUrl = paneHome ? paneHome.getAttribute('data-ck-home') : '';
+      if (homeUrl) {
+        document.querySelectorAll('[data-ck-nav]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            window.location.href = homeUrl + '#' + btn.dataset.ckNav;
+          });
+        });
+      }
+    }
 
     // If viewport grows past the drawer breakpoint, reset drawer state
     window.addEventListener('resize', function () {

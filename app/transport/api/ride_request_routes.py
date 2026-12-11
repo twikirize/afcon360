@@ -116,8 +116,11 @@ class RideRequestDetailResource(Resource):
             )
             driver_user = driver.user if driver is not None else None
             data["driver"] = ({
+                # Rider-facing identity uses the KYC/legal name from the
+                # verified profile, never a self-chosen nickname.
                 "display_name": (
-                    getattr(driver_user, "display_name", None)
+                    getattr(driver_user, "legal_name", None)
+                    or getattr(driver_user, "display_name", None)
                     or getattr(driver, "driver_code", None)
                     or "Your driver"
                 ),

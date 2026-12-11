@@ -19,6 +19,18 @@
 .ov-box { padding:16px; background:var(--bg-elevated); border:1px solid var(--border); border-radius:10px; margin:0 0 12px; }
 .ov-active { border-color:var(--amber); background:var(--amber-dim); }
 .ov-warn { font-size:0.78rem; color:var(--text-secondary); line-height:1.5; margin:8px 0 12px; }
+.rv-body { padding:14px; display:flex; flex-direction:column; gap:12px; }
+.rv-note { font-size:0.78rem; color:var(--text-muted); line-height:1.5; }
+.rv-form { border:1px solid var(--border); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; background:var(--bg-elevated); }
+.rv-form-title { font-size:0.78rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; color:var(--text-secondary); }
+.rv-field { font-size:0.78rem; color:var(--text-muted); }
+.rv-field input, .rv-field select { width:100%; margin-top:4px; font-size:0.8rem; padding:6px 8px; border-radius:8px; border:1px solid var(--border); background:var(--bg-elevated); color:var(--text-primary); }
+.rv-btns { display:flex; gap:8px; flex-wrap:wrap; }
+.gate { font-size:0.78rem; }
+.gate-pass { color:var(--green); font-weight:700; }
+.gate-fail { color:var(--red); font-weight:700; }
+.gate-opt { color:var(--text-muted); font-weight:700; }
+.dd-hint { padding:0 14px 9px; font-size:0.74rem; color:var(--text-muted); line-height:1.45; border-bottom:1px solid var(--border); }
 </style>
 {% endblock %}
 
@@ -62,6 +74,152 @@
   </div>
 
   <div style="display:flex; flex-direction:column; gap:16px;">
+    {% if can_review %}
+    <div class="card">
+      <div class="card-header"><span class="card-title">Review decisions</span></div>
+      <div class="dd-row"><span class="dd-k">Compliance status</span>
+        <span class="dd-v">{{ (driver.compliance_status.value if driver.compliance_status else '—')|replace('_',' ')|title }}</span></div>
+      <div class="dd-row"><span class="dd-k">Certification tier</span>
+        <span class="dd-v">{{ (driver.verification_tier.value if driver.verification_tier else '—')|replace('_',' ')|title }}</span></div>
+      <div class="dd-row"><span class="dd-k">Licence on file</span>
+        {# ``license_number`` decrypts only when the stored value carries the enc:
+           marker; a legacy row that was written straight into the column returns
+           raw ciphertext, so the full value is never echoed. The tail is enough to
+           confirm which card a driver submitted (the licence input is maxlength=40). #}
+        {% set lic = driver.license_number %}
+        {% if not lic %}
+          <span class="dd-v">None submitted</span>
+        {% elif lic|length > 40 %}
+          <span class="dd-v">Stored, but not readable (un-decryptable value)</span>
+        {% else %}
+          <span class="dd-v dd-mono">••••{{ lic[-4:] }}</span>
+        {% endif %}</div>
+      <div class="dd-row"><span class="dd-k">Licence expiry</span>
+        <span class="dd-v">{{ driver.license_expiry.strftime('%d %b %Y') if driver.license_expiry else '—' }}</span></div>
+      <div class="dd-row"><span class="dd-k">Licence verified</span>
+        <span class="dd-v">
+          {% if driver.license_verified %}
+            Yes{% if driver.license_verified_at %} · {{ driver.license_verified_at.strftime('%d %b %Y') }}{% endif %}{% if driver.license_verified_by %} · by user #{{ driver.license_verified_by }}{% endif %}
+          {% else %}Not verified{% endif %}
+        </span></div>
+      <div class="dd-row"><span class="dd-k">Assigned vehicle</span>
+        <span class="dd-v">
+          {% if assigned_vehicle %}
+            <a href="{{ url_for('transport_admin.admin_vehicle_detail', vehicle_ref=(assigned_vehicle.qr_code_hash or assigned_vehicle.license_plate)) }}" class="dd-mono">{{ assigned_vehicle.license_plate }}</a>
+            — {{ (assigned_vehicle.status or '—')|replace('_',' ')|title }}{% if not assigned_vehicle.insurance_verified %} · insurance unverified{% endif %}
+          {% else %}<span style="color:var(--text-muted);">None assigned</span>{% endif %}
+        </span></div>
+      {% if vehicle_requirements %}
+      <div class="dd-row" style="align-items:flex-start;">
+        <span class="dd-k">Vehicle checks (dispatch)</span>
+        <span class="dd-v" style="display:block;">
+          {% for req in vehicle_requirements %}
+          <span style="display:block;">
+            {% if req.ok %}<span class="gate-pass">Pass</span>
+            {% elif req.required %}<span class="gate-fail">Fails</span>
+            {% else %}<span class="gate-opt">Not required</span>{% endif %}
+            {{ req.label }}{% if req.hint %} — <span class="dd-hint" style="display:inline;">{{ req.hint }}</span>{% endif %}
+          </span>
+          {% endfor %}
+        </span>
+      </div>
+      {% endif %}
+
+      <div class="rv-body">
+        <p class="rv-note">
+          These are the decisions that clear the go-live gates listed below.
+          Every one of them is written to the audit trail with your identity and
+          the reason you give, which is what the driver is shown when their
+          account is blocked.
+        </p>
+
+        <form class="rv-form" method="post"
+              action="{{ url_for('transport_admin.admin_driver_review', driver_id=driver.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ request.path }}">
+          <span class="rv-form-title">Platform approval</span>
+          <label class="rv-field">Reason (required to reject)
+            <input type="text" name="reason" maxlength="500" placeholder="e.g. licence and insurance documents checked">
+          </label>
+          <div class="rv-btns">
+            <button type="submit" name="action" value="approve" class="btn btn-primary btn-sm">Approve driver</button>
+            <button type="submit" name="action" value="clarify" class="btn btn-secondary btn-sm">Seek clarification</button>
+            <button type="submit" name="action" value="reject" class="btn btn-danger btn-sm">Reject</button>
+          </div>
+        </form>
+
+        <form class="rv-form" method="post"
+              action="{{ url_for('transport_admin.admin_driver_review', driver_id=driver.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ request.path }}">
+          <span class="rv-form-title">Licence verification</span>
+          {% if not driver.license_number %}
+            <p class="rv-note">No licence number is on file, so it cannot be verified yet. The driver must submit it from their profile first.</p>
+          {% elif driver.license_verified %}
+            <div class="rv-btns">
+              <button type="submit" name="action" value="unverify_licence" class="btn btn-danger btn-sm">Revoke licence verification</button>
+            </div>
+          {% else %}
+            <label class="rv-field">Reason (optional)
+              <input type="text" name="reason" maxlength="500" placeholder="e.g. matched against uploaded card">
+            </label>
+            <div class="rv-btns">
+              <button type="submit" name="action" value="verify_licence" class="btn btn-primary btn-sm">Verify licence</button>
+            </div>
+          {% endif %}
+        </form>
+
+        <form class="rv-form" method="post"
+              action="{{ url_for('transport_admin.admin_driver_review', driver_id=driver.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="next" value="{{ request.path }}">
+          <span class="rv-form-title">Certification tier</span>
+          <label class="rv-field">Tier
+            <select name="tier">
+              {% for option in (tier_options or []) %}
+              <option value="{{ option }}" {% if (driver.verification_tier.value if driver.verification_tier else '') == option %}selected{% endif %}>
+                {{ option|replace('_',' ')|title }}
+              </option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="rv-field">Reason (optional)
+            <input type="text" name="reason" maxlength="500">
+          </label>
+          <div class="rv-btns">
+            <button type="submit" name="action" value="set_tier" class="btn btn-secondary btn-sm">Set certification</button>
+          </div>
+        </form>
+
+        <p class="rv-note">
+          Detailed document review (police clearance, background check) lives on
+          <a href="{{ url_for('transport.drivers_verification', id=driver.id) }}">the verification page</a>.
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Go-live gates</span>
+        {% if go_live and go_live.ready %}<span class="badge badge-green">Ready</span>
+        {% else %}<span class="badge badge-amber">Not ready</span>{% endif %}
+      </div>
+      {% for row in (go_live.checks if go_live else []) %}
+      <div class="dd-row gate">
+        <span class="dd-k">{{ row.label }}</span>
+        <span class="dd-v">
+          {% if row.ok %}<span class="gate-pass">Pass</span>
+          {% elif row.required %}<span class="gate-fail">Fails</span>
+          {% else %}<span class="gate-opt">Not required</span>{% endif %}
+        </span>
+      </div>
+      {% if row.hint %}<div class="dd-hint">{{ row.hint }}</div>{% endif %}
+      {% else %}
+      <div class="dd-row"><span class="dd-k">No gates composed</span><span class="dd-v">—</span></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
     <div class="card">
       <div class="card-header">
         <span class="card-title">Admin Online Override</span>
@@ -93,8 +251,11 @@
           <b>What this does:</b> allows this driver to go online while bypassing
           KYC, compliance-approval, licence, and vehicle requirements.
           <br>
-          <b>Use for:</b> testing, controlled rollout, or when the standard
-          verification path is temporarily unavailable.
+          <b>Use for:</b> an outage of the standard verification path, or
+          controlled testing. The supported way to clear these gates is the
+          <b>Review decisions</b> panel above — it records a real, auditable
+          decision that the driver can see. Prefer it, and turn this off as
+          soon as the standard path works again.
           <br>
           <b>Does not bypass:</b> blocked states (suspended / revoked /
           blacklisted) — those must be cleared through the compliance flow.

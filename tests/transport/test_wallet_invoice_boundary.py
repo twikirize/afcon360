@@ -675,3 +675,59 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         )
         assert replay["already_processed"] is True
         assert len(calls) == 1
+
+
+def test_trip_completion_records_cash_receipt_in_one_step(app, test_user):
+    """Completing a cash trip also records the driver's receipt in Wallet."""
+    from datetime import datetime, timezone
+    from app.transport.api.driver_routes import _record_cash_receipt
+    from app.transport.models import (
+        Booking,
+        BookingStatus,
+        Currency,
+        PaymentStatus,
+        ProviderType,
+        ServiceType,
+    )
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        reference = "cash" + uuid.uuid4().hex[:20]
+        invoice = _create_invoice(payer_id, method="cash", amount="25.00", reference=reference)
+        booking = Booking(
+            user_id=payer_id,
+            provider_type=ProviderType.INDIVIDUAL_DRIVER,
+            service_type=ServiceType.ON_DEMAND,
+            pickup_location={"address": "Pickup"},
+            dropoff_location={"address": "Destination"},
+            pickup_time=datetime.now(timezone.utc),
+            passenger_count=1,
+            base_price=25,
+            subtotal=25,
+            total_amount=25,
+            final_price=25,
+            payment_method="cash",
+            payment_status=PaymentStatus.PENDING,
+            status=BookingStatus.COMPLETED,
+            completed_at=datetime.now(timezone.utc),
+            currency=Currency.USD,
+            booking_reference=reference,
+            booking_metadata={"wallet_invoice_id": str(invoice.id)},
+        )
+        db.session.add(booking)
+        db.session.commit()
+        booking_id = booking.id
+
+        profile = SimpleNamespace(id=999_001, user_id=payer_id, driver_code="DRV-CASH-1")
+        result = _record_cash_receipt(booking, profile)
+
+        db.session.expire_all()
+        refreshed = db.session.get(Booking, booking_id)
+        assert result["payment_status"] == "captured"
+        assert refreshed.payment_status == PaymentStatus.CAPTURED
+        receipt = (refreshed.booking_metadata or {}).get("cash_receipt") or {}
+        assert receipt.get("wallet_invoice_id") == str(invoice.id)
+        assert receipt.get("collection_channel") == "direct_cash_to_driver"
+        invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert invoice.status == "cash_received"

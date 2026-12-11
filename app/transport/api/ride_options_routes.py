@@ -47,6 +47,14 @@ _VEHICLE_GROUPS = {
     "bus": ("bus", "Bus"),
 }
 
+# Rider-facing copy for a failed road-route measurement. The provider-level
+# reason stays in the log: a rider is told what they cannot get (a price) and
+# what to do next, never which subsystem failed.
+_ROUTING_UNAVAILABLE_MESSAGE = (
+    "We could not confirm the road route for this journey, so no price can be "
+    "shown yet. Please try again in a moment."
+)
+
 
 def _rate_limit_key():
     """Per-caller rate-limit key shared by the public estimate endpoints.
@@ -217,10 +225,11 @@ class RideOptionsResource(Resource):
         try:
             route = measure_road_route(pickup, dropoff)
         except ServiceUnavailableError as exc:
+            logger.warning("Ride-options road routing unavailable: %s", exc)
             return {
                 "success": False,
                 "code": "ROUTING_UNAVAILABLE",
-                "error": exc.message,
+                "error": _ROUTING_UNAVAILABLE_MESSAGE,
             }, 503
 
         from app.utils.exceptions import ValidationError
@@ -238,7 +247,7 @@ class RideOptionsResource(Resource):
             return {
                 "success": False,
                 "code": "ROUTING_UNAVAILABLE",
-                "error": "A verified driving route could not be prepared. Please try again.",
+                "error": _ROUTING_UNAVAILABLE_MESSAGE,
             }, 503
 
         distance_km = route_snapshot["distance_km"]

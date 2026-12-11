@@ -66,3 +66,13 @@ CHANGELOG*
 # Development-only mobile LAN/USB server discovery — never ship in container images.
 app/api/discovery.py
 app/utils/network.py
+# Development-only verification probe for the driver go-live checklist node.
+# Reads local app state and drives the real request stack; not a product feature.
+verify_golive_checklist.py
+# Development-only verification probe for the transport review console node.
+# Drives the real request stack, mutates then restores two local rows, and appends
+# audit rows; not a product feature.
+verify_transport_review.py
+# Development-only verification probe for the transport driver notification system.
+# Emits notifications, mutates then restores probe rows; not a product feature.
+verify_transport_notifications.py

@@ -427,15 +427,32 @@ class DriverVerificationResource(Resource):
 
 
 class DriverLocationResource(Resource):
-    """GET/POST /api/transport/drivers/<int:driver_id>/location"""
+    """GET/POST /api/transport/drivers/<int:driver_id>/location
+
+    Also served at ``/drivers/me/location`` so the driver workspace can
+    publish its own location without ever receiving an internal database id.
+    """
+
+    @staticmethod
+    def _resolve_driver(driver_id):
+        """Resolve the target driver, honouring the ``me`` self-reference.
+
+        ``me`` resolves strictly from the authenticated user, so a client can
+        never target another driver through the self path.
+        """
+        if str(driver_id).lower() == "me":
+            return DriverProfile.query.filter_by(
+                user_id=current_user.id, is_deleted=False
+            ).first_or_404()
+        return DriverProfile.query.filter_by(
+            id=driver_id, is_deleted=False
+        ).first_or_404()
 
     @admin_required
     def get(self, driver_id):
         """Get driver's last known location"""
         # FIX 1: Exclude soft-deleted drivers
-        driver = DriverProfile.query.filter_by(
-            id=driver_id, is_deleted=False
-        ).first_or_404()
+        driver = self._resolve_driver(driver_id)
         
         return {
             "success": True,
@@ -459,10 +476,8 @@ class DriverLocationResource(Resource):
         from app.auth.helpers import has_global_role
 
         # FIX 1: Exclude soft-deleted drivers
-        driver = DriverProfile.query.filter_by(
-            id=driver_id, is_deleted=False
-        ).first_or_404()
-        
+        driver = self._resolve_driver(driver_id)
+
         data = request.get_json()
         if not data:
             return {"success": False, "error": "JSON body required"}, 400
@@ -575,6 +590,25 @@ class DriverLocationResource(Resource):
             db.session.rollback()
             logger.error(f"Error updating location for driver {driver_id}: {e}", exc_info=True)
             return {"success": False, "error": "Failed to update location"}, 500
+
+
+class DriverMeLocationResource(DriverLocationResource):
+    """POST /api/transport/drivers/me/location
+
+    Self-service location publishing for the authenticated driver. Resolves
+    the driver from the session so the client never needs (or receives) the
+    internal DriverProfile id, then reuses the canonical location contract.
+    """
+
+    def get(self):
+        return {"success": False, "error": "method not allowed"}, 405
+
+    @login_required
+    def post(self):
+        driver = DriverProfile.query.filter_by(
+            user_id=current_user.id, is_deleted=False
+        ).first_or_404()
+        return DriverLocationResource.post(self, driver.id)
 
 
 class DriverCsrfTokenResource(Resource):
@@ -1004,6 +1038,185 @@ _DRIVER_TRIP_ACTIONS = {
 }
 
 
+def _record_cash_receipt(booking, profile):
+    """Confirm a completed cash trip's receipt in Wallet and cache it on Transport.
+
+    Shared by the explicit cash-receipt resource and the trip-complete action.
+    The caller must already hold the booking row lock. Wallet remains the owner
+    of the receipt; Transport updates its cache only after Wallet accepts the
+    matching invoice. Commits on success and raises ``MarketplaceInvoiceError``
+    when Wallet rejects the receipt.
+    """
+    from app.transport.models import PaymentStatus
+    from app.utils.audit import audit_log
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    now = datetime.now(timezone.utc)
+    amount = Decimal(str(booking.final_price or booking.total_amount or 0))
+    currency = str(getattr(booking.currency, "value", booking.currency))
+    booking_reference = booking.booking_reference
+
+    payment_record = (
+        BookingPayment.query.filter_by(booking_id=booking.id)
+        .order_by(BookingPayment.created_at.desc(), BookingPayment.id.desc())
+        .with_for_update()
+        .first()
+    )
+    if payment_record is None:
+        payment_record = BookingPayment(
+            booking_id=booking.id,
+            payment_reference="",
+            amount=amount,
+            currency=booking.currency,
+            payment_method="cash",
+            payment_method_details={"timing": "pay_on_completion"},
+            payment_status=PaymentStatus.PENDING,
+            initiated_at=booking.completed_at or now,
+        )
+        payment_record.generate_payment_reference()
+        db.session.add(payment_record)
+        db.session.flush()
+
+    # Wallet owns the receipt record. Transport may update its cache only
+    # after Wallet accepts the cash receipt for the matching invoice.
+    metadata = dict(booking.booking_metadata or {})
+    raw_invoice_id = payment_record.wallet_invoice_id or metadata.get("wallet_invoice_id")
+    if raw_invoice_id:
+        invoice = MarketplaceInvoiceService.get_invoice(
+            raw_invoice_id, for_update=True
+        )
+    else:
+        invoice = MarketplaceInvoiceService.find_invoice(
+            "transport", booking_reference, for_update=True
+        )
+    if invoice is None:
+        invoice = MarketplaceInvoiceService.create_invoice(
+            idempotency_key="transport-booking:%s" % booking.booking_reference,
+            service_code="transport",
+            service_reference=booking.booking_reference,
+            payer_user_id=booking.user_id,
+            amount=amount,
+            currency=currency,
+            payment_method="cash",
+            settlement_timing="pay_on_completion",
+            metadata={"booking_reference": booking.booking_reference},
+            commit=False,
+        )
+
+    payment_record.wallet_invoice_id = invoice.id
+    metadata["wallet_invoice_id"] = str(invoice.id)
+    booking.booking_metadata = metadata
+    db.session.add(payment_record)
+    db.session.add(booking)
+
+    # Settle against the invoice's own immutable terms. The invoice may have
+    # been created against the ride request reference, not the booking
+    # reference, so passing booking-level terms would be rejected by Wallet's
+    # context validation.
+    invoice_reference = invoice.service_reference
+    invoice_amount = Decimal(str(invoice.amount))
+    invoice_currency = str(invoice.currency)
+    invoice_payer_id = int(invoice.payer_user_id)
+
+    invoice = MarketplaceInvoiceService.mark_due_after_completion(
+        invoice_id=invoice.id,
+        payer_user_id=invoice_payer_id,
+        service_code="transport",
+        service_reference=invoice_reference,
+        amount=invoice_amount,
+        currency=invoice_currency,
+        commit=False,
+    )
+    cash_result = MarketplaceInvoiceService.confirm_cash_receipt(
+        invoice_id=invoice.id,
+        payer_user_id=invoice_payer_id,
+        service_code="transport",
+        service_reference=invoice_reference,
+        amount=invoice_amount,
+        currency=invoice_currency,
+        driver_user_id=int(profile.user_id),
+        driver_profile_id=int(profile.id),
+        driver_code=profile.driver_code,
+        commit=False,
+    )
+    if cash_result.get("status") != "cash_received":
+        raise MarketplaceInvoiceError(
+            "cash_receipt_unverified",
+            "Wallet did not confirm the cash receipt.",
+        )
+
+    # Refresh the invoice to cache Wallet's canonical receipt result.
+    invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
+    canonical_receipt = dict(invoice.receipt_metadata or {})
+    receipt_cache = {
+        "confirmed_by_driver_profile_id": int(canonical_receipt.get("driver_profile_id") or profile.id),
+        "confirmed_by_driver_code": canonical_receipt.get("driver_code") or profile.driver_code,
+        "confirmed_at": canonical_receipt.get("confirmed_at") or now.isoformat(),
+        "amount": str(invoice.amount),
+        "currency": invoice.currency,
+        "wallet_invoice_id": str(invoice.id),
+        "collection_channel": "direct_cash_to_driver",
+    }
+    metadata = dict(booking.booking_metadata or {})
+    metadata["wallet_invoice_id"] = str(invoice.id)
+    metadata["wallet_invoice_status"] = invoice.status
+    metadata["cash_receipt"] = receipt_cache
+    booking.booking_metadata = metadata
+    booking.payment_status = PaymentStatus.CAPTURED
+    booking.payment_captured_at = invoice.cash_received_at or now
+    payment_record.amount = amount
+    payment_record.payment_method = "cash"
+    payment_record.wallet_invoice_id = invoice.id
+    payment_record.payment_status = PaymentStatus.CAPTURED
+    payment_record.captured_at = invoice.cash_received_at or now
+    payment_record.payment_method_details = {
+        **(payment_record.payment_method_details or {}),
+        "timing": "pay_on_completion",
+        "wallet_invoice_id": str(invoice.id),
+        "cash_receipt": receipt_cache,
+    }
+    db.session.add(booking)
+    db.session.add(payment_record)
+    db.session.flush()
+    audit_log(
+        action="transport_cash_payment_received",
+        resource_type="booking",
+        resource_id=booking.id,
+        user_id=int(profile.user_id),
+        details={
+            "booking_reference": booking.booking_reference,
+            "payment_method": "cash",
+            "amount": float(amount),
+            "currency": currency,
+            "wallet_invoice_id": str(invoice.id),
+            "confirmed_by_driver_code": profile.driver_code,
+            "confirmed_at": (invoice.cash_received_at or now).isoformat(),
+        },
+        db_session=db.session,
+    )
+    db.session.commit()
+
+    try:
+        from app.transport.services.booking_service import get_booking_service
+        get_booking_service()._invalidate_booking_caches(booking.id)
+    except Exception:
+        logger.warning(
+            "Payment cache invalidation failed for %s",
+            booking_reference, exc_info=True,
+        )
+
+    return {
+        "booking_reference": booking_reference,
+        "payment_status": "captured",
+        "amount": float(amount),
+        "currency": currency,
+        "captured_at": (invoice.cash_received_at or now).isoformat(),
+    }
+
+
 def _execute_driver_trip_action(booking, profile, action, actor):
     """Canonical driver-side lifecycle execution (shared by the internal-id
     and reference-keyed trip resources).
@@ -1242,6 +1455,22 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                         )
                 db.session.expire_all()
                 refreshed = db.session.get(Booking, booking_id)
+                if refreshed is not None and method == "cash":
+                    # Cash is collected at drop-off, so completing the trip also
+                    # records the driver's receipt in Wallet in the same action.
+                    # Wallet stays authoritative: if it rejects the receipt the
+                    # trip remains COMPLETED with cash still pending.
+                    try:
+                        receipt = _record_cash_receipt(refreshed, profile)
+                        result["cash_receipt"] = receipt
+                    except Exception:
+                        db.session.rollback()
+                        logger.warning(
+                            "Trip %s completed but cash receipt remains unconfirmed",
+                            refreshed.booking_reference, exc_info=True,
+                        )
+                    db.session.expire_all()
+                    refreshed = db.session.get(Booking, booking_id)
                 if refreshed is not None:
                     result["payment_method"] = refreshed.payment_method
                     result["payment_status"] = str(
@@ -1252,7 +1481,7 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                     )
                     if method == "cash" and result["payment_due_at_trip_end"]:
                         result["payment_instruction"] = (
-                            "Confirm cash receipt separately after the rider pays."
+                            "Cash receipt could not be confirmed; ask the rider to complete payment, then confirm it from the trip screen."
                         )
                     elif method not in ("cash", "wallet") and result["payment_due_at_trip_end"]:
                         result["payment_instruction"] = (
@@ -1399,144 +1628,11 @@ class DriverTripPaymentResource(Resource):
         if booking.payment_status != PaymentStatus.PENDING:
             return {"success": False, "error": "payment is not awaiting cash receipt"}, 409
 
-        now = datetime.now(timezone.utc)
-        amount = Decimal(str(booking.final_price or booking.total_amount or 0))
-        currency = str(getattr(booking.currency, "value", booking.currency))
         from app.wallet.services.marketplace_invoice_service import (
             MarketplaceInvoiceError,
-            MarketplaceInvoiceService,
         )
         try:
-            payment_record = (
-                BookingPayment.query.filter_by(booking_id=booking.id)
-                .order_by(BookingPayment.created_at.desc(), BookingPayment.id.desc())
-                .with_for_update()
-                .first()
-            )
-            if payment_record is None:
-                payment_record = BookingPayment(
-                    booking_id=booking.id,
-                    payment_reference="",
-                    amount=amount,
-                    currency=booking.currency,
-                    payment_method="cash",
-                    payment_method_details={"timing": "pay_on_completion"},
-                    payment_status=PaymentStatus.PENDING,
-                    initiated_at=booking.completed_at or now,
-                )
-                payment_record.generate_payment_reference()
-                db.session.add(payment_record)
-                db.session.flush()
-
-            # Wallet owns the receipt record. Transport may update its cache only
-            # after Wallet accepts the cash receipt for the matching invoice.
-            metadata = dict(booking.booking_metadata or {})
-            raw_invoice_id = payment_record.wallet_invoice_id or metadata.get("wallet_invoice_id")
-            if raw_invoice_id:
-                invoice = MarketplaceInvoiceService.get_invoice(
-                    raw_invoice_id, for_update=True
-                )
-            else:
-                invoice = MarketplaceInvoiceService.find_invoice(
-                    "transport", booking_reference, for_update=True
-                )
-            if invoice is None:
-                invoice = MarketplaceInvoiceService.create_invoice(
-                    idempotency_key="transport-booking:%s" % booking.booking_reference,
-                    service_code="transport",
-                    service_reference=booking.booking_reference,
-                    payer_user_id=booking.user_id,
-                    amount=amount,
-                    currency=currency,
-                    payment_method="cash",
-                    settlement_timing="pay_on_completion",
-                    metadata={"booking_reference": booking.booking_reference},
-                    commit=False,
-                )
-
-            payment_record.wallet_invoice_id = invoice.id
-            metadata["wallet_invoice_id"] = str(invoice.id)
-            booking.booking_metadata = metadata
-            db.session.add(payment_record)
-            db.session.add(booking)
-
-            invoice = MarketplaceInvoiceService.mark_due_after_completion(
-                invoice_id=invoice.id,
-                payer_user_id=booking.user_id,
-                service_code="transport",
-                service_reference=booking_reference,
-                amount=amount,
-                currency=currency,
-                commit=False,
-            )
-            cash_result = MarketplaceInvoiceService.confirm_cash_receipt(
-                invoice_id=invoice.id,
-                payer_user_id=booking.user_id,
-                service_code="transport",
-                service_reference=booking_reference,
-                amount=amount,
-                currency=currency,
-                driver_user_id=int(profile.user_id),
-                driver_profile_id=int(profile.id),
-                driver_code=profile.driver_code,
-                commit=False,
-            )
-            if cash_result.get("status") != "cash_received":
-                raise MarketplaceInvoiceError(
-                    "cash_receipt_unverified",
-                    "Wallet did not confirm the cash receipt.",
-                )
-
-            # Refresh the invoice to cache Wallet's canonical receipt result.
-            invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
-            canonical_receipt = dict(invoice.receipt_metadata or {})
-            receipt_cache = {
-                "confirmed_by_driver_profile_id": int(canonical_receipt.get("driver_profile_id") or profile.id),
-                "confirmed_by_driver_code": canonical_receipt.get("driver_code") or profile.driver_code,
-                "confirmed_at": canonical_receipt.get("confirmed_at") or now.isoformat(),
-                "amount": str(invoice.amount),
-                "currency": invoice.currency,
-                "wallet_invoice_id": str(invoice.id),
-                "collection_channel": "direct_cash_to_driver",
-            }
-            metadata = dict(booking.booking_metadata or {})
-            metadata["wallet_invoice_id"] = str(invoice.id)
-            metadata["wallet_invoice_status"] = invoice.status
-            metadata["cash_receipt"] = receipt_cache
-            booking.booking_metadata = metadata
-            booking.payment_status = PaymentStatus.CAPTURED
-            booking.payment_captured_at = invoice.cash_received_at or now
-            payment_record.amount = amount
-            payment_record.payment_method = "cash"
-            payment_record.wallet_invoice_id = invoice.id
-            payment_record.payment_status = PaymentStatus.CAPTURED
-            payment_record.captured_at = invoice.cash_received_at or now
-            payment_record.payment_method_details = {
-                **(payment_record.payment_method_details or {}),
-                "timing": "pay_on_completion",
-                "wallet_invoice_id": str(invoice.id),
-                "cash_receipt": receipt_cache,
-            }
-            db.session.add(booking)
-            db.session.add(payment_record)
-            db.session.flush()
-            audit_log(
-                action="transport_cash_payment_received",
-                resource_type="booking",
-                resource_id=booking.id,
-                user_id=current_user.id,
-                details={
-                    "booking_reference": booking.booking_reference,
-                    "payment_method": "cash",
-                    "amount": float(amount),
-                    "currency": currency,
-                    "wallet_invoice_id": str(invoice.id),
-                    "confirmed_by_driver_code": profile.driver_code,
-                    "confirmed_at": (invoice.cash_received_at or now).isoformat(),
-                },
-                db_session=db.session,
-            )
-            db.session.commit()
+            receipt = _record_cash_receipt(booking, profile)
         except MarketplaceInvoiceError as exc:
             db.session.rollback()
             logger.warning(
@@ -1553,22 +1649,7 @@ class DriverTripPaymentResource(Resource):
             logger.exception("Cash receipt confirmation failed for %s", booking_reference)
             return {"success": False, "error": "Could not record cash receipt"}, 503
 
-        try:
-            from app.transport.services.booking_service import get_booking_service
-            get_booking_service()._invalidate_booking_caches(booking.id)
-        except Exception:
-            logger.warning("Payment cache invalidation failed for %s", booking_reference, exc_info=True)
-
-        return {
-            "success": True,
-            "data": {
-                "booking_reference": booking_reference,
-                "payment_status": "captured",
-                "amount": float(booking.final_price or booking.total_amount or 0),
-                "currency": str(getattr(booking.currency, "value", booking.currency)),
-                "captured_at": now.isoformat(),
-            },
-        }, 200
+        return {"success": True, "data": receipt}, 200
 
 
 class DriverStatusResource(Resource):

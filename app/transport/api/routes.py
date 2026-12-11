@@ -37,6 +37,7 @@ def register_api_resources(api):
         DriverDetailResource,
         DriverVerificationResource,
         DriverLocationResource,
+        DriverMeLocationResource,
         DriverCsrfTokenResource,
         DriverHistoryResource,
         DriverOfferListResource,
@@ -124,6 +125,8 @@ def register_api_resources(api):
     safe_add_resource(DriverVerificationResource, "/drivers/<int:driver_id>/verification",
                      endpoint="driver_verification")
     safe_add_resource(DriverLocationResource, "/drivers/<int:driver_id>/location", endpoint="driver_location")
+    # Self-service location publishing without exposing the internal driver id.
+    safe_add_resource(DriverMeLocationResource, "/drivers/me/location", endpoint="driver_me_location")
     # CSRF token refresh for long-lived authenticated pages (token expiry recovery)
     safe_add_resource(DriverCsrfTokenResource, "/csrf-token", endpoint="transport_csrf_token")
     safe_add_resource(DriverHistoryResource, "/drivers/<int:driver_id>/history", endpoint="driver_history")

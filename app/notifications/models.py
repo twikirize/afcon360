@@ -72,6 +72,30 @@ class NotificationType(str, enum.Enum):
     BOOKING_UPDATE = "booking_update"
     DRIVER_ASSIGNED = "driver_assigned"
 
+    # Transport - driver review, eligibility and document lifecycle.
+    # Values mirror the review console's audit action strings (driver_approved,
+    # driver_rejected, driver_verify_license, ...) so one vocabulary serves both
+    # the audit trail and the inbox. `ck_notifications_type` is generated from
+    # this enum by _notification_type_check(), so an existing database needs a
+    # migration before it accepts these values (scripts/sync_check_constraints.py).
+    DRIVER_APPROVED = "driver_approved"
+    DRIVER_REJECTED = "driver_rejected"
+    DRIVER_CLARIFICATION_REQUESTED = "driver_clarification_requested"
+    DRIVER_SUSPENDED = "driver_suspended"
+    DRIVER_REINSTATED = "driver_reinstated"
+    DRIVER_CERTIFICATION_CHANGED = "driver_certification_changed"
+    DRIVER_LICENSE_VERIFIED = "driver_license_verified"
+    DRIVER_LICENSE_UNVERIFIED = "driver_license_unverified"
+    DRIVER_LICENSE_EXPIRING = "driver_license_expiring"
+    DRIVER_LICENSE_EXPIRED = "driver_license_expired"
+    DRIVER_ELIGIBLE = "driver_eligible"
+    DRIVER_NOT_ELIGIBLE = "driver_not_eligible"
+    VEHICLE_APPROVED = "vehicle_approved"
+    VEHICLE_REJECTED = "vehicle_rejected"
+    VEHICLE_SUSPENDED = "vehicle_suspended"
+    VEHICLE_CLARIFICATION_REQUESTED = "vehicle_clarification_requested"
+    VEHICLE_DOCUMENT_EXPIRING = "vehicle_document_expiring"
+
     # Events
     EVENT_REGISTERED = "event_registered"
     EVENT_REMINDER = "event_reminder"

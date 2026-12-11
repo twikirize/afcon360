@@ -13,7 +13,7 @@
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
           {% for category, msg in messages %}
-            <div class="alert alert-{{ 'danger' if category == 'danger' else ('success' if category == 'success' else 'info') }}" role="alert">
+            <div class="alert alert-{{ 'danger' if category == 'danger' else ('success' if category == 'success' else 'info') }}" role="alert" data-flash-category="{{ category }}">
               {{ msg }}
             </div>
           {% endfor %}
@@ -69,6 +69,29 @@
         document.getElementById('verify-form').submit();
       }
     });
+  }
+
+  // Check for success flash message and close window if verified
+  var successAlert = document.querySelector('.alert-success[data-flash-category="success"]');
+  if (successAlert && successAlert.textContent.includes('verified')) {
+    // Give user a moment to see the success message
+    setTimeout(function() {
+      if (window.opener) {
+        window.opener.postMessage({type: 'email-verified', success: true}, '*');
+        window.close();
+      } else {
+        // Not in a popup, redirect to dashboard or profile
+        window.location.href = '{{ url_for("profile.account_overview") }}';
+      }
+    }, 1500);
+  }
+
+  // Check for error flash message and keep form visible
+  var errorAlert = document.querySelector('.alert-danger[data-flash-category="danger"]');
+  if (errorAlert) {
+    // Form stays visible for retry
+    var form = document.getElementById('verify-form');
+    if (form) form.style.display = 'block';
   }
 })();
 </script>

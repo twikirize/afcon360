@@ -300,6 +300,82 @@ def test_native_protected_endpoints_reject_browser_cookie_without_bearer(client)
         assert response.get_json()["code"] == "mobile_auth_required"
 
 
+def _stub_native_me_bearer(monkeypatch, user):
+    """Install the context _bearer_required() would have stored on g."""
+    from app.auth import context as auth_context
+    from app.auth import mobile_api
+
+    context = {
+        "user": user,
+        "record": {"session_id": "device-session-me-601", "client": "user"},
+    }
+    monkeypatch.setattr(
+        mobile_api,
+        "require_mobile_context",
+        lambda expected_client=None: (context, None),
+    )
+    # The profile contract must not depend on live Identity rows: an unresolvable
+    # context list returns 503 before the view reaches its response body.
+    monkeypatch.setattr(auth_context, "get_available_contexts", lambda user_arg: [])
+    return context
+
+
+def test_native_me_resolves_email_verification_for_a_verified_member(client, monkeypatch):
+    from datetime import datetime, timezone
+
+    user = SimpleNamespace(
+        id=601,
+        public_id="me-user-verified",
+        username="me_verified_user",
+        display_name="Verified Member",
+        email="me-verified@example.test",
+        email_verified_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        mfa_enabled=False,
+    )
+    _stub_native_me_bearer(monkeypatch, user)
+
+    response = client.get(
+        "/api/mobile/v1/auth/me",
+        headers={"Authorization": "Bearer test-mobile-access-token"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["success"] is True
+    assert body["data"]["public_id"] == "me-user-verified"
+    assert body["data"]["username"] == "me_verified_user"
+    assert body["data"]["email"] == "me-verified@example.test"
+    assert body["data"]["email_verified"] is True
+    assert body["data"]["mfa_enabled"] is False
+    assert body["data"]["client"] == "user"
+    assert body["data"]["contexts"] == []
+
+
+def test_native_me_reports_unverified_from_the_canonical_timestamp(client, monkeypatch):
+    user = SimpleNamespace(
+        id=602,
+        public_id="me-user-unverified",
+        username="me_unverified_user",
+        display_name=None,
+        email="me-unverified@example.test",
+        email_verified_at=None,
+        mfa_enabled=True,
+    )
+    _stub_native_me_bearer(monkeypatch, user)
+
+    response = client.get(
+        "/api/mobile/v1/auth/me",
+        headers={"Authorization": "Bearer test-mobile-access-token"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    body = response.get_json()
+    # email_verified_at is the single source of truth, not the derived booleans.
+    assert body["data"]["email_verified"] is False
+    assert body["data"]["mfa_enabled"] is True
+    assert body["data"]["display_name"] is None
+
+
 def test_native_refresh_rejects_missing_token_and_fails_closed_on_store_outage(client, monkeypatch):
     from app.auth import mobile_api
 

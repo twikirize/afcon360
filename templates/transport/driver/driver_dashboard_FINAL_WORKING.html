@@ -300,7 +300,7 @@ html.ck-js .ck-panel:not(.ck-active) { display: none; }
 
 {% block content %}
 <div id="driverDashboard"
-     data-driver-id="{{ driver_profile.id if driver_profile else '' }}"
+     data-driver-code="{{ driver_profile.driver_code if driver_profile else '' }}"
      data-csrf="{{ raw_csrf_token }}"
      data-ping-interval="{{ ping_interval_seconds|default(120) }}"
      data-is-online="{{ '1' if driver_profile and driver_profile.is_online else '0' }}"

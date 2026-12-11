@@ -391,12 +391,18 @@ class TestGoLiveRulePreservation:
             ).first()
             checklist = can_go_live(profile)
 
+        # Composition is asserted here on purpose: the workspace consolidation
+        # must not have changed it.  The seven keys below are the merged gate
+        # set adopted in the transport review-console node -- licence presence,
+        # expiry and the operator verification decision form ONE gate, and
+        # vehicle assignment plus document verification form ONE gate.
         assert [c.key for c in checklist.checks] == [
             "profile",
             "kyc",
             "blocked",
             "approval",
             "licence",
+            "verification_tier",
             "vehicle",
         ]
         assert checklist.ready is False

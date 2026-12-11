@@ -114,6 +114,56 @@ def transport_admin_required(f):
 
 
 # -------------------------------
+# Transport review (operator) gate
+# -------------------------------
+# The people who may decide whether a driver or vehicle is legitimate.
+# Driver approval, licence verification, certification and vehicle moderation
+# were previously split across three inconsistent gates
+# (``transport_admin_required``, ``role_required("admin")``, ``admin_required``),
+# which left ``compliance_officer`` and ``moderator`` out of the transport admin
+# pages entirely and ``transport_admin`` out of the licence-verification page.
+TRANSPORT_REVIEWER_ROLES = (
+    "owner",
+    "super_admin",
+    "admin",
+    "transport_admin",
+    "compliance_officer",
+    "moderator",
+)
+
+
+def can_review_transport(user):
+    """Whether ``user`` may record transport driver/vehicle review decisions.
+
+    Single source of truth for the route guards below *and* for templates: a
+    hidden button is never an authorization boundary, so every write re-checks
+    this server-side.  Fails closed.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+
+    from app.auth.helpers import has_global_role
+
+    try:
+        return bool(has_global_role(user, *TRANSPORT_REVIEWER_ROLES))
+    except Exception:
+        return False
+
+
+def transport_reviewer_required(f):
+    """Restrict transport review consoles to the reviewer roles."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if not current_user.is_authenticated:
+            abort(403)
+        if not can_review_transport(current_user):
+            flash("You do not have permission to review transport providers.", "danger")
+            return redirect(url_for("transport.home"))
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+# -------------------------------
 # Feature decorator
 # -------------------------------
 def transport_feature_enabled(feature_name):

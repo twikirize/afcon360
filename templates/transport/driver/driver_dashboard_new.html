@@ -43,7 +43,7 @@
 </head>
 <body>
 <div class="dd-shell" id="ddShell" 
-     data-driver-id="{{ driver_profile.id if driver_profile else '' }}"
+     data-driver-code="{{ driver_profile.driver_code if driver_profile else '' }}"
      data-csrf="{{ raw_csrf_token }}"
      data-ping-interval="{{ ping_interval_seconds|default(30000) }}"
      data-is-online="{{ '1' if driver_profile and driver_profile.is_online else '0' }}"

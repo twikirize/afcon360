@@ -1961,7 +1961,7 @@
           !isFinite(Number(data.distance_km)) ||
           !isFinite(Number(data.duration_s)) ||
           !Array.isArray(data.route_geometry) || !data.route_geometry.length) {
-        return optionsError('We could not verify a road route for this journey. Please try again.');
+        return optionsError('', 'ROUTING_UNAVAILABLE');
       }
       state.distanceKm = data.distance_km;
       renderTripNote(data);
@@ -2013,12 +2013,18 @@
   }
 
   function optionsError(message, code){
-    var errorText = code === 'NO_SUPPLY'
-      ? ((typeof message === 'string' && message.trim()) ? message :
-        'No eligible vehicle is currently available for this pickup. Try another pickup or check again shortly.')
-      : ((typeof message === 'string' && message.trim())
-        ? message
-        : 'We couldn\'t reach the ride service. Please retry.');
+    var serverText = (typeof message === 'string' && message.trim()) ? message : '';
+    var errorText;
+    if (code === 'ROUTING_UNAVAILABLE') {
+      // A price needs one confirmed road route, so there is nothing to quote.
+      // The server's routing detail is operator-facing and must not be shown.
+      errorText = 'We could not confirm the road route for this journey, so no price can be shown yet. Please try again in a moment.';
+    } else if (code === 'NO_SUPPLY') {
+      errorText = serverText ||
+        'No eligible vehicle is currently available for this pickup. Try another pickup or check again shortly.';
+    } else {
+      errorText = serverText || 'We couldn\'t reach the ride service. Please retry.';
+    }
     var retry = code === 'OUTSIDE_SERVICE_AREA' ? '' :
       ' <button type="button" class="bolt-retry" id="retryBtn">Retry</button>';
     optionsBox.innerHTML =

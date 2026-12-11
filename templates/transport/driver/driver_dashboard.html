@@ -301,7 +301,7 @@
 
 {% block content %}
 <div id="driverDashboard"
-     data-driver-id="{{ driver_profile.id if driver_profile else '' }}"
+     data-driver-code="{{ driver_profile.driver_code if driver_profile else '' }}"
      data-csrf="{{ raw_csrf_token }}"
      data-ping-interval="{{ ping_interval_seconds|default(120) }}"
      data-is-online="{{ '1' if driver_profile and driver_profile.is_online else '0' }}"
@@ -616,28 +616,35 @@
     </div>
   </div>
   {% elif go_live %}
+  {# Compact summary only. The full, actionable checklist (reason + fix per
+     gate, moderation decision text, licence self-service) lives on
+     transport.driver_go_live_checklist. #}
+  {% set outstanding_count = go_live_outstanding | length %}
   <div class="ck-focus ck-focus--req">
     <div class="ck-focus-top">
       <span class="ck-pill ck-pill--amber"><i class="fa-solid fa-rocket"></i> Requirements</span>
-      <span class="ck-focus-phase">Go-live checklist</span>
+      <span class="ck-focus-phase">{{ outstanding_count }} item{{ '' if outstanding_count == 1 else 's' }} outstanding</span>
     </div>
-    <h2 class="ck-focus-title">Ready to go live</h2>
-    <div class="ck-focus-sub"><span>Complete the items below to go online and start accepting rides:</span></div>
+    <h2 class="ck-focus-title">Not ready to go live yet</h2>
+    <div class="ck-focus-sub"><span>Complete these before you can go online and accept rides:</span></div>
     <ul class="ck-focus-checks">
-      {% for check in go_live.checks %}
-      <li class="ck-check {{ 'ck-check--ok' if check.ok else 'ck-check--bad' }}">
-        <i class="fa-solid {{ 'fa-circle-check' if check.ok else 'fa-circle-xmark' }}"></i>
-        <div>
-          <div class="ck-check-label">{{ check.label }}</div>
-          {% if not check.ok and check.hint %}<div class="ck-check-hint">{{ check.hint }}</div>{% endif %}
-        </div>
+      {% for item in go_live_outstanding[:3] %}
+      <li class="ck-check ck-check--bad">
+        <i class="fa-solid fa-circle-xmark"></i>
+        <div><div class="ck-check-label">{{ item.label }}</div></div>
       </li>
       {% endfor %}
+      {% if outstanding_count > 3 %}
+      <li class="ck-check">
+        <i class="fa-solid fa-ellipsis" style="color:var(--text-muted);"></i>
+        <div><div class="ck-check-hint">+{{ outstanding_count - 3 }} more — open the full checklist</div></div>
+      </li>
+      {% endif %}
     </ul>
     <div class="ck-focus-actions" style="margin-top:14px;">
-      <button type="button" class="btn btn-secondary btn-sm" data-ck-nav="account">
+      <a href="{{ safe_url('transport.driver_go_live_checklist') }}" class="btn btn-primary btn-sm">
         <i class="fa-solid fa-list-check"></i> Open checklist
-      </button>
+      </a>
     </div>
   </div>
   {% else %}
@@ -671,7 +678,7 @@
         <div class="telemetry-item">
           <span class="telemetry-label">Coordinates</span>
           <span class="telemetry-value coords" data-lat="{{ driver_profile.last_location.get('latitude') }}" data-lng="{{ driver_profile.last_location.get('longitude') }}">
-            <span class="coords-hidden">{{ driver_profile.last_location.get('latitude')|round(6) }}, {{ driver_profile.last_location.get('longitude')|round(6) }}</span>
+            <span class="coords-hidden">{{ (driver_profile.last_location.get('latitude') or 0)|round(6) }}, {{ (driver_profile.last_location.get('longitude') or 0)|round(6) }}</span>
             <button type="button" class="btn btn-ghost btn-xs coords-toggle" aria-label="Show coordinates">
               <i class="fa-solid fa-map-pin"></i> Show
             </button>
@@ -1209,33 +1216,533 @@
 
 {# ============================ EARNINGS ============================ #}
 <section class="ck-panel" data-panel="earnings" aria-label="Earnings and performance">
-  <div class="ck-col">
-    <div class="card ws-card">
-      <div class="card-header"><span class="card-title"><i class="fa-solid fa-sack-dollar"></i> Total captured earnings</span></div>
-      <div style="padding:20px 16px;">
-        <div style="font-family:var(--font-display);font-size:1.7rem;font-weight:800;color:var(--green);">
-          UGX {{ '%.0f'|format(earnings|float) if earnings else '0' }}
+  <style nonce="{{ csp_nonce }}">
+    .earnings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+      padding: 0 4px;
+    }
+    .earnings-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .earnings-title i {
+      font-size: 1.3rem;
+      color: var(--green);
+    }
+    .earnings-title h2 {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .earnings-subtitle {
+      margin: 2px 0 0;
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+    .period-selector {
+      display: flex;
+      gap: 6px;
+      background: var(--bg-surface-alt);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .period-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-weight: 600;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+    .period-btn:hover {
+      color: var(--text);
+      background: rgba(255,255,255,0.5);
+    }
+    .period-btn.active {
+      background: var(--green);
+      color: white;
+      box-shadow: 0 2px 8px rgba(34, 197, 94, 0.3);
+    }
+    .period-btn i {
+      font-size: 0.85rem;
+    }
+
+    .earnings-summary {
+      background: linear-gradient(135deg, var(--green) 0%, #059669 100%);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+      position: relative;
+      overflow: hidden;
+    }
+    .earnings-summary::before {
+      content: '';
+      position: absolute;
+      top: -50%;
+      right: -50%;
+      width: 100%;
+      height: 200%;
+      background: radial-gradient(circle, rgba(255,255,255,0.1) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .earnings-main {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .earnings-main-amount {
+      font-family: var(--font-display);
+      font-size: clamp(2.2rem, 5vw, 3.5rem);
+      font-weight: 800;
+      color: white;
+      line-height: 1;
+    }
+    .earnings-main-currency {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: rgba(255,255,255,0.9);
+      margin-bottom: 2px;
+    }
+    .earnings-main-period {
+      font-size: 0.85rem;
+      color: rgba(255,255,255,0.8);
+      font-weight: 500;
+    }
+    .earnings-change {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+      padding: 8px 14px;
+      background: rgba(255,255,255,0.15);
+      border-radius: 10px;
+      backdrop-filter: blur(10px);
+    }
+    .earnings-change.positive { color: #86efac; }
+    .earnings-change.negative { color: #fca5a5; }
+    .earnings-change i { font-size: 0.9rem; }
+    .earnings-change-value { font-weight: 700; font-size: 0.85rem; }
+    .earnings-change-label { font-size: 0.7rem; opacity: 0.8; }
+
+    .earnings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .earning-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 16px;
+      position: relative;
+      transition: all 0.2s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .earning-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+      border-color: var(--green);
+    }
+    .earning-card.today { border-top: 3px solid var(--blue); }
+    .earning-card.week { border-top: 3px solid var(--purple); }
+    .earning-card.month { border-top: 3px solid var(--amber); }
+    .earning-card.year { border-top: 3px solid var(--indigo); }
+    .earning-card.total { border-top: 3px solid var(--green); }
+    .earning-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .earning-card-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+    .earning-card-label i {
+      font-size: 1rem;
+    }
+    .earning-card.today .earning-card-label i { color: var(--blue); }
+    .earning-card.week .earning-card-label i { color: var(--purple); }
+    .earning-card.month .earning-card-label i { color: var(--amber); }
+    .earning-card.year .earning-card-label i { color: var(--indigo); }
+    .earning-card.total .earning-card-label i { color: var(--green); }
+    .earning-card-amount {
+      font-family: var(--font-display);
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.2;
+    }
+    .earning-card-total .earning-card-amount { color: var(--green); }
+    .earning-card-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.68rem;
+      color: var(--text-muted);
+    }
+    .earning-card-trips {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .earning-card-trips i { font-size: 0.7rem; }
+    .earning-card-avg {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+    }
+
+    .earnings-breakdown {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+    .breakdown-header {
+      display: grid;
+      grid-template-columns: 1fr 80px 80px 100px;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--bg-surface-alt);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.62rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+    .breakdown-row {
+      display: grid;
+      grid-template-columns: 1fr 80px 80px 100px;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      transition: background 0.15s;
+      align-items: center;
+    }
+    .breakdown-row:last-child { border-bottom: none; }
+    .breakdown-row:hover { background: var(--bg-surface-alt); }
+    .breakdown-period {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .breakdown-period-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.85rem;
+      flex-shrink: 0;
+    }
+    .breakdown-row.today .breakdown-period-icon { background: rgba(59,130,246,0.15); color: var(--blue); }
+    .breakdown-row.week .breakdown-period-icon { background: rgba(168,85,247,0.15); color: var(--purple); }
+    .breakdown-row.month .breakdown-period-icon { background: rgba(245,158,11,0.15); color: var(--amber); }
+    .breakdown-row.year .breakdown-period-icon { background: rgba(99,102,241,0.15); color: var(--indigo); }
+    .breakdown-row.total .breakdown-period-icon { background: rgba(34,197,94,0.15); color: var(--green); }
+    .breakdown-period-name { font-weight: 600; font-size: 0.82rem; color: var(--text); }
+    .breakdown-period-date { font-size: 0.65rem; color: var(--text-muted); }
+    .breakdown-trips { font-family: var(--font-mono); font-size: 0.8rem; color: var(--text); }
+    .breakdown-amount { font-family: var(--font-display); font-size: 0.95rem; font-weight: 700; color: var(--green); }
+    .breakdown-avg { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-muted); }
+
+    .performance-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+    }
+    .perf-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: all 0.2s;
+    }
+    .perf-card:hover { border-color: var(--green); transform: translateY(-1px); }
+    .perf-card-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.62rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+    .perf-card-header i { font-size: 0.9rem; color: var(--green); }
+    .perf-card-value {
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .perf-card-sub { font-size: 0.68rem; color: var(--text-muted); }
+
+    @media (max-width: 768px) {
+      .breakdown-header { display: none; }
+      .breakdown-row {
+        grid-template-columns: 1fr;
+        gap: 8px;
+        padding: 14px 16px;
+      }
+      .breakdown-period { justify-content: space-between; }
+      .breakdown-period-date { order: -1; }
+      .breakdown-amount { font-size: 1.1rem; }
+      .earnings-grid { grid-template-columns: repeat(2, 1fr); }
+      .earning-card-amount { font-size: 1.25rem; }
+      .period-btn { padding: 6px 10px; font-size: 0.7rem; }
+      .period-btn i { display: none; }
+      .earnings-main-amount { font-size: 2rem; }
+    }
+    @media (max-width: 480px) {
+      .earnings-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+
+  {# Earnings Overview #}
+  <div class="card ws-card">
+    <div class="card-header">
+      <div class="earnings-title">
+        <i class="fa-solid fa-sack-dollar"></i>
+        <div>
+          <h2>Earnings Overview</h2>
+          <div class="earnings-subtitle">Track your earnings across different time periods</div>
         </div>
-        <div style="font-size:0.76rem;color:var(--text-muted);margin-top:2px;">
-          Sum of your completed, captured trips on this driver profile.
+      </div>
+      <div class="period-selector" role="tablist" aria-label="Earnings period">
+        <button type="button" class="period-btn active" data-period="today" role="tab" aria-selected="true"><i class="fa-solid fa-sun"></i> Today</button>
+        <button type="button" class="period-btn" data-period="week" role="tab" aria-selected="false"><i class="fa-solid fa-calendar-week"></i> This Week</button>
+        <button type="button" class="period-btn" data-period="month" role="tab" aria-selected="false"><i class="fa-solid fa-calendar-days"></i> This Month</button>
+        <button type="button" class="period-btn" data-period="year" role="tab" aria-selected="false"><i class="fa-solid fa-calendar"></i> This Year</button>
+        <button type="button" class="period-btn" data-period="total" role="tab" aria-selected="false"><i class="fa-solid fa-infinity"></i> All Time</button>
+      </div>
+    </div>
+
+    <div class="earnings-summary" id="earningsSummary">
+      <div class="earnings-main">
+        <div>
+          <div class="earnings-main-currency">UGX</div>
+          <div class="earnings-main-amount" id="earningsMainAmount">0</div>
+        </div>
+        <div class="earnings-main-period" id="earningsMainPeriod">Today</div>
+        <div class="earnings-change positive" id="earningsChange" style="display:none;">
+          <i class="fa-solid fa-arrow-up"></i>
+          <span class="earnings-change-value" id="earningsChangeValue">0%</span>
+          <span class="earnings-change-label" id="earningsChangeLabel">vs last period</span>
+        </div>
+      </div>
+      <div style="margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <span style="font-size: 0.8rem; color: rgba(255,255,255,0.9); font-weight: 500;">Total captured earnings</span>
+        <span style="font-size: 0.7rem; color: rgba(255,255,255,0.7);">Net of platform commission</span>
+      </div>
+    </div>
+
+    {# Earnings Cards Grid #}
+    <div class="earnings-grid" id="earningsGrid">
+      <div class="earning-card today" data-period="today">
+        <div class="earning-card-header">
+          <span class="earning-card-label"><i class="fa-solid fa-sun"></i> Today</span>
+        </div>
+        <div class="earning-card-amount" data-value="{{ earnings_breakdown.today|default(0) }}">UGX 0</div>
+        <div class="earning-card-sub">
+          <span class="earning-card-trips"><i class="fa-solid fa-route"></i> <span id="todayTrips">0</span> trips</span>
+          <span class="earning-card-avg" id="todayAvg">Avg: UGX 0</span>
+        </div>
+      </div>
+      <div class="earning-card week" data-period="week">
+        <div class="earning-card-header">
+          <span class="earning-card-label"><i class="fa-solid fa-calendar-week"></i> This Week</span>
+        </div>
+        <div class="earning-card-amount" data-value="{{ earnings_breakdown.week|default(0) }}">UGX 0</div>
+        <div class="earning-card-sub">
+          <span class="earning-card-trips"><i class="fa-solid fa-route"></i> <span id="weekTrips">0</span> trips</span>
+          <span class="earning-card-avg" id="weekAvg">Avg: UGX 0</span>
+        </div>
+      </div>
+      <div class="earning-card month" data-period="month">
+        <div class="earning-card-header">
+          <span class="earning-card-label"><i class="fa-solid fa-calendar-days"></i> This Month</span>
+        </div>
+        <div class="earning-card-amount" data-value="{{ earnings_breakdown.month|default(0) }}">UGX 0</div>
+        <div class="earning-card-sub">
+          <span class="earning-card-trips"><i class="fa-solid fa-route"></i> <span id="monthTrips">0</span> trips</span>
+          <span class="earning-card-avg" id="monthAvg">Avg: UGX 0</span>
+        </div>
+      </div>
+      <div class="earning-card year" data-period="year">
+        <div class="earning-card-header">
+          <span class="earning-card-label"><i class="fa-solid fa-calendar"></i> This Year</span>
+        </div>
+        <div class="earning-card-amount" data-value="{{ earnings_breakdown.year|default(0) }}">UGX 0</div>
+        <div class="earning-card-sub">
+          <span class="earning-card-trips"><i class="fa-solid fa-route"></i> <span id="yearTrips">0</span> trips</span>
+          <span class="earning-card-avg" id="yearAvg">Avg: UGX 0</span>
+        </div>
+      </div>
+      <div class="earning-card total" data-period="total">
+        <div class="earning-card-header">
+          <span class="earning-card-label"><i class="fa-solid fa-infinity"></i> All Time</span>
+        </div>
+        <div class="earning-card-amount earning-card-total" data-value="{{ earnings_breakdown.total|default(0) }}">UGX 0</div>
+        <div class="earning-card-sub">
+          <span class="earning-card-trips"><i class="fa-solid fa-route"></i> <span id="totalTrips">0</span> trips</span>
+          <span class="earning-card-avg" id="totalAvg">Avg: UGX 0</span>
         </div>
       </div>
     </div>
-    <div style="font-size:0.74rem;color:var(--text-muted);line-height:1.5;padding:0 4px;">
-      Detailed payout schedules and period reports are managed by the AFCON360 finance team. Dashboard totals reflect trips captured on your driver profile.
+
+    {# Detailed Breakdown Table #}
+    <div class="earnings-breakdown">
+      <div class="breakdown-header">
+        <span>Period</span>
+        <span>Trips</span>
+        <span>Avg/Trip</span>
+        <span>Earnings</span>
+      </div>
+      <div class="breakdown-row today" data-period="today">
+        <div class="breakdown-period">
+          <div class="breakdown-period-icon"><i class="fa-solid fa-sun"></i></div>
+          <div>
+            <div class="breakdown-period-name">Today</div>
+            <div class="breakdown-period-date" id="todayDate">{{ (earnings_breakdown.today_date if earnings_breakdown.today_date is defined else '') or 'Today' }}</div>
+          </div>
+        </div>
+        <div class="breakdown-trips" id="todayTripsDetail">0</div>
+        <div class="breakdown-avg" id="todayAvgDetail">UGX 0</div>
+        <div class="breakdown-amount" id="todayAmountDetail">UGX {{ '%.0f'|format(earnings_breakdown.today|default(0)) }}</div>
+      </div>
+      <div class="breakdown-row week" data-period="week">
+        <div class="breakdown-period">
+          <div class="breakdown-period-icon"><i class="fa-solid fa-calendar-week"></i></div>
+          <div>
+            <div class="breakdown-period-name">This Week</div>
+            <div class="breakdown-period-date" id="weekDate">Mon - Sun</div>
+          </div>
+        </div>
+        <div class="breakdown-trips" id="weekTripsDetail">0</div>
+        <div class="breakdown-avg" id="weekAvgDetail">UGX 0</div>
+        <div class="breakdown-amount" id="weekAmountDetail">UGX {{ '%.0f'|format(earnings_breakdown.week|default(0)) }}</div>
+      </div>
+      <div class="breakdown-row month" data-period="month">
+        <div class="breakdown-period">
+          <div class="breakdown-period-icon"><i class="fa-solid fa-calendar-days"></i></div>
+          <div>
+            <div class="breakdown-period-name">This Month</div>
+            <div class="breakdown-period-date" id="monthDate">{{ (earnings_breakdown.month_name if earnings_breakdown.month_name is defined else '') or 'Current Month' }}</div>
+          </div>
+        </div>
+        <div class="breakdown-trips" id="monthTripsDetail">0</div>
+        <div class="breakdown-avg" id="monthAvgDetail">UGX 0</div>
+        <div class="breakdown-amount" id="monthAmountDetail">UGX {{ '%.0f'|format(earnings_breakdown.month|default(0)) }}</div>
+      </div>
+      <div class="breakdown-row year" data-period="year">
+        <div class="breakdown-period">
+          <div class="breakdown-period-icon"><i class="fa-solid fa-calendar"></i></div>
+          <div>
+            <div class="breakdown-period-name">This Year</div>
+            <div class="breakdown-period-date" id="yearDate">{{ (earnings_breakdown.year_number if earnings_breakdown.year_number is defined else '') or 'Current Year' }}</div>
+          </div>
+        </div>
+        <div class="breakdown-trips" id="yearTripsDetail">0</div>
+        <div class="breakdown-avg" id="yearAvgDetail">UGX 0</div>
+        <div class="breakdown-amount" id="yearAmountDetail">UGX {{ '%.0f'|format(earnings_breakdown.year|default(0)) }}</div>
+      </div>
+      <div class="breakdown-row total" data-period="total">
+        <div class="breakdown-period">
+          <div class="breakdown-period-icon"><i class="fa-solid fa-infinity"></i></div>
+          <div>
+            <div class="breakdown-period-name">All Time</div>
+            <div class="breakdown-period-date">Since joining</div>
+          </div>
+        </div>
+        <div class="breakdown-trips" id="totalTripsDetail">0</div>
+        <div class="breakdown-avg" id="totalAvgDetail">UGX 0</div>
+        <div class="breakdown-amount" id="totalAmountDetail">UGX {{ '%.0f'|format(earnings_breakdown.total|default(0)) }}</div>
+      </div>
+    </div>
+
+    <div style="font-size:0.72rem;color:var(--text-muted);line-height:1.5;padding:4px 0;">
+      <i class="fa-solid fa-circle-info"></i> Earnings shown are net amounts after platform commission. Trip counts reflect completed trips with captured payments only.
     </div>
   </div>
 
-  <div class="ck-col">
-    <div class="card ws-card">
-      <div class="card-header"><span class="card-title"><i class="fa-solid fa-chart-line"></i> Performance</span></div>
-      <div class="ws-row"><span class="ws-k">Reliability score</span><span class="ws-v">{{ driver_profile.reliability_score|default(0) }}/100</span></div>
-      <div class="ws-row"><span class="ws-k">Safety score</span><span class="ws-v">{{ driver_profile.safety_score|default(0) }}/100</span></div>
-      <div class="ws-row"><span class="ws-k">Acceptance rate</span><span class="ws-v">{{ '%.1f'|format(driver_profile.acceptance_rate|float) if driver_profile.acceptance_rate is not none else '0.0' }}%</span></div>
-      <div class="ws-row"><span class="ws-k">Cancellation rate</span><span class="ws-v">{{ '%.1f'|format(driver_profile.cancellation_rate|float) if driver_profile.cancellation_rate is not none else '0.0' }}%</span></div>
-      <div class="ws-row"><span class="ws-k">Total distance</span><span class="ws-v">{{ driver_profile.total_distance_km|default(0) }} km</span></div>
-      <div class="ws-row"><span class="ws-k">Total duration</span><span class="ws-v">{{ driver_profile.total_duration_minutes|default(0) }} min</span></div>
-      <div class="ws-row" style="border-bottom:none;"><span class="ws-k">Total ratings</span><span class="ws-v">{{ driver_profile.total_ratings|default(0) }}</span></div>
+  {# Performance Metrics #}
+  <div class="card ws-card">
+    <div class="card-header"><span class="card-title"><i class="fa-solid fa-chart-line"></i> Performance Metrics</span></div>
+    <div class="performance-grid">
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-shield-check"></i> Reliability Score</div>
+        <div class="perf-card-value">{{ driver_profile.reliability_score|default(0) }}/100</div>
+        <div class="perf-card-sub">Higher = more consistent</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-user-shield"></i> Safety Score</div>
+        <div class="perf-card-value">{{ driver_profile.safety_score|default(0) }}/100</div>
+        <div class="perf-card-sub">Based on incident history</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-handshake"></i> Acceptance Rate</div>
+        <div class="perf-card-value">{{ '%.1f'|format(driver_profile.acceptance_rate|float) if driver_profile.acceptance_rate is not none else '0.0' }}%</div>
+        <div class="perf-card-sub">Offers accepted vs received</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-ban"></i> Cancellation Rate</div>
+        <div class="perf-card-value">{{ '%.1f'|format(driver_profile.cancellation_rate|float) if driver_profile.cancellation_rate is not none else '0.0' }}%</div>
+        <div class="perf-card-sub">Driver-initiated cancellations</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-road"></i> Total Distance</div>
+        <div class="perf-card-value">{{ driver_profile.total_distance_km|default(0) }} km</div>
+        <div class="perf-card-sub">Cumulative completed trips</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-clock"></i> Total Duration</div>
+        <div class="perf-card-value">{{ driver_profile.total_duration_minutes|default(0) }} min</div>
+        <div class="perf-card-sub">Time on completed trips</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-star"></i> Total Ratings</div>
+        <div class="perf-card-value">{{ driver_profile.total_ratings|default(0) }}</div>
+        <div class="perf-card-sub">Average: {{ '%.1f'|format(driver_profile.average_rating|float) if driver_profile.average_rating else '—' }}/5</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-card-header"><i class="fa-solid fa-calendar-check"></i> Completed Trips</div>
+        <div class="perf-card-value">{{ driver_profile.completed_trips|default(0) }}</div>
+        <div class="perf-card-sub">Lifetime completed rides</div>
+      </div>
     </div>
   </div>
 </section>
@@ -1531,11 +2038,14 @@
       <div class="card-header">
         <span class="card-title"><i class="fa-solid fa-list-check"></i> Go-live readiness</span>
         <span class="badge badge-{{ readiness_badge }}">
-          {{ go_live.checks|selectattr('ok')|list|length }}/{{ go_live.checks|length }}
+          {{ go_live_rows|selectattr('ok')|list|length }}/{{ go_live_rows|length }}
         </span>
       </div>
+      {# Rendered from the same grouped rows the checklist page uses, so the
+         Account panel, the checklist and the outstanding badge can never
+         disagree or show one requirement twice. #}
       <ul class="ck-focus-checks" style="padding:18px; margin:0;">
-        {% for check in go_live.checks %}
+        {% for check in go_live_rows %}
         <li class="ck-check {{ 'ck-check--ok' if check.ok else 'ck-check--bad' }}">
           <i class="fa-solid {{ 'fa-circle-check' if check.ok else 'fa-circle-xmark' }}"></i>
           <div>
@@ -1723,6 +2233,201 @@
 {% endblock %}
 
 {% block extra_js %}
+<script nonce="{{ csp_nonce }}">
+  // Earnings Panel Interactive Logic
+  document.addEventListener('DOMContentLoaded', function() {
+    // Earnings data from template
+    const earningsData = {
+      today: { amount: {{ earnings_breakdown.today|default(0) }}, trips: {{ earnings_breakdown.today_trips|default(0) }}, date: '{{ (earnings_breakdown.today_date if earnings_breakdown.today_date is defined else '') or 'Today' }}' },
+      week: { amount: {{ earnings_breakdown.week|default(0) }}, trips: {{ earnings_breakdown.week_trips|default(0) }}, date: 'Mon - Sun' },
+      month: { amount: {{ earnings_breakdown.month|default(0) }}, trips: {{ earnings_breakdown.month_trips|default(0) }}, date: '{{ (earnings_breakdown.month_name if earnings_breakdown.month_name is defined else '') or 'Current Month' }}' },
+      year: { amount: {{ earnings_breakdown.year|default(0) }}, trips: {{ earnings_breakdown.year_trips|default(0) }}, date: '{{ (earnings_breakdown.year_number if earnings_breakdown.year_number is defined else '') or 'Current Year' }}' },
+      total: { amount: {{ earnings_breakdown.total|default(0) }}, trips: {{ earnings_breakdown.total_trips|default(0) }}, date: 'Since joining' }
+    };
+
+    // Format currency
+    function formatUGX(amount) {
+      return 'UGX ' + Number(amount).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+    }
+
+    // Format number with commas
+    function formatNumber(num) {
+      return Number(num).toLocaleString();
+    }
+
+    // Update the summary card
+    function updateSummaryCard(period) {
+      const data = earningsData[period];
+      if (!data) return;
+
+      const mainAmount = document.getElementById('earningsMainAmount');
+      const mainPeriod = document.getElementById('earningsMainPeriod');
+      const changeEl = document.getElementById('earningsChange');
+      const changeValue = document.getElementById('earningsChangeValue');
+      const changeLabel = document.getElementById('earningsChangeLabel');
+
+      if (mainAmount) mainAmount.textContent = formatNumber(data.amount);
+      if (mainPeriod) mainPeriod.textContent = period.charAt(0).toUpperCase() + period.slice(1);
+
+      // Calculate change vs previous period (simplified)
+      const periods = ['today', 'week', 'month', 'year', 'total'];
+      const currentIndex = periods.indexOf(period);
+      if (currentIndex > 0 && changeEl) {
+        const prevPeriod = periods[currentIndex - 1];
+        const prevData = earningsData[prevPeriod];
+        if (prevData && prevData.amount > 0) {
+          const changePct = ((data.amount - prevData.amount) / prevData.amount * 100);
+          changeValue.textContent = (changePct >= 0 ? '+' : '') + changePct.toFixed(1) + '%';
+          changeLabel.textContent = 'vs ' + prevPeriod;
+          changeEl.className = 'earnings-change ' + (changePct >= 0 ? 'positive' : 'negative');
+          changeEl.querySelector('i').className = changePct >= 0 ? 'fa-solid fa-arrow-up' : 'fa-solid fa-arrow-down';
+          changeEl.style.display = 'flex';
+        } else {
+          changeEl.style.display = 'none';
+        }
+      } else if (changeEl) {
+        changeEl.style.display = 'none';
+      }
+    }
+
+    // Update earnings cards
+    function updateEarningsCards() {
+      document.querySelectorAll('.earning-card').forEach(card => {
+        const period = card.dataset.period;
+        const data = earningsData[period];
+        if (!data) return;
+
+        const amountEl = card.querySelector('.earning-card-amount');
+        const tripsEl = card.querySelector('.earning-card-trips span');
+        const avgEl = card.querySelector('.earning-card-avg');
+
+        if (amountEl) amountEl.textContent = formatUGX(data.amount);
+        if (tripsEl) tripsEl.textContent = formatNumber(data.trips);
+        if (avgEl && data.trips > 0) {
+          avgEl.textContent = 'Avg: ' + formatUGX(data.amount / data.trips);
+        } else if (avgEl) {
+          avgEl.textContent = 'Avg: UGX 0';
+        }
+      });
+
+      // Update breakdown table
+      document.querySelectorAll('.breakdown-row').forEach(row => {
+        const period = row.dataset.period;
+        const data = earningsData[period];
+        if (!data) return;
+
+        const tripsEl = row.querySelector('.breakdown-trips');
+        const avgEl = row.querySelector('.breakdown-avg');
+        const amountEl = row.querySelector('.breakdown-amount');
+
+        if (tripsEl) tripsEl.textContent = formatNumber(data.trips);
+        if (avgEl && data.trips > 0) {
+          avgEl.textContent = formatUGX(data.amount / data.trips);
+        } else if (avgEl) {
+          avgEl.textContent = 'UGX 0';
+        }
+        if (amountEl) amountEl.textContent = formatUGX(data.amount);
+      });
+    }
+
+    // Period selector buttons
+    document.querySelectorAll('.period-btn').forEach(btn => {
+      btn.addEventListener('click', function() {
+        const period = this.dataset.period;
+
+        // Update active state
+        document.querySelectorAll('.period-btn').forEach(b => {
+          b.classList.remove('active');
+          b.setAttribute('aria-selected', 'false');
+        });
+        this.classList.add('active');
+        this.setAttribute('aria-selected', 'true');
+
+        // Update summary card
+        updateSummaryCard(period);
+      });
+    });
+
+    // Initialize
+    updateEarningsCards();
+    updateSummaryCard('today');
+
+    // Coordinates toggle
+    document.querySelectorAll('.coords-toggle').forEach(btn => {
+      btn.addEventListener('click', function() {
+        const container = this.closest('.telemetry-value, .ws-v');
+        if (container) {
+          container.classList.toggle('show-coords');
+          const hidden = container.querySelector('.coords-hidden');
+          if (hidden) hidden.style.display = container.classList.contains('show-coords') ? 'inline' : 'none';
+          this.querySelector('i').style.transform = container.classList.contains('show-coords') ? 'rotate(90deg)' : 'rotate(0deg)';
+          this.innerHTML = container.classList.contains('show-coords')
+            ? '<i class="fa-solid fa-map-pin"></i> Hide'
+            : '<i class="fa-solid fa-map-pin"></i> Show';
+        }
+      });
+    });
+  });
+
+  // Initialize status pill from existing subsystem indicators
+  document.addEventListener('DOMContentLoaded', function() {
+    const statusPill = document.getElementById('locationStatusPill');
+    const statusDot = document.getElementById('locationStatusDot');
+    const statusText = document.getElementById('locationStatusText');
+    const publishStatus = document.getElementById('dcPublishStatus');
+    const gpsStatus = document.getElementById('dcGpsStatus');
+    const healthStatus = document.getElementById('dcHealthStatus');
+    const authStatus = document.getElementById('dcAuthStatus');
+
+    function updateStatusPill() {
+      if (!statusPill) return;
+
+      const isPublishing = publishStatus && !publishStatus.classList.contains('err') && publishStatus.textContent !== 'Idle';
+      const gpsOk = gpsStatus && !gpsStatus.classList.contains('err');
+      const healthOk = healthStatus && !healthStatus.classList.contains('err');
+      const authOk = authStatus && !authStatus.classList.contains('err');
+      const online = document.querySelector('[data-online-toggle]')?.checked === true;
+
+      statusPill.classList.remove('status-pill--online', 'status-pill--publishing', 'status-pill--offline', 'status-pill--error');
+
+      if (!online) {
+        statusPill.classList.add('status-pill--offline');
+        statusDot.style.background = 'var(--text-muted)';
+        statusText.textContent = 'Offline';
+      } else if (!authOk) {
+        statusPill.classList.add('status-pill--error');
+        statusDot.style.background = 'var(--red)';
+        statusText.textContent = 'Auth required';
+      } else if (!healthOk) {
+        statusPill.classList.add('status-pill--error');
+        statusDot.style.background = 'var(--red)';
+        statusText.textContent = 'Degraded';
+      } else if (isPublishing && gpsOk) {
+        statusPill.classList.add('status-pill--publishing');
+        statusDot.style.background = 'var(--blue)';
+        statusText.textContent = 'Publishing';
+      } else if (online && gpsOk) {
+        statusPill.classList.add('status-pill--online');
+        statusDot.style.background = 'var(--green)';
+        statusText.textContent = 'Online';
+      } else {
+        statusPill.classList.add('status-pill--offline');
+        statusDot.style.background = 'var(--text-muted)';
+        statusText.textContent = 'Waiting for GPS...';
+      }
+    }
+
+    // Watch for changes in subsystem indicators
+    const observer = new MutationObserver(updateStatusPill);
+    [publishStatus, gpsStatus, healthStatus, authStatus].forEach(el => {
+      if (el) observer.observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
+    });
+
+    // Initial update
+    updateStatusPill();
+  });
+</script>
+
 <script nonce="{{ csp_nonce }}">
   // Initialize status pill from existing subsystem indicators
   document.addEventListener('DOMContentLoaded', function() {

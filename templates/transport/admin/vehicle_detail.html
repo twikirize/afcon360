@@ -13,6 +13,16 @@
 .dd-row:last-child { border-bottom:none; }
 .dd-k { color:var(--text-muted); }
 .dd-v { font-weight:600; text-align:right; }
+.rv-body { padding:14px; display:flex; flex-direction:column; gap:12px; }
+.rv-note { font-size:0.78rem; color:var(--text-muted); line-height:1.5; margin:0; }
+.rv-form { border:1px solid var(--border); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; background:var(--bg-elevated); }
+.rv-form-title { font-size:0.78rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; color:var(--text-secondary); }
+.rv-field { font-size:0.78rem; color:var(--text-muted); }
+.rv-field input { width:100%; margin-top:4px; font-size:0.8rem; padding:6px 8px; border-radius:8px; border:1px solid var(--border); background:var(--bg-elevated); color:var(--text-primary); }
+.rv-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.rv-btns { display:flex; gap:8px; flex-wrap:wrap; }
+.rv-block { border:1px solid var(--red); background:var(--red-dim); border-radius:10px; padding:10px 12px; font-size:0.78rem; color:var(--red); line-height:1.5; }
+.rv-clear { border:1px solid var(--green); background:var(--green-dim); border-radius:10px; padding:10px 12px; font-size:0.78rem; color:var(--green); line-height:1.5; }
 @media(max-width:640px) { .dd-row { flex-wrap:wrap; } .dd-v { text-align:left; } }
 </style>
 {% endblock %}
@@ -47,8 +57,105 @@
   <div class="dd-row"><span class="dd-k">Reserved</span><span class="dd-v">{{ 'Yes' if vehicle.is_reserved else 'No' }}</span></div>
   <div class="dd-row"><span class="dd-k">Insurance provider</span><span class="dd-v">{{ vehicle.insurance_provider|default('—', true) }}</span></div>
   <div class="dd-row"><span class="dd-k">Insurance verified</span><span class="dd-v">{{ 'Yes' if vehicle.insurance_verified else 'No' }}</span></div>
-  <div class="dd-row"><span class="dd-k">Insurance expiry</span><span class="dd-v">{{ vehicle.insurance_expiry|default('—', true) }}</span></div>
-  <div class="dd-row"><span class="dd-k">Roadworthiness expiry</span><span class="dd-v">{{ vehicle.roadworthiness_expiry|default('—', true) }}</span></div>
-  <div class="dd-row"><span class="dd-k">Created</span><span class="dd-v">{{ vehicle.created_at|default('—', true) }}</span></div>
+  <div class="dd-row"><span class="dd-k">Insurance expiry</span><span class="dd-v">{{ vehicle.insurance_expiry.strftime('%d %b %Y') if vehicle.insurance_expiry else '—' }}</span></div>
+  <div class="dd-row"><span class="dd-k">Roadworthiness expiry</span><span class="dd-v">{{ vehicle.roadworthiness_expiry.strftime('%d %b %Y') if vehicle.roadworthiness_expiry else '—' }}</span></div>
+  <div class="dd-row"><span class="dd-k">Created</span><span class="dd-v">{{ vehicle.created_at.strftime('%d %b %Y') if vehicle.created_at else '—' }}</span></div>
 </div>
+
+{% if can_review %}
+<div class="card" style="margin-top:16px;">
+  <div class="card-header"><span class="card-title">Verification and decisions</span></div>
+  <div class="dd-row"><span class="dd-k">Owner</span>
+    <span class="dd-v">
+      {{ vehicle.owner_type|default('—', true)|replace('_',' ')|title }} #{{ vehicle.owner_id }}
+      {% if linked_driver and linked_driver.driver_code %}
+        · assigned driver
+        <a href="{{ url_for('transport_admin.admin_driver_detail', driver_code=linked_driver.driver_code) }}">{{ linked_driver.driver_code }}</a>
+      {% else %}
+        · <span style="color:var(--text-muted);">no driver assigned</span>
+      {% endif %}
+    </span></div>
+  <div class="dd-row"><span class="dd-k">Insurance policy</span>
+    <span class="dd-v dd-mono">{{ vehicle.insurance_policy_number if vehicle.insurance_policy_number else 'None on file' }}</span></div>
+  <div class="dd-row"><span class="dd-k">Roadworthiness certificate</span>
+    <span class="dd-v dd-mono">{{ vehicle.roadworthiness_certificate if vehicle.roadworthiness_certificate else 'None on file' }}</span></div>
+
+  <div class="rv-body">
+    <p class="rv-note">
+      <b>Approval requires verified insurance and a roadworthiness certificate that
+      have not expired.</b> A missing roadworthiness date does not block approval today,
+      so treat "None on file" as an unverified document rather than a passing check.
+      A vehicle you approve here is what makes a driver's "Verified vehicle" go-live
+      gate passable, so rejecting it can take an online driver offline.
+    </p>
+
+    {% if approval_blockers %}
+      <div class="rv-block">
+        <b>Cannot approve this vehicle yet:</b><br>{{ approval_blockers|join('; ')|lower }}.
+      </div>
+    {% else %}
+      <div class="rv-clear">Documents check out — this vehicle can be approved.</div>
+    {% endif %}
+
+    <form class="rv-form" method="post"
+          action="{{ url_for('transport_admin.admin_vehicle_review', vehicle_id=vehicle.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <span class="rv-form-title">Insurance verification</span>
+      {% if vehicle.insurance_verified %}
+        <div class="rv-btns">
+          <button type="submit" name="action" value="unverify_insurance" class="btn btn-danger btn-sm">Revoke insurance verification</button>
+        </div>
+      {% else %}
+        <div class="rv-grid">
+          <label class="rv-field">Policy number
+            <input type="text" name="insurance_policy_number" maxlength="100" value="{{ vehicle.insurance_policy_number or '' }}">
+          </label>
+          <label class="rv-field">Provider
+            <input type="text" name="insurance_provider" maxlength="100" value="{{ vehicle.insurance_provider or '' }}">
+          </label>
+          <label class="rv-field">Expiry (YYYY-MM-DD)
+            <input type="text" name="insurance_expiry" maxlength="10" placeholder="blank = keep as recorded">
+          </label>
+          <label class="rv-field">Reason (optional)
+            <input type="text" name="reason" maxlength="500">
+          </label>
+        </div>
+        <div class="rv-btns">
+          <button type="submit" name="action" value="verify_insurance" class="btn btn-primary btn-sm">Verify insurance</button>
+        </div>
+      {% endif %}
+    </form>
+
+    <form class="rv-form" method="post"
+          action="{{ url_for('transport_admin.admin_vehicle_review', vehicle_id=vehicle.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ request.path }}">
+      <span class="rv-form-title">Moderation decision</span>
+      <label class="rv-field">Reason (required to reject, suspend or clarify)
+        <input type="text" name="reason" maxlength="500">
+      </label>
+      <div class="rv-btns">
+        {% if vehicle.status != 'active' %}
+        <button type="submit" name="action" value="approve" class="btn btn-primary btn-sm">Approve vehicle</button>
+        {% endif %}
+        {% if vehicle.status == 'suspended' or vehicle.status == 'rejected' %}
+        <button type="submit" name="action" value="reactivate" class="btn btn-secondary btn-sm">Reactivate</button>
+        {% endif %}
+        {% if vehicle.status == 'active' %}
+        <button type="submit" name="action" value="suspend" class="btn btn-danger btn-sm">Suspend</button>
+        {% endif %}
+        <button type="submit" name="action" value="clarify" class="btn btn-secondary btn-sm">Seek clarification</button>
+        {% if vehicle.status != 'rejected' %}
+        <button type="submit" name="action" value="reject" class="btn btn-danger btn-sm">Reject</button>
+        {% endif %}
+      </div>
+      {% if vehicle.clarification_reason %}
+      <p class="rv-note">Outstanding clarification ({{ vehicle.clarification_requested_at|default('date unknown', true) }}):
+        <i>{{ vehicle.clarification_reason }}</i></p>
+      {% endif %}
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

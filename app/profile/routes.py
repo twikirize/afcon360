@@ -239,12 +239,17 @@ def edit_profile():
             'bio': request.form.get('bio'),
             'fan_team': request.form.get('fan_team'),
             'avatar_url': request.form.get('avatar_url'),
-            'nationality': request.form.get('nationality'),
             'address': request.form.get('address'),
             'city': request.form.get('city'),
             'country': request.form.get('country'),
             'email': (request.form.get('email') or '').strip() or None,
         }
+        # Only include editable identity fields when not verified.
+        # When verified, these are immutable and browser still sends them as readonly.
+        if not is_verified:
+            editable_data['nationality'] = request.form.get('nationality')
+            editable_data['gender'] = request.form.get('gender')
+            editable_data['full_name'] = request.form.get('full_name')
 
         # Display preference is deliberately separate from business-zone
         # authority and remains editable after identity verification.
@@ -293,9 +298,6 @@ def edit_profile():
                 current_user.email_verified_at = None
         # Remove email from editable_data so filter_immutable_changes doesn't touch UserProfile.email unexpectedly if not mapped there
         editable_data.pop('email', None)
-
-        if not is_verified:
-            editable_data['full_name'] = request.form.get('full_name')
 
         allowed_changes, blocked_fields = filter_immutable_changes(
             profile, editable_data, is_verified,

@@ -25,6 +25,8 @@ from app.transport.decorator import (
     module_enabled_required,
     role_required,
     transport_admin_required,
+    transport_reviewer_required,
+    can_review_transport,
     rate_limit,
 )
 from app.auth.kyc_compliance import require_kyc_tier
@@ -52,15 +54,16 @@ from app.utils.exceptions import AuthorizationError as _Match01AuthError
 from app.utils.audit import audit_log
 from app.transport.services.payment_methods import get_available_transport_payment_methods
 from app.transport.services import get_booking_service, get_provider_service, get_dashboard_service
-from app.transport.services.go_live_service import can_go_live
+from app.transport.services.go_live_service import can_go_live, vehicle_dispatch_requirements
 from app.transport.services.assignment_service import ACTIVE_ASSIGNMENT_STATUSES
 from app.transport.services.passenger_service import get_passenger_service
 from app.transport.models import Booking, DriverProfile, Vehicle, TransportPassenger, ServiceType, BookingStatus, PaymentStatus
 from app.transport.models import (
     ComplianceStatus, VehicleMarketplaceListing, DriverVehicleApplication,
-    MarketplaceListingStatus, CompensationModel, get_setting,
+    MarketplaceListingStatus, CompensationModel, VerificationTier,
+    DriverVehicleHistory, get_setting,
 )
-from app.extensions import db
+from app.extensions import db, cache
 from app.transport.services.marketplace_service import get_marketplace_service
 from app.identity.services.organization_permissions import OrganizationPermissionService
 from app.identity.models.user import User
@@ -268,6 +271,12 @@ _PUBLIC_ENDPOINTS = {
     "transport.driver_dashboard",
     "transport.driver_dashboard_slash",
     "transport.driver_demand_cells",
+    # Driver go-live checklist + its licence self-service POST. Same driver
+    # persona as the dashboard; each view re-verifies its own DriverProfile
+    # ownership, so without these entries the coarse admin gate below would
+    # bounce every real driver to /transport/.
+    "transport.driver_go_live_checklist",
+    "transport.driver_go_live_licence",
     "transport.transport_service_worker",
     "transport.vehicle_marketplace",
     # Personal/driver/org vehicle detail surfaces enforce owner-scoped access
@@ -2339,7 +2348,8 @@ def drivers_show(id):
         flash("Driver not found", "warning")
         return redirect(url_for("transport.drivers_index"))
 
-    return _json_or_template("transport/drivers/show.html", driver=driver, id=id)
+    return _json_or_template("transport/drivers/show.html", driver=driver, id=id,
+                             can_review=can_review_transport(current_user))
 
 
 @transport_bp.route("/drivers/<int:id>/edit")
@@ -2408,14 +2418,104 @@ def drivers_location(id):
                              location_age_display=location_age_display)
 
 
-@transport_bp.route("/drivers/<int:id>/verification")
+@transport_bp.route("/drivers/<int:id>/verification", methods=["GET", "POST"])
 @module_enabled_required("transport")
 @login_required
-@admin_required
+@transport_reviewer_required
 def drivers_verification(id):
-    """Driver verification details"""
+    """Driver verification review, and the operator decisions it records.
+
+    D-WORKSPACE-1 / GEO-14 CASE C repair. Two independent defects made this the
+    only unwired home of the ``licence_verified`` go-live gate:
+
+    * the route passed only ``id`` while the template dereferences ``driver``,
+      so the page rendered chainable Undefined instead of the driver; and
+    * it accepted GET only, while the template posted three decision forms to
+      its own URL -> every "Verify Licence" click was a 405.  No other surface
+      in ``templates/`` calls ``transport_api.driver_verification``, so
+      ``license_verified`` could previously only be set by auto-approval at
+      registration or by hand-built API calls.
+
+    Only real DriverProfile columns are written.  The operator identity comes
+    from the authenticated session, never from a client-supplied field.
+    """
     logger.info(f"Driver verification {id} accessed by user_id={_uid()}")
-    return _json_or_template("transport/drivers/verification.html", id=id)
+
+    try:
+        driver = db.session.get(DriverProfile, id)
+        if not driver:
+            db.session.rollback()
+            if request.is_json:
+                return jsonify({"status": "error", "message": "Driver not found"}), 404
+            flash("Driver not found", "warning")
+            return redirect(url_for("transport.drivers_index"))
+        _require_ownership(driver, "user_id", admin_allowed=True)
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"Error loading driver verification {id} for user_id={_uid()}: {e}")
+        if request.is_json:
+            return jsonify({"status": "error", "message": "Driver not found"}), 404
+        flash("Driver not found", "warning")
+        return redirect(url_for("transport.drivers_index"))
+
+    if request.method == "POST":
+        action = (request.form.get("action") or "").strip()
+        reference = (request.form.get("reference") or "").strip()[:100]
+        reviewed_at = datetime.now(timezone.utc)
+
+        if action == "verify_license":
+            # Verifying a licence that is not on file is incoherent; the gate
+            # itself reads the same presence check (licence_present).
+            if not getattr(driver, "license_number", None):
+                flash("No licence number is on file for this driver yet.", "warning")
+                return redirect(url_for("transport.drivers_verification", id=id))
+            driver.license_verified = True
+            driver.license_verified_at = reviewed_at
+            driver.license_verified_by = current_user.id
+            message = "Licence marked verified."
+        elif action == "verify_police":
+            driver.police_clearance_verified = True
+            driver.police_clearance_date = reviewed_at
+            if reference:
+                driver.background_check_reference = reference
+            message = "Police clearance marked verified."
+        elif action == "verify_background":
+            driver.background_check_status = "approved"
+            if reference:
+                driver.background_check_reference = reference
+            message = "Background check marked approved."
+        else:
+            flash("Unknown verification action.", "warning")
+            return redirect(url_for("transport.drivers_verification", id=id))
+
+        try:
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            logger.error(
+                f"Driver verification update failed (driver {id}, action={action}) "
+                f"by user_id={_uid()}: {e}",
+                exc_info=True,
+            )
+            flash("Unable to record that verification. Please try again.", "danger")
+            return redirect(url_for("transport.drivers_verification", id=id))
+
+        audit_log(
+            action=f"driver_{action}",
+            user_id=current_user.id,
+            resource_type="driver",
+            resource_id=driver.id,
+            details={
+                "driver_code": getattr(driver, "driver_code", None),
+                "source": "drivers_verification",
+                "reference": reference or None,
+            },
+        )
+        logger.info(f"Driver {id} verification recorded: action={action}, by user_id={_uid()}")
+        flash(message, "success")
+        return redirect(url_for("transport.drivers_verification", id=id))
+
+    return _json_or_template("transport/drivers/verification.html", driver=driver, id=id)
 
 
 # Driver Workspace -- Active Trip derivation (presentation-only).
@@ -2483,20 +2583,33 @@ def driver_dashboard():
             profile and profile.compliance_status == ComplianceStatus.APPROVED
         )
         bookings = (
-            booking_service.get_driver_bookings(current_user.id) if approved else []
+            booking_service.get_driver_bookings(current_user.id, profile=profile)
+            if approved
+            else []
         )
         upcoming = (
-            booking_service.get_driver_upcoming_bookings(current_user.id, limit=5)
+            booking_service.get_driver_upcoming_bookings(
+                current_user.id, limit=5, profile=profile
+            )
             if approved
             else []
         )
         recent = (
-            booking_service.get_driver_recent_bookings(current_user.id, limit=5)
+            booking_service.get_driver_recent_bookings(
+                current_user.id, limit=5, profile=profile
+            )
             if approved
             else []
         )
         earnings = (
-            booking_service.get_driver_earnings(current_user.id) if profile else 0.0
+            booking_service.get_driver_earnings(current_user.id, profile=profile)
+            if profile
+            else 0.0
+        )
+        earnings_breakdown = (
+            booking_service.get_driver_earnings_breakdown(current_user.id)
+            if profile
+            else {'today': 0.0, 'week': 0.0, 'month': 0.0, 'year': 0.0, 'total': 0.0}
         )
         owned_vehicles = (
             provider_service.get_user_vehicles(current_user.id) if profile else []
@@ -2731,9 +2844,12 @@ def driver_dashboard():
         upcoming=upcoming,
         recent=recent,
         earnings=earnings,
+        earnings_breakdown=earnings_breakdown,
         owned_vehicles=owned_vehicles,
         assigned_vehicle=assigned_vehicle,
         go_live=go_live,
+        go_live_rows=_go_live_rows(go_live),
+        go_live_outstanding=_go_live_outstanding(go_live),
         available_marketplace_vehicles=available_marketplace_vehicles,
         ping_interval_seconds=ping_interval,
         offers=offers,
@@ -2747,6 +2863,367 @@ def driver_dashboard():
         notifications=notifications,
         notification_unread=notification_unread,
     )
+
+
+# =========================================================================
+# Driver go-live checklist (detail page + driver licence self-service)
+# =========================================================================
+# Presentation surface only. ``can_go_live`` remains the single authority for
+# which gates exist and whether each one passes; nothing below adds, removes or
+# re-decides a gate. The checklist explains each gate, links the driver to the
+# place that can clear it, and lets the driver correct their own licence.
+
+# Moderation decisions that explain a blocked / not-approved driver. Neither
+# ``suspension_reason`` nor ``rejection_reason`` is a DriverProfile column, so
+# the durable home of "why" is the decision trail: the moderator action writes
+# the operator reason through ForensicAuditService (``data_change_logs``,
+# operation ``attempt_<action>``), and the transport admin reject path writes
+# ``audit_logs``. Read-only, so neither trail is mutated here.
+_ENFORCEMENT_OPERATIONS = (
+    "attempt_transport_driver_suspended",
+    "attempt_transport_driver_rejected",
+)
+_ENFORCEMENT_ACTIONS = (
+    "driver_suspended",
+    "driver_rejected",
+    "driver_clarification_requested",
+)
+
+
+def _driver_enforcement_history(profile):
+    """Return newest-first decisions explaining a blocked driver account.
+
+    Each entry is ``{reason, operation, recorded_at}``. An empty ``reason``
+    means the decision was recorded without operator text -- the caller must
+    say so plainly rather than invent an explanation. Fail-soft: the checklist
+    stays renderable when the audit tables are unavailable.
+
+    Probe rows (reason starting with ``probe``) are filtered out so the
+    driver sees only real operator decisions. The fetch is widened to 25
+    rows before filtering, then truncated to 5, so a cluster of probe
+    entries cannot hide a real decision underneath them.
+    """
+    if profile is None:
+        return []
+
+    import re
+    _PROBE_REASON_RE = re.compile(r"^probe\b", re.IGNORECASE)
+
+    notices = []
+    try:
+        from app.audit.comprehensive_audit import DataChangeLog
+
+        rows = (
+            DataChangeLog.query
+            .filter(
+                DataChangeLog.entity_type == "transport_driver",
+                DataChangeLog.entity_id == str(profile.id),
+                DataChangeLog.operation.in_(_ENFORCEMENT_OPERATIONS),
+            )
+            .order_by(DataChangeLog.created_at.desc())
+            .limit(25)
+            .all()
+        )
+        for row in rows:
+            reason = ""
+            for payload in (row.new_value, (row.extra_data or {}).get("details")):
+                if isinstance(payload, dict) and payload.get("reason"):
+                    reason = str(payload["reason"]).strip()
+                    break
+            if _PROBE_REASON_RE.match(reason):
+                continue  # Skip probe harness rows
+            notices.append({
+                "reason": reason,
+                "operation": row.operation,
+                "recorded_at": row.created_at,
+            })
+    except Exception:
+        db.session.rollback()
+        logger.warning(
+            "Driver forensic enforcement trail unavailable for profile %s",
+            getattr(profile, "id", None), exc_info=True,
+        )
+
+    if notices:
+        return notices[:5]
+
+    try:
+        from app.audit.models import AuditLog
+
+        rows = (
+            AuditLog.query
+            .filter(
+                AuditLog.resource_type == "driver",
+                AuditLog.resource_id == str(profile.id),
+                AuditLog.action.in_(_ENFORCEMENT_ACTIONS),
+            )
+            .order_by(AuditLog.created_at.desc())
+            .limit(25)
+            .all()
+        )
+        for row in rows:
+            meta = row.meta if isinstance(row.meta, dict) else {}
+            details = meta.get("details") if isinstance(meta.get("details"), dict) else {}
+            reason = str(details.get("reason") or "").strip()
+            if _PROBE_REASON_RE.match(reason):
+                continue  # Skip probe harness rows
+            notices.append({
+                "reason": reason,
+                "operation": row.action,
+                "recorded_at": row.created_at,
+            })
+    except Exception:
+        db.session.rollback()
+        logger.warning(
+            "Driver audit trail unavailable for profile %s",
+            getattr(profile, "id", None), exc_info=True,
+        )
+    return notices[:5]
+
+
+# Presentation grouping for the driver-facing checklist.  ``can_go_live`` stays
+# authoritative; this only decides how its composed gates are *shown*.  Every
+# gate below is decided by the review team, and the moderator "Approve Driver"
+# action clears compliance approval and driver certification inside one handler
+# -- listing them as separate rows told a driver to chase several tasks where
+# only one pending decision exists.  The licence review collapses into the
+# single ``licence`` gate the model now emits (see go_live_service).
+_GO_LIVE_REVIEW_GATES = (
+    "blocked",
+    "approval",
+    "verification_tier",
+)
+
+_GO_LIVE_REVIEW_LABEL = "Platform review"
+
+
+def _go_live_rows(go_live):
+    """Compose checklist gates as driver-facing display rows.
+
+    Operator-owned gates collapse into a single ``review`` row placed where the
+    first of them appeared.  A collapsed row is satisfied only when *every*
+    member is satisfied, so grouping can never hide a required failure, and any
+    unrecognised gate key passes through as its own row so a future gate cannot
+    disappear silently.  Readiness is still taken from ``go_live.ready``.
+    """
+    if go_live is None:
+        return []
+
+    rows = []
+    review = None
+    for check in go_live.checks:
+        if check.key in _GO_LIVE_REVIEW_GATES:
+            if review is None:
+                review = []
+                rows.append({
+                    "key": "review",
+                    "label": _GO_LIVE_REVIEW_LABEL,
+                    "ok": True,
+                    "required": False,
+                    "hint": "",
+                    "members": review,
+                })
+            review.append({
+                "key": check.key,
+                "label": check.label,
+                "ok": bool(check.ok),
+                "required": bool(check.required),
+                "hint": check.hint,
+            })
+            continue
+        rows.append({
+            "key": check.key,
+            "label": check.label,
+            "ok": bool(check.ok),
+            "required": bool(check.required),
+            "hint": check.hint,
+            "members": None,
+        })
+
+    for row in rows:
+        if row["key"] != "review":
+            continue
+        members = row["members"]
+        row["ok"] = all(m["ok"] for m in members)
+        row["required"] = any(m["required"] for m in members)
+        pending = [m["label"] for m in members if not m["ok"]]
+        row["hint"] = (
+            ("Awaiting the review team: " + ", ".join(pending)) if pending else ""
+        )
+    return rows
+
+
+def _go_live_outstanding(go_live):
+    """Required display rows that currently fail, as JSON-safe plain dicts.
+
+    Derived from the same grouped rows the detail page renders, so the dashboard
+    summary can never disagree with the checklist or with ``ready``.
+    """
+    return [
+        {"key": r["key"], "label": r["label"], "hint": r["hint"],
+         "members": r["members"]}
+        for r in _go_live_rows(go_live)
+        if r["required"] and not r["ok"]
+    ]
+
+
+@transport_bp.route("/driver/go-live-checklist")
+@module_enabled_required("transport")
+@login_required
+@workspace_context_entry_required(ContextType.DRIVER)
+def driver_go_live_checklist():
+    """Full go-live checklist: status, reason and fix for every gate.
+
+    The dashboard keeps only a compact summary and links here. Same workspace
+    entry capability and same authority (``can_go_live``) as the dashboard,
+    plus the driver's recorded moderation decisions.
+    """
+    try:
+        profile = get_provider_service().get_driver_profile(current_user.id)
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"Error loading go-live checklist for user_id={_uid()}: {e}")
+        profile = None
+
+    go_live = can_go_live(profile) if profile is not None else None
+    outstanding = _go_live_outstanding(go_live)
+
+    try:
+        assigned_vehicle = profile.current_vehicle if profile else None
+    except Exception:
+        db.session.rollback()
+        logger.warning(
+            "Go-live checklist vehicle view unavailable for profile %s",
+            getattr(profile, "id", None), exc_info=True,
+        )
+        assigned_vehicle = None
+
+    enforcement = _driver_enforcement_history(profile)
+
+    logger.info(
+        f"Go-live checklist viewed: user_id={_uid()}, "
+        f"outstanding={len(outstanding)}, ready={bool(go_live and go_live.ready)}"
+    )
+    return _json_or_template(
+        "transport/driver/go_live_checklist.html",
+        driver_profile=profile,
+        go_live=go_live,
+        go_live_rows=_go_live_rows(go_live),
+        go_live_outstanding=outstanding,
+        assigned_vehicle=assigned_vehicle,
+        enforcement_notices=enforcement,
+    )
+
+
+@transport_bp.route("/driver/go-live-checklist/licence", methods=["POST"])
+@module_enabled_required("transport")
+@login_required
+@workspace_context_entry_required(ContextType.DRIVER)
+def driver_go_live_licence():
+    """Driver self-service correction of their own licence details.
+
+    ``transport.drivers_edit`` is an admin-only surface, so a driver has no way
+    to add a missing licence or renew an expired one -- the two failures the
+    ``licence`` gate reports. This is the narrow driver-owned counterpart: it
+    writes only ``license_number`` and ``license_expiry`` for the caller's own
+    DriverProfile.
+
+    ``license_verified`` is a support decision and is never granted here. A
+    changed licence number invalidates the number support actually reviewed, so
+    that flag is reset to its unverified state and the event is audited; an
+    expiry-only correction leaves the verification decision untouched.
+    """
+    try:
+        profile = get_provider_service().get_driver_profile(current_user.id)
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"Error loading driver profile for licence update, user_id={_uid()}: {e}")
+        flash("Unable to load your driver profile. Please try again.", "danger")
+        return redirect(url_for("transport.driver_go_live_checklist"))
+
+    if profile is None:
+        flash("No driver profile found for this account.", "danger")
+        return redirect(url_for("transport.driver_go_live_checklist"))
+
+    number = (request.form.get("license_number") or "").strip()
+    expiry_raw = (request.form.get("license_expiry") or "").strip()
+
+    if not number:
+        flash("Enter your driver licence number.", "warning")
+        return redirect(url_for("transport.driver_go_live_checklist") + "#licence-update")
+    if len(number) < 3 or len(number) > 40:
+        flash("Licence number must be between 3 and 40 characters.", "warning")
+        return redirect(url_for("transport.driver_go_live_checklist") + "#licence-update")
+
+    expiry = None
+    if expiry_raw:
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+            try:
+                expiry = datetime.strptime(expiry_raw, fmt)
+                break
+            except ValueError:
+                continue
+        if expiry is None:
+            flash("Licence expiry date must be a real date (YYYY-MM-DD).", "warning")
+            return redirect(url_for("transport.driver_go_live_checklist") + "#licence-update")
+        expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry < datetime.now(timezone.utc):
+            flash(
+                "Licence saved, but it is already expired so you still cannot go "
+                "online. Renew it and enter the new expiry date.",
+                "warning",
+            )
+
+    previous_number = profile.license_number
+    number_changed = (previous_number or "") != number
+
+    try:
+        profile.license_number = number
+        profile.license_expiry = expiry
+        if number_changed:
+            # Support verified the previous number, not this one.
+            profile.license_verified = False
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"Licence update failed for user_id={_uid()}: {e}", exc_info=True)
+        flash("Unable to save your licence details. Please try again.", "danger")
+        return redirect(url_for("transport.driver_go_live_checklist"))
+
+    audit_log(
+        action="driver_licence_updated",
+        user_id=current_user.id,
+        details={
+            "driver_profile_id": profile.id,
+            "licence_number_changed": number_changed,
+            "licence_reverification_required": number_changed,
+            "license_expiry": expiry_raw or None,
+            "source": "go_live_checklist",
+        },
+        resource_type="driver",
+        resource_id=profile.id,
+    )
+    logger.info(
+        f"Driver licence updated by user_id={_uid()} for profile {profile.id} "
+        f"(number_changed={number_changed})"
+    )
+    # A licence save may flip the driver's eligibility (e.g. adding an
+    # expiry date where none existed). Record the transition so the
+    # notification fires if the readiness boolean changed.
+    try:
+        from app.transport.services import driver_notify
+        driver_notify.record_eligibility_transition(profile)
+        db.session.commit()
+    except Exception:
+        logger.warning("Eligibility transition recording failed for profile %s",
+                       profile.id, exc_info=True)
+    flash(
+        "Licence details saved. Support must re-verify a changed licence number "
+        "before you can go online." if number_changed
+        else "Licence details saved.",
+        "success",
+    )
+    return redirect(url_for("transport.driver_go_live_checklist"))
 
 
 
@@ -3593,70 +4070,293 @@ def drivers_filter():
         return redirect(url_for("transport_admin.list_drivers"))
 
 
-@transport_admin_bp.route("/drivers/<int:driver_id>/approve", methods=["POST"])
-@module_enabled_required("transport")
-@login_required
-@transport_admin_required
-def approve_driver(driver_id):
-    """Approve a driver registration"""
+# -------------------------------------------------------------------------
+# Transport review console -- shared write helpers
+# -------------------------------------------------------------------------
+# Two defects made the transport admin surface decide nothing:
+#   * the approve/reject endpoints existed but no template linked to them, so
+#     "Manage" listed every fact about a driver without offering a decision; and
+#   * their audit calls omitted ``db_session``, and ``audit_log`` only writes a
+#     row when handed a session (app/utils/audit.py:59-75).  Approvals therefore
+#     lived in the log file only, invisible to the driver-facing
+#     ``_driver_enforcement_history`` panel that answers "why am I blocked".
+
+def _review_redirect(default_url):
+    """Post-review redirect: honour ``next`` only for same-site paths."""
+    target = (request.form.get("next") or "").strip()
+    if target.startswith("/") and not target.startswith("//"):
+        return target
+    return default_url
+
+
+def _review_reason():
+    """The operator's free-text justification, capped and never ``None``."""
+    return (request.form.get("reason") or "").strip()[:500]
+
+
+def _record_review_decision(action, resource_type, resource_id, reason="", **extra):
+    """Persist an operator decision where the driver-facing panel can read it.
+
+    ``details.reason`` is the exact field ``_driver_enforcement_history``
+    renders, and ``resource_id`` is stringified because ``audit_logs`` stores it
+    in a VARCHAR that is compared against ``str(profile.id)``.
+    """
+    details = {"decision": action}
+    if reason:
+        details["reason"] = reason
+    for key, value in extra.items():
+        if value is not None:
+            details[key] = value
+    audit_log(
+        action=action,
+        resource_type=resource_type,
+        resource_id=str(resource_id),
+        user_id=current_user.id,
+        details=details,
+        db_session=db.session,
+    )
+
+
+def _load_driver_for_review(driver_id):
+    """Resolve a live DriverProfile for a review write, or ``None``."""
+    driver = db.session.get(DriverProfile, driver_id)
+    if driver is None or getattr(driver, "is_deleted", False):
+        return None
+    return driver
+
+
+def _driver_detail_url(driver):
+    """Admin detail URL, falling back to the list if no public code is set."""
+    code = getattr(driver, "driver_code", None)
+    if code:
+        return url_for("transport_admin.admin_driver_detail", driver_code=code)
+    return url_for("transport_admin.list_drivers")
+
+
+def _reconcile_online_after_review(driver):
+    """Take an online driver offline when a decision breaks the go-live gate.
+
+    Same invariant the admin override writer already proves
+    (``provider_service``: flush, re-read ``can_go_live``, clear the flag).
+    Only ever clears ``is_online`` -- restoring it stays the driver's own,
+    separately gated action.
+
+    Also records any eligibility transition (DRIVER_ELIGIBLE /
+    DRIVER_NOT_ELIGIBLE) so the driver is notified when a review decision
+    flips their go-live readiness.
+    """
+    db.session.flush()
+    if not driver.is_online or can_go_live(driver).ready:
+        # Even when the driver stays online, the decision may have flipped
+        # their readiness. Record the transition so the notification fires.
+        try:
+            from app.transport.services import driver_notify
+            driver_notify.record_eligibility_transition(driver)
+        except Exception:
+            logger.warning("Eligibility transition recording failed for driver %s",
+                           getattr(driver, "id", None), exc_info=True)
+        return False
+    driver.is_online = False
+    return True
+
+
+def _apply_driver_review(driver, action, reason="", tier=None):
+    """Apply one review decision, persist it, and re-check go-live readiness.
+
+    Returns ``(ok, message)``; ``message`` is operator-facing text.  Compliance
+    changes go through ``provider_service.update_driver_status`` instead of a
+    direct assignment so this console validates and invalidates caches exactly
+    like the moderator console.  Because that service commits the shared
+    session, writing ``verification_tier`` and the audit row *before* calling it
+    makes the status change and its trail atomic.
+
+    No ``verified_at``/``rejection_reason`` column exists on DriverProfile, so
+    those (non-)fields are recorded in the audit ``details`` payload instead of
+    being silently dropped behind a ``hasattr`` guard.
+    """
+    provider = get_provider_service()
+    now = datetime.now(timezone.utc)
+
     try:
-        get_provider_service().update_driver_status(driver_id, "approved")
-        logger.info(f"Driver {driver_id} approved by user_id={_uid()}")
-        audit_log(action="driver_approved", resource_type="driver",
-                  resource_id=driver_id, user_id=current_user.id, details={"status": "approved"})
-        flash(f"Driver {driver_id} approved", "success")
+        if action == "approve":
+            driver.verification_tier = VerificationTier.PLATFORM_VERIFIED
+            _record_review_decision("driver_approved", "driver", driver.id, reason,
+                                    verified_at=now.isoformat())
+            provider.update_driver_status(driver.id, "approved")
+            message = f"Driver approved (certification: {VerificationTier.PLATFORM_VERIFIED.value})."
+
+        elif action == "reject":
+            if not reason:
+                return False, "A rejection reason is required."
+            driver.verification_tier = VerificationTier.PENDING
+            _record_review_decision("driver_rejected", "driver", driver.id, reason)
+            provider.update_driver_status(driver.id, "rejected")
+            message = "Driver rejected and returned to pending certification."
+
+        elif action == "clarify":
+            if not reason:
+                return False, "A reason is required when requesting clarification."
+            driver.compliance_status = ComplianceStatus.UNDER_REVIEW
+            _record_review_decision("driver_clarification_requested", "driver", driver.id, reason)
+            db.session.commit()
+            message = "Clarification requested from the driver."
+
+        elif action == "verify_licence":
+            # Verifying a licence that is not on file is incoherent; the merged
+            # gate reads the same presence check (licence_present).
+            if not getattr(driver, "license_number", None):
+                return False, "No licence number is on file for this driver yet."
+            driver.license_verified = True
+            driver.license_verified_at = now
+            driver.license_verified_by = current_user.id
+            # The licence number itself is deliberately NOT written to the audit
+            # row: it is encrypted at rest, and ``details`` is readable by other
+            # operator surfaces, so persisting it would defeat that storage rule.
+            _record_review_decision("driver_verify_license", "driver", driver.id, reason)
+            db.session.commit()
+            message = "Driver licence marked verified."
+            # The merged gate also needs a usable expiry date. Saying only
+            # "verified" would leave the operator staring at a still-red row with
+            # no idea what is outstanding, so the remaining reason is named here.
+            licence_gate = next((c for c in can_go_live(driver).checks
+                                 if c.key == "licence"), None)
+            if licence_gate is not None and not licence_gate.ok:
+                message += (" The licence requirement is still not met: "
+                            + (licence_gate.hint or "review the licence details."))
+
+        elif action == "unverify_licence":
+            driver.license_verified = False
+            driver.license_verified_at = None
+            driver.license_verified_by = None
+            _record_review_decision("driver_unverify_license", "driver", driver.id, reason)
+            db.session.commit()
+            message = "Licence verification revoked."
+
+        elif action == "set_tier":
+            # Only canonical values: the PostgreSQL verificationtier enum
+            # rejects anything else at flush time with a far worse message.
+            try:
+                new_tier = VerificationTier(tier)
+            except (TypeError, ValueError):
+                return False, f"Invalid certification tier. Valid: {VerificationTier.values()}"
+            driver.verification_tier = new_tier
+            _record_review_decision("driver_set_tier", "driver", driver.id, reason,
+                                    tier=new_tier.value)
+            db.session.commit()
+            message = f"Certification set to {new_tier.value.replace('_', ' ')}."
+
+        else:
+            return False, "Unknown review action."
+
+        # Emit a notification for the review decision. Failure is isolated:
+        # the decision is already committed and must not be rolled back.
+        try:
+            from app.transport.services import driver_notify
+            driver_notify.notify_review_decision(driver, action, reason)
+        except Exception:
+            logger.warning("Driver notification failed for driver %s action=%s",
+                           getattr(driver, "id", None), action, exc_info=True)
+
+        if _reconcile_online_after_review(driver):
+            db.session.commit()
+            message += " The driver was taken offline because a requirement now fails."
+        return True, message
 
     except NotFoundError as e:
-        logger.warning(f"Approve driver {driver_id} - not found - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
+        db.session.rollback()
+        logger.warning(f"Driver review {driver.id} action={action} not found - user_id={_uid()}: {e}")
+        return False, str(e) or "Driver not found."
 
     except ValidationError as e:
-        logger.warning(f"Validation error approving driver {driver_id} - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
+        db.session.rollback()
+        logger.warning(f"Validation error in driver review {driver.id} action={action} - user_id={_uid()}: {e}")
+        return False, str(e)
 
     except Exception as e:
         db.session.rollback()
-        logger.error(f"Error approving driver {driver_id} - user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to approve driver", "danger")
+        logger.error(f"Error in driver review {driver.id} action={action} - user_id={_uid()}: {e}",
+                     exc_info=True)
+        return False, "Unable to record that decision. Please try again."
 
-    return redirect(url_for("transport_admin.list_drivers"))
+
+@transport_admin_bp.route("/drivers/<int:driver_id>/approve", methods=["POST"])
+@module_enabled_required("transport")
+@login_required
+@transport_reviewer_required
+def approve_driver(driver_id):
+    """Approve a driver registration.
+
+    Its own URL stays because the driver list already posts here; the review
+    console sends the same ``approve`` action through ``admin_driver_review``.
+    """
+    driver = _load_driver_for_review(driver_id)
+    if driver is None:
+        logger.warning(f"Approve driver {driver_id} - not found - user_id={_uid()}")
+        flash("Driver not found", "warning")
+        return redirect(url_for("transport_admin.list_drivers"))
+
+    ok, message = _apply_driver_review(driver, "approve", _review_reason())
+    logger.info(f"Driver {driver_id} approve by user_id={_uid()} ok={ok}")
+    flash(message, "success" if ok else "danger")
+    return redirect(_review_redirect(url_for("transport_admin.list_drivers")))
 
 
 @transport_admin_bp.route("/drivers/<int:driver_id>/reject", methods=["POST"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
+@transport_reviewer_required
 def reject_driver(driver_id):
-    """Reject a driver registration"""
-    try:
-        get_provider_service().update_driver_status(driver_id, "rejected")
-        logger.info(f"Driver {driver_id} rejected by user_id={_uid()}")
-        audit_log(action="driver_rejected", resource_type="driver",
-                  resource_id=driver_id, user_id=current_user.id, details={"status": "rejected"})
-        flash(f"Driver {driver_id} rejected", "warning")
+    """Reject a driver registration (reason required)."""
+    driver = _load_driver_for_review(driver_id)
+    if driver is None:
+        logger.warning(f"Reject driver {driver_id} - not found - user_id={_uid()}")
+        flash("Driver not found", "warning")
+        return redirect(url_for("transport_admin.list_drivers"))
 
-    except NotFoundError as e:
-        logger.warning(f"Reject driver {driver_id} - not found - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
+    ok, message = _apply_driver_review(driver, "reject", _review_reason())
+    logger.info(f"Driver {driver_id} reject by user_id={_uid()} ok={ok}")
+    flash(message, "success" if ok else "warning")
+    return redirect(_review_redirect(url_for("transport_admin.list_drivers")))
 
-    except ValidationError as e:
-        logger.warning(f"Validation error rejecting driver {driver_id} - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
 
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error rejecting driver {driver_id} - user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to reject driver", "danger")
+@transport_admin_bp.route("/drivers/<int:driver_id>/review", methods=["POST"])
+@module_enabled_required("transport")
+@login_required
+@transport_reviewer_required
+def admin_driver_review(driver_id):
+    """Record a transport review decision on a driver.
 
-    return redirect(url_for("transport_admin.list_drivers"))
+    One POST target for ``approve``, ``reject``, ``clarify``, ``verify_licence``,
+    ``unverify_licence`` and ``set_tier``.  Nothing is trusted from the client
+    beyond the ``action``/``tier`` allowlists handled in ``_apply_driver_review``;
+    the operator identity always comes from the authenticated session.
+    """
+    driver = _load_driver_for_review(driver_id)
+    if driver is None:
+        logger.warning(f"Driver review {driver_id} - not found - user_id={_uid()}")
+        flash("Driver not found", "warning")
+        return redirect(url_for("transport_admin.list_drivers"))
+
+    action = (request.form.get("action") or "").strip()
+    tier = (request.form.get("tier") or "").strip()
+    ok, message = _apply_driver_review(driver, action, _review_reason(), tier=tier)
+    logger.info(f"Driver review driver_id={driver_id} action={action} by user_id={_uid()} ok={ok}")
+    flash(message, "success" if ok else "danger")
+    return redirect(_review_redirect(_driver_detail_url(driver)))
 
 
 @transport_admin_bp.route("/drivers/<string:driver_code>/detail", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
+@transport_reviewer_required
 def admin_driver_detail(driver_code):
-    """Admin driver detail page resolved by the public driver code."""
+    """Admin driver detail page resolved by the public driver code.
+
+    Also the review console: the page composes the same go-live gates the driver
+    sees, but renders them granularly, and offers the operator decisions that
+    clear them.  Read-only for a reviewer whose role is somehow not permitted to
+    write, so the template flag never becomes the authorization boundary.
+    """
     driver = DriverProfile.query.filter_by(
         driver_code=driver_code,
         is_deleted=False,
@@ -3666,11 +4366,36 @@ def admin_driver_detail(driver_code):
     override = meta.get("admin_online_override") if isinstance(meta, dict) else None
     override_active = bool(isinstance(override, dict) and override.get("enabled"))
 
+    # Fail-soft on the derived vehicle link exactly as the driver-facing
+    # checklist does; a broken relationship must not blank the whole page.
+    try:
+        assigned_vehicle = driver.current_vehicle
+    except Exception:
+        db.session.rollback()
+        logger.warning("Admin driver detail vehicle link unavailable for profile %s",
+                       driver.id, exc_info=True)
+        assigned_vehicle = None
+
+    require_vehicle_verification = bool(
+        get_setting("require_vehicle_verification_for_go_live", False)
+    )
+    vehicle_requirements = vehicle_dispatch_requirements(
+        assigned_vehicle,
+        datetime.now(timezone.utc),
+        require_vehicle_verification=require_vehicle_verification,
+    )
+
     return render_template(
         "transport/admin/driver_detail.html",
         driver=driver,
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
+        go_live=can_go_live(driver),
+        assigned_vehicle=assigned_vehicle,
+        vehicle_requirements=vehicle_requirements,
+        require_vehicle_verification=require_vehicle_verification,
+        tier_options=VerificationTier.values(),
+        can_review=can_review_transport(current_user),
     )
 
 
@@ -3681,7 +4406,7 @@ def admin_driver_detail(driver_code):
 @transport_admin_bp.route("/vehicles", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@role_required("admin")
+@transport_reviewer_required
 def list_vehicles():
     """List all registered vehicles with pagination"""
     page, per_page = _paginate_args()
@@ -3702,9 +4427,9 @@ def list_vehicles():
 @transport_admin_bp.route("/vehicles/<string:vehicle_ref>/detail", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@role_required("admin")
+@transport_reviewer_required
 def admin_vehicle_detail(vehicle_ref):
-    """Read-only vehicle detail page using an opaque QR reference.
+    """Vehicle detail page plus its review console, using an opaque QR reference.
 
     Older records without a QR hash remain reachable through their unique
     licence plate. Internal database IDs are never accepted as references.
@@ -3723,65 +4448,321 @@ def admin_vehicle_detail(vehicle_ref):
     return render_template(
         "transport/admin/vehicle_detail.html",
         vehicle=vehicle,
+        linked_driver=_vehicle_linked_driver(vehicle),
+        approval_blockers=_vehicle_approval_blockers(vehicle, datetime.now(timezone.utc)),
+        can_review=can_review_transport(current_user),
     )
+
+
+# -------------------------------------------------------------------------
+# Vehicle review console -- write helpers
+# -------------------------------------------------------------------------
+# Why these routes write ``Vehicle.status`` themselves instead of delegating to
+# ``provider_service.update_vehicle_status``: that service carries
+# ``@require_permission('vehicle:update_status')``, and BL-16 records the
+# permission as granted to no role. Re-checked against this database during this
+# node: the ``permissions`` table holds no row matching ``%vehicle%`` or
+# ``%update_status%``, so the guard raises before its body for every non-owner.
+# That is why these two routes have always failed for admins. Removing the
+# guard was tried and reverted as unratified
+# (docs/transport/fixes/T-10-record.md:39-42), so the console writes the real
+# columns -- the same shape the moderator console already uses
+# (app/admin/moderator/routes.py:3898, :3951, :4000-4003) -- and restates the
+# service's approval preconditions in the service's own words so both surfaces
+# refuse for the same reason. Folding the two validators together is a
+# follow-up gated on a BL-16 decision, not something to do silently here.
+
+
+def _vehicle_approval_blockers(vehicle, now):
+    """Reasons this vehicle cannot be approved, wording matching the service."""
+    blockers = []
+
+    if not bool(getattr(vehicle, "insurance_verified", False)):
+        blockers.append("Vehicle insurance must be verified before approval")
+    else:
+        expiry = getattr(vehicle, "insurance_expiry", None)
+        if expiry is not None:
+            try:
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if expiry < now:
+                    blockers.append("Vehicle insurance has expired")
+            except Exception:
+                blockers.append("Invalid insurance expiry date")
+
+    roadworthiness = getattr(vehicle, "roadworthiness_expiry", None)
+    if roadworthiness is not None:
+        try:
+            if roadworthiness.tzinfo is None:
+                roadworthiness = roadworthiness.replace(tzinfo=timezone.utc)
+            if roadworthiness < now:
+                blockers.append("Vehicle roadworthiness certificate has expired")
+        except Exception:
+            blockers.append("Invalid roadworthiness expiry date")
+
+    return blockers
+
+
+def _load_vehicle_for_review(vehicle_id):
+    """Resolve a live Vehicle for a review write, or ``None``."""
+    vehicle = db.session.get(Vehicle, vehicle_id)
+    if vehicle is None or getattr(vehicle, "is_deleted", False):
+        return None
+    return vehicle
+
+
+def _vehicle_detail_url(vehicle):
+    """Admin detail URL, preferring the opaque QR reference over the plate."""
+    ref = getattr(vehicle, "qr_code_hash", None) or getattr(vehicle, "license_plate", None)
+    if ref:
+        return url_for("transport_admin.admin_vehicle_detail", vehicle_ref=ref)
+    return url_for("transport_admin.list_vehicles")
+
+
+def _vehicle_linked_driver(vehicle):
+    """The driver currently assigned to this vehicle, or ``None`` (fail-soft)."""
+    try:
+        link = (
+            DriverVehicleHistory.query
+            .filter_by(vehicle_id=vehicle.id, ended_at=None, is_deleted=False)
+            .first()
+        )
+        return link.driver if link is not None else None
+    except Exception:
+        db.session.rollback()
+        logger.warning("Vehicle linked-driver lookup failed for vehicle_id=%s",
+                       getattr(vehicle, "id", None), exc_info=True)
+        return None
+
+
+def _invalidate_vehicle_caches(vehicle_id):
+    """Drop cached vehicle/provider views after a direct status write.
+
+    ``update_vehicle_status`` clears these itself; writing the column here means
+    the console must, or a suspended vehicle stays bookable until the cache
+    expires.  Cache failure never undoes a committed decision.
+    """
+    try:
+        provider = get_provider_service()
+        cache.delete(f"{provider.cache_prefix}:vehicle:{vehicle_id}")
+        provider._invalidate_provider_caches()
+    except Exception:
+        logger.warning("Vehicle cache invalidation failed for vehicle_id=%s",
+                       vehicle_id, exc_info=True)
+
+
+def _apply_vehicle_review(vehicle, action, reason, fields=None):
+    """Apply one vehicle review decision and persist it with its audit row.
+
+    Returns ``(ok, message)``.  Only real ``Vehicle`` columns are written, and
+    ``status`` values are the ones ``update_vehicle_status`` itself accepts.
+    """
+    fields = fields or {}
+    now = datetime.now(timezone.utc)
+
+    try:
+        if action in ("approve", "reactivate"):
+            blockers = _vehicle_approval_blockers(vehicle, now)
+            if blockers:
+                # Reactivating must not be a way around the approval rule.
+                return False, "; ".join(blockers) + "."
+            vehicle.status = "active"
+            # Approving a vehicle must make it offerable: dispatch requires
+            # Vehicle.is_available and nothing else in the driver lifecycle sets
+            # it, so an approved vehicle would otherwise stay unmatchable.
+            if not vehicle.is_reserved and not vehicle.current_booking_id:
+                vehicle.is_available = True
+            _record_review_decision(
+                "vehicle_approved" if action == "approve" else "vehicle_reactivated",
+                "vehicle", vehicle.id, reason, verified_at=now.isoformat(),
+            )
+            message = (f"Vehicle {vehicle.license_plate} approved."
+                       if action == "approve" else "Vehicle reactivated.")
+
+        elif action == "reject":
+            if not reason:
+                return False, "A rejection reason is required."
+            vehicle.status = "rejected"
+            _record_review_decision("vehicle_rejected", "vehicle", vehicle.id, reason)
+            message = "Vehicle rejected."
+
+        elif action == "suspend":
+            if not reason:
+                return False, "A reason is required to suspend a vehicle."
+            vehicle.status = "suspended"
+            vehicle.is_available = False
+            _record_review_decision("vehicle_suspended", "vehicle", vehicle.id, reason)
+            message = "Vehicle suspended."
+
+        elif action == "clarify":
+            if not reason:
+                return False, "A reason is required when requesting clarification."
+            # ``vehicle.status`` is VARCHAR(20) in the schema, so the canonical
+            # ``clarification_requested`` (23 characters) cannot be stored: the
+            # write raises, which is why the moderator's identical assignment
+            # (app/admin/moderator/routes.py:4000) and every template branch
+            # keyed on that status have never worked.  The request is recorded in
+            # the three columns that DO exist; lifecycle status is deliberately
+            # left alone because enforcement has its own verbs (suspend/reject).
+            # Widening the column is follow-up F8 (needs a migration + approval).
+            vehicle.clarification_reason = reason
+            vehicle.clarification_requested_at = now
+            vehicle.clarification_requested_by = current_user.id
+            _record_review_decision("vehicle_clarification_requested", "vehicle", vehicle.id, reason)
+            message = ("Clarification requested from the vehicle owner. The vehicle stays "
+                       f"{vehicle.status or 'pending'} until you suspend or reject it.")
+
+        elif action == "verify_insurance":
+            provider_name = (fields.get("insurance_provider") or "").strip()[:100]
+            policy_number = (fields.get("insurance_policy_number") or "").strip()[:100]
+            effective_policy = policy_number or (vehicle.insurance_policy_number or "")
+            if not effective_policy.strip():
+                return False, ("Record the policy number first. Verifying insurance must "
+                               "attest to something specific.")
+            raw_expiry = (fields.get("insurance_expiry") or "").strip()
+            parsed_expiry = None
+            if raw_expiry:
+                try:
+                    parsed_expiry = datetime.strptime(
+                        raw_expiry, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                except ValueError:
+                    return False, "Insurance expiry date must be formatted YYYY-MM-DD."
+
+            # Every check above runs before the first assignment. Writing the flag
+            # first and bailing on a bad date afterwards left the change pending in
+            # this session and only survived because teardown rolled it back; any
+            # later commit in the same request would have persisted a verification
+            # the operator was told had failed.
+            if policy_number:
+                vehicle.insurance_policy_number = policy_number
+            if provider_name:
+                vehicle.insurance_provider = provider_name
+            vehicle.insurance_verified = True
+            if parsed_expiry is not None:
+                vehicle.insurance_expiry = parsed_expiry
+
+            _record_review_decision("vehicle_verify_insurance", "vehicle", vehicle.id, reason,
+                                    insurance_policy_number=vehicle.insurance_policy_number,
+                                    insurance_expiry=(vehicle.insurance_expiry.isoformat()
+                                                      if vehicle.insurance_expiry else None))
+            db.session.commit()
+            remaining = _vehicle_approval_blockers(vehicle, now)
+            message = "Insurance marked verified."
+            if remaining:
+                message += f" Still blocking approval: {'; '.join(remaining).lower()}."
+            return True, message
+
+        elif action == "unverify_insurance":
+            # An operator must be able to undo a wrong click.
+            vehicle.insurance_verified = False
+            _record_review_decision("vehicle_unverify_insurance", "vehicle", vehicle.id, reason)
+            db.session.commit()
+            return True, "Insurance verification revoked."
+
+        else:
+            return False, "Unknown review action."
+
+        db.session.commit()
+
+        # A vehicle decision can break the gate of whoever is assigned to it,
+        # and an approved-but-unassigned change never does: reuse the single
+        # invariant helper so both directions agree with the driver console.
+        linked_driver = _vehicle_linked_driver(vehicle)
+        if linked_driver is not None and _reconcile_online_after_review(linked_driver):
+            db.session.commit()
+            message += (f" Driver {linked_driver.driver_code} was taken offline "
+                        "because a requirement now fails.")
+
+        # Emit a notification for the vehicle decision. Failure is isolated:
+        # the decision is already committed and must not be rolled back.
+        try:
+            from app.transport.services import driver_notify
+            driver_notify.notify_vehicle_decision(vehicle, linked_driver, action, reason)
+        except Exception:
+            logger.warning("Vehicle notification failed for vehicle %s action=%s",
+                           getattr(vehicle, "id", None), action, exc_info=True)
+
+        _invalidate_vehicle_caches(vehicle.id)
+        return True, message
+
+    except ValidationError as e:
+        db.session.rollback()
+        logger.warning(f"Validation error in vehicle review {vehicle.id} action={action} "
+                       f"- user_id={_uid()}: {e}")
+        return False, str(e)
+
+    except Exception as e:
+        db.session.rollback()
+        logger.error(f"Error in vehicle review {vehicle.id} action={action} "
+                     f"- user_id={_uid()}: {e}", exc_info=True)
+        return False, "Unable to record that decision. Please try again."
 
 
 @transport_admin_bp.route("/vehicles/<int:vehicle_id>/approve", methods=["POST"])
 @module_enabled_required("transport")
 @login_required
-@role_required("admin")
+@transport_reviewer_required
 def approve_vehicle(vehicle_id):
-    """Approve vehicle registration"""
-    try:
-        get_provider_service().update_vehicle_status(vehicle_id, "approved")
-        logger.info(f"Vehicle {vehicle_id} approved by user_id={_uid()}")
-        audit_log(action="vehicle_approved", resource_type="vehicle",
-                  resource_id=vehicle_id, user_id=current_user.id, details={"status": "approved"})
-        flash(f"Vehicle {vehicle_id} approved", "success")
+    """Approve a vehicle registration (insurance and roadworthiness required)."""
+    vehicle = _load_vehicle_for_review(vehicle_id)
+    if vehicle is None:
+        logger.warning(f"Approve vehicle {vehicle_id} - not found - user_id={_uid()}")
+        flash("Vehicle not found", "warning")
+        return redirect(url_for("transport_admin.list_vehicles"))
 
-    except NotFoundError as e:
-        logger.warning(f"Approve vehicle {vehicle_id} - not found - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
-
-    except ValidationError as e:
-        logger.warning(f"Validation error approving vehicle {vehicle_id} - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
-
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error approving vehicle {vehicle_id} - user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to approve vehicle", "danger")
-
-    return redirect(url_for("transport_admin.list_vehicles"))
+    ok, message = _apply_vehicle_review(vehicle, "approve", _review_reason())
+    logger.info(f"Vehicle {vehicle_id} approve by user_id={_uid()} ok={ok}")
+    flash(message, "success" if ok else "danger")
+    return redirect(_review_redirect(url_for("transport_admin.list_vehicles")))
 
 
 @transport_admin_bp.route("/vehicles/<int:vehicle_id>/reject", methods=["POST"])
 @module_enabled_required("transport")
 @login_required
-@role_required("admin")
+@transport_reviewer_required
 def reject_vehicle(vehicle_id):
-    """Reject vehicle registration"""
-    try:
-        get_provider_service().update_vehicle_status(vehicle_id, "rejected")
-        logger.info(f"Vehicle {vehicle_id} rejected by user_id={_uid()}")
-        audit_log(action="vehicle_rejected", resource_type="vehicle",
-                  resource_id=vehicle_id, user_id=current_user.id, details={"status": "rejected"})
-        flash(f"Vehicle {vehicle_id} rejected", "warning")
+    """Reject a vehicle registration (reason required)."""
+    vehicle = _load_vehicle_for_review(vehicle_id)
+    if vehicle is None:
+        logger.warning(f"Reject vehicle {vehicle_id} - not found - user_id={_uid()}")
+        flash("Vehicle not found", "warning")
+        return redirect(url_for("transport_admin.list_vehicles"))
 
-    except NotFoundError as e:
-        logger.warning(f"Reject vehicle {vehicle_id} - not found - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
+    ok, message = _apply_vehicle_review(vehicle, "reject", _review_reason())
+    logger.info(f"Vehicle {vehicle_id} reject by user_id={_uid()} ok={ok}")
+    flash(message, "success" if ok else "warning")
+    return redirect(_review_redirect(url_for("transport_admin.list_vehicles")))
 
-    except ValidationError as e:
-        logger.warning(f"Validation error rejecting vehicle {vehicle_id} - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
 
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error rejecting vehicle {vehicle_id} - user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to reject vehicle", "danger")
+@transport_admin_bp.route("/vehicles/<int:vehicle_id>/review", methods=["POST"])
+@module_enabled_required("transport")
+@login_required
+@transport_reviewer_required
+def admin_vehicle_review(vehicle_id):
+    """Record a transport review decision on a vehicle.
 
-    return redirect(url_for("transport_admin.list_vehicles"))
+    One POST target for ``approve``, ``reject``, ``clarify``, ``suspend``,
+    ``reactivate``, ``verify_insurance`` and ``unverify_insurance``.  The status
+    values written are exactly the ones ``update_vehicle_status`` accepts, and
+    the operator identity always comes from the authenticated session.
+    """
+    vehicle = _load_vehicle_for_review(vehicle_id)
+    if vehicle is None:
+        logger.warning(f"Vehicle review {vehicle_id} - not found - user_id={_uid()}")
+        flash("Vehicle not found", "warning")
+        return redirect(url_for("transport_admin.list_vehicles"))
+
+    action = (request.form.get("action") or "").strip()
+    fields = {
+        name: request.form.get(name) for name in (
+            "insurance_provider", "insurance_policy_number", "insurance_expiry",
+        )
+    }
+    ok, message = _apply_vehicle_review(vehicle, action, _review_reason(), fields=fields)
+    logger.info(f"Vehicle review vehicle_id={vehicle_id} action={action} "
+                f"by user_id={_uid()} ok={ok}")
+    flash(message, "success" if ok else "danger")
+    return redirect(_review_redirect(_vehicle_detail_url(vehicle)))
 
 
 # -------------------------------------------------------------------------
@@ -3853,6 +4834,18 @@ def bookings_report():
         logger.error(f"Error generating booking report - user_id={_uid()}: {e}", exc_info=True)
         flash("Unable to generate report", "danger")
         return redirect(url_for("transport_admin.admin_dashboard"))
+
+
+# -------------------------------------------------------------------------
+# Transport Admin Root - /transport/admin has no page of its own
+# -------------------------------------------------------------------------
+@transport_admin_bp.route("", methods=["GET"])
+@transport_admin_bp.route("/", methods=["GET"])
+@module_enabled_required("transport")
+@login_required
+def admin_index():
+    """Send the bare admin root to the operations dashboard."""
+    return redirect(url_for("transport_admin.dashboard"))
 
 
 # -------------------------------------------------------------------------

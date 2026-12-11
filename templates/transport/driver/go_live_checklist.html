@@ -1,0 +1,281 @@
+{# Driver go-live checklist — the full, actionable version of the dashboard's
+   compact summary. Every gate can_go_live composes is explained here with the
+   current fact and one link that can clear it. This page never decides
+   readiness: it renders go_live, which is produced only by can_go_live. #}
+{% extends "transport/driver/base.html" %}
+
+{% block title %}Go-Live Checklist{% endblock %}
+
+{% block breadcrumb %}
+<span class="sep">/</span><a href="{{ safe_url('transport.driver_dashboard') }}">Home</a>
+<span class="sep">/</span><span class="current">Go-Live Checklist</span>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-header-left">
+    <h1 class="page-title">Go-live checklist</h1>
+    <p class="page-subtitle">Everything that must pass before you can go online and receive rides.</p>
+  </div>
+  <div class="ck-focus-actions">
+    <a href="{{ safe_url('transport.driver_dashboard') }}" class="btn btn-secondary btn-sm">
+      <i class="fa-solid fa-arrow-left"></i> Back to dashboard
+    </a>
+  </div>
+</div>
+
+{% if not go_live %}
+<div class="card">
+  <div class="card-body">
+    <p style="margin:0;">Your driver profile could not be loaded.
+      <a href="{{ safe_url('public_pages.contact') }}">Contact support</a> if this continues.</p>
+  </div>
+</div>
+{% else %}
+
+{% set outstanding = go_live_outstanding if go_live_outstanding is defined else [] %}
+{% set rows = go_live_rows if go_live_rows is defined else [] %}
+{% set passing = rows | selectattr('ok') | list | length %}
+
+<!-- ==================== SUMMARY ==================== -->
+<div class="ck-metrics" style="margin-bottom:16px;">
+  <div class="stat-card">
+    <div class="stat-icon" style="background:rgba(45,90,45,0.12);color:var(--green);">
+      <i class="fa-solid fa-{{ 'circle-check' if go_live.ready else 'list-check' }}"></i>
+    </div>
+    <div class="stat-value">{{ 'Ready' if go_live.ready else outstanding | length }}</div>
+    <div class="ck-status-label">{{ 'You can go online' if go_live.ready else ('item outstanding' if outstanding | length == 1 else 'items outstanding') }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon" style="background:rgba(37,99,235,0.12);color:#2563eb;">
+      <i class="fa-solid fa-circle-check"></i>
+    </div>
+    <div class="stat-value">{{ passing }} / {{ rows | length }}</div>
+    <div class="ck-status-label">Checks passing</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon" style="background:rgba(217,119,6,0.12);color:#d97706;">
+      <i class="fa-solid fa-id-card"></i>
+    </div>
+    <div class="stat-value" style="font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ driver_profile.verification_tier.value if driver_profile.verification_tier else '—' }}</div>
+    <div class="ck-status-label">Certification</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon" style="background:rgba(220,38,38,0.12);color:var(--danger);">
+      <i class="fa-solid fa-shield-halved"></i>
+    </div>
+    <div class="stat-value" style="font-size:1.05rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ driver_profile.compliance_status.value if driver_profile.compliance_status else '—' }}</div>
+    <div class="ck-status-label">Account status</div>
+  </div>
+</div>
+
+{% if not go_live.ready %}
+<div class="ck-focus ck-focus--req" style="margin-bottom:16px;">
+  <div class="ck-focus-top">
+    <span class="ck-pill ck-pill--amber"><i class="fa-solid fa-triangle-exclamation"></i> Not online yet</span>
+    <span class="ck-focus-phase">{{ outstanding | length }} of {{ rows | length }} items need action</span>
+  </div>
+  <h2 class="ck-focus-title">Start with these</h2>
+  <div class="ck-focus-sub">
+    {% for item in outstanding[:3] %}
+    <span><i class="fa-solid fa-circle-xmark" style="color:var(--danger);"></i> {{ item.label }}</span>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<!-- ==================== MODERATION DECISIONS ==================== -->
+{% if enforcement_notices %}
+<div class="card" style="margin-bottom:16px;">
+  <div class="card-header">
+    <span class="card-title"><i class="fa-solid fa-file-circle-exclamation"></i> Decisions on your account</span>
+  </div>
+  <div class="card-body">
+    <p class="ck-focus-sub" style="margin-bottom:12px;">
+      These are the reasons recorded by the review team. They are the same record the platform keeps,
+      not a message written for this page.
+    </p>
+    {% for notice in enforcement_notices %}
+    <div style="border-left:3px solid var(--danger);padding:8px 12px;margin-bottom:10px;background:var(--bg-elevated, #f8f9fa);border-radius:0 8px 8px 0;">
+      <div class="ck-check-label">{{ notice.reason if notice.reason else 'No reason text was recorded with this decision' }}</div>
+      <div class="ck-check-hint">
+        {{ notice.operation | replace('attempt_transport_driver_', '') | replace('_', ' ') | title }}
+        {% if notice.recorded_at %} · {{ notice.recorded_at.strftime('%d %b %Y %H:%M') }}{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{{ safe_url('public_pages.contact') }}" class="btn btn-primary btn-sm">
+        <i class="fa-solid fa-headset"></i> Ask support to review
+      </a>
+      <a href="{{ safe_url('communication_pages.notifications', module='transport') }}" class="btn btn-secondary btn-sm">
+        <i class="fa-solid fa-bell"></i> View your notifications
+      </a>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- ==================== EVERY GATE ==================== -->
+<div class="card" style="margin-bottom:16px;">
+  <div class="card-header"><span class="card-title">All requirements</span></div>
+  <div class="card-body">
+    {% for row in rows %}
+
+      {# Current fact: what the platform actually sees, read from the profile. #}
+      {% set fact = '' %}
+      {% if row.key == 'profile' %}
+        {% set fact = 'Driver code ' ~ driver_profile.driver_code %}
+      {% elif row.key == 'licence' %}
+        {# The stored number is encrypted at rest and legacy rows can hold
+           opaque ciphertext, so no part of the value is ever echoed back. #}
+        {% if driver_profile.license_number %}
+          {% set fact = 'Licence number on file' %}
+          {% if driver_profile.license_expiry %}
+            {% set fact = fact ~ ' · expires ' ~ driver_profile.license_expiry.strftime('%d %b %Y') %}
+          {% else %}
+            {% set fact = fact ~ ' · no expiry date recorded' %}
+          {% endif %}
+          {# This row is the merged licence gate: the number alone is not enough. #}
+          {% if driver_profile.license_verified %}
+            {% set fact = fact ~ ' · verified by the review team' %}
+          {% else %}
+            {% set fact = fact ~ ' · awaiting review-team verification' %}
+          {% endif %}
+        {% else %}
+          {% set fact = 'No licence number saved yet' %}
+        {% endif %}
+      {% elif row.key == 'review' %}
+        {% set fact = 'Compliance ' ~ (driver_profile.compliance_status.value if driver_profile.compliance_status else 'not recorded') ~ ' · tier ' ~ (driver_profile.verification_tier.value if driver_profile.verification_tier else 'not recorded') %}
+      {% elif row.key == 'vehicle' %}
+        {% if assigned_vehicle %}
+          {% set fact = 'Assigned: ' ~ assigned_vehicle.license_plate ~ ' · status ' ~ (assigned_vehicle.status.value if assigned_vehicle.status.value is defined else (assigned_vehicle.status if assigned_vehicle.status else 'unknown')) %}
+        {% else %}
+          {% set fact = 'No vehicle assigned to your profile' %}
+        {% endif %}
+      {% endif %}
+
+      {# One action per row, always a page a driver can actually open. #}
+      {% set action_url = none %}
+      {% set action_label = 'Complete' %}
+      {% if row.key == 'kyc' %}
+        {% set action_url = safe_url('kyc.upgrade', purpose='driver') %}
+        {% set action_label = 'Verify identity' %}
+      {% elif row.key == 'licence' %}
+        {% set action_url = '#licence-update' %}
+        {% set action_label = 'Add / update licence' %}
+      {% elif row.key == 'vehicle' %}
+        {# Merged gate: one row covers assignment and the vehicle documents, so
+           the action offered is whichever half is still open. #}
+        {% if assigned_vehicle %}
+          {% set action_url = safe_url('transport.vehicles_edit', id=assigned_vehicle.id) %}
+          {% set action_label = 'Update vehicle documents' %}
+        {% else %}
+          {% set action_url = safe_url('transport.register_vehicle') %}
+          {% set action_label = 'Add a vehicle' %}
+        {% endif %}
+      {% elif row.key == 'review' %}
+        {% set action_url = safe_url('public_pages.contact') %}
+        {% set action_label = 'Contact support' %}
+      {% elif row.key == 'profile' %}
+        {% set action_url = safe_url('public_pages.contact') %}
+        {% set action_label = 'Get help' %}
+      {% endif %}
+
+      {% if action_url == '#' %}{% set action_url = none %}{% endif %}
+
+      <div style="display:flex;align-items:flex-start;gap:12px;padding:14px 0;border-bottom:1px solid var(--border-light, #e9ecef);">
+        <i class="fa-solid {{ 'fa-circle-check' if row.ok else 'fa-circle-xmark' }}"
+           style="font-size:1.1rem;margin-top:2px;color:{{ 'var(--green)' if row.ok else 'var(--danger)' }};"></i>
+        <div style="flex:1;min-width:0;">
+          <div class="ck-check-label">
+            {{ row.label }}
+            {% if not row.required %}<span class="ck-check-hint" style="display:inline;">(not required for your operating mode)</span>{% endif %}
+          </div>
+          {% if fact %}<div class="ck-check-hint">{{ fact }}</div>{% endif %}
+          {% if not row.ok and row.hint %}<div class="ck-check-hint">{{ row.hint }}</div>{% endif %}
+          {% if row.members %}
+          {# The underlying gates are shown as detail on one decision, not as
+             extra tasks. Several are cleared by the same review action. #}
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
+            {% for member in row.members %}
+            <div class="ck-check-hint">
+              <i class="fa-solid {{ 'fa-check' if member.ok else 'fa-clock' }}"
+                 style="color:{{ 'var(--green)' if member.ok else '#d97706' }};"></i>
+              {{ member.label }}{{ ' — done' if member.ok else ' — awaiting review' }}
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+          {% if not row.ok and row.key == 'review' %}
+          <div class="ck-check-hint"><i class="fa-solid fa-lock"></i> Only the review team can change these — there is no self-service option.</div>
+          {% endif %}
+        </div>
+        {% if action_url and (not row.ok or row.key == 'licence') %}
+        <a href="{{ action_url }}" class="btn {{ 'btn-primary' if not row.ok else 'btn-secondary' }} btn-sm" style="white-space:nowrap;">
+          {{ action_label }}
+        </a>
+        {% elif row.ok %}
+        <span class="ck-pill ck-pill--green">Done</span>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- ==================== LICENCE SELF-SERVICE ==================== -->
+<div class="card" id="licence-update" style="margin-bottom:16px;">
+  <div class="card-header"><span class="card-title"><i class="fa-solid fa-id-card"></i> Your driver licence</span></div>
+  <div class="card-body">
+    <p class="ck-focus-sub" style="margin-bottom:14px;">
+      Add a licence number if none is saved, or correct the expiry date after you renew.
+      Saving a <strong>new licence number</strong> sends it back to support for review, because
+      support verified your previous number. Extending only the expiry date does not undo that review.
+    </p>
+    <form method="POST" action="{{ safe_url('transport.driver_go_live_licence') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="grid-2">
+        <div class="form-group">
+          <label class="form-label" for="license_number">Licence number <span class="req">*</span></label>
+          <input name="license_number" id="license_number" class="form-control" maxlength="40"
+                 required placeholder="{{ 'Re-enter your full licence number' if driver_profile.license_number else 'e.g. UG0123456789' }}"
+                 autocomplete="off" />
+          {% if driver_profile.license_number %}
+          <div class="ck-check-hint" style="margin-top:4px;">
+            A licence number is already saved. Enter the full number again to change it.
+          </div>
+          {% endif %}
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="license_expiry">Expiry date</label>
+          <input name="license_expiry" id="license_expiry" type="date" class="form-control"
+                 value="{{ driver_profile.license_expiry.strftime('%Y-%m-%d') if driver_profile.license_expiry else '' }}" />
+          <div class="ck-check-hint" style="margin-top:4px;">Leave blank if your licence has no expiry.</div>
+        </div>
+      </div>
+      <div class="ck-focus-actions">
+        <button type="submit" class="btn btn-primary btn-sm">
+          <i class="fa-solid fa-floppy-disk"></i> Save licence
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if go_live.ready %}
+<div class="ck-focus ck-focus--idle">
+  <div class="ck-focus-top">
+    <span class="ck-pill ck-pill--green"><i class="fa-solid fa-circle-up"></i> Ready</span>
+    <span class="ck-focus-phase">Every required check has passed</span>
+  </div>
+  <h2 class="ck-focus-title">You can go online</h2>
+  <div class="ck-focus-actions">
+    <a href="{{ safe_url('transport.driver_dashboard') }}" class="btn btn-primary btn-sm">
+      <i class="fa-solid fa-gauge-high"></i> Go to dashboard and go online
+    </a>
+  </div>
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}

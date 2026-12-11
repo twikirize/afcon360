@@ -78,7 +78,7 @@
  * - Server Retry-After does not reset exponential progression.
  *
  * BACKEND CONTRACT (must match)
- * - POST /api/transport/drivers/{id}/location accepts { latitude, longitude, accuracy, client_ts, observation_id, idempotency_key }.
+ * - POST /api/transport/drivers/me/location accepts { latitude, longitude, accuracy, client_ts, observation_id, idempotency_key }.
  * - Success: 200 or 204.
  * - Structured error body: { success:false, code:"<reason>", message:"..." }.
  * - 429/503 may include Retry-After header (seconds or HTTP date).
@@ -239,9 +239,10 @@
     var root = document.getElementById("driverDashboard");
     if (!root) return;
 
-    var driverId = root.getAttribute("data-driver-id");
-    if (!driverId) {
-        console.warn("[AFCON] Missing driver ID.");
+    // Public self-reference only: never expose the internal driver id.
+    var driverCode = root.getAttribute("data-driver-code");
+    if (!driverCode) {
+        console.warn("[AFCON] Missing driver code.");
         return;
     }
 
@@ -1001,7 +1002,7 @@
         }, PUBLISH_TIMEOUT_MS);
 
         try {
-            var url = "/api/transport/drivers/" + encodeURIComponent(driverId) + "/location";
+            var url = "/api/transport/drivers/me/location";
             var result = await afconPostWithCsrfRetry(
                 url,
                 function () {
@@ -1011,7 +1012,7 @@
                         accuracy: snapshot.acc,
                         client_ts: snapshot.ts,      // F5: stable timestamp
                         observation_id: observationId,
-                        idempotency_key: "loc-" + driverId + "-" + SESSION_ID + "-" + observationId
+                        idempotency_key: "loc-" + driverCode + "-" + SESSION_ID + "-" + observationId
                     };
                 },
                 controller.signal,
@@ -1605,11 +1606,28 @@
             btn.addEventListener('click', function (e) {
                 e.preventDefault();
                 switchView(btn.dataset.ckNav);
+                // Keep the address bar honest so a workspace can be linked to
+                // from the other pages that reuse the driver shell.
+                try { history.replaceState(null, '', '#' + btn.dataset.ckNav); } catch (err) {}
                 window.scrollTo({top: 0, behavior: 'smooth'});
             });
         });
 
-        switchView('home');
+        // Land on the workspace the URL asks for. Other pages arrive here as
+        // /transport/driver-dashboard#<view>; only a real panel name is trusted
+        // so a stray hash cannot open a blank workspace.
+        var panelNames = {};
+        document.querySelectorAll('.ck-panel[data-panel]').forEach(function (p) {
+            panelNames[p.dataset.panel] = true;
+        });
+        function viewFromHash() {
+            var name = (window.location.hash || '').replace(/^#/, '');
+            return panelNames[name] ? name : 'home';
+        }
+        switchView(viewFromHash());
+        window.addEventListener('hashchange', function () {
+            switchView(viewFromHash());
+        });
     }
 
     // 25.3 Availability Toggle (from lines 1357-1410)

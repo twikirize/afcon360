@@ -2284,19 +2284,23 @@ class BookingService:
         }
 
     @monitor_endpoint("get_driver_bookings")
-    def get_driver_bookings(self, driver_user_id: int) -> List[Dict[str, Any]]:
+    def get_driver_bookings(self, driver_user_id: int, *, profile=None) -> List[Dict[str, Any]]:
         """Get bookings assigned to a driver, looked up by the driver's user_id.
 
         The driver dashboard calls this to show the driver's assigned rides.
         Includes both currently-assigned and completed trips (via
         booking_metadata.completed_by_driver_profile_id).
+
+        ``profile`` may be supplied by a caller that already resolved the
+        DriverProfile this request, avoiding a redundant lookup.
         """
         try:
             from app.transport.models import DriverProfile
             import sqlalchemy as sa
-            profile = DriverProfile.query.filter_by(
-                user_id=driver_user_id, is_deleted=False
-            ).first()
+            if profile is None:
+                profile = DriverProfile.query.filter_by(
+                    user_id=driver_user_id, is_deleted=False
+                ).first()
             if not profile:
                 return []
             # Query for both currently assigned AND completed trips
@@ -2370,13 +2374,14 @@ class BookingService:
             return 0
 
     @monitor_endpoint("get_driver_upcoming_bookings")
-    def get_driver_upcoming_bookings(self, driver_user_id: int, limit: int = 5) -> List[Dict[str, Any]]:
+    def get_driver_upcoming_bookings(self, driver_user_id: int, limit: int = 5, *, profile=None) -> List[Dict[str, Any]]:
         """Get upcoming bookings for a driver."""
         try:
             from app.transport.models import DriverProfile
-            profile = DriverProfile.query.filter_by(
-                user_id=driver_user_id, is_deleted=False
-            ).first()
+            if profile is None:
+                profile = DriverProfile.query.filter_by(
+                    user_id=driver_user_id, is_deleted=False
+                ).first()
             if not profile:
                 return []
             now = datetime.now(timezone.utc)
@@ -2397,7 +2402,7 @@ class BookingService:
             return []
 
     @monitor_endpoint("get_driver_earnings")
-    def get_driver_earnings(self, driver_user_id: int) -> float:
+    def get_driver_earnings(self, driver_user_id: int, *, profile=None) -> float:
         """Total driver earnings across completed + captured bookings.
 
         Applies the driver's commission_rate (percentage the PLATFORM keeps)
@@ -2412,9 +2417,10 @@ class BookingService:
         try:
             from app.transport.models import DriverProfile
             import sqlalchemy as sa
-            profile = DriverProfile.query.filter_by(
-                user_id=driver_user_id, is_deleted=False
-            ).first()
+            if profile is None:
+                profile = DriverProfile.query.filter_by(
+                    user_id=driver_user_id, is_deleted=False
+                ).first()
             if not profile:
                 return 0.0
 
@@ -2460,11 +2466,12 @@ class BookingService:
             return 0.0
 
     @monitor_endpoint("get_driver_earnings_breakdown")
-    def get_driver_earnings_breakdown(self, driver_user_id: int) -> Dict[str, float]:
-        """Driver earnings broken down by time period (today, week, month, total).
+    def get_driver_earnings_breakdown(self, driver_user_id: int) -> Dict[str, Any]:
+        """Driver earnings broken down by time period (today, week, month, year, total).
 
         Applies the driver's commission_rate to each period's gross fares.
         Uses completed_at for period classification since that's when earnings are realized.
+        Returns a dict with amounts, trip counts, and date labels for each period.
         """
         try:
             from app.transport.models import DriverProfile
@@ -2474,13 +2481,18 @@ class BookingService:
                 user_id=driver_user_id, is_deleted=False
             ).first()
             if not profile:
-                return {"today": 0.0, "week": 0.0, "month": 0.0, "total": 0.0}
+                return {
+                    "today": 0.0, "week": 0.0, "month": 0.0, "year": 0.0, "total": 0.0,
+                    "today_trips": 0, "week_trips": 0, "month_trips": 0, "year_trips": 0, "total_trips": 0,
+                    "today_date": "Today", "week_date": "Mon - Sun", "month_name": "Current Month", "year_number": "Current Year"
+                }
 
             now = datetime.now(timezone.utc)
             today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
             week_start = now - timedelta(days=now.weekday())
             week_start = week_start.replace(hour=0, minute=0, second=0, microsecond=0)
             month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            year_start = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
 
             # Build base filter for completed + captured bookings
             base_filter = sa.or_(
@@ -2508,15 +2520,39 @@ class BookingService:
                 )
                 return float(gross)
 
+            def period_count(start_dt: datetime) -> int:
+                count = (
+                    db.session.query(func.count(Booking.id))
+                    .filter(
+                        base_filter,
+                        status_filter,
+                        Booking.completed_at >= start_dt,
+                    )
+                    .scalar() or 0
+                )
+                return int(count)
+
             today_gross = period_sum(today_start)
             week_gross = period_sum(week_start)
             month_gross = period_sum(month_start)
+            year_gross = period_sum(year_start)
             total_gross = (
                 db.session.query(func.sum(Booking.final_price))
                 .filter(base_filter, status_filter)
                 .scalar() or 0
             )
             total_gross = float(total_gross)
+
+            today_trips = period_count(today_start)
+            week_trips = period_count(week_start)
+            month_trips = period_count(month_start)
+            year_trips = period_count(year_start)
+            total_trips = (
+                db.session.query(func.count(Booking.id))
+                .filter(base_filter, status_filter)
+                .scalar() or 0
+            )
+            total_trips = int(total_trips)
 
             rate = profile.commission_rate
             if rate is None:
@@ -2533,25 +2569,43 @@ class BookingService:
 
             net_multiplier = 1.0 - rate_pct / 100.0
 
+            # Date labels
+            today_date = today_start.strftime('%b %d, %Y')
+            week_end = week_start + timedelta(days=6)
+            week_date = week_start.strftime('%b %d') + ' - ' + week_end.strftime('%b %d, %Y')
+            month_name = month_start.strftime('%B %Y')
+            year_number = str(year_start.year)
+
             return {
                 "today": round(today_gross * net_multiplier, 2),
                 "week": round(week_gross * net_multiplier, 2),
                 "month": round(month_gross * net_multiplier, 2),
+                "year": round(year_gross * net_multiplier, 2),
                 "total": round(total_gross * net_multiplier, 2),
+                "today_trips": today_trips,
+                "week_trips": week_trips,
+                "month_trips": month_trips,
+                "year_trips": year_trips,
+                "total_trips": total_trips,
+                "today_date": today_date,
+                "week_date": week_date,
+                "month_name": month_name,
+                "year_number": year_number
             }
 
         except Exception as e:
             logger.error(f"Error getting driver earnings breakdown: {e}", exc_info=True)
-            return {"today": 0.0, "week": 0.0, "month": 0.0, "total": 0.0}
+            return {"today": 0.0, "week": 0.0, "month": 0.0, "year": 0.0, "total": 0.0}
 
     @monitor_endpoint("get_driver_recent_bookings")
-    def get_driver_recent_bookings(self, driver_user_id: int, limit: int = 10) -> List[Dict[str, Any]]:
+    def get_driver_recent_bookings(self, driver_user_id: int, limit: int = 10, *, profile=None) -> List[Dict[str, Any]]:
         """Get recent bookings for a driver."""
         try:
             from app.transport.models import DriverProfile
-            profile = DriverProfile.query.filter_by(
-                user_id=driver_user_id, is_deleted=False
-            ).first()
+            if profile is None:
+                profile = DriverProfile.query.filter_by(
+                    user_id=driver_user_id, is_deleted=False
+                ).first()
             if not profile:
                 return []
             completed_by_this_driver = sa.and_(

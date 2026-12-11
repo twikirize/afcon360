@@ -251,7 +251,10 @@ def _rider_driver_display(booking):
     if driver is None:
         return None
     user = getattr(driver, "user", None)
-    name = (getattr(user, "display_name", None)
+    # Prefer the KYC/legal name from the verified profile so the rider never
+    # sees a self-chosen nickname instead of the driver's real name.
+    name = (getattr(user, "legal_name", None)
+            or getattr(user, "display_name", None)
             or getattr(driver, "driver_code", None) or "Driver")
     vehicle = getattr(booking, "vehicle", None)
     vehicle_class = getattr(vehicle, "vehicle_class", None)

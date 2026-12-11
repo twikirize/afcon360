@@ -1456,8 +1456,7 @@ def verify_upload():
             # Per-type gate: do not accept a duplicate submission while a
             # document type of the same kind is already queued for review. The
             # first submission stands; the user is told to wait for the outcome.
-            # Skip for selfie-only submissions.
-            if not is_selfie_only and id_type and id_type.lower() in _get_open_id_types(current_user.id):
+            if id_type and id_type.lower() in _get_open_id_types(current_user.id):
                 flash_form_error(
                     f'Your {id_type} document is already submitted and under '
                     'review. You will be notified once the review is complete — '

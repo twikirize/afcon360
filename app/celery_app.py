@@ -88,6 +88,7 @@ def make_celery(app=None):
             "app.events.tasks",
             "app.tasks.transport_recovery",
             "app.tasks.transport_permission_purge",
+            "app.tasks.transport_expiry",
             "app.tasks.account_closure",
             # add future task modules here
         ],
@@ -193,6 +194,12 @@ def make_celery(app=None):
         "transport-offer-expiry-sweep": {
             "task": "transport.offer_expiry_sweep",
             "schedule": 60.0,  # every minute; Redis TTL remains the primary expiry
+        },
+
+        # --- Transport document expiry sweep (daily) ---
+        "transport-document-expiry-sweep": {
+            "task": "transport.document_expiry_sweep",
+            "schedule": 86400.0,  # once per day
         },
 
         # --- Transport dispatch recovery (TH-3-D2) ---

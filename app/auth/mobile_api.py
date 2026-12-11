@@ -906,6 +906,7 @@ def mobile_account_deletion():
 @mobile_api_bp.get("/auth/me")
 @_bearer_required()
 def mobile_me():
+    from app.auth.email_verification_service import EmailVerificationService
     context = g._afcon360_mobile_auth_context
     user = context["user"]
     from app.auth.context import get_available_contexts
@@ -1019,7 +1020,11 @@ def mobile_user_activity():
                 driver = booking.driver
                 driver_user = getattr(driver, "user", None) if driver else None
                 item["driver"] = ({
-                    "display_name": getattr(driver_user, "display_name", None) or driver.driver_code,
+                    "display_name": (
+                        getattr(driver_user, "legal_name", None)
+                        or getattr(driver_user, "display_name", None)
+                        or driver.driver_code
+                    ),
                     "rating": float(driver.average_rating or 0),
                 } if driver else None)
                 vehicle = booking.vehicle

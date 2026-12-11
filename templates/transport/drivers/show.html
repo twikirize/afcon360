@@ -86,12 +86,17 @@
 <div class="page-header">
   <div class="page-header-left">
     <h1 class="page-title">{{ driver.display_name }}</h1>
-    <p class="page-subtitle">Driver ID #{{ driver.id }} · Joined {{ driver.created_at|dateformat|default('—') }}</p>
+    <p class="page-subtitle">Driver ID #{{ driver.id }} · Joined {{ driver.created_at|datetimeformat or '—' }}</p>
   </div>
   <div class="page-actions">
-    {% if driver.compliance_status == 'pending' %}
+    {% if can_review and driver.compliance_status != 'approved' %}
     <a href="{{ safe_url('transport.drivers_verification', id=driver.id) }}" class="btn btn-primary btn-sm">
       <i class="fa-solid fa-shield-check"></i> Verify Driver
+    </a>
+    {% endif %}
+    {% if can_review and driver.driver_code %}
+    <a href="{{ safe_url('transport_admin.admin_driver_detail', driver_code=driver.driver_code) }}" class="btn btn-secondary btn-sm">
+      <i class="fa-solid fa-sliders"></i> Review console
     </a>
     {% endif %}
     <a href="{{ safe_url('transport.drivers_edit', id=driver.id) }}" class="btn btn-secondary btn-sm">
@@ -132,7 +137,7 @@
       </div>
       <div style="padding:16px;">
         <div class="stat-row"><span class="stat-row-k">License No.</span><span class="stat-row-v td-mono">••••{{ driver.license_number_last4|default('????') }}</span></div>
-        <div class="stat-row"><span class="stat-row-k">License Expiry</span><span class="stat-row-v">{{ driver.license_expiry|dateformat|default('—') }}</span></div>
+        <div class="stat-row"><span class="stat-row-k">License Expiry</span><span class="stat-row-v">{{ driver.license_expiry|datetimeformat or '—' }}</span></div>
         <div class="stat-row"><span class="stat-row-k">Vehicle Class</span><span class="stat-row-v">{{ driver.vehicle_class_restriction|title|default('Any') }}</span></div>
         <div class="stat-row"><span class="stat-row-k">Languages</span><span class="stat-row-v">{{ driver.languages_spoken|join(', ') if driver.languages_spoken else '—' }}</span></div>
         <div class="stat-row"><span class="stat-row-k">Years Experience</span><span class="stat-row-v">{{ driver.years_experience|default('—') }}</span></div>
@@ -202,7 +207,7 @@
               {% for t in trips %}
               <tr>
                 <td><a href="{{ safe_url('transport.bookings_show', id=t.id) }}" class="td-mono" style="color:var(--amber);">{{ t.booking_reference }}</a></td>
-                <td>{{ t.scheduled_pickup_time|dateformat|default('—') }}</td>
+                <td>{{ t.scheduled_pickup_time|datetimeformat or '—' }}</td>
                 <td>{{ t.service_type|title|default('—') }}</td>
                 <td><span class="badge badge-{{ 'green' if t.status=='completed' else 'red' if t.status=='cancelled' else 'amber' }}">{{ t.status|title }}</span></td>
                 <td>{{ '★ '+t.rating|string if t.rating else '—' }}</td>
