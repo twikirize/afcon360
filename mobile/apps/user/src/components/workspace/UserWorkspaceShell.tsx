@@ -26,6 +26,12 @@ const SERVICE_ITEMS: WorkspaceItem[] = [
   { label: "Tourism", href: "/(workspace)/tourism", icon: "compass-outline" },
 ];
 
+const PARTNER_ITEM: WorkspaceItem = {
+  label: "Become a Partner",
+  href: "/(workspace)/partner",
+  icon: "briefcase-outline",
+};
+
 const ACCOUNT_ITEMS: WorkspaceItem[] = [
   { label: "Public Profile", href: "/(workspace)/public-profile", icon: "id-card-outline" },
   { label: "Account", href: "/(workspace)/account", icon: "person-circle-outline" },
@@ -124,6 +130,7 @@ function NavigationPanel({
       >
         <Text style={styles.groupLabel}>YOUR PAMOJA</Text>
         {renderItems(SERVICE_ITEMS)}
+        {renderItems([PARTNER_ITEM])}
 
         <View style={styles.groupDivider} />
         <Text style={styles.groupLabel}>ACCOUNT</Text>
@@ -139,7 +146,7 @@ function NavigationPanel({
         <Ionicons name="arrow-back-outline" size={17} color="#496254" />
         <Text style={styles.backToAppText}>Return to app Home</Text>
       </Pressable>
-      <Text style={styles.previewCaption}>Website-style navigation preview</Text>
+      <Text style={styles.previewCaption}>Pamoja account workspace</Text>
     </View>
   );
 }
@@ -153,7 +160,7 @@ export function UserWorkspaceShell() {
   const wideLayout = width >= 820;
 
   const activeLabel = useMemo(() => {
-    const allItems = [...SERVICE_ITEMS, ...ACCOUNT_ITEMS];
+    const allItems = [...SERVICE_ITEMS, PARTNER_ITEM, ...ACCOUNT_ITEMS];
     return allItems.find((item) => routeMatches(pathname, item.href))?.label ?? "Home";
   }, [pathname]);
 
@@ -182,7 +189,7 @@ export function UserWorkspaceShell() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open workspace navigation"
-            accessibilityHint="Opens Home, Events, Wallet, Rides, Stays, Tourism and account links"
+            accessibilityHint="Opens Home, Events, Wallet, Rides, Stays, Tourism, Partner and account links"
             onPress={() => setDrawerOpen(true)}
             style={styles.mobileMenuButton}
           >
