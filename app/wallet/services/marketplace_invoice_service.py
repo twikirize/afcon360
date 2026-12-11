@@ -1027,7 +1027,7 @@ class MarketplaceInvoiceService:
         if booking is None or not booking.assigned_driver_id:
             return None
         driver_profile = db.session.get(DriverProfile, booking.assigned_driver_id)
-        if driver_profile is None:
+        if driver_profile is None or bool(getattr(driver_profile, "is_deleted", False)):
             return None
         return int(driver_profile.user_id)
 
