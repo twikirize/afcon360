@@ -138,7 +138,8 @@
         if (labels[2]) labels[2].textContent =
             status === 'no_show' ? 'No-show' : 'Trip Started';
         if (labels[3]) labels[3].textContent =
-            status === 'disputed' ? 'Under Review' : 'Arrived';
+            status === 'disputed' ? 'Under Review'
+                : status === 'completed' ? 'Trip Completed' : 'Arrived';
         for (var i = 0; i < steps.length; i++) {
             var cls = 'rp-step';
             if (i < stage) cls += ' done';
@@ -316,11 +317,18 @@
     function renderTracking(display, ref, status) {
         var mount = document.getElementById('riderTrackingMount');
         if (!mount) return;
+        /* The server may have rendered the tracking card as a sibling of the
+         * mount. Hide it as soon as tracking is no longer truthful (trip ended)
+         * so a live page cannot keep showing a driver location after drop-off. */
+        var serverMapEl = document.getElementById('riderMap');
+        var serverCard = serverMapEl ? serverMapEl.closest('.ride-card') : null;
         if (!display || !TRACKABLE[status] || !ref ||
                 typeof window.AFCONTrackDriver !== 'function') {
+            if (serverCard) serverCard.style.display = 'none';
             if (mount.innerHTML !== '') mount.innerHTML = '';
             return;
         }
+        if (serverCard) serverCard.style.display = '';
         var existingMap = document.getElementById('riderMap');
         if (existingMap && !mount.contains(existingMap)) {
             /* Server rendered the card — nothing to do. */
