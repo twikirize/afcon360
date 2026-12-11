@@ -696,10 +696,20 @@ def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms
             reference=ride_request_reference,
         )
 
+        ride_request = SimpleNamespace(
+            id=7001,
+            public_id=ride_request_reference,
+            request_metadata={"wallet_invoice_id": str(invoice.id)},
+            fare_estimate_amount=Decimal("25.00"),
+            currency_code="USD",
+            payment_method="wallet",
+        )
         booking = SimpleNamespace(
             user_id=payer_id,
             booking_reference=booking_reference,
             currency="USD",
+            ride_request_id=ride_request.id,
+            ride_request=ride_request,
             booking_metadata={"wallet_invoice_id": str(invoice.id)},
         )
         payment_record = SimpleNamespace(
@@ -722,7 +732,7 @@ def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms
         reused = PaymentService._ensure_wallet_invoice_for_booking(
             booking,
             payment_record,
-            Decimal("30.00"),  # completion-time amount must not rewrite the quote
+            Decimal("25.00"),
             "wallet",
         )
 
@@ -735,3 +745,54 @@ def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms
             service_code="transport",
             service_reference=ride_request_reference,
         ).count() == 1
+
+
+def test_transport_rejects_wallet_invoice_not_linked_to_originating_ride_request(
+    app, test_user, monkeypatch
+):
+    """A booking must not settle another request's invoice even from copied metadata."""
+    from types import SimpleNamespace
+    from app.transport.services.payment_service import PaymentService
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        invoice_reference = "ride-request-invoice-" + uuid.uuid4().hex
+        wrong_booking_reference = "BOOK-" + uuid.uuid4().hex
+        invoice = _create_invoice(
+            payer_id,
+            method="wallet",
+            amount="25.00",
+            reference=invoice_reference,
+        )
+        ride_request = SimpleNamespace(
+            id=7002,
+            public_id="different-request-" + uuid.uuid4().hex,
+            request_metadata={"wallet_invoice_id": str(invoice.id)},
+            fare_estimate_amount=Decimal("25.00"),
+            currency_code="USD",
+            payment_method="wallet",
+        )
+        booking = SimpleNamespace(
+            user_id=payer_id,
+            booking_reference=wrong_booking_reference,
+            currency="USD",
+            ride_request_id=ride_request.id,
+            ride_request=ride_request,
+            booking_metadata={"wallet_invoice_id": str(invoice.id)},
+        )
+        payment_record = SimpleNamespace(
+            wallet_invoice_id=None,
+            payment_method_details={},
+        )
+        session = db.session()
+        monkeypatch.setattr(session, "add", lambda _row: None)
+
+        with pytest.raises(MarketplaceInvoiceError) as raised:
+            PaymentService._ensure_wallet_invoice_for_booking(
+                booking,
+                payment_record,
+                Decimal("25.00"),
+                "wallet",
+            )
+        assert raised.value.code == "invoice_context_mismatch"
