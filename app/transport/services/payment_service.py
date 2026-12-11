@@ -140,6 +140,16 @@ class PaymentService:
                     raise ValidationError(message=exc.message, field="payment_method") from exc
                 raise
 
+            invoice_amount = Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
+            if invoice_amount != final_price.quantize(Decimal("0.01")):
+                raise ValidationError(
+                    message=(
+                        "The completed fare no longer matches the confirmed Wallet invoice. "
+                        "A fare adjustment must be confirmed before settlement."
+                    ),
+                    field="amount",
+                )
+
             wallet_txn_id = None
             payment_processed = False
             # Wallet's invoice terms are immutable and authoritative. Transport
