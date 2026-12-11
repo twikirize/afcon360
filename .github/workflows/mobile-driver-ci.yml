@@ -25,7 +25,7 @@ on:
       - ".github/workflows/mobile-driver-*.yml"
       - ".github/workflows/mobile-preview-apk.yml"
       - ".github/workflows/mobile-workspace.yml"
-      - ".github/workflows/driver-branch-boundary.yml"
+      - ".github/workflows/mobile-driver-branch-boundary.yml"
   push:
     branches:
       - feat/native-driver-app-integration-20261108
@@ -49,7 +49,7 @@ on:
       - ".github/workflows/mobile-driver-*.yml"
       - ".github/workflows/mobile-preview-apk.yml"
       - ".github/workflows/mobile-workspace.yml"
-      - ".github/workflows/driver-branch-boundary.yml"
+      - ".github/workflows/mobile-driver-branch-boundary.yml"
   workflow_dispatch:
 
 permissions:
@@ -138,7 +138,7 @@ jobs:
                 ;;
               mobile/docs/driver-*|mobile/docs/backend-contracts.md|mobile/docs/api-inventory.md|mobile/docs/release-gates.md|mobile/AGENTS.md|mobile/README.md|mobile/DEVELOPMENT_WORKFLOW.md)
                 ;;
-              .github/workflows/mobile-driver-*.yml|.github/workflows/mobile-preview-apk.yml|.github/workflows/mobile-workspace.yml|.github/workflows/driver-branch-boundary.yml)
+              .github/workflows/mobile-driver-*.yml|.github/workflows/mobile-preview-apk.yml|.github/workflows/mobile-workspace.yml|.github/workflows/mobile-driver-branch-boundary.yml)
                 ;;
               *)
                 blocked+=("$path")
