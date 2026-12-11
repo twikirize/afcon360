@@ -21,10 +21,15 @@ from app.transport.services.booking_service import STATUS_TRANSITIONS
 from app.transport.services.booking_service import allowed_transition_values
 from app.transport.services.location_snapshot import build_canonical_location_snapshot
 from app.transport.utils.helpers import paginate, filter_query, sort_query
-from app.utils.exceptions import ValidationError
+from app.utils.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    ValidationError,
+)
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -287,6 +292,15 @@ class BookingDetailResource(Resource):
             abort(403)
 
         data = booking.to_dict()
+        # Node 3 (dual-ID law): a rider's own rating keeps only the scores,
+        # the safety answer, the review text and its timestamp. Internal
+        # FKs (booking_id/user_id/provider_id/responded_by) and moderation
+        # columns stay behind the admin boundary.
+        from app.transport.services.rating_service import get_rating_service
+        if _current_user_is_admin():
+            rating_payload = booking.rating.to_dict() if booking.rating else None
+        else:
+            rating_payload = get_rating_service().serialize_for_rider(booking.rating)
         if not _current_user_is_admin():
             # MATCH-01-owned: the durable offer ledger
             # (booking_metadata.offer_attempts, outcomes "offered"/"declined")
@@ -337,7 +351,7 @@ class BookingDetailResource(Resource):
                 "route": booking.assigned_route.to_dict() if booking.assigned_route else None,
                 "payments": [p.to_dict() for p in booking.payments],
                 "incidents": [i.to_dict() for i in booking.incidents],
-                "rating": booking.rating.to_dict() if booking.rating else None,
+                "rating": rating_payload,
             },
         }
 
@@ -798,6 +812,109 @@ class RiderWalletSettlementResource(Resource):
                 "currency": currency,
             },
         }, 200
+
+
+# ===========================================================================
+# Rider Driver Rating
+# ===========================================================================
+
+class RiderBookingRatingResource(Resource):
+    """POST /api/transport/rides/<booking_reference>/rating.
+
+    Owner-scoped driver rating for a completed trip (the "tap the driver and
+    rate him" control on the web ride page and in the User app). The client
+    submits rating fields only: the booking, the rated driver and the rater
+    identity all come from the stored Booking and the authenticated session.
+    """
+
+    @login_required
+    def post(self, booking_reference):
+        booking = Booking.query.filter_by(
+            booking_reference=booking_reference,
+            is_deleted=False,
+        ).first()
+        if booking is None or booking.user_id != current_user.id:
+            # 404 for both unknown and another rider's trip.
+            return {
+                "success": False,
+                "error": "Ride not found",
+                "message": "Ride not found",
+            }, 404
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return {
+                "success": False,
+                "error": "JSON body required",
+                "message": "JSON body required",
+            }, 400
+
+        from app.transport.services.rating_service import get_rating_service
+        service = get_rating_service()
+        try:
+            rating = service.submit_booking_rating(
+                booking, user_id=current_user.id, payload=payload
+            )
+        except ValidationError as exc:
+            db.session.rollback()
+            detail = str(getattr(exc, "message", exc))
+            return {
+                "success": False,
+                "error": detail,
+                "message": detail,
+                "code": getattr(exc, "code", None) or "invalid_rating",
+            }, 400
+        except AuthorizationError:
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "Ride not found",
+                "message": "Ride not found",
+            }, 404
+        except ConflictError as exc:
+            db.session.rollback()
+            detail = str(getattr(exc, "message", exc))
+            return {
+                "success": False,
+                "error": detail,
+                "message": detail,
+                "code": getattr(exc, "code", None) or "rating_not_allowed",
+            }, 409
+        except IntegrityError:
+            # Two submits racing past the pre-check: uq_rating_booking wins.
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "You have already rated this trip",
+                "message": "You have already rated this trip",
+                "code": "rating_already_submitted",
+            }, 409
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Rider rating submission failed for trip %s", booking_reference
+            )
+            return {
+                "success": False,
+                "error": "Your rating could not be saved. Please try again.",
+                "message": "Your rating could not be saved. Please try again.",
+                "code": "rating_save_failed",
+            }, 500
+
+        return {
+            "success": True,
+            "data": {
+                "booking_reference": booking.booking_reference,
+                "rating": service.serialize_for_rider(rating),
+                "safety_review_required": bool(rating.requires_safety_review),
+                "driver_rating": (
+                    float(booking.driver.average_rating)
+                    if booking.driver is not None
+                    and booking.driver.average_rating is not None
+                    else None
+                ),
+            },
+        }, 201
 
 
 # ===========================================================================

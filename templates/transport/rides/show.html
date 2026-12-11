@@ -150,6 +150,26 @@
 .btn-full { width:100%; margin-top:16px; }
 .modal-actions { display:flex; gap:12px; margin-top:16px; }
 .modal-actions .btn { flex:1; }
+/* 10. Rider rating (tap the driver) */
+.driver-focus.rateable { cursor:pointer; }
+.driver-focus.rateable:hover { background:#F8FAFC; }
+.driver-focus.rateable:focus-visible { outline:2px solid var(--brand-primary,#2d5a2d); outline-offset:-2px; }
+.rate-hint { display:inline-flex; align-items:center; gap:6px; margin-top:6px; font-size:0.72rem; font-weight:700; color:var(--brand-primary,#2d5a2d); }
+.star-row { display:flex; gap:6px; justify-content:center; margin:4px 0 14px; }
+.star-btn { background:none; border:none; padding:4px; cursor:pointer; color:#CBD5E1; font-size:1.9rem; line-height:1; }
+.star-btn.on { color:var(--orange,#ea580c); }
+.star-btn:focus-visible { outline:2px solid var(--brand-primary,#2d5a2d); outline-offset:2px; border-radius:6px; }
+.rating-field { margin-top:14px; }
+.rating-field > label, .rating-field > .rating-label { display:block; font-weight:600; font-size:.86rem; color:#0f172a; margin-bottom:6px; }
+.rating-choice-row { display:flex; gap:10px; }
+.rating-choice { flex:1; display:flex; align-items:center; justify-content:center; gap:8px; padding:11px 12px; border:2px solid #e2e8f0; border-radius:12px; cursor:pointer; font-size:.85rem; font-weight:600; color:#334155; }
+.rating-choice:has(input:checked) { border-color:#2d5a2d; background:#f0fdf0; color:#0f172a; }
+.rating-choice input { accent-color:#2d5a2d; }
+.rating-check { justify-content:flex-start; flex:none; }
+.rating-text { width:100%; min-height:84px; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font:inherit; font-size:.85rem; color:#0f172a; }
+.rating-error { margin-top:12px; font-size:.8rem; color:#dc3545; font-weight:600; }
+.rating-note { margin:8px 0 0; font-size:.72rem; color:#64748b; }
+.rating-summary-stars { color:var(--orange,#ea580c); font-size:1.3rem; letter-spacing:2px; }
 </style>
 {% endblock %}
 
@@ -274,13 +294,19 @@
     <div class="card ride-card">
       <div class="card-header"><span class="card-title">Your Driver</span></div>
       {% if driver %}
-      <div class="driver-focus">
+      {# Tap-the-driver-to-rate: a completed trip with an assigned driver only,
+         and the sheet adapts when a rating already exists (one per booking). #}
+      <div class="driver-focus{{ ' rateable' if can_rate_driver else '' }}"
+           {% if can_rate_driver %}id="driverRateTarget" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Rate your driver"{% endif %}>
         <div class="driver-avatar">
           {{ ((driver_user.display_name if driver_user and driver_user.display_name else driver.driver_code)|default('D'))[:2]|upper }}
         </div>
         <div>
           <div class="driver-name">{{ driver_user.display_name if driver_user and driver_user.display_name else driver.driver_code }}</div>
           <div class="driver-sub">{{ driver_user.phone if driver_user and driver_user.phone else 'Contact via app' }}</div>
+          {% if can_rate_driver %}
+          <span class="rate-hint"><i class="fa-solid fa-star"></i> {% if existing_rating %}You rated {{ existing_rating.overall_rating }}/5 · view{% else %}Tap to rate your driver{% endif %}</span>
+          {% endif %}
         </div>
         <div style="margin-left:auto;text-align:right;">
           <div class="driver-rating">★ {{ '%.1f'|format(driver.average_rating|float) if driver.average_rating else '—' }}</div>
@@ -495,6 +521,53 @@
     </div>
   </div>
 </div>
+
+{# Driver Rating Sheet — opens on tap of the driver card. Submits to the same
+   canonical endpoint the mobile User app calls (transport_api.rider_booking_rating). #}
+{% if can_rate_driver %}
+<div id="ratingModal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="ratingModalTitle">
+  <div class="modal-card" style="max-width:420px;">
+    <div class="modal-header">
+      <h3 id="ratingModalTitle">{% if existing_rating %}Your rating{% else %}Rate your driver{% endif %}</h3>
+      <button class="modal-close" id="ratingModalClose" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal-body">
+      {% if existing_rating %}
+      <div class="star-row rating-summary-stars" aria-label="You rated {{ existing_rating.overall_rating }} out of 5">{% for i in range(1, 6) %}<span class="star-btn{% if i <= existing_rating.overall_rating %} on{% endif %}" aria-hidden="true">★</span>{% endfor %}</div>
+      <p style="margin:0;font-weight:600;color:#0f172a;">{{ existing_rating.overall_rating }}/5 · {% if existing_rating.felt_safe %}You felt safe{% else %}You did not feel safe{% endif %}</p>
+      {% if existing_rating.review_text %}<p style="margin:10px 0 0;color:#334155;">“{{ existing_rating.review_text }}”</p>{% endif %}
+      {% if existing_rating.safety_concern_reported %}<p class="rating-error" style="color:var(--orange,#ea580c);">Your safety concern was sent for review.</p>{% endif %}
+      <p class="rating-note">One rating per trip, so it can’t be changed here. Use “Report an incident” below for anything that needs a person.</p>
+      {% else %}
+      <p class="cancel-prompt">How was the trip?</p>
+      <div class="star-row" id="ratingStars" role="radiogroup" aria-label="Overall rating, 1 to 5 stars">
+        {% for i in range(1, 6) %}
+        <button type="button" class="star-btn" data-value="{{ i }}" role="radio" aria-checked="false" aria-label="{{ i }} star{% if i != 1 %}s{% endif %}">★</button>
+        {% endfor %}
+      </div>
+      <div class="rating-field">
+        <span class="rating-label">Did you feel safe? <span style="color:#dc3545">*</span></span>
+        <div class="rating-choice-row">
+          <label class="rating-choice"><input type="radio" name="feltSafe" value="true"><span>Yes</span></label>
+          <label class="rating-choice"><input type="radio" name="feltSafe" value="false"><span>No</span></label>
+        </div>
+      </div>
+      <div class="rating-field">
+        <label for="ratingComment">Comment (optional)</label>
+        <textarea class="rating-text" id="ratingComment" maxlength="2000" placeholder="What went well, or what should improve?"></textarea>
+      </div>
+      <div class="rating-field">
+        <label class="rating-choice rating-check"><input type="checkbox" id="ratingConcern"><span>I want to report a safety concern</span></label>
+        <textarea class="rating-text" id="ratingConcernDetails" maxlength="2000" placeholder="Tell us what happened" style="margin-top:10px;" hidden></textarea>
+        <p class="rating-note">Concerns go to the safety review queue. In an emergency, contact local services.</p>
+      </div>
+      <p class="rating-error" id="ratingError" role="alert" hidden></p>
+      <button type="button" class="btn btn-primary btn-full" id="ratingSubmit">Submit rating</button>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block module_scripts %}
@@ -739,6 +812,143 @@
   }
 })();
 </script>
+{% if can_rate_driver %}
+<script nonce="{{ csp_nonce }}">
+/* Rider rating: tap the driver card to open the sheet. Before a rating exists
+   the sheet is a form (star picker + safety answer + optional comment/concern)
+   that posts to the canonical endpoint the mobile User app also calls; once a
+   rating exists the sheet is read-only. The server owns eligibility,
+   ownership and the one-rating-per-trip rule, so a stale page can never
+   overwrite or duplicate a rating. */
+(function () {
+  'use strict';
+  var modal = document.getElementById('ratingModal');
+  var target = document.getElementById('driverRateTarget');
+  if (!modal || !target) return;
+
+  var stars = Array.prototype.slice.call(modal.querySelectorAll('.star-btn'));
+  var comment = document.getElementById('ratingComment');
+  var concern = document.getElementById('ratingConcern');
+  var concernDetails = document.getElementById('ratingConcernDetails');
+  var errorBox = document.getElementById('ratingError');
+  var submit = document.getElementById('ratingSubmit');
+  var closeBtn = document.getElementById('ratingModalClose');
+  var ratingUrl = {{ url_for('transport_api.rider_booking_rating', booking_reference=booking_reference)|tojson }};
+  var csrfToken = {{ raw_csrf_token|tojson }};
+  var selected = 0;
+
+  function paint(value) {
+    stars.forEach(function (node) {
+      var score = Number(node.getAttribute('data-value'));
+      node.classList.toggle('on', score <= value);
+      node.setAttribute('aria-checked', score === value ? 'true' : 'false');
+    });
+  }
+
+  function showError(text) {
+    errorBox.textContent = text;
+    errorBox.hidden = false;
+  }
+
+  function open() {
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (stars[0]) stars[0].focus();
+  }
+
+  function close() {
+    modal.hidden = true;
+    document.body.style.overflow = '';
+  }
+
+  stars.forEach(function (node) {
+    node.addEventListener('click', function () {
+      selected = Number(node.getAttribute('data-value'));
+      paint(selected);
+      errorBox.hidden = true;
+    });
+  });
+
+  target.addEventListener('click', open);
+  target.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+  });
+  if (closeBtn) closeBtn.addEventListener('click', close);
+  modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !modal.hidden) close();
+  });
+
+  // Read-only mode: the trip is already rated, there is nothing to submit.
+  if (!submit) return;
+
+  concern.addEventListener('change', function () {
+    concernDetails.hidden = !concern.checked;
+    if (concern.checked) concernDetails.focus();
+  });
+
+  submit.addEventListener('click', async function () {
+    var felt = modal.querySelector('input[name="feltSafe"]:checked');
+    if (!selected) { showError('Pick a star rating first.'); return; }
+    if (!felt) { showError('Please answer the safety question.'); return; }
+
+    var previous = submit.textContent;
+    submit.disabled = true;
+    submit.textContent = 'Sending…';
+    errorBox.hidden = true;
+
+    var payload = {
+      overall_rating: selected,
+      felt_safe: felt.value === 'true',
+      review_text: comment && comment.value.trim() ? comment.value.trim() : null,
+      safety_concern_reported: concern.checked,
+      safety_concern_details: concern.checked && concernDetails.value.trim()
+        ? concernDetails.value.trim() : null
+    };
+
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, 15000);
+    try {
+      var response = await fetch(ratingUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': csrfToken,
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      clearTimeout(timeout);
+      var body = await response.json().catch(function () { return {}; });
+
+      if (response.ok && body.success) {
+        submit.textContent = 'Thanks — rating saved';
+        setTimeout(function () { window.location.reload(); }, 700);
+        return;
+      }
+      if (response.status === 409 && body.code === 'rating_already_submitted') {
+        showError('This trip is already rated. Reloading…');
+        setTimeout(function () { window.location.reload(); }, 900);
+        return;
+      }
+      submit.disabled = false;
+      submit.textContent = previous;
+      showError(body.error || 'Your rating could not be saved. Please try again.');
+    } catch (error) {
+      clearTimeout(timeout);
+      submit.disabled = false;
+      submit.textContent = previous;
+      showError(error && error.name === 'AbortError'
+        ? 'Saving is taking too long — check your connection and try again.'
+        : 'Your rating could not be saved. Please try again.');
+    }
+  });
+})();
+</script>
+{% endif %}
+
 <script nonce="{{ csp_nonce }}" src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/geo/geo-map.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/geo/geo-realtime.js') }}"></script>

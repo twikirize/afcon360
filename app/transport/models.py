@@ -1807,10 +1807,14 @@ class Rating(TransportBase):
 
     @property
     def requires_safety_review(self):
-        """Check if rating requires safety review"""
+        """Check if rating requires safety review
+
+        aspect ratings are optional, so safety_rating may be NULL: a missing
+        score must not raise (None <= 2) and must not silently demand review.
+        """
         return (
                 self.safety_concern_reported or
-                self.safety_rating <= 2 or
+                (self.safety_rating is not None and self.safety_rating <= 2) or
                 not self.felt_safe
         )
 

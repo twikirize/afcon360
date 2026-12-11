@@ -465,6 +465,10 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
         service_type=SimpleNamespace(value="airport_departure"),
         assigned_driver_id=None,
         created_at=datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc),
+        # My Trips columns: rider_trip_row() reads these for the route line.
+        pickup_address="Kampala City",
+        dropoff_address="Entebbe Airport",
+        pickup_time=datetime(2026, 12, 20, 10, 30, tzinfo=timezone.utc),
     )
 
     class FakeQuery:
@@ -525,3 +529,157 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
     assert items[1]["service_type"] == "airport_departure"
     assert items[1]["fare_estimate"] == {"amount": 125000.0, "currency": "UGX"}
     assert "booking_id" not in items[1]
+    # My Trips parity: the same route, pickup moment and money the web panel
+    # prints for the same Booking, from one shared projection (rider_trip_row).
+    assert items[1]["pickup_location"] == "Kampala City"
+    assert items[1]["dropoff_location"] == "Entebbe Airport"
+    assert items[1]["pickup_time"] == "2026-12-20T10:30:00+00:00"
+
+
+def test_native_activity_routes_converted_request_to_booking(app, client, monkeypatch):
+    """A converted request IS the Booking the web ride page serves.
+
+    Before this parity fix the app kept opening the request tracker for a trip
+    the website shows as /transport/rides/<booking_reference>, so the rider
+    landed on a different record with a different section set.
+    """
+    from datetime import datetime, timezone
+    from app.transport.models import Booking, RideRequest, SearchCycle
+    from app.transport.services import ride_request_service
+
+    user = SimpleNamespace(id=9807)
+    _authenticated_mobile_user(monkeypatch, user)
+    request_row = SimpleNamespace(
+        id=89,
+        public_id="RIDE-REQUEST-9807",
+        status="converted",
+        created_at=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
+    )
+    cycle = SimpleNamespace(cycle_number=1, status="converted", terminal_reason=None)
+    booking_row = SimpleNamespace(
+        id=7701,
+        booking_reference="TR2612107VB8QK",
+        status=SimpleNamespace(value="completed"),
+        service_type=SimpleNamespace(value="on_demand"),
+        created_at=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
+        pickup_time=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
+        pickup_address="K & A Glass Mart",
+        dropoff_address="20 Kampala Road, Kampala, Uganda",
+        final_price=36.72,
+        currency=SimpleNamespace(value="USD"),
+        driver=SimpleNamespace(driver_code="DRV-1", average_rating=4.5, user=None),
+        vehicle=SimpleNamespace(make="Toyota", model="Corolla", license_plate="UGX123A"),
+        payment_method="cash",
+        payment_status=SimpleNamespace(value="pending"),
+        rating=None,
+    )
+
+    class FakeFeedQuery:
+        """Booking.query serves both the converted lookup and the booking-first list."""
+
+        def __init__(self, first_row, list_rows):
+            self.first_row = first_row
+            self.list_rows = list_rows
+
+        def filter_by(self, **kwargs):
+            return self
+
+        def filter(self, *criteria):
+            return self
+
+        def order_by(self, *criteria):
+            return self
+
+        def limit(self, value):
+            return self
+
+        def all(self):
+            return self.list_rows
+
+        def first(self):
+            return self.first_row
+
+    with app.app_context():
+        # The request pass lists RideRequest rows via .all(); the cycle lookup
+        # takes .first(); the Booking double must serve the converted lookup
+        # (.first()) while listing nothing in the booking-first pass (.all()),
+        # so the converted trip can only come from the request side.
+        monkeypatch.setattr(RideRequest, "query", FakeFeedQuery(request_row, [request_row]))
+        monkeypatch.setattr(SearchCycle, "query", FakeFeedQuery(cycle, [cycle]))
+        monkeypatch.setattr(Booking, "query", FakeFeedQuery(booking_row, []))
+    monkeypatch.setattr(
+        ride_request_service,
+        "serialize_request",
+        lambda _request, _cycle: {
+            "request_id": "RIDE-REQUEST-9807",
+            "status": "converted",
+            "created_at": request_row.created_at.isoformat(),
+            "fare_estimate": {"amount": 30.0, "currency": "USD"},
+        },
+    )
+
+    response = client.get(
+        "/api/mobile/v1/activity",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    items = response.get_json()["data"]["items"]
+    converted = [item for item in items if item["request_id"] == "RIDE-REQUEST-9807"]
+    assert len(converted) == 1
+    item = converted[0]
+    assert item["kind"] == "booking"
+    assert item["booking_reference"] == "TR2612107VB8QK"
+    assert item["booking_status"] == "completed"
+    assert item["pickup_location"] == "K & A Glass Mart"
+    assert item["dropoff_location"] == "20 Kampala Road, Kampala, Uganda"
+    assert item["pickup_time"] == "2026-12-10T13:20:00+00:00"
+    assert item["service_type"] == "on_demand"
+    # A priced booking supersedes the pre-match estimate the request carried.
+    assert item["fare_estimate"] == {"amount": 36.72, "currency": "USD"}
+    assert item["rated"] is False
+    assert "booking_id" not in item
+    # The trip appears exactly once: the converted request owns the Booking row.
+    assert len([row for row in items if row["booking_reference"] == "TR2612107VB8QK"]) == 1
+
+
+def test_native_rating_submit_delegates_to_canonical_resource(client, monkeypatch):
+    from flask import jsonify, request
+    from flask_login import current_user
+    from app.transport.api import booking_routes
+
+    user = SimpleNamespace(id=9808)
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    class FakeRiderBookingRatingResource:
+        def post(self, booking_reference):
+            captured["reference"] = booking_reference
+            captured["user"] = current_user._get_current_object()
+            captured["json"] = request.get_json(silent=True)
+            return jsonify({
+                "success": True,
+                "data": {
+                    "booking_reference": booking_reference,
+                    "rating": {"overall_rating": 5, "felt_safe": True},
+                    "safety_review_required": False,
+                },
+            }), 201
+
+    monkeypatch.setattr(
+        booking_routes,
+        "RiderBookingRatingResource",
+        FakeRiderBookingRatingResource,
+    )
+
+    response = client.post(
+        "/api/mobile/v1/transport/rides/TR2612107VB8QK/rating",
+        json={"overall_rating": 5, "felt_safe": True, "review_text": "Safe drive."},
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["data"]["rating"]["overall_rating"] == 5
+    assert captured["reference"] == "TR2612107VB8QK"
+    assert captured["user"] is user
+    assert captured["json"]["felt_safe"] is True

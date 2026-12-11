@@ -14,6 +14,7 @@ import { useFocusEffect } from "expo-router";
 import { authClient } from "../../src/services/api";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { SignInScreen } from "../../src/auth/SignInScreen";
+import { formatTripAmount, formatTripDateTime } from "../../src/components/ride/utils";
 
 const palette = {
   ...basePalette,
@@ -28,7 +29,11 @@ const palette = {
   warningSoft: "#FFF4D5",
 };
 
-type ActivityItem = { request_id: string; booking_reference: string; kind?: "request" | "booking"; status: string; converted?: boolean; booking_status?: string; booking_mode?: string; service_type?: string; created_at?: string; fare_estimate?: { amount?: number; currency?: string } };
+type ActivityItem = { request_id: string; booking_reference: string; kind?: "request" | "booking"; status: string; converted?: boolean; booking_status?: string; booking_mode?: string; service_type?: string; created_at?: string; pickup_location?: string | null; dropoff_location?: string | null; pickup_time?: string | null; rated?: boolean; fare_estimate?: { amount?: number | null; currency?: string | null } };
+
+const titleCase = (value: string) =>
+  value.replace(/_/g, " ").replace(/\b\w/g, character => character.toUpperCase());
+
 export default function Activity() {
   const router = useRouter();
   const { user } = useAuth();
@@ -84,14 +89,33 @@ export default function Activity() {
       {loading ? <ActivityIndicator color={palette.green} /> : null}
       {error ? <Text style={{ color: "#9A3A2F" }}>{error}</Text> : null}
       {!loading && !error && items.length === 0 ? <EmptyState title="No rides yet" description="When you request or schedule a ride, its reference and latest status will appear here." /> : null}
-      {items.map(item => (
+      {items.map(item => {
+        // My Trips parity (templates/transport/bookings/_trips_panel.html):
+        // reference + status badge, route line, then pickup time and amount.
+        // An unknown price stays an em dash; the panel never fabricates 0.00.
+        const amount = item.fare_estimate?.amount;
+        const route = [item.pickup_location, item.dropoff_location]
+          .filter(Boolean)
+          .join(" \u2192 ");
+        return (
         <Pressable key={(item.kind || "request") + ":" + item.request_id} onPress={() => router.push({ pathname: "/(service)/ride-status/[reference]", params: { reference: item.booking_reference || item.request_id, kind: item.kind || "request" } } as never)}
           style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingVertical: 13, gap: 5 }}>
-          <StatusPill tone={item.converted ? "green" : "gold"}>{String(item.booking_status ?? item.status).replace(/_/g, " ")}</StatusPill>
-          <Text selectable style={{ color: palette.ink, fontWeight: "800" }}>{item.booking_reference || item.request_id}</Text>
-          <Text style={{ color: palette.muted, fontSize: 12 }}>{item.fare_estimate?.amount ?? "Fare pending"} {item.fare_estimate?.currency ?? ""}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <Text selectable style={{ flexShrink: 1, color: palette.ink, fontWeight: "800" }}>{item.booking_reference || item.request_id}</Text>
+            <StatusPill tone={item.converted ? "green" : "gold"}>{titleCase(String(item.booking_status ?? item.status ?? "unknown"))}</StatusPill>
+          </View>
+          {route ? <Text style={{ color: palette.ink, fontSize: 13 }}>{route}</Text> : null}
+          <Text style={{ color: palette.muted, fontSize: 12 }}>
+            {item.pickup_time ? formatTripDateTime(item.pickup_time) : "\u2014"}
+            {"  \u00b7  "}
+            {amount != null
+              ? `${formatTripAmount(amount)} ${item.fare_estimate?.currency ?? ""}`.trim()
+              : "Fare pending"}
+            {item.rated ? "  \u00b7  Rated" : ""}
+          </Text>
         </Pressable>
-      ))}
+        );
+      })}
     </Panel>
   </AppScreen>;
 }

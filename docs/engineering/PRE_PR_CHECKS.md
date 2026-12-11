@@ -139,7 +139,7 @@ The tab bar is custom: `apps/user/app/(tabs)/_layout.tsx` declares the screens, 
 
 `explore` is rendered as the centre FAB, not by `renderItem`. Changing tab order therefore means editing **two** files and the contract script — not one.
 
-**Navigation flow checks:** the checker is the source of truth for the handoff list, and it currently asserts 13 explicitly labelled website handoffs plus the internal native routes. Do not hand-maintain a parallel list here; a green `navigation:check` means every string the checker knows about is still present where it expects it. When you move a navigation call into a different component, the checker fails until its expectations are moved too — that is the intended behaviour.
+**Navigation flow checks:** the checker is the source of truth for the handoff list, and it currently asserts 15 explicitly labelled website handoffs plus the internal native routes. Do not hand-maintain a parallel list here; a green `navigation:check` means every string the checker knows about is still present where it expects it. When you move a navigation call into a different component, the checker fails until its expectations are moved too — that is the intended behaviour.
 
 Note that the checker validates *literals*, not behaviour. A route string can be present and still be attached to the wrong handler. Typecheck plus the checker do not prove the tab bar navigates; only a launch on a device does.
 

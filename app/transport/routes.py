@@ -1521,12 +1521,31 @@ def rides_show(booking_reference):
         tracking_allowed = False
         tracking_booking_ref = None
 
+    # Rider rating ("tap the driver and rate him"): whether the trip is
+    # rateable and what the rider already submitted. Both are read from the
+    # model — the shared write endpoint re-enforces the same rules, so the
+    # page never depends on rider-supplied state.
+    can_rate_driver = (
+        status_value == "completed"
+        and booking_model.assigned_driver_id is not None
+    )
+    from app.transport.services.rating_service import get_rating_service
+    try:
+        existing_rating = get_rating_service().serialize_for_rider(
+            booking_model.rating
+        )
+    except Exception as e:
+        logger.warning(f"Ride {booking_reference}: rating lookup failed: {e}")
+        existing_rating = None
+
     return render_template(
         "transport/rides/show.html",
         booking=booking,
         booking_reference=booking_model.booking_reference,
         status_value=status_value,
         is_matching=is_matching,
+        can_rate_driver=can_rate_driver,
+        existing_rating=existing_rating,
         # MATCH-01-owned: terminal reason for the no_match branch (None
         # unless status is no_match; read from the model, never from rider
         # input). Also passed explicitly because cached service dicts may

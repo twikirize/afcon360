@@ -19,6 +19,10 @@ const approved = [
   ["apps/user/app/(tabs)/explore.tsx", 'WebBrowser.openBrowserAsync(SITE + "/tourism")', "Explore tourism on website"],
   ["apps/user/app/server-settings.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
   ["apps/user/app/connection.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
+  // Not a website handoff: the dialler. The rider's trip record exposes the
+  // assigned driver's number exactly as /transport/rides/<reference> does, and
+  // handing it to the platform dialler keeps the call off the app's network.
+  ["apps/user/app/(service)/ride-status/[reference].tsx", 'Linking.openURL("tel:" + trip.driverPhone)', "Call your driver"],
 ];
 
 // Check navigation where it is actually implemented.
