@@ -52,6 +52,13 @@ Dockerfile*
 docker-compose*.yml
 docker/
 
+# Database backups / dumps — never include production or test data in images.
+backups/
+*.dump
+*.dump.*
+*.backup
+*.sql.gz
+
 # Migrations backup
 migrations/versions/*.pyc
 
