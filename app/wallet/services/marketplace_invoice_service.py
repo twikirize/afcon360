@@ -983,7 +983,7 @@ class MarketplaceInvoiceService:
         data = {
             "user_id": user.id,
             "public_id": str(user.public_id),
-            "name": user.name,
+            "name": getattr(user, "display_name", None) or getattr(user, "username", None) or user.email or "Unknown",
             "email": user.email,
             "phone": user.phone,
         }
