@@ -1,7 +1,0 @@
-- Each domain package exposes a single Blueprint constant in its `__init__.py` (e.g. `accommodation_bp`, `owner_bp`, `auditor_bp`) and registers it centrally rather than importing route files directly.
-- Cross-cutting behavior is implemented as small service classes under `app/<domain>/services/` and imported by routes, keeping view functions thin.
-- Optional or heavy dependencies are imported lazily inside functions (e.g. Sentry, Redis, IDGuard, specific modules) and guarded by try/except ImportError blocks so missing packages degrade gracefully.
-- Configuration values are read from environment variables through `app.config.Config` class attributes, with `validate_for_production()` raising on missing required secrets instead of silently defaulting.
-- Background work is dispatched as Celery tasks registered in `make_celery(include=[...])` and scheduled via `celery.conf.beat_schedule`, with queue routing declared in `task_routes` rather than per-task decorators.
-- Runtime feature toggles are exposed through `ModuleToggleService` / `MODULE_FLAGS` and persisted in `SystemConfig` rows, with process-wide caches invalidated via Redis pub/sub channels (e.g. `CSP_STRICT_CHANNEL`) instead of relying solely on env vars.
-- Single-source-of-truth state is centralized behind a dedicated service class (e.g. `EmailVerificationService`) whose methods mutate all derived fields atomically, with legacy direct-field access replaced by property-style accessors auto-patched onto the model.

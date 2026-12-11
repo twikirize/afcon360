@@ -1,1 +1,0 @@
-Serves all Jinja2 HTML templates (admin, host, guest, events, transport, wallet, KYC, org, owner, etc.) and their paired CSS/JS/static assets for the Pamoja multi-module platform.

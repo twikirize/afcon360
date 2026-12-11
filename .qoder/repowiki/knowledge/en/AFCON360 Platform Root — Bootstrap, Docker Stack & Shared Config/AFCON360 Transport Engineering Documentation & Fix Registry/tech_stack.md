@@ -1,1 +1,0 @@
-Markdown-based documentation authored for human + AI-agent review; Python helper scripts in `saved_work/` use standard library only (`os`, `sqlite3`/`psycopg2`-style DB introspection) and a local Docker Compose setup for schema inspection.

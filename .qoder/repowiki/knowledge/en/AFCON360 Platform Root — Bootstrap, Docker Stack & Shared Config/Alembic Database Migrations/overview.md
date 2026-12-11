@@ -1,1 +1,0 @@
-Alembic-managed PostgreSQL schema migrations for the AFCON360 application, including an active revision chain, a preserved H3-A baseline snapshot, and an isolated H3 candidate replay environment.

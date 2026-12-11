@@ -1,1 +1,0 @@
-`docker compose up -d` boots db, redis, web (Gunicorn), celery worker, celery-beat and nginx on a shared `afcon_net` bridge; `docker compose logs -f web` watches the app; `python app.py` starts the local dev server with optional self-signed/devca TLS driven by `FLASK_SSL` and `ALLOW_LAN_DEBUG`.

@@ -1,1 +1,0 @@
-Jinja2 templating with Bootstrap 5.3 and Bootstrap Icons loaded from CDN; MapLibre GL bundled under `static/lib/maplibre-gl/`; PWA manifest and service worker for offline capability.
