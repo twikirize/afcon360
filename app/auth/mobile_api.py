@@ -917,6 +917,7 @@ def mobile_user_activity():
     """Return one chronological rider feed for request-first and Booking-first trips."""
     from app.transport.models import Booking, RideRequest, SearchCycle
     from app.transport.services.ride_request_service import serialize_request
+    from app.transport.services.booking_service import rider_trip_row
 
     user = g._afcon360_mobile_auth_context["user"]
     items = []
@@ -950,9 +951,30 @@ def mobile_user_activity():
                 is_deleted=False,
             ).first()
             if booking is not None:
+                # Once converted the trip IS the Booking — the same record the
+                # web ride page serves for that reference. Route the app to the
+                # booking detail (kind="booking") instead of the request
+                # tracker, and label the row with the My Trips fields.
+                row = rider_trip_row(booking)
+                row_reference = str(row.get("booking_reference") or "").strip()
+                if row_reference:
+                    item["kind"] = "booking"
+                    item["booking_reference"] = row_reference
                 item["booking_status"] = str(
                     getattr(booking.status, "value", booking.status)
                 )
+                item["pickup_location"] = row["pickup_location"]
+                item["dropoff_location"] = row["dropoff_location"]
+                item["pickup_time"] = row["pickup_time"]
+                item["service_type"] = str(
+                    getattr(booking.service_type, "value", booking.service_type) or ""
+                )
+                if row["final_price"] is not None:
+                    # A priced booking supersedes the pre-match fare estimate.
+                    item["fare_estimate"] = {
+                        "amount": row["final_price"],
+                        "currency": row["currency"],
+                    }
                 driver = booking.driver
                 driver_user = getattr(driver, "user", None) if driver else None
                 item["driver"] = ({
@@ -971,6 +993,7 @@ def mobile_user_activity():
                         getattr(booking.payment_status, "value", booking.payment_status)
                     ),
                 }
+                item["rated"] = getattr(booking, "rating", None) is not None
         items.append(item)
 
     # Booking-first rides (scheduled pickups and non-on-demand services such
@@ -1003,6 +1026,7 @@ def mobile_user_activity():
             getattr(booking, "pickup_mode", None)
             or (metadata.get("booking_mode") if isinstance(metadata, dict) else None)
         )
+        row = rider_trip_row(booking)
         items.append({
             # Preserve the existing Activity screen identifier contract while
             # keeping the type explicit for status-screen resource routing.
@@ -1020,6 +1044,10 @@ def mobile_user_activity():
             "service_type": str(
                 getattr(booking.service_type, "value", booking.service_type) or ""
             ),
+            # My Trips row parity: route and pickup time alongside the reference.
+            "pickup_location": row["pickup_location"],
+            "dropoff_location": row["dropoff_location"],
+            "pickup_time": row["pickup_time"],
             "fare_estimate": {
                 "amount": float(amount) if amount is not None else None,
                 "currency": str(currency) if currency is not None else None,
@@ -1370,6 +1398,14 @@ def mobile_get_booking(booking_reference):
 def mobile_settle_wallet(booking_reference):
     from app.transport.api.booking_routes import RiderWalletSettlementResource
     return RiderWalletSettlementResource().post(booking_reference)
+
+
+@mobile_api_bp.post("/transport/rides/<string:booking_reference>/rating")
+@_bearer_required("user")
+def mobile_rate_ride_driver(booking_reference):
+    """Rate the assigned driver (same canonical resource as the web page)."""
+    from app.transport.api.booking_routes import RiderBookingRatingResource
+    return RiderBookingRatingResource().post(booking_reference)
 
 
 
