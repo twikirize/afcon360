@@ -8,7 +8,6 @@ on:
   # populate pull_request.base/head fields.
   push:
     branches:
-      - feat/native-driver-workspace-parity-20261109
       - feat/native-driver-app-integration-20261108
     paths:
       - "mobile/apps/**"
@@ -88,10 +87,6 @@ jobs:
           # candidate is an explicit request to re-run the Driver platform
           # matrix. The source-keyed cache restores the already-built APK, so
           # validation does not need a new Gradle build for workflow-only edits.
-          if [[ "$GITHUB_REF" == "refs/heads/feat/native-driver-workspace-parity-20261109" ]] && \
-             grep -Fxq ".github/workflows/mobile-preview-apk.yml" <<< "$changed"; then
-            driver=true
-          fi
 
           apps="["
           separator=""
@@ -125,10 +120,6 @@ jobs:
           fi
           if [[ "$build_shared" == "true" ]]; then
             build_user=true
-            build_driver=true
-          fi
-          if [[ "$GITHUB_REF" == "refs/heads/feat/native-driver-workspace-parity-20261109" ]] && \
-             grep -Fxq ".github/workflows/mobile-preview-apk.yml" <<< "$latest_changed"; then
             build_driver=true
           fi
 
@@ -664,7 +655,7 @@ jobs:
       cancel-in-progress: false
     # Run the isolated authenticated journey on this Driver candidate's push or matching PR update.
     # Its app-input cache keeps test-harness-only corrections from recompiling the APK.
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/feat/native-driver-workspace-parity-20261109' || github.ref == 'refs/heads/feat/native-driver-app-integration-20261108')) || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/native-driver-workspace-parity-20261109') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat/native-driver-app-integration-20261108') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     services:
