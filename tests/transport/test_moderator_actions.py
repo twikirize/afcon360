@@ -543,3 +543,32 @@ def test_twin_flag(app, client, db_session):
         data={"reason": "needs review", "priority": "high"},
     )
     assert resp.status_code == 302
+
+def test_twin_vehicle_clarification_uses_nullable_fields_without_invalid_status(
+    app, client, db_session
+):
+    """The clarification state must not exceed Vehicle.status VARCHAR(20)."""
+    from app.identity.models.user import User
+    from app.transport.models import Vehicle
+
+    vid = _vehicle(db_session, status="pending").id
+    moderator_public_id = _moderator_public_id(app, db_session)
+    moderator = User.query.filter_by(public_id=moderator_public_id).one()
+    authed = _mod_client(client, moderator_public_id)
+
+    resp = _twin(
+        authed,
+        "vehicle",
+        vid,
+        "request_clarification",
+        data={"reason": "Upload current insurance evidence"},
+    )
+    assert resp.status_code == 302
+
+    db_session.expire_all()
+    vehicle = db_session.get(Vehicle, vid)
+    assert vehicle.status == "pending"
+    assert vehicle.clarification_reason == "Upload current insurance evidence"
+    assert vehicle.clarification_requested_at is not None
+    assert vehicle.clarification_requested_by == moderator.id
+
