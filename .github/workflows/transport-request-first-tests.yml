@@ -367,6 +367,53 @@ jobs:
       - name: Build the disposable test schema from reviewed migrations
         run: python -m flask --app 'app:create_app()' db upgrade
 
+      - name: Rehearse both deployed Alembic starting revisions on disposable PostgreSQL databases
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export PGPASSWORD=postgres
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
+            -c "CREATE DATABASE afcon360_rehearsal_from_prod"
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
+            -c "CREATE DATABASE afcon360_rehearsal_from_test"
+
+          verify_revision() {
+            local database="$1"
+            local expected="$2"
+            local actual
+            actual="$(psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres \
+              -d "$database" -Atc \
+              "SELECT version_num FROM alembic_version ORDER BY version_num")"
+            printf '%s: expected=%s actual=%s\\n' "$database" "$expected" "$actual"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "Unexpected Alembic revision in $database"
+              return 1
+            fi
+          }
+
+          rehearse_upgrade() {
+            local database="$1"
+            local starting_revision="$2"
+            local url="postgresql://postgres:postgres@localhost:5432/$database"
+
+            export DATABASE_URL="$url"
+            export TEST_DATABASE_URL="$url"
+
+            echo "Building disposable $database through $starting_revision"
+            python -m flask --app 'app:create_app()' db upgrade "$starting_revision"
+            verify_revision "$database" "$starting_revision"
+
+            echo "Upgrading disposable $database to head"
+            python -m flask --app 'app:create_app()' db upgrade head
+            verify_revision "$database" "20261211120000"
+          }
+
+          # Reproduce the exact production and test migration start points.
+          # These databases are ephemeral GitHub Actions service databases only.
+          rehearse_upgrade "afcon360_rehearsal_from_prod" "8e362148b8495339"
+          rehearse_upgrade "afcon360_rehearsal_from_test" "1796880548"
+
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
       # not only the downstream request, assignment, and payment lifecycle tests.
 
