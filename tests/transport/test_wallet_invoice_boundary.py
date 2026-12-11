@@ -796,3 +796,131 @@ def test_transport_rejects_wallet_invoice_not_linked_to_originating_ride_request
                 "wallet",
             )
         assert raised.value.code == "invoice_context_mismatch"
+
+
+@pytest.mark.parametrize("invoice_key", ["booking_reference", "ride_request_public_id"])
+def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
+    app, test_user, monkeypatch, invoice_key
+):
+    """A driver may view only the certificate for their assigned transport trip."""
+    from types import SimpleNamespace
+
+    from app.identity.models.user import User
+    from app.transport.models import (
+        Booking,
+        ComplianceStatus,
+        DriverProfile,
+        RideRequest,
+        VerificationTier,
+    )
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        suffix = uuid.uuid4().hex[:10]
+        reference = (
+            f"BOOK-{suffix}"
+            if invoice_key == "booking_reference"
+            else f"rr-{suffix}"
+        )
+        invoice = _create_invoice(
+            payer_id, method="cash", amount="25.00", reference=reference
+        )
+
+        driver_user = User(
+            username=f"certificate_driver_{suffix}",
+            email=f"certificate_driver_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        driver_user.set_password("TestPass123!")
+        db.session.add(driver_user)
+        db.session.flush()
+        driver = DriverProfile(
+            user_id=driver_user.id,
+            driver_code=f"CERT-{suffix.upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+        )
+        db.session.add(driver)
+        db.session.commit()
+        driver_user_id = driver_user.id
+        driver_profile_id = driver.id
+        invoice_id = invoice.id
+
+        ride_request = SimpleNamespace(id=70001)
+        booking = SimpleNamespace(assigned_driver_id=driver_profile_id)
+
+        class QueryStub:
+            def __init__(self, resolver):
+                self.resolver = resolver
+                self.filters = {}
+
+            def filter_by(self, **filters):
+                self.filters = filters
+                return self
+
+            def first(self):
+                return self.resolver(self.filters)
+
+        if invoice_key == "booking_reference":
+            booking_query = QueryStub(
+                lambda filters: (
+                    booking
+                    if filters.get("booking_reference") == reference
+                    else None
+                )
+            )
+            ride_request_query = QueryStub(lambda filters: None)
+        else:
+            booking_query = QueryStub(
+                lambda filters: (
+                    booking
+                    if filters.get("ride_request_id") == ride_request.id
+                    else None
+                )
+            )
+            ride_request_query = QueryStub(
+                lambda filters: (
+                    ride_request
+                    if filters.get("public_id") == reference
+                    else None
+                )
+            )
+
+        monkeypatch.setattr(Booking, "query", booking_query)
+        monkeypatch.setattr(RideRequest, "query", ride_request_query)
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_get_transport_escrow_account",
+            staticmethod(lambda currency: SimpleNamespace(id="transport-escrow")),
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_serialize_user",
+            staticmethod(lambda user_id, include_wallet=False: {"user_id": user_id}),
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_method_details",
+            staticmethod(lambda invoice: {"method": invoice.payment_method}),
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_ledger_trail",
+            staticmethod(lambda invoice: {"entries": []}),
+        )
+
+        certificate = MarketplaceInvoiceService.get_payment_certificate(
+            invoice_id,
+            requesting_user_id=driver_user_id,
+        )
+
+        assert certificate["success"] is True
+        assert certificate["data"]["parties"]["payee"]["user_id"] == driver_user_id
+        assert (
+            MarketplaceInvoiceService._transport_assigned_driver_user_id(invoice)
+            == driver_user_id
+        )
+
