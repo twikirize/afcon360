@@ -60,11 +60,6 @@ concurrency:
   group: pamoja-driver-ci-${gh} github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-env:
-  AFCON360_PREVIEW_BUILD: "true"
-  AFCON360_DRIVER_EAS_PROJECT_ID: "4196f859-ddbd-47b1-82e6-8bc441ede17b"
-  EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
-
 jobs:
   scope:
     name: Driver branch scope and change classification
@@ -143,11 +138,14 @@ jobs:
             esac
 
             case "$path" in
+              mobile/apps/driver/app.config.ts|mobile/apps/driver/eas.json|mobile/apps/driver/package.json|mobile/apps/driver/android/*|mobile/apps/driver/ios/*|mobile/apps/driver/plugins/*)
+                requires_new_binary=true
+                ;;
+            esac
+
+            case "$path" in
               mobile/apps/driver/app/*|mobile/apps/driver/src/*)
                 case "$path" in
-                  mobile/apps/driver/app.config.ts|mobile/apps/driver/eas.json|mobile/apps/driver/package.json|mobile/apps/driver/android/*|mobile/apps/driver/ios/*|mobile/apps/driver/plugins/*)
-                    requires_new_binary=true
-                    ;;
                   *.ts|*.tsx|*.js|*.jsx|*.json|*.css)
                     has_driver_javascript=true
                     ;;
@@ -177,6 +175,10 @@ jobs:
     needs: scope
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      AFCON360_DRIVER_EAS_PROJECT_ID: "4196f859-ddbd-47b1-82e6-8bc441ede17b"
+      EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
     steps:
       - name: Check out Driver source
         uses: actions/checkout@v7
@@ -278,6 +280,9 @@ jobs:
     if: ${gh} needs.scope.outputs.shared == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
     steps:
       - name: Check out the exact shared change
         uses: actions/checkout@v7
@@ -318,7 +323,7 @@ jobs:
   publish-driver-preview-ota:
     name: Publish Driver preview OTA after all tests pass
     needs: [scope, driver-quality, shared-compatibility]
-    if: ${gh} github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
+    if: ${gh} needs.scope.result == 'success' && needs.driver-quality.result == 'success' && (needs.shared-compatibility.result == 'success' || needs.shared-compatibility.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
