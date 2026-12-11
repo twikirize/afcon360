@@ -361,14 +361,22 @@ class MediaUploadSession(BaseModel):
     entity_id = Column(String(64), nullable=False)
     filename = Column(String(255), nullable=False)
     content_type = Column(
-        String(100), nullable=False, default="application/octet-stream"
+        String(100),
+        nullable=False,
+        default="application/octet-stream",
+        server_default="application/octet-stream",
     )
     total_size = Column(Integer, nullable=False)
     total_chunks = Column(Integer, nullable=False)
     uploaded_by = Column(
         BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    status = Column(String(20), nullable=False, default="uploading")
+    status = Column(
+        String(20),
+        nullable=False,
+        default="uploading",
+        server_default="uploading",
+    )
     expires_at = Column(DateTime(timezone=True), nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     media_public_id = Column(String(64), nullable=True)
