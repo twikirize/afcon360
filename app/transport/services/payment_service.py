@@ -393,10 +393,62 @@ class PaymentService:
         invoice = None
         if raw_invoice_id:
             # The ride-level invoice created at request time is the immutable
-            # payment contract. It is keyed to the ride request reference and
-            # must never be re-created with booking-level terms, which would
-            # conflict with Wallet's idempotency guard.
+            # payment contract. Reuse it only when its owner, originating
+            # request, payment choice and quoted fare all match this Booking.
+            from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
             invoice = MarketplaceInvoiceService.get_invoice(raw_invoice_id)
+
+            ride_request = getattr(booking, "ride_request", None)
+            if getattr(booking, "ride_request_id", None):
+                if ride_request is None:
+                    from app.transport.models import RideRequest
+                    ride_request = RideRequest.query.filter_by(
+                        id=booking.ride_request_id, is_deleted=False
+                    ).first()
+                if ride_request is None:
+                    raise MarketplaceInvoiceError(
+                        "invoice_booking_link_mismatch",
+                        "The originating ride request for this Wallet invoice could not be verified.",
+                    )
+                request_metadata = ride_request.request_metadata or {}
+                expected_invoice_id = request_metadata.get("wallet_invoice_id")
+                expected_reference = ride_request.public_id
+                expected_amount = Decimal(str(ride_request.fare_estimate_amount)).quantize(
+                    Decimal("0.01")
+                )
+                expected_currency = str(ride_request.currency_code or "").upper()
+                expected_method = str(ride_request.payment_method or "").strip().lower()
+                if str(expected_invoice_id or "") != str(invoice.id):
+                    raise MarketplaceInvoiceError(
+                        "invoice_booking_link_mismatch",
+                        "The Wallet invoice is not the invoice recorded on the originating ride request.",
+                    )
+            else:
+                # Compatibility for older Booking-first trips whose invoice
+                # was created against the Booking reference.
+                expected_reference = booking.booking_reference
+                expected_amount = None
+                expected_currency = str(
+                    getattr(booking.currency, "value", booking.currency)
+                ).upper()
+                expected_method = str(payment_method or "").strip().lower()
+
+            if (
+                invoice.service_code != "transport"
+                or invoice.service_reference != expected_reference
+                or int(invoice.payer_user_id) != int(booking.user_id)
+                or (expected_amount is not None
+                    and Decimal(str(invoice.amount)).quantize(Decimal("0.01")) != expected_amount)
+                or str(invoice.currency or "").upper() != expected_currency
+                or str(invoice.payment_method or "").strip().lower() != expected_method
+                or str(invoice.payment_method or "").strip().lower()
+                    != str(payment_method or "").strip().lower()
+                or str(invoice.settlement_timing or "").strip().lower() != "pay_on_completion"
+            ):
+                raise MarketplaceInvoiceError(
+                    "invoice_context_mismatch",
+                    "The Wallet invoice does not match this booking's confirmed payment contract.",
+                )
         if invoice is None:
             invoice = MarketplaceInvoiceService.create_invoice(
                 idempotency_key="transport-booking:%s" % booking.booking_reference,
