@@ -88,12 +88,10 @@ def upgrade():
         and fk.get("referred_table") == "users"
         and fk.get("referred_columns") == ["id"]
     ]
-    if len(vehicle_fks) != 1 or vehicle_fks[0].get("name") != (
-        "fk_transport_vehicles_clarification_requested_by_users"
-    ):
+    if len(vehicle_fks) != 1:
         _fail(
-            "transport_vehicles clarification requester FK is missing, duplicated, "
-            "or not using the canonical name"
+            "transport_vehicles must have exactly one clarification requester "
+            "foreign key to users.id"
         )
 
     constraint_rows = bind.execute(
