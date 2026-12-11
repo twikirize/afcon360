@@ -244,6 +244,7 @@ jobs:
           app/notifications/services.py
           app/notifications/events/tasks.py
           app/notifications/models.py
+          app/admin/moderator/routes.py
           app/events/tasks.py
           app/celery_app.py
           tests/test_celery_small_batch_contracts.py
@@ -252,6 +253,7 @@ jobs:
           tests/test_transport_booking_route_path.py
           tests/test_transport_ride_options.py
           tests/test_h3_baseline_pg_version_compat.py
+          tests/test_moderator_transport_sqlalchemy_loaders.py
           tests/transport/test_driver_self_location_api.py
           tests/transport/test_driver_document_expiry_notifications.py
           tests/test_ui11_booking_flash_copy.py
@@ -490,6 +492,7 @@ jobs:
               tests/test_transport_booking_route_path.py
               tests/test_transport_ride_options.py
               tests/test_h3_baseline_pg_version_compat.py
+              tests/test_moderator_transport_sqlalchemy_loaders.py
               tests/test_transport_admin_canonical_overview.py
               tests/test_url_utils.py
               tests/transport/test_road_distance_service.py

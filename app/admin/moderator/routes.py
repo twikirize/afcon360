@@ -3260,9 +3260,9 @@ def transport_drivers():
     
     # Build query with joins for KYC and verification info
     query = db.session.query(DriverProfile).options(
-        joinedload(DriverProfile.user).joinedload('profile'),
-        joinedload(DriverProfile.user).joinedload('verifications'),
-        joinedload(DriverProfile.user).joinedload('kyc_records'),
+        joinedload(DriverProfile.user).joinedload(User.profile),
+        joinedload(DriverProfile.user).joinedload(User.verifications),
+        joinedload(DriverProfile.user).joinedload(User.kyc_records),
     ).filter(DriverProfile.is_deleted == False)
     
     # Verification tier filter
@@ -3620,13 +3620,14 @@ def view_transport_driver(driver_id):
     from app.identity.models.organisation_member import OrganisationMember
     from app.identity.models.organisation import Organisation
     from app.audit.forensic_audit import ForensicAuditService
+    from sqlalchemy.orm import joinedload
     
     # Load driver with all relationships
     driver = db.session.query(DriverProfile).options(
-        joinedload(DriverProfile.user).joinedload('profile'),
-        joinedload(DriverProfile.user).joinedload('verifications'),
-        joinedload(DriverProfile.user).joinedload('kyc_records'),
-        joinedload(DriverProfile.user).joinedload('documents'),
+        joinedload(DriverProfile.user).joinedload(User.profile),
+        joinedload(DriverProfile.user).joinedload(User.verifications),
+        joinedload(DriverProfile.user).joinedload(User.kyc_records),
+        joinedload(DriverProfile.user).joinedload(User.documents),
     ).filter(DriverProfile.id == driver_id).first_or_404()
     
     # Get driver-related flags
