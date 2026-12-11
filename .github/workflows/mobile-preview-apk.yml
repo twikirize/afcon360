@@ -20,7 +20,7 @@ on:
       - ".github/workflows/mobile-preview-apk.yml"
   pull_request:
     branches:
-      - feat/native-mobile-apps-20261104
+      - feat/native-user-app-integration-20261108
       - feat/native-driver-app-integration-20261108
     paths:
       - "mobile/apps/**"
