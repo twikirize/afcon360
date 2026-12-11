@@ -367,6 +367,20 @@ jobs:
       - name: Build the disposable test schema from reviewed migrations
         run: python -m flask --app 'app:create_app()' db upgrade
 
+      - name: Verify Alembic autogeneration has no pending schema changes
+        run: python -m flask --app 'app:create_app()' db check
+
+      - name: Verify CHECK constraints against SQLAlchemy model metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
+          printf '%s\\n' "$report"
+          if ! grep -Fq "No CHECK constraint migration required." <<< "$report"; then
+            echo "CHECK-constraint drift remains between PostgreSQL and SQLAlchemy metadata."
+            exit 1
+          fi
+
       - name: Rehearse both deployed Alembic starting revisions on disposable PostgreSQL databases
         shell: bash
         run: |
@@ -407,6 +421,18 @@ jobs:
             echo "Upgrading disposable $database to head"
             python -m flask --app 'app:create_app()' db upgrade head
             verify_revision "$database" "20261208220000"
+
+            echo "Checking SQLAlchemy column/index/constraint metadata on $database"
+            python -m flask --app 'app:create_app()' db check
+
+            echo "Checking model-defined CHECK constraints on $database"
+            local constraint_report
+            constraint_report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
+            printf '%s\\n' "$constraint_report"
+            if ! grep -Fq "No CHECK constraint migration required." <<< "$constraint_report"; then
+              echo "CHECK-constraint drift remains after upgrade of $database"
+              return 1
+            fi
           }
 
           # Reproduce the exact production and test migration start points.
@@ -470,6 +496,7 @@ jobs:
               tests/transport/test_supply00_override.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py
+              tests/test_notification_type_schema_contract.py
               tests/test_phone_verification.py
               tests/test_registration_phone_persistence.py
               tests/test_stage4b5_transport.py
