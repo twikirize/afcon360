@@ -3956,6 +3956,11 @@ def transport_moderate_action(entity_type, entity_id, action):
             _audit_moderation_reason('driver', entity_id, reason)
         elif entity_type == 'vehicle':
             entity.status = 'rejected'
+            # The rejection supersedes any open clarification request. Its
+            # reason is retained in the moderation audit trail above the model.
+            entity.clarification_reason = None
+            entity.clarification_requested_at = None
+            entity.clarification_requested_by = None
             # Add rejection_reason field if it exists
             if hasattr(entity, 'rejection_reason'):
                 entity.rejection_reason = reason
