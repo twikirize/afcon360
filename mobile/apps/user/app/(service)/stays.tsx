@@ -96,7 +96,7 @@ function bookingCanCancel(booking: AccommodationBooking): boolean {
   );
 }
 
-export default function Stays() {
+export default function Stays({ dashboardMode = false }: { dashboardMode?: boolean } = {}) {
   const router = useRouter();
   const { user } = useAuth();
   const [properties, setProperties] = useState<AccommodationProperty[]>([]);
@@ -375,15 +375,47 @@ export default function Stays() {
     );
   };
 
+  const bookingHistoryPanel = user ? (
+    <Panel>
+            <SectionTitle>Your accommodation bookings</SectionTitle>
+            {bookingsError ? <Text style={styles.errorText}>Booking history is unavailable: {bookingsError}</Text> : null}
+            {bookingsLoading ? <ActivityIndicator color={palette.green} /> : null}
+            {!bookingsLoading && bookings.length ? bookings.map((booking) => (
+              <View key={booking.booking_reference} style={styles.bookingRow}>
+                <Text style={styles.bookingTitle}>{booking.property.title || "Accommodation booking"}</Text>
+                <Text style={styles.bookingRef}>{booking.booking_reference}</Text>
+                <Text style={styles.bookingDates}>{booking.check_in} → {booking.check_out}</Text>
+                <Text style={styles.bookingAmount}>{money(booking.amount, booking.currency)}</Text>
+                <View style={styles.bookingPills}>
+                  <StatusPill tone={booking.status === "confirmed" ? "green" : "gold"}>{booking.status}</StatusPill>
+                  <StatusPill tone={booking.payment_status === "paid" ? "green" : "gold"}>{booking.payment_status}</StatusPill>
+                </View>
+                {bookingCanCancel(booking) ? <ActionButton label={busy ? "Processing…" : "Request cancellation"} disabled={busy} onPress={() => cancelBooking(booking)} /> : null}
+              </View>
+            )) : bookingsError || bookingsLoading ? null : (
+              <Text style={styles.emptyText}>Your accommodation bookings will appear here.</Text>
+            )}
+            <ActionButton label={bookingsLoading ? "Refreshing bookings…" : "Refresh bookings"} disabled={bookingsLoading} onPress={() => void loadBookings()} />
+          </Panel>
+  ) : null;
+
   return (
     <AppScreen>
       <PageHeader
-        eyebrow="Accommodation"
-        title="Find your place to stay."
-        description="Discover bookable stays, review an AFCON360 price quote and pay from your Wallet."
+        eyebrow={dashboardMode ? "My stays" : "Accommodation"}
+        title={dashboardMode ? "Your stays and bookings." : "Find your place to stay."}
+        description={dashboardMode
+          ? "Review your accommodation bookings, then search and book another stay."
+          : "Discover bookable stays, review an AFCON360 price quote and pay from your Wallet."}
       />
 
-      <ServiceHeroAccent serviceKey="stays" title="Find your stay" subtitle="Search, compare, book & manage" />
+      <ServiceHeroAccent
+        serviceKey="stays"
+        title={dashboardMode ? "Your accommodation" : "Find your stay"}
+        subtitle={dashboardMode ? "Bookings, payments and new stays" : "Search, compare, book & manage"}
+      />
+
+      {dashboardMode ? bookingHistoryPanel : null}
 
       {error ? <Panel><Text style={styles.errorText}>{error}</Text></Panel> : null}
       {notice ? <Panel><Text style={styles.noticeText}>{notice}</Text></Panel> : null}
@@ -534,27 +566,7 @@ export default function Stays() {
         </Panel>
       ) : null}
 
-      {user ? <Panel>
-        <SectionTitle>Your accommodation bookings</SectionTitle>
-        {bookingsError ? <Text style={styles.errorText}>Booking history is unavailable: {bookingsError}</Text> : null}
-        {bookingsLoading ? <ActivityIndicator color={palette.green} /> : null}
-        {!bookingsLoading && bookings.length ? bookings.map((booking) => (
-          <View key={booking.booking_reference} style={styles.bookingRow}>
-            <Text style={styles.bookingTitle}>{booking.property.title || "Accommodation booking"}</Text>
-            <Text style={styles.bookingRef}>{booking.booking_reference}</Text>
-            <Text style={styles.bookingDates}>{booking.check_in} → {booking.check_out}</Text>
-            <Text style={styles.bookingAmount}>{money(booking.amount, booking.currency)}</Text>
-            <View style={styles.bookingPills}>
-              <StatusPill tone={booking.status === "confirmed" ? "green" : "gold"}>{booking.status}</StatusPill>
-              <StatusPill tone={booking.payment_status === "paid" ? "green" : "gold"}>{booking.payment_status}</StatusPill>
-            </View>
-            {bookingCanCancel(booking) ? <ActionButton label={busy ? "Processing…" : "Request cancellation"} disabled={busy} onPress={() => cancelBooking(booking)} /> : null}
-          </View>
-        )) : bookingsError || bookingsLoading ? null : (
-          <Text style={styles.emptyText}>Your accommodation bookings will appear here.</Text>
-        )}
-        <ActionButton label={bookingsLoading ? "Refreshing bookings…" : "Refresh bookings"} disabled={bookingsLoading} onPress={() => void loadBookings()} />
-      </Panel> : null}
+{!dashboardMode ? bookingHistoryPanel : null}
 
       <StaysFiltersBottomSheet
         visible={filtersVisible}
