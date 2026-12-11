@@ -124,6 +124,29 @@ export function friendlyError(error: unknown, fallback: string): string {
   return fallback;
 }
 
+const TRIP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Ride-record money, printed the way the website's rider trip page prints it
+ *  (`'%.2f'` in templates/transport/rides/show.html): a plain two-decimal amount
+ *  with the currency carried separately. `formatMoney` above is the fare-quote
+ *  shape and would render amounts the trip page does not show. */
+export function formatTripAmount(value: unknown): string {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount.toFixed(2) : "0.00";
+}
+
+/** Ride-record timestamps in the website's shape: `%d %b %Y, %H:%M` rendered
+ *  from the stored value, with no conversion into the viewer's own timezone
+ *  (Jinja's `datetimeformat` is a plain strftime over the row's datetime). */
+export function formatTripDateTime(value: string | null | undefined): string {
+  if (!value) return "\u2014";
+  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(value);
+  if (!match) return value;
+  const month = TRIP_MONTHS[Number(match[2]) - 1] ?? "";
+  const day = String(Number(match[3])).padStart(2, "0");
+  return `${day} ${month} ${match[1]}, ${match[4]}:${match[5]}`;
+}
+
 export function validLocalSchedule(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value || "");
   if (!match) return false;

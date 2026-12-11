@@ -17,6 +17,11 @@ const approved = [
   ["apps/user/app/(service)/settings.tsx", "Linking.openURL(officialDownloadsUrl)", "Open official downloads"],
   ["apps/user/app/(service)/settings.tsx", "WebBrowser.openBrowserAsync(officialDownloadsUrl)", "Open official downloads"],
   ["apps/user/app/(tabs)/explore.tsx", 'WebBrowser.openBrowserAsync(SITE + "/tourism")', "Explore tourism on website"],
+  // Not a website handoff: the dialler. The rider's trip record exposes the
+  // assigned driver's number exactly as /transport/rides/<reference> does, and
+  // handing it to the platform dialler keeps the call off the app's network.
+  ["apps/user/app/(service)/ride-status/[reference].tsx", 'Linking.openURL("tel:" + trip.driverPhone)', "Call your driver"],
+  ["apps/user/src/components/workspace/AccountWebsiteHandoff.tsx", "WebBrowser.openBrowserAsync(target.toString())", "Open on Pamoja website"],
   ["apps/user/app/server-settings.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
   ["apps/user/app/connection.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
 ];
@@ -44,6 +49,8 @@ const nativeInternalRoutes = [
   // Account-only service routes stay behind a session — per route, never for
   // the whole group.
   ["apps/user/app/(tabs)/activity.tsx", 'pathname: "/(service)/ride-status/[reference]"'],
+  ["apps/user/app/(tabs)/activity.tsx", 'label="Book a ride"'],
+  ["apps/user/app/(tabs)/activity.tsx", 'router.push("/(service)/ride" as never)'],
   ["apps/user/app/(tabs)/account.tsx", 'router.push("/(service)/delete-account" as never)'],
   ["apps/user/src/auth/SignInScreen.tsx", 'router.push("/server-settings" as never)'],
   ["apps/user/app/server-settings.tsx", "export default function ServerSettingsScreen()"],
@@ -52,12 +59,45 @@ const nativeInternalRoutes = [
   ["apps/user/app/(service)/_layout.tsx", '<Stack.Screen name="settings" />'],
   ["apps/user/app/(service)/_layout.tsx", '<Stack.Screen name="delete-account" />'],
   ["apps/user/app/(service)/_layout.tsx", '<Stack.Screen name="ride-status/[reference]" />'],
-  ["apps/user/app/(service)/events.tsx", "export default function Events()"],
-  ["apps/user/app/(service)/stays.tsx", "export default function Stays()"],
+  ["apps/user/app/(service)/events.tsx", 'export default function Events({ dashboardMode = false }'],
+  ["apps/user/app/(service)/events.tsx", '{dashboardMode ? ticketHistoryPanel : null}'],
+  ["apps/user/app/(service)/stays.tsx", 'export default function Stays({ dashboardMode = false }'],
+  ["apps/user/app/(service)/stays.tsx", '{dashboardMode ? bookingHistoryPanel : null}'],
   ["apps/user/src/components/ride/RideScreen.tsx", "export function RideScreen()"],
   ["apps/user/app/(service)/ride-status/[reference].tsx", "export default function RideStatusScreen()"],
   ["apps/user/app/(service)/delete-account.tsx", "export default function DeleteAccountScreen()"],
   ["apps/user/app/(service)/adventure.tsx", "export default function Adventure()"],
+
+  // Account workspace mirrors the website's left navigation while reusing
+  // the existing native service screens in the right content pane.
+  ["apps/user/app/(tabs)/account.tsx", 'router.push("/(workspace)" as never)'],
+  ["apps/user/app/(tabs)/account.tsx", 'title="Open full dashboard"'],
+  ["apps/user/app/(tabs)/account.tsx", 'title="Dashboard"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<Slot />'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/events"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/wallet"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/rides"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/stays"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/tourism"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/partner"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/public-profile"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/account"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/edit-profile"'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/settings"'],
+  ["apps/user/app/(workspace)/_layout.tsx", '<Redirect href="/login" />'],
+  ["apps/user/app/(workspace)/index.tsx", 'export { default } from "../(tabs)/index";'],
+  ["apps/user/app/(workspace)/events.tsx", 'return <EventsScreen dashboardMode />;'],
+  ["apps/user/app/(workspace)/wallet.tsx", 'export { default } from "../(tabs)/wallet";'],
+  ["apps/user/app/(workspace)/rides.tsx", 'export { default } from "../(tabs)/activity";'],
+  ["apps/user/app/(workspace)/stays.tsx", 'return <StaysScreen dashboardMode />;'],
+  ["apps/user/app/(workspace)/account.tsx", 'export { default } from "../(tabs)/account";'],
+  ["apps/user/app/(workspace)/settings.tsx", 'websitePath="/settings-pane"'],
+  ["apps/user/app/(workspace)/tourism.tsx", 'websitePath="/tourism"'],
+  ["apps/user/app/(workspace)/partner.tsx", 'websitePath="/onboarding/choose"'],
+  ["apps/user/app/(workspace)/public-profile.tsx", 'websitePath="/profile/me"'],
+  ["apps/user/app/(workspace)/settings.tsx", 'websitePath="/settings-pane"'],
+  ["apps/user/app/(workspace)/edit-profile.tsx", 'websitePath="/profile/edit"'],
 
   // Discovery/commitment boundary. The web serves these pages to anonymous
   // visitors and fences only the reader's own records, so each screen must
@@ -300,4 +340,36 @@ for (const service of [
 
 console.log(
   `Native navigation contract passed: ${approved.length} explicitly labelled website handoffs; password recovery and account deletion remain native.`
+);
+
+// Keep the mobile Activity and ride-rating UI aligned with the authenticated
+// backend contracts. These checks are intentionally static: they prevent a
+// client-only change from silently drifting away from the server payload/API.
+const activitySource = fs.readFileSync(
+  path.join(root, "apps/user/app/(tabs)/activity.tsx"),
+  "utf8"
+);
+const ratingSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/ride/RideRating.tsx"),
+  "utf8"
+);
+const riderTransportContracts = [
+  [activitySource, '"/api/mobile/v1/activity"', "Activity must load the authenticated rider feed."],
+  [activitySource, 'item.kind || "request"', "Activity must route converted trips by their explicit resource kind."],
+  [activitySource, "item.booking_reference || item.request_id", "Activity must use the public booking reference when a request converts."],
+  [activitySource, "item.pickup_location", "Activity must render the server-provided pickup."],
+  [activitySource, "item.dropoff_location", "Activity must render the server-provided destination."],
+  [activitySource, "item.pickup_time", "Activity must render the server-provided pickup time."],
+  [activitySource, "item.rated", "Activity must show the persisted rating state."],
+  [ratingSource, '"/api/mobile/v1/transport/rides/"', "Ride rating must call the authenticated mobile rating endpoint."],
+  [ratingSource, "encodeURIComponent(bookingReference)", "Ride rating must encode the public booking reference."],
+  [ratingSource, "felt_safe: feltSafe", "Ride rating must submit the required safety answer."],
+  [ratingSource, "safety_concern_reported: concern", "Ride rating must submit the safety-concern choice."],
+  [ratingSource, '"rating_already_submitted"', "Ride rating must handle the one-rating-per-trip conflict."]
+];
+for (const [source, expectedText, message] of riderTransportContracts) {
+  if (!source.includes(expectedText)) throw new Error(message + " Missing: " + expectedText);
+}
+console.log(
+  "Native rider transport contract passed: Activity route/price/rating fields and owner-authenticated ride-rating submission remain aligned."
 );
