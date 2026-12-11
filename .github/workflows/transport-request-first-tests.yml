@@ -494,6 +494,9 @@ jobs:
               tests/test_transport_road_route_preview_frontend.py
               tests/transport/test_ride_request_create.py
               tests/transport/test_driver_offer_contract.py
+              # Fresh recovery-derived contracts must run in the DB-backed lane.
+              tests/transport/test_driver_self_location_api.py
+              tests/transport/test_driver_document_expiry_notifications.py
               tests/transport/test_driver_route_service.py
               tests/auth/test_mobile_transport_booking_parity_api.py
               tests/auth/test_mobile_driver_core_parity_api.py
