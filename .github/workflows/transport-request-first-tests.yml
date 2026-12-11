@@ -381,7 +381,7 @@ jobs:
             exit 1
           fi
 
-      - name: Rehearse both deployed Alembic starting revisions on disposable PostgreSQL databases
+      - name: Rehearse all known persistent Alembic starting revisions on disposable PostgreSQL databases
         shell: bash
         run: |
           set -euo pipefail
@@ -435,10 +435,12 @@ jobs:
             fi
           }
 
-          # Reproduce the exact production and test migration start points.
-          # These databases are ephemeral GitHub Actions service databases only.
+          # Reproduce the exact production, persistent test, and known local
+          # development migration start points. These databases are ephemeral
+          # GitHub Actions service databases only.
           rehearse_upgrade "afcon360_rehearsal_from_prod_test" "8e362148b8495339"
           rehearse_upgrade "afcon360_rehearsal_from_test_test" "1796880548"
+          rehearse_upgrade "afcon360_rehearsal_from_local_test" "20261115100000"
 
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
       # not only the downstream request, assignment, and payment lifecycle tests.
