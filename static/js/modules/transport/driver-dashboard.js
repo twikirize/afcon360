@@ -78,7 +78,7 @@
  * - Server Retry-After does not reset exponential progression.
  *
  * BACKEND CONTRACT (must match)
- * - POST /api/transport/drivers/{id}/location accepts { latitude, longitude, accuracy, client_ts, observation_id, idempotency_key }.
+ * - POST /api/transport/drivers/me/location accepts { latitude, longitude, accuracy, client_ts, observation_id, idempotency_key }.
  * - Success: 200 or 204.
  * - Structured error body: { success:false, code:"<reason>", message:"..." }.
  * - 429/503 may include Retry-After header (seconds or HTTP date).
@@ -239,9 +239,11 @@
     var root = document.getElementById("driverDashboard");
     if (!root) return;
 
-    var driverId = root.getAttribute("data-driver-id");
-    if (!driverId) {
-        console.warn("[AFCON] Missing driver ID.");
+    // Public driver code is only a local idempotency namespace; the server
+    // resolves the authenticated DriverProfile and never receives an internal id.
+    var driverCode = root.getAttribute("data-driver-code");
+    if (!driverCode) {
+        console.warn("[AFCON] Missing driver code.");
         return;
     }
 
@@ -1001,7 +1003,7 @@
         }, PUBLISH_TIMEOUT_MS);
 
         try {
-            var url = "/api/transport/drivers/" + encodeURIComponent(driverId) + "/location";
+            var url = "/api/transport/drivers/me/location";
             var result = await afconPostWithCsrfRetry(
                 url,
                 function () {
@@ -1011,7 +1013,7 @@
                         accuracy: snapshot.acc,
                         client_ts: snapshot.ts,      // F5: stable timestamp
                         observation_id: observationId,
-                        idempotency_key: "loc-" + driverId + "-" + SESSION_ID + "-" + observationId
+                        idempotency_key: "loc-" + driverCode + "-" + SESSION_ID + "-" + observationId
                     };
                 },
                 controller.signal,

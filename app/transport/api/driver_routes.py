@@ -577,6 +577,26 @@ class DriverLocationResource(Resource):
             return {"success": False, "error": "Failed to update location"}, 500
 
 
+class DriverMeLocationResource(Resource):
+    """POST /api/transport/drivers/me/location for the authenticated driver.
+
+    Resolves the DriverProfile from the current login and reuses the canonical
+    location validation, online-state guard and TrackingService persistence.
+    The caller never supplies or receives an internal DriverProfile id.
+    """
+
+    @login_required
+    def post(self):
+        driver = DriverProfile.query.filter_by(
+            user_id=current_user.id,
+            is_deleted=False,
+        ).first_or_404()
+        return DriverLocationResource.post(self, driver.id)
+
+    def get(self):
+        return {"success": False, "error": "method not allowed"}, 405
+
+
 class DriverCsrfTokenResource(Resource):
     """GET /api/transport/csrf-token
 
