@@ -310,6 +310,47 @@ def _trip_fingerprint(data: Dict[str, Any]) -> str:
     return hashlib.sha256(raw_payload.encode("utf-8")).hexdigest()
 
 
+def rider_trip_row(booking) -> Dict[str, Any]:
+    """One rider-facing trip row (My Trips list and the mobile Activity feed).
+
+    Single source for the list projection so the web panel
+    (templates/transport/bookings/_trips_panel.html) and the User app render
+    the same reference, route, pickup time and money for the same Booking.
+
+    Defensive with getattr: a feed builder must not fail on a partially
+    loaded row. ``booking_id`` is an internal FK — the web template never
+    reads it and the mobile surface strips it (dual-ID law).
+    """
+    def _place_text(address_field: str, location_field: str, fallback: str) -> str:
+        text = getattr(booking, address_field, None)
+        if not text:
+            location = getattr(booking, location_field, None)
+            if isinstance(location, dict):
+                text = (location.get("address") or location.get("name")
+                        or location.get("label"))
+        return text or fallback
+
+    created_at = getattr(booking, "created_at", None)
+    pickup_time = getattr(booking, "pickup_time", None)
+    final_price = getattr(booking, "final_price", None)
+    currency = getattr(booking, "currency", None)
+    metadata = getattr(booking, "booking_metadata", None)
+    return {
+        "booking_id": getattr(booking, "id", None),
+        "booking_reference": getattr(booking, "booking_reference", None),
+        "pickup_location": _place_text("pickup_address", "pickup_location", "Pickup"),
+        "dropoff_location": _place_text("dropoff_address", "dropoff_location", "Destination"),
+        "status": getattr(booking, "status", None) if getattr(booking, "status", None) else None,
+        "pickup_time": pickup_time.isoformat() if pickup_time is not None else None,
+        "booking_mode": (
+            metadata.get("booking_mode") if isinstance(metadata, dict) else None
+        ),
+        "created_at": created_at.isoformat() if created_at is not None else None,
+        "final_price": float(final_price) if final_price is not None else None,
+        "currency": (getattr(currency, "value", currency) if currency else None),
+    }
+
+
 class BookingService:
     """Instance-based service for managing transport bookings"""
 
@@ -2033,33 +2074,9 @@ class BookingService:
                     Booking.created_at.desc()
                 ).limit(limit).all()
             )
-            # Build the light-weight dict explicitly (Booking.to_dict depends on
-            # app.core.serializers.ModelSerializer which is not present).
-            routes = []
-            for b in bookings:
-                pickup = b.pickup_address
-                if not pickup and isinstance(b.pickup_location, dict):
-                    pickup = b.pickup_location.get("address") or b.pickup_location.get(
-                        "name") or b.pickup_location.get("label")
-                dropoff = b.dropoff_address
-                if not dropoff and isinstance(b.dropoff_location, dict):
-                    dropoff = b.dropoff_location.get("address") or b.dropoff_location.get(
-                        "name") or b.dropoff_location.get("label")
-                routes.append({
-                    "booking_id": b.id,
-                    "booking_reference": b.booking_reference,
-                    "pickup_location": pickup or "Pickup",
-                    "dropoff_location": dropoff or "Destination",
-                    "status": b.status if b.status else None,
-                    "pickup_time": b.pickup_time.isoformat() if b.pickup_time else None,
-                    "booking_mode": (
-                        b.booking_metadata.get("booking_mode")
-                        if isinstance(b.booking_metadata, dict) else None
-                    ),
-                    "created_at": b.created_at.isoformat() if b.created_at else None,
-                    "final_price": float(b.final_price) if b.final_price is not None else None,
-                    "currency": b.currency.value if b.currency else None,
-                })
+            # Build the light-weight row through the shared rider projection
+            # (the mobile Activity feed renders the same fields from it).
+            routes = [rider_trip_row(b) for b in bookings]
             return routes
         except Exception as e:
             logger.error(f"Error getting bookings for user {user_id}: {e}", exc_info=True)
