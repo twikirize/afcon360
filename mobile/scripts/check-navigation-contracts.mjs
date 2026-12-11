@@ -63,7 +63,6 @@ const nativeInternalRoutes = [
   ["apps/user/app/(service)/events.tsx", '{dashboardMode ? ticketHistoryPanel : null}'],
   ["apps/user/app/(service)/stays.tsx", 'export default function Stays({ dashboardMode = false }'],
   ["apps/user/app/(service)/stays.tsx", '{dashboardMode ? bookingHistoryPanel : null}'],
-  ["apps/user/app/(service)/stays.tsx", "export default function Stays()"],
   ["apps/user/src/components/ride/RideScreen.tsx", "export function RideScreen()"],
   ["apps/user/app/(service)/ride-status/[reference].tsx", "export default function RideStatusScreen()"],
   ["apps/user/app/(service)/delete-account.tsx", "export default function DeleteAccountScreen()"],
