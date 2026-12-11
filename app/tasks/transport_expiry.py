@@ -151,7 +151,7 @@ def _get_alert_days() -> int:
     try:
         from app.transport.models import get_setting
         configured = int(get_setting("license_expiry_alert_days", 30))
-    except (TypeError, ValueError, Exception):
+    except Exception:
         configured = 30
     return max(1, min(configured, 365))
 
