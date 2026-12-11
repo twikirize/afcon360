@@ -1,7 +1,7 @@
 """Make resumable media uploads independent of Redis.
 
 Revision ID: 20261208220000
-Revises: 20261208120000
+Revises: 1796880548
 Create Date: 2026-12-08
 """
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "20261208220000"
-down_revision = "20261208120000"
+down_revision = "1796880548"
 branch_labels = None
 depends_on = None
 
@@ -43,10 +43,10 @@ def upgrade():
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("media_public_id", sa.String(length=64), nullable=True),
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.false(), nullable=False),
+        sa.Column("is_deleted", sa.Boolean(), nullable=False),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["uploaded_by"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("public_id", name="uq_media_upload_sessions_public_id"),
@@ -90,10 +90,10 @@ def upgrade():
         sa.Column("file_size", sa.Integer(), nullable=False),
         sa.Column("sha256_hash", sa.String(length=64), nullable=False),
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.false(), nullable=False),
+        sa.Column("is_deleted", sa.Boolean(), nullable=False),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
             ["session_id"], ["media_upload_sessions.id"], ondelete="CASCADE"
         ),
