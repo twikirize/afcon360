@@ -2333,6 +2333,20 @@ jobs:
           test -r /dev/kvm
           test -w /dev/kvm
 
+      - name: Resolve User delivery API 36 emulator image path
+        id: user-delivery-api36-sdk-location
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore User API 36 Google APIs image for delivery qualification
+        id: user-delivery-api36-image-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-delivery-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
+
       - name: Install candidate and test Metro, Fast Refresh, EAS updates and offline startup
         id: qualify
         uses: reactivecircus/android-emulator-runner@v2.38.0
