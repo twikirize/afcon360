@@ -212,27 +212,27 @@ jobs:
           run_install: false
 
       - name: Install workspace dependencies
-        - name: Resolve User pnpm store path
-          id: user-pnpm-store
-          shell: bash
-          run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-        
-        - name: Restore User workspace package cache
-          id: user-pnpm-cache
-          uses: actions/cache/restore@v5
-          with:
-            path: ${{ steps.user-pnpm-store.outputs.path }}
-            key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
-            restore-keys: |
-              afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
-        
+      - name: Resolve User pnpm store path
+        id: user-pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      
+      - name: Restore User workspace package cache
+        id: user-pnpm-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-pnpm-store.outputs.path }}
+          key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+      
         run: pnpm install --no-frozen-lockfile
-        - name: Save User workspace package cache
-          if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
-          uses: actions/cache/save@v5
-          with:
-            path: ${{ steps.user-pnpm-store.outputs.path }}
-            key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+      - name: Save User workspace package cache
+        if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.user-pnpm-store.outputs.path }}
+          key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
         
 
       - name: Report Expo SDK package compatibility
@@ -331,27 +331,27 @@ jobs:
 
       - name: Install workspace dependencies
         working-directory: mobile
-        - name: Resolve User pnpm store path
-          id: user-pnpm-store
-          shell: bash
-          run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-        
-        - name: Restore User workspace package cache
-          id: user-pnpm-cache
-          uses: actions/cache/restore@v5
-          with:
-            path: ${{ steps.user-pnpm-store.outputs.path }}
-            key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
-            restore-keys: |
-              afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
-        
+      - name: Resolve User pnpm store path
+        id: user-pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      
+      - name: Restore User workspace package cache
+        id: user-pnpm-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-pnpm-store.outputs.path }}
+          key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+      
         run: pnpm install --no-frozen-lockfile
-        - name: Save User workspace package cache
-          if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
-          uses: actions/cache/save@v5
-          with:
-            path: ${{ steps.user-pnpm-store.outputs.path }}
-            key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+      - name: Save User workspace package cache
+        if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.user-pnpm-store.outputs.path }}
+          key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
         
 
       - name: Validate EAS publishing credentials
