@@ -205,6 +205,19 @@ jobs:
           version: 10.12.4
           run_install: false
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       - name: Install the Driver workspace
         working-directory: mobile
         shell: bash
@@ -214,6 +227,13 @@ jobs:
             echo "::warning::The Driver canonical currently has no committed mobile/pnpm-lock.yaml. CI will resolve from the manifests for this run; a committed reproducible lockfile remains a release-readiness requirement."
           fi
           pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache
+        if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Check navigation handoffs and Driver route contracts
         working-directory: mobile
@@ -376,9 +396,29 @@ jobs:
           version: 10.12.4
           run_install: false
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       - name: Install the tested Driver workspace before EAS config resolution
         working-directory: mobile
         run: pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache
+        if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Publish only to the isolated Driver preview channel
         working-directory: mobile/apps/driver
