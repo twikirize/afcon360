@@ -217,7 +217,7 @@ jobs:
           fs.writeFileSync(path, source);
           NODE
 
-      - name: Build current-source preview APK 1.0.2
+      - name: Build current-source preview APK 1.0.3
         working-directory: mobile/apps/user/android
         env:
           AFCON360_PREVIEW_BUILD: "true"
@@ -225,19 +225,19 @@ jobs:
           EXPO_PUBLIC_API_BASE_URL: "http://127.0.0.1:5000"
         run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
-      - name: Verify and stage current-source 1.0.2 APK
+      - name: Verify and stage current-source 1.0.3 APK
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find mobile/apps/user/android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
           test -s "$APK"
-          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.2.apk
-          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.2.apk)"
+          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.3.apk
+          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.3.apk)"
           printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.afcon360.user.preview'"
           printf '%s\n' "$BADGING" | grep -F "versionCode='1'"
-          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.2'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.3'"
 
-      - name: Change only generated Gradle metadata for synthetic 1.0.3 upgrade fixture
+      - name: Change only generated Gradle metadata for synthetic 1.0.4 upgrade fixture
         working-directory: mobile
         shell: bash
         run: |
@@ -260,15 +260,15 @@ jobs:
           }
           if (end < 0) throw new Error("Could not parse Android defaultConfig block");
           let block = source.slice(start, end);
-          if (!/versionCode\s+1\b/.test(block)) throw new Error("Expected versionCode 1 in generated 1.0.2 fixture");
-          if (!/versionName\s+["']1\.0\.2["']/.test(block)) throw new Error("Expected versionName 1.0.2 in generated Gradle config");
+          if (!/versionCode\s+1\b/.test(block)) throw new Error("Expected versionCode 1 in generated 1.0.3 fixture");
+          if (!/versionName\s+["']1\.0\.2["']/.test(block)) throw new Error("Expected versionName 1.0.3 in generated Gradle config");
           block = block.replace(/versionCode\s+1\b/, "versionCode 2");
-          block = block.replace(/versionName\s+["']1\.0\.2["']/, 'versionName "1.0.3"');
+          block = block.replace(/versionName\s+["']1\.0\.2["']/, 'versionName "1.0.4"');
           source = source.slice(0, start) + block + source.slice(end);
           fs.writeFileSync(path, source);
           NODE
 
-      - name: Build synthetic 1.0.3 upgrade APK from the same source and signing identity
+      - name: Build synthetic 1.0.4 upgrade APK from the same source and signing identity
         working-directory: mobile/apps/user/android
         env:
           AFCON360_PREVIEW_BUILD: "true"
@@ -292,17 +292,17 @@ jobs:
           set -euo pipefail
           APK="$(find mobile/apps/user/android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
           test -s "$APK"
-          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.3.apk
-          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.3.apk)"
+          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.4.apk
+          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.4.apk)"
           printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.afcon360.user.preview'"
           printf '%s\n' "$BADGING" | grep -F "versionCode='2'"
-          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.3'"
-          apksigner verify --print-certs packageinstaller-apks/AFCON360-User-1.0.2.apk > packageinstaller-apks/signer-1.0.2.txt
+          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.4'"
           apksigner verify --print-certs packageinstaller-apks/AFCON360-User-1.0.3.apk > packageinstaller-apks/signer-1.0.3.txt
-          CERT1="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.2.txt | head -n 1)"
-          CERT2="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.3.txt | head -n 1)"
+          apksigner verify --print-certs packageinstaller-apks/AFCON360-User-1.0.4.apk > packageinstaller-apks/signer-1.0.4.txt
+          CERT1="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.3.txt | head -n 1)"
+          CERT2="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.4.txt | head -n 1)"
           test -n "$CERT1" && test "$CERT1" = "$CERT2"
-          echo "Verified same signer for 1.0.2 -> 1.0.3: $CERT1"
+          echo "Verified same signer for 1.0.3 -> 1.0.4: $CERT1"
           (cd packageinstaller-apks && sha256sum -- ./*.apk > SHA256SUMS.txt)
 
       - name: Upload verified PackageInstaller fixtures
@@ -413,8 +413,8 @@ jobs:
             python mobile/scripts/verify-user-packageinstaller-ui.py
             --expected-api ${{ matrix.api-level }}
             --old-apk packageinstaller-apks/AFCON360-User-1.0.0.apk
-            --current-apk packageinstaller-apks/AFCON360-User-1.0.2.apk
-            --upgrade-apk packageinstaller-apks/AFCON360-User-1.0.3.apk
+            --current-apk packageinstaller-apks/AFCON360-User-1.0.3.apk
+            --upgrade-apk packageinstaller-apks/AFCON360-User-1.0.4.apk
             --evidence-dir packageinstaller-ui-evidence
 
       - name: Upload PackageInstaller evidence
