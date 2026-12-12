@@ -358,6 +358,43 @@ jobs:
           set -euo pipefail
           (cd packageinstaller-apks && sha256sum -c SHA256SUMS.txt)
 
+      - name: Resolve selected User emulator image path
+        id: user-packageinstaller-image-location
+        if: matrix.api-level == '36' || matrix.api-level == '37'
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared User API 36/37 emulator system image
+        id: user-packageinstaller-image-cache
+        if: matrix.api-level == '36' || matrix.api-level == '37'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-packageinstaller-image-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target }}/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target }}-x86_64
+
+      - name: Install selected User API 36/37 emulator image
+        if: matrix.api-level == '36' || matrix.api-level == '37'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -n 1)"
+          test -n "$SDKMANAGER"
+          IMAGE="system-images;android-${{ matrix.system-image-api-level }};${{ matrix.target }};x86_64"
+          "$SDKMANAGER" --install "$IMAGE"
+          "$SDKMANAGER" --list_installed | grep -F "$IMAGE"
+
+      - name: Save User API 36/37 emulator image
+        if: (matrix.api-level == '36' || matrix.api-level == '37') && success() && steps.user-packageinstaller-image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ steps.user-packageinstaller-image-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target }}/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target }}-x86_64
+
       - name: Run real Android PackageInstaller UI test
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
