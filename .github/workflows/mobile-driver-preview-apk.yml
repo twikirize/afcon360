@@ -155,6 +155,8 @@ jobs:
             ${{ steps.android-sdk-location.outputs.root }}/build-tools/37.0.0
             ${{ steps.android-sdk-location.outputs.root }}/ndk/27.1.12297006
           key: afcon360-driver-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
+
+      - name: Install Android SDK and NDK for local EAS build
         shell: bash
         run: |
           set -euo pipefail
