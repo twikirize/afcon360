@@ -130,7 +130,7 @@ jobs:
           build_driver=false
           # JavaScript/TypeScript screens and shared UI logic are OTA-compatible.
           # Rebuild only when native projects, native config or dependency manifests change.
-          if grep -Eq "^mobile/(package[.]json|pnpm-lock[.]yaml|pnpm-workspace[.]yaml|[.]npmrc)$|^mobile/packages/.*/package[.]json$" <<< "$latest_changed"; then
+          if grep -Eq "^mobile/(package[.]json|pnpm-lock[.]yaml|pnpm-workspace[.]yaml|[.]npmrc)$|^mobile/packages/.*/package[.]json$|^mobile/packages/.*/(android|ios)/|^mobile/packages/.*[.](podspec|gradle|kt|java|swift|m|mm|h|cpp|plist|entitlements|xcconfig|xml)$|^mobile/packages/.*/expo-module[.]config[.]|^mobile/packages/.*/app[.]plugin[.]js$" <<< "$latest_changed"; then
             build_shared=true
           fi
           if grep -Eq "^mobile/apps/user/(app[.]config[.]ts|package[.]json|android/|ios/|plugins/)" <<< "$latest_changed"; then
