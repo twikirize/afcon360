@@ -777,14 +777,6 @@ jobs:
         working-directory: mobile
         run: pnpm --filter "@afcon360/${{ matrix.app }}-app" exec expo prebuild --platform ios --clean
 
-      - name: Save Driver React Native iOS prebuilt artifact cache
-        if: matrix.app == 'driver' && success() && steps.driver-react-native-artifacts-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        continue-on-error: true
-        with:
-          path: ~/Library/Caches/ReactNative
-          key: afcon360-react-native-ios-artifacts-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
-
       - name: Save Driver CocoaPods download cache
         if: matrix.app == 'driver' && success() && steps.driver-pods-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -860,6 +852,14 @@ jobs:
           xcrun simctl install "$SIMULATOR_UDID" "$APP_PATH"
           xcrun simctl launch "$SIMULATOR_UDID" "$EXPECTED_BUNDLE_ID"
           echo "PASS: $APP installed and launched on iOS 26.4; deployment minimum is iOS $MIN_IOS."
+
+      - name: Save Driver React Native iOS prebuilt artifact cache
+        if: matrix.app == 'driver' && success() && steps.driver-react-native-artifacts-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: afcon360-react-native-ios-artifacts-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Save Driver Xcode DerivedData cache
         if: matrix.app == 'driver' && success() && steps.driver-ios-derived-cache.outputs.cache-hit != 'true'
