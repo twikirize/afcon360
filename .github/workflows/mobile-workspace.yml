@@ -1321,6 +1321,43 @@ jobs:
           ls -l /dev/kvm
           test -r /dev/kvm
           test -w /dev/kvm
+      - name: Resolve User API 36 Google APIs emulator image path
+        id: user-api36-sdk-location
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore User API 36 Google APIs emulator image
+        id: user-api36-image-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
+
+      - name: Install User API 36 Google APIs emulator image
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -n 1)"
+          test -n "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          IMAGE="system-images;android-36;google_apis;x86_64"
+          "$SDKMANAGER" --install "$IMAGE"
+          "$SDKMANAGER" --list_installed | grep -F "$IMAGE"
+
+      - name: Save User API 36 Google APIs emulator image
+        if: success() && steps.user-api36-image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ steps.user-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
+
       - name: Authenticate and verify updated User journeys — Home, Activity, Wallet, Account, protected services, restore and logout
         id: android_journey
         uses: reactivecircus/android-emulator-runner@v2.38.0
@@ -1564,6 +1601,22 @@ jobs:
           echo "::error::The isolated API did not become healthy."
           exit 1
 
+      - name: Resolve User API 37 default emulator image path
+        id: user-api37-sdk-location
+        if: matrix.android-label == 'android-17'
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore User API 37 default emulator system image
+        id: user-api37-image-cache
+        if: matrix.android-label == 'android-17'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-api37-sdk-location.outputs.root }}/system-images/android-37.0/default/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-37.0-default-x86_64
+
       - name: Install compatible Android SDK tools and prepare Android 17 AVD profile
         id: android17_sdk
         if: matrix.android-label == 'android-17'
@@ -1649,6 +1702,14 @@ jobs:
           echo "avd_profile=$AVD_PROFILE" >> "$GITHUB_OUTPUT"
           echo "ANDROID_17_SDK_IMAGE_READY: $IMAGE"
           echo "ANDROID_17_AVD_PROFILE_READY: $AVD_PROFILE"
+
+      - name: Save User API 37 default emulator system image
+        if: matrix.android-label == 'android-17' && success() && steps.user-api37-image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ steps.user-api37-sdk-location.outputs.root }}/system-images/android-37.0/default/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-37.0-default-x86_64
 
       - name: Enable hardware acceleration
         shell: bash
