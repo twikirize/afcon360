@@ -507,8 +507,8 @@ jobs:
 
       - name: Restore Driver Android emulator system image
         id: driver-emulator-image-cache
-        # Persist only the current API image to avoid exhausting repository cache storage.
-        if: matrix.app == 'driver' && matrix.api-level == 36
+        # Cache every API image used by the Driver compatibility matrix.
+        if: matrix.app == 'driver'
         uses: actions/cache/restore@v4
         with:
           path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}-google_apis/x86_64
@@ -530,7 +530,7 @@ jobs:
           script: bash mobile/scripts/verify-android-emulator-install.sh "$APP" "$EXPECTED_PACKAGE" "${{ matrix.api-level }}"
 
       - name: Save Driver Android emulator system image
-        if: matrix.app == 'driver' && matrix.api-level == 36 && success() && steps.driver-emulator-image-cache.outputs.cache-hit != 'true'
+        if: matrix.app == 'driver' && success() && steps.driver-emulator-image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}-google_apis/x86_64
