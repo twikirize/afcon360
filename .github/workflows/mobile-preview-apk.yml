@@ -430,7 +430,11 @@ jobs:
           api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
-          profile: pixel_7
+          # Android 10's older Google APIs image was exhausting system_server's
+          # heap with the newer Pixel 7 AVD profile. Use a period-appropriate,
+          # lower-resolution Pixel 2 profile and explicit guest RAM for API 29.
+          profile: ${{ matrix.api-level == 29 && 'pixel_2' || 'pixel_7' }}
+          ram-size: ${{ matrix.api-level == 29 && '3072M' || '2048M' }}
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           disable-animations: true
           emulator-boot-timeout: 600
