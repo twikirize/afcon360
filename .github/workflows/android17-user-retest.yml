@@ -175,6 +175,20 @@ jobs:
           echo "::error::The isolated API did not become healthy."
           exit 1
 
+      - name: Resolve User API 37 default emulator image path
+        id: user-api37-image-location
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore User API 37 default emulator image
+        id: user-api37-image-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-api37-image-location.outputs.root }}/system-images/android-37.0/default/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-37.0-default-x86_64
+
       - name: Install compatible Android SDK tools and prepare Android 17 AVD profile
         id: android17_sdk
         shell: bash
