@@ -727,6 +727,14 @@ jobs:
           restore-keys: |
             afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
 
+      - name: Restore Driver React Native iOS prebuilt artifact cache
+        id: driver-react-native-artifacts-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: afcon360-react-native-ios-artifacts-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+
       - name: Restore Driver CocoaPods download cache
         id: driver-pods-cache
         if: matrix.app == 'driver'
@@ -768,6 +776,14 @@ jobs:
       - name: Generate native iOS project and install Pods
         working-directory: mobile
         run: pnpm --filter "@afcon360/${{ matrix.app }}-app" exec expo prebuild --platform ios --clean
+
+      - name: Save Driver React Native iOS prebuilt artifact cache
+        if: matrix.app == 'driver' && success() && steps.driver-react-native-artifacts-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ~/Library/Caches/ReactNative
+          key: afcon360-react-native-ios-artifacts-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Save Driver CocoaPods download cache
         if: matrix.app == 'driver' && success() && steps.driver-pods-cache.outputs.cache-hit != 'true'
