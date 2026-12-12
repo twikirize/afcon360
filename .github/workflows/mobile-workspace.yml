@@ -251,6 +251,7 @@ jobs:
 
       - name: Resolve User pnpm store path
         id: user-pnpm-store
+        working-directory: mobile
         shell: bash
         run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
       
@@ -268,6 +269,7 @@ jobs:
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
+        continue-on-error: true
         with:
           path: ${{ steps.user-pnpm-store.outputs.path }}
           key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -828,6 +830,7 @@ jobs:
           run_install: false
       - name: Resolve User pnpm store path
         id: user-pnpm-store
+        working-directory: mobile
         shell: bash
         run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
       
@@ -846,6 +849,7 @@ jobs:
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
+        continue-on-error: true
         with:
           path: ${{ steps.user-pnpm-store.outputs.path }}
           key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -1809,6 +1813,7 @@ jobs:
 
       - name: Resolve User pnpm store path
         id: user-pnpm-store
+        working-directory: mobile
         shell: bash
         run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
       
@@ -1826,6 +1831,7 @@ jobs:
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
+        continue-on-error: true
         with:
           path: ${{ steps.user-pnpm-store.outputs.path }}
           key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -2273,6 +2279,7 @@ jobs:
 
       - name: Resolve User pnpm store path
         id: user-pnpm-store
+        working-directory: mobile
         shell: bash
         run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
       
@@ -2290,6 +2297,7 @@ jobs:
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
+        continue-on-error: true
         with:
           path: ${{ steps.user-pnpm-store.outputs.path }}
           key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
