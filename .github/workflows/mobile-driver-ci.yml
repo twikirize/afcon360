@@ -334,9 +334,30 @@ jobs:
           version: 10.12.4
           run_install: false
 
+      - name: Resolve shared-workspace pnpm store path
+        id: shared-pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache for shared compatibility
+        id: shared-driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.shared-pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+
       - name: Install workspace dependencies
         working-directory: mobile
         run: pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache after shared compatibility install
+        if: success() && steps.shared-driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.shared-pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Check User Expo SDK dependency compatibility
         working-directory: mobile
