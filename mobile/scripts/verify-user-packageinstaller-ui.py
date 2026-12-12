@@ -557,8 +557,8 @@ def main() -> int:
             apk=args.current_apk,
             package=PACKAGE_PREVIEW,
             expected_version_code=1,
-            expected_version_name="1.0.2",
-            label="fresh-preview-1.0.2",
+            expected_version_name="1.0.3",
+            label="fresh-preview-1.0.3",
             evidence=evidence,
             display=display,
         )
@@ -568,11 +568,11 @@ def main() -> int:
             apk=args.upgrade_apk,
             package=PACKAGE_PREVIEW,
             expected_version_code=2,
-            expected_version_name="1.0.3",
-            label="upgrade-preview-1.0.2-to-1.0.3",
+            expected_version_name="1.0.4",
+            label="upgrade-preview-1.0.3-to-1.0.4",
             evidence=evidence,
             display=display,
-            expected_previous=(1, "1.0.2"),
+            expected_previous=(1, "1.0.3"),
         )
     )
 
