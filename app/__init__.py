@@ -2012,6 +2012,14 @@ def create_app(config_object=None) -> Flask:
     except Exception as e:
         app.logger.error(f"❌ Failed to register health check endpoints: {e}")
 
+    # Redis health check endpoints (circuit breaker status, fallback status)
+    try:
+        from app.utils.redis_health import redis_health_bp
+        app.register_blueprint(redis_health_bp)
+        app.logger.info("✅ Redis health check endpoints registered")
+    except Exception as e:
+        app.logger.error(f"❌ Failed to register Redis health endpoints: {e}")
+
     # DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION: mobile LAN/USB server discovery.
     # Require an explicit local/test environment AND the shared deployed-runtime
     # guard. Unknown environments (including staging) remain disabled.
