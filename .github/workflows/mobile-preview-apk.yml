@@ -79,6 +79,27 @@ jobs:
           if grep -Eq '^mobile/apps/user/' <<< "$changed"; then user=true; fi
           if grep -Eq '^mobile/apps/driver/' <<< "$changed"; then driver=true; fi
 
+          # A workflow-only change must still exercise the native app governed by
+          # this pipeline. Otherwise the workflow starts but the app matrices are
+          # empty, silently skipping the platform validation we intended to rerun.
+          workflow_target_app=""
+          if grep -Fxq '.github/workflows/mobile-preview-apk.yml' <<< "$changed"; then
+            case "${GITHUB_BASE_REF:-}" in
+              feat/native-user-app-integration-20261108)
+                user=true
+                workflow_target_app="user"
+                ;;
+              feat/native-driver-app-integration-20261108)
+                driver=true
+                workflow_target_app="driver"
+                ;;
+            esac
+            if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/feat/native-driver-app-integration-20261108" ]]; then
+              driver=true
+              workflow_target_app="driver"
+            fi
+          fi
+
           if [[ "$shared" == "true" ]]; then
             user=true
             driver=true
@@ -122,6 +143,10 @@ jobs:
             build_user=true
             build_driver=true
           fi
+          # Workflow-only edits are still a native validation request. Reuse the
+          # source-keyed APK cache, but run the iOS compile and binary verification.
+          if [[ "$workflow_target_app" == "user" ]]; then build_user=true; fi
+          if [[ "$workflow_target_app" == "driver" ]]; then build_driver=true; fi
 
           build_apps="["
           build_separator=""
@@ -584,6 +609,7 @@ jobs:
         run: pnpm --filter "@afcon360/${{ matrix.app }}-app" exec expo prebuild --platform ios --clean
 
       - name: Build, install and launch on iOS 26.4 simulator
+        id: ios-simulator-validation
         shell: bash
         run: |
           set -euo pipefail
@@ -625,14 +651,17 @@ jobs:
           xcrun simctl boot "$SIMULATOR_UDID"
 
           DERIVED_DATA="$RUNNER_TEMP/afcon360-$APP-ios-derived-data"
+          RESULT_BUNDLE="$RUNNER_TEMP/afcon360-$APP-ios-build.xcresult"
+          XCODE_LOG="$RUNNER_TEMP/afcon360-$APP-ios-build.log"
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
             -configuration Debug \
             -destination "id=$SIMULATOR_UDID" \
             -derivedDataPath "$DERIVED_DATA" \
+            -resultBundlePath "$RESULT_BUNDLE" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            build 2>&1 | tee "$XCODE_LOG"
 
           # Wait for first-boot LaunchServices migration only before installation.
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
@@ -647,6 +676,64 @@ jobs:
           xcrun simctl install "$SIMULATOR_UDID" "$APP_PATH"
           xcrun simctl launch "$SIMULATOR_UDID" "$EXPECTED_BUNDLE_ID"
           echo "PASS: $APP installed and launched on iOS 26.4; deployment minimum is iOS $MIN_IOS."
+
+      - name: Extract iOS Xcode failure diagnostics
+        if: failure() && steps.ios-simulator-validation.outcome == 'failure'
+        shell: bash
+        run: |
+          set +e
+          IOS_DIR="$GITHUB_WORKSPACE/mobile/apps/$APP/ios"
+          RESULT_BUNDLE="$RUNNER_TEMP/afcon360-$APP-ios-build.xcresult"
+          XCODE_LOG="$RUNNER_TEMP/afcon360-$APP-ios-build.log"
+          DIAGNOSTICS_DIR="$RUNNER_TEMP/afcon360-$APP-ios-diagnostics"
+          mkdir -p "$DIAGNOSTICS_DIR"
+
+          if [[ -d "$RESULT_BUNDLE" ]]; then
+            xcrun xcresulttool get build-results --path "$RESULT_BUNDLE" --compact \
+              > "$DIAGNOSTICS_DIR/build-results.json" \
+              2> "$DIAGNOSTICS_DIR/xcresulttool-build-results.stderr"
+            xcrun xcresulttool get log --path "$RESULT_BUNDLE" --type console --compact \
+              > "$DIAGNOSTICS_DIR/console-log.json" \
+              2> "$DIAGNOSTICS_DIR/xcresulttool-console-log.stderr"
+          else
+            echo "Xcode result bundle was not created." > "$DIAGNOSTICS_DIR/result-bundle-missing.txt"
+          fi
+
+          if [[ -f "$XCODE_LOG" ]]; then
+            cp "$XCODE_LOG" "$DIAGNOSTICS_DIR/xcodebuild.log"
+            echo "=== Xcode build errors and failure context ==="
+            grep -niE 'error:|fatal|failed|could not|not found|exception|undefined|invalid' "$XCODE_LOG" | tail -n 120 || true
+          fi
+
+          if [[ -d "$IOS_DIR/Pods/Target Support Files" ]]; then
+            find "$IOS_DIR/Pods/Target Support Files" -type f -name 'expo-configure-project.sh' -print \
+              | sort > "$DIAGNOSTICS_DIR/generated-expo-script-paths.txt"
+            while IFS= read -r script; do
+              [[ -n "$script" ]] || continue
+              {
+                printf '\n--- %s ---\n' "$script"
+                sed -n '1,240p' "$script"
+              } >> "$DIAGNOSTICS_DIR/generated-expo-configure-scripts.txt"
+            done < "$DIAGNOSTICS_DIR/generated-expo-script-paths.txt"
+          fi
+
+          if [[ -s "$DIAGNOSTICS_DIR/build-results.json" ]]; then
+            echo "=== Xcode structured build results ==="
+            cat "$DIAGNOSTICS_DIR/build-results.json"
+          fi
+          echo "Diagnostic capture completed; the original build failure remains a failure."
+
+      - name: Upload iOS Xcode failure evidence
+        if: failure() && steps.ios-simulator-validation.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-${{ matrix.app }}-ios-xcode-failure-evidence
+          path: |
+            ${{ runner.temp }}/afcon360-${{ matrix.app }}-ios-build.xcresult
+            ${{ runner.temp }}/afcon360-${{ matrix.app }}-ios-build.log
+            ${{ runner.temp }}/afcon360-${{ matrix.app }}-ios-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
 
   driver-authenticated-journey:
     name: Driver APK — real login, Driver workspace reads, session restore and logout
