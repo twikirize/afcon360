@@ -75,7 +75,6 @@ jobs:
           "$SDKMANAGER" --channel=3 --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
           "$SDKMANAGER" --list_installed | grep -E "platforms;android-37|build-tools;37.0.0|ndk;27.1.12297006"
 
-      - name: Install workspace dependencies
       - name: Resolve User pnpm store path
         id: user-pnpm-store
         shell: bash
@@ -90,6 +89,7 @@ jobs:
           restore-keys: |
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
+      - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'

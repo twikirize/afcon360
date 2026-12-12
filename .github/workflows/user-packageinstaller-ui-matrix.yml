@@ -103,8 +103,6 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.afcon360.user'"
           printf '%s\n' "$BADGING" | grep -F "versionName='1.0.0'"
 
-      - name: Install locked User workspace dependencies
-        working-directory: mobile
       - name: Resolve User pnpm store path
         id: user-pnpm-store
         shell: bash
@@ -119,6 +117,8 @@ jobs:
           restore-keys: |
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
+      - name: Install locked User workspace dependencies
+        working-directory: mobile
         run: pnpm install --frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'

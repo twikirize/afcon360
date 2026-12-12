@@ -211,7 +211,6 @@ jobs:
           version: 10.12.4
           run_install: false
 
-      - name: Install workspace dependencies
       - name: Resolve User pnpm store path
         id: user-pnpm-store
         shell: bash
@@ -226,6 +225,7 @@ jobs:
           restore-keys: |
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
+      - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
@@ -329,8 +329,6 @@ jobs:
           version: 10.12.4
           run_install: false
 
-      - name: Install workspace dependencies
-        working-directory: mobile
       - name: Resolve User pnpm store path
         id: user-pnpm-store
         shell: bash
@@ -345,6 +343,8 @@ jobs:
           restore-keys: |
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
+      - name: Install workspace dependencies
+        working-directory: mobile
         run: pnpm install --no-frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
