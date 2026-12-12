@@ -165,7 +165,8 @@ jobs:
     name: Build and verify ${{ matrix.app }} Android preview APK
     concurrency:
       group: afcon360-preview-build-${{ github.ref }}-${{ matrix.app }}
-      cancel-in-progress: false
+      # A newer commit on this PR supersedes its stale native compile.
+      cancel-in-progress: true
     needs: detect-app-changes
     if: ${{ needs.detect-app-changes.outputs.build_apps_json != '[]' }}
     runs-on: ubuntu-24.04
@@ -435,7 +436,8 @@ jobs:
     name: Android API ${{ matrix.api-level }} / ${{ matrix.app }} install and launch
     concurrency:
       group: afcon360-android-compat-${{ github.ref }}-${{ matrix.app }}-${{ matrix.api-level }}
-      cancel-in-progress: false
+      # Keep only the latest validation for each PR, app and API level.
+      cancel-in-progress: true
     needs: [detect-app-changes, build-preview-apk]
     if: ${{ needs.detect-app-changes.outputs.build_apps_json != '[]' && needs.build-preview-apk.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -648,9 +650,8 @@ jobs:
   ios-compatibility:
     name: iOS 16.4 minimum / current simulator / ${{ matrix.app }}
     concurrency:
-      # Isolate each workflow run so an older Xcode compile cannot hold up current validation.
-      group: afcon360-ios-compat-${{ github.run_id }}-${{ matrix.app }}
-      # Latest source on this ref supersedes an older long-running iOS compile.
+      # New commits on the same PR supersede older hour-long simulator builds.
+      group: afcon360-ios-compat-${{ github.ref }}-${{ matrix.app }}
       cancel-in-progress: true
     needs: detect-app-changes
     if: ${{ needs.detect-app-changes.outputs.build_apps_json != '[]' }}
