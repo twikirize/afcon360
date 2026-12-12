@@ -260,6 +260,7 @@ jobs:
       - name: Save Driver pnpm package cache
         if: matrix.app == 'driver' && success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -293,6 +294,7 @@ jobs:
       - name: Save Driver Android SDK and NDK cache
         if: matrix.app == 'driver' && success() && steps.driver-android-sdk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: |
             ${{ steps.android-sdk-location.outputs.root }}/platform-tools
@@ -347,6 +349,7 @@ jobs:
       - name: Save Driver Gradle dependency and build cache
         if: matrix.app == 'driver' && success() && steps.driver-gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: |
             ~/.gradle/caches
@@ -356,6 +359,7 @@ jobs:
       - name: Save reusable unsigned Android preview APK
         if: steps.apk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: mobile/apps/${{ matrix.app }}/android/app/build/outputs/apk/release/app-release.apk
           key: afcon360-${{ matrix.app }}-preview-v1-${{ runner.os }}-${{ hashFiles(format('mobile/apps/{0}/**', matrix.app), format('!mobile/apps/{0}/android/**', matrix.app), format('!mobile/apps/{0}/ios/**', matrix.app), format('!mobile/apps/{0}/node_modules/**', matrix.app), format('!mobile/apps/{0}/.expo/**', matrix.app), 'mobile/packages/**', 'mobile/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc') }}
@@ -531,6 +535,7 @@ jobs:
       - name: Save Driver Android API ${{ matrix.api-level }} emulator system image
         if: matrix.app == 'driver' && success() && steps.driver-emulator-image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}/google_apis/x86_64
           key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.api-level }}-google-apis-x86_64
@@ -765,6 +770,7 @@ jobs:
       - name: Save Driver pnpm package cache
         if: matrix.app == 'driver' && success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -780,6 +786,7 @@ jobs:
       - name: Save Driver CocoaPods download cache
         if: matrix.app == 'driver' && success() && steps.driver-pods-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ~/Library/Caches/CocoaPods
           key: afcon360-driver-cocoapods-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/ios/**', 'mobile/packages/**/*.podspec', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
@@ -864,6 +871,7 @@ jobs:
       - name: Save Driver Xcode DerivedData cache
         if: matrix.app == 'driver' && success() && steps.driver-ios-derived-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/afcon360-driver-ios-derived-data
           key: afcon360-driver-ios-derived-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/apps/driver/ios/**', 'mobile/packages/**/package.json', 'mobile/packages/**/ios/**', 'mobile/packages/**/*.podspec', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
@@ -1134,6 +1142,7 @@ jobs:
       - name: Save Driver pnpm package cache after authenticated journey install
         if: success() && steps.driver-e2e-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ steps.driver-e2e-pnpm-store.outputs.path }}
           key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -1169,6 +1178,7 @@ jobs:
       - name: Save Driver Android SDK and NDK cache after authenticated journey setup
         if: success() && steps.driver-e2e-sdk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: |
             ${{ steps.driver-e2e-sdk-location.outputs.root }}/platform-tools
@@ -1254,6 +1264,7 @@ jobs:
       - name: Save Driver Gradle dependency and build cache after authenticated journey build
         if: success() && steps.driver-e2e-apk-cache.outputs.cache-hit != 'true' && steps.driver-e2e-gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: |
             ~/.gradle/caches
@@ -1263,6 +1274,7 @@ jobs:
       - name: Save reusable Driver E2E release APK
         if: steps.driver-e2e-apk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: mobile/apps/driver/android/app/build/outputs/apk/release/app-release.apk
           key: afcon360-driver-e2e-release-v2-${{ runner.os }}-${{ hashFiles('mobile/apps/driver/**', '!mobile/apps/driver/android/**', '!mobile/apps/driver/ios/**', '!mobile/apps/driver/node_modules/**', '!mobile/apps/driver/.expo/**', 'mobile/packages/**', 'mobile/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc') }}
@@ -1372,6 +1384,7 @@ jobs:
       - name: Save Driver API 36 Google APIs emulator system image
         if: success() && steps.driver-e2e-emulator-image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ steps.driver-e2e-emulator-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
           key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google-apis-x86_64

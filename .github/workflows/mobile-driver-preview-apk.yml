@@ -104,6 +104,7 @@ jobs:
       - name: Save Driver pnpm package cache
         if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
@@ -185,6 +186,7 @@ jobs:
       - name: Save Driver Android SDK and NDK cache
         if: success() && steps.driver-android-sdk-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: |
             ${{ steps.android-sdk-location.outputs.root }}/platform-tools
@@ -289,6 +291,7 @@ jobs:
       - name: Save Driver Gradle dependency and build cache
         if: success() && steps.driver-gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: |
             ~/.gradle/caches
