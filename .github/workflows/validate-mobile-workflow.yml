@@ -8,6 +8,10 @@ on:
       - ".github/workflows/mobile-workspace.yml"
       - ".github/workflows/user-preview-ota-update.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
+      - ".github/workflows/user-local-apk-fallback.yml"
+      - ".github/workflows/user-packageinstaller-ui-matrix.yml"
+      - ".github/workflows/android17-user-retest.yml"
+      - ".github/workflows/user-eas-build-diagnostic.yml"
       - ".github/workflows/validate-mobile-workflow.yml"
   pull_request:
     branches:
@@ -16,6 +20,10 @@ on:
       - ".github/workflows/mobile-workspace.yml"
       - ".github/workflows/user-preview-ota-update.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
+      - ".github/workflows/user-local-apk-fallback.yml"
+      - ".github/workflows/user-packageinstaller-ui-matrix.yml"
+      - ".github/workflows/android17-user-retest.yml"
+      - ".github/workflows/user-eas-build-diagnostic.yml"
       - ".github/workflows/validate-mobile-workflow.yml"
   workflow_dispatch:
 
@@ -44,5 +52,9 @@ jobs:
             .github/workflows/mobile-workspace.yml \
             .github/workflows/user-preview-ota-update.yml \
             .github/workflows/shared-user-preview-ota.yml \
+            .github/workflows/user-local-apk-fallback.yml \
+            .github/workflows/user-packageinstaller-ui-matrix.yml \
+            .github/workflows/android17-user-retest.yml \
+            .github/workflows/user-eas-build-diagnostic.yml \
             .github/workflows/validate-mobile-workflow.yml
-          echo "PASS: the Mobile workspace, automatic Preview OTA, shared Preview OTA and workflow-validator files parse and pass actionlint."
+          echo "PASS: all edited User delivery, compatibility, fallback, diagnostic and OTA workflows parse and pass actionlint."
