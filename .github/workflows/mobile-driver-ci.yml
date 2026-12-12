@@ -1,0 +1,506 @@
+name: Pamoja Driver native app CI
+
+on:
+  pull_request:
+    branches:
+      - feat/native-driver-app-integration-20261108
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "mobile/apps/driver/**"
+      - "mobile/packages/**"
+      - "mobile/scripts/*driver*"
+      - "mobile/scripts/check-navigation-contracts.mjs"
+      - "mobile/package.json"
+      - "mobile/pnpm-lock.yaml"
+      - "mobile/pnpm-workspace.yaml"
+      - "mobile/.npmrc"
+      - "mobile/docs/driver-*"
+      - "mobile/docs/backend-contracts.md"
+      - "mobile/docs/api-inventory.md"
+      - "mobile/docs/release-gates.md"
+      - "mobile/AGENTS.md"
+      - "mobile/README.md"
+      - "mobile/DEVELOPMENT_WORKFLOW.md"
+      - ".easignore"
+      - ".github/workflows/mobile-driver-*.yml"
+      - ".github/workflows/mobile-preview-apk.yml"
+      - ".github/workflows/mobile-workspace.yml"
+      - ".github/workflows/mobile-driver-branch-boundary.yml"
+  push:
+    branches:
+      - feat/native-driver-app-integration-20261108
+    paths:
+      - "mobile/apps/driver/**"
+      - "mobile/packages/**"
+      - "mobile/scripts/*driver*"
+      - "mobile/scripts/check-navigation-contracts.mjs"
+      - "mobile/package.json"
+      - "mobile/pnpm-lock.yaml"
+      - "mobile/pnpm-workspace.yaml"
+      - "mobile/.npmrc"
+      - "mobile/docs/driver-*"
+      - "mobile/docs/backend-contracts.md"
+      - "mobile/docs/api-inventory.md"
+      - "mobile/docs/release-gates.md"
+      - "mobile/AGENTS.md"
+      - "mobile/README.md"
+      - "mobile/DEVELOPMENT_WORKFLOW.md"
+      - ".easignore"
+      - ".github/workflows/mobile-driver-*.yml"
+      - ".github/workflows/mobile-preview-apk.yml"
+      - ".github/workflows/mobile-workspace.yml"
+      - ".github/workflows/mobile-driver-branch-boundary.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pamoja-driver-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: Driver branch scope and change classification
+    runs-on: ubuntu-24.04
+    outputs:
+      shared: ${{ steps.scope.outputs.shared }}
+      publish_ota: ${{ steps.scope.outputs.publish_ota }}
+    steps:
+      - name: Check out full source history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Reject changes outside the Driver app boundary
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          shared=false
+          publish_ota=false
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "shared=false" >> "$GITHUB_OUTPUT"
+            echo "publish_ota=false" >> "$GITHUB_OUTPUT"
+            echo "Manual run: Driver checks only; no OTA publish is permitted."
+            exit 0
+          fi
+
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "::error::Cannot establish the exact change range for this event."
+            exit 1
+          fi
+
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          if [[ -z "$changed" ]]; then
+            echo "::error::No changed paths were returned for the event."
+            exit 1
+          fi
+
+          blocked=()
+          has_driver_javascript=false
+          requires_new_binary=false
+
+          while IFS= read -r path; do
+            [[ -n "$path" ]] || continue
+
+            case "$path" in
+              mobile/apps/driver/*)
+                ;;
+              mobile/packages/*)
+                shared=true
+                case "$path" in
+                  */package.json|*/android/*|*/ios/*|*.podspec|*.gradle|*.kt|*.java|*.swift|*.m|*.mm|*.h|*.cpp|*.plist|*.entitlements|*.xcconfig|*.xml|*/expo-module.config.*|*/app.plugin.js)
+                    requires_new_binary=true
+                    ;;
+                  *.ts|*.tsx|*.js|*.jsx|*.css|*.json|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.svg|*.ttf|*.otf)
+                    has_driver_javascript=true
+                    ;;
+                  *)
+                    # Unknown shared-package content is treated as native-sensitive.
+                    requires_new_binary=true
+                    ;;
+                esac
+                ;;
+              mobile/package.json|mobile/pnpm-lock.yaml|mobile/pnpm-workspace.yaml|mobile/.npmrc|.easignore)
+                shared=true
+                requires_new_binary=true
+                ;;
+              mobile/scripts/*driver*|mobile/scripts/check-navigation-contracts.mjs)
+                ;;
+              mobile/docs/driver-*|mobile/docs/backend-contracts.md|mobile/docs/api-inventory.md|mobile/docs/release-gates.md|mobile/AGENTS.md|mobile/README.md|mobile/DEVELOPMENT_WORKFLOW.md)
+                ;;
+              .github/workflows/mobile-driver-*.yml|.github/workflows/mobile-preview-apk.yml|.github/workflows/mobile-workspace.yml|.github/workflows/mobile-driver-branch-boundary.yml)
+                ;;
+              *)
+                blocked+=("$path")
+                ;;
+            esac
+
+            case "$path" in
+              mobile/apps/driver/app.config.ts|mobile/apps/driver/eas.json|mobile/apps/driver/package.json|mobile/apps/driver/android/*|mobile/apps/driver/ios/*|mobile/apps/driver/plugins/*)
+                requires_new_binary=true
+                ;;
+              mobile/apps/driver/*)
+                case "$path" in
+                  *.ts|*.tsx|*.js|*.jsx|*.json|*.css|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.svg|*.ttf|*.otf)
+                    has_driver_javascript=true
+                    ;;
+                  *)
+                    # Treat unclassified app assets/configuration conservatively.
+                    requires_new_binary=true
+                    ;;
+                esac
+                ;;
+            esac
+          done <<< "$changed"
+
+          if (("${#blocked[@]}" > 0)); then
+            printf 'Out-of-scope path: %s\n' "${blocked[@]}"
+            echo "::error title=Driver branch boundary::This Driver PR contains User-app, website/backend, or unrelated repository paths."
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "push" && "$has_driver_javascript" == "true" && "$requires_new_binary" == "false" ]]; then
+            publish_ota=true
+          fi
+
+          echo "shared=$shared" >> "$GITHUB_OUTPUT"
+          echo "publish_ota=$publish_ota" >> "$GITHUB_OUTPUT"
+          echo "Driver scope passed. Shared-workspace checks required: $shared"
+          echo "Driver preview OTA required after tests: $publish_ota"
+          printf '%s\n' "$changed"
+
+  driver-quality:
+    name: Driver dependency, TypeScript, contract and Expo export gates
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      AFCON360_DRIVER_EAS_PROJECT_ID: "4196f859-ddbd-47b1-82e6-8bc441ede17b"
+      EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
+    steps:
+      - name: Check out Driver source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+      - name: Install the Driver workspace
+        working-directory: mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f pnpm-lock.yaml ]]; then
+            echo "::warning::The Driver canonical currently has no committed mobile/pnpm-lock.yaml. CI will resolve from the manifests for this run; a committed reproducible lockfile remains a release-readiness requirement."
+          fi
+          pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache
+        if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+
+      - name: Check navigation handoffs and Driver route contracts
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          pnpm navigation:check
+          shopt -s nullglob
+          scripts=(scripts/check-driver-*.mjs)
+          for script in "${scripts[@]}"; do
+            echo "Running $script"
+            node "$script"
+          done
+
+      - name: Check Driver Expo SDK dependency compatibility
+        working-directory: mobile
+        run: pnpm --filter @afcon360/driver-app exec expo install --check
+
+      - name: Type-check the Driver application
+        working-directory: mobile
+        run: pnpm driver:typecheck
+
+      - name: Set up Python for Driver test harness checks
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Syntax-check the Driver authenticated-journey harness
+        working-directory: mobile
+        run: python -m py_compile scripts/mobile-driver-e2e-backend.py scripts/verify-driver-authenticated-journey.py
+
+      - name: Verify isolated Driver Expo identity and OTA runtime
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          pnpm --filter @afcon360/driver-app exec expo config --json > "$RUNNER_TEMP/driver-expo-config.json"
+          node - "$RUNNER_TEMP/driver-expo-config.json" <<'NODE'
+          const fs = require("node:fs");
+          const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const expectedPackage = "space.pamoja.afcon360.driver.preview";
+          const expectedProject = "4196f859-ddbd-47b1-82e6-8bc441ede17b";
+          const errors = [];
+          if (config.android?.package !== expectedPackage) errors.push("Android package is not the Driver preview ID");
+          if (config.ios?.bundleIdentifier !== expectedPackage) errors.push("iOS bundle ID is not the Driver preview ID");
+          if (config.extra?.eas?.projectId !== expectedProject) errors.push("EAS project is not the dedicated Driver project");
+          if (!String(config.updates?.url || "").endsWith("/" + expectedProject)) errors.push("Expo Updates URL is not the Driver EAS project");
+          if (config.updates?.requestHeaders?.["expo-channel-name"] !== "driver-preview") errors.push("Expo Updates channel is not driver-preview");
+          if (!config.runtimeVersion) errors.push("Driver runtime version policy is missing");
+          if (errors.length) {
+            for (const error of errors) process.stderr.write("FAIL " + error + "\n");
+            process.exit(1);
+          }
+          process.stdout.write("PASS: Driver Android/iOS IDs, dedicated EAS project, driver-preview OTA channel and runtime are isolated.\n");
+          NODE
+
+      - name: Export Driver Android JavaScript bundle
+        working-directory: mobile
+        run: pnpm --filter @afcon360/driver-app exec expo export --platform android --output-dir "$RUNNER_TEMP/driver-android-export"
+
+      - name: Export Driver iOS JavaScript bundle
+        working-directory: mobile
+        run: pnpm --filter @afcon360/driver-app exec expo export --platform ios --output-dir "$RUNNER_TEMP/driver-ios-export"
+
+      - name: Upload Driver export evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pamoja-driver-expo-exports-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/driver-android-export/
+            ${{ runner.temp }}/driver-ios-export/
+            ${{ runner.temp }}/driver-expo-config.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  shared-compatibility:
+    name: Shared mobile package compatibility with User app
+    needs: scope
+    if: ${{ needs.scope.outputs.shared == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      AFCON360_PREVIEW_BUILD: "true"
+      EXPO_PUBLIC_API_BASE_URL: "https://www.pamoja.space"
+    steps:
+      - name: Check out the exact shared change
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Resolve shared-workspace pnpm store path
+        id: shared-pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache for shared compatibility
+        id: shared-driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.shared-pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+
+      - name: Install workspace dependencies
+        working-directory: mobile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache after shared compatibility install
+        if: success() && steps.shared-driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ steps.shared-pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+
+      - name: Check User Expo SDK dependency compatibility
+        working-directory: mobile
+        run: pnpm --filter @afcon360/user-app exec expo install --check
+
+      - name: Type-check the User application against shared changes
+        working-directory: mobile
+        run: pnpm user:typecheck
+
+      - name: Export User Android bundle against shared changes
+        working-directory: mobile
+        run: pnpm --filter @afcon360/user-app exec expo export --platform android --output-dir "$RUNNER_TEMP/user-android-export"
+
+      - name: Export User iOS bundle against shared changes
+        working-directory: mobile
+        run: pnpm --filter @afcon360/user-app exec expo export --platform ios --output-dir "$RUNNER_TEMP/user-ios-export"
+
+  publish-driver-preview-ota:
+    name: Publish Driver preview OTA after all tests pass
+    needs: [scope, driver-quality, shared-compatibility]
+    if: ${{ always() && needs.scope.result == 'success' && needs.driver-quality.result == 'success' && (needs.shared-compatibility.result == 'success' || needs.shared-compatibility.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/feat/native-driver-app-integration-20261108' && needs.scope.outputs.publish_ota == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the trusted Driver branch and Expo credentials
+        shell: bash
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_PROJECT_ID: "4196f859-ddbd-47b1-82e6-8bc441ede17b"
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/feat/native-driver-app-integration-20261108" ]] || {
+            echo "::error::Driver OTA publishing is permitted only from the protected Driver canonical branch."
+            exit 1
+          }
+          test -n "$EXPO_TOKEN" || {
+            echo "::error::EXPO_TOKEN is required; refusing to report a successful run without publishing the Driver preview OTA."
+            exit 1
+          }
+          [[ "$EAS_PROJECT_ID" == "4196f859-ddbd-47b1-82e6-8bc441ede17b" ]]
+
+      - name: Check out the exact tested Driver commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.13.1"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.12.4
+          run_install: false
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+      - name: Install the tested Driver workspace before EAS config resolution
+        working-directory: mobile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache
+        if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+
+      - name: Publish only to the isolated Driver preview channel
+        working-directory: mobile/apps/driver
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          export AFCON360_PREVIEW_BUILD=true
+          export AFCON360_DRIVER_EAS_PROJECT_ID=4196f859-ddbd-47b1-82e6-8bc441ede17b
+          export EXPO_PUBLIC_API_BASE_URL=https://www.pamoja.space
+
+          if ! pnpm dlx eas-cli@latest branch:view driver-preview --json >/dev/null 2>&1; then
+            pnpm dlx eas-cli@latest branch:create driver-preview --non-interactive
+          fi
+          if ! pnpm dlx eas-cli@latest channel:view driver-preview --json >/dev/null 2>&1; then
+            pnpm dlx eas-cli@latest channel:create driver-preview --non-interactive
+          fi
+          pnpm dlx eas-cli@latest channel:edit driver-preview --branch driver-preview --non-interactive
+          pnpm dlx eas-cli@latest update \
+            --branch driver-preview \
+            --message "Driver preview OTA $GITHUB_SHA" \
+            --platform all \
+            --environment preview \
+            --non-interactive
+
+      - name: Record the OTA publication target
+        run: |
+          {
+            echo "## Driver preview OTA published"
+            echo
+            echo "- Source commit: `$GITHUB_SHA`"
+            echo "- EAS project: `4196f859-ddbd-47b1-82e6-8bc441ede17b`"
+            echo "- Branch/channel: `driver-preview`"
+            echo "- Platforms: Android and iOS"
+            echo "- Website `main`, User app and production channels: not targeted"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  driver-ci-gate:
+    name: Driver native CI gate
+    needs: [scope, driver-quality, shared-compatibility, publish-driver-preview-ota]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all applicable Driver checks to pass
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          DRIVER_RESULT: ${{ needs.driver-quality.result }}
+          SHARED_RESULT: ${{ needs.shared-compatibility.result }}
+          OTA_RESULT: ${{ needs.publish-driver-preview-ota.result }}
+          PUBLISH_OTA: ${{ needs.scope.outputs.publish_ota }}
+        run: |
+          set -euo pipefail
+          [[ "$SCOPE_RESULT" == "success" ]] || { echo "::error::Driver scope check did not pass."; exit 1; }
+          [[ "$DRIVER_RESULT" == "success" ]] || { echo "::error::Driver quality checks did not pass."; exit 1; }
+          [[ "$SHARED_RESULT" == "success" || "$SHARED_RESULT" == "skipped" ]] || { echo "::error::Shared mobile compatibility checks did not pass."; exit 1; }
+          if [[ "$PUBLISH_OTA" == "true" ]]; then
+            [[ "$OTA_RESULT" == "success" ]] || { echo "::error::Driver OTA publication did not pass."; exit 1; }
+          else
+            [[ "$OTA_RESULT" == "success" || "$OTA_RESULT" == "skipped" ]] || { echo "::error::Unexpected Driver OTA job result."; exit 1; }
+          fi
+          echo "PASS: all applicable Driver-only checks completed; no User or website main target was used."
