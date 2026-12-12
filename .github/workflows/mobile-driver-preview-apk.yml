@@ -70,6 +70,19 @@ jobs:
           version: 10.12.4
           run_install: false
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       - name: Validate shared Expo account credentials
         shell: bash
         run: |
@@ -88,6 +101,13 @@ jobs:
         working-directory: mobile
         run: pnpm install --no-frozen-lockfile
 
+      - name: Save Driver pnpm package cache
+        if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+
       - name: Validate Driver Expo dependencies and TypeScript
         working-directory: mobile
         run: |
@@ -100,7 +120,41 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android SDK and NDK for local EAS build
+      - name: Enable persistent Gradle build cache
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle"
+          touch "$HOME/.gradle/gradle.properties"
+          grep -Fxq 'org.gradle.caching=true' "$HOME/.gradle/gradle.properties" || echo 'org.gradle.caching=true' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Restore Driver Gradle dependency and build cache
+        id: driver-gradle-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: afcon360-driver-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
+          restore-keys: |
+            afcon360-driver-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-
+
+      - name: Resolve Android SDK path
+        id: android-sdk-location
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver Android SDK and NDK cache
+        id: driver-android-sdk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.android-sdk-location.outputs.root }}/platform-tools
+            ${{ steps.android-sdk-location.outputs.root }}/platforms/android-37.0
+            ${{ steps.android-sdk-location.outputs.root }}/build-tools/37.0.0
+            ${{ steps.android-sdk-location.outputs.root }}/ndk/27.1.12297006
+          key: afcon360-driver-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
         shell: bash
         run: |
           set -euo pipefail
@@ -125,6 +179,17 @@ jobs:
           test -s "$SDK/platforms/android-37/android.jar"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/build-tools/37.0.0" >> "$GITHUB_PATH"
+
+      - name: Save Driver Android SDK and NDK cache
+        if: success() && steps.driver-android-sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.android-sdk-location.outputs.root }}/platform-tools
+            ${{ steps.android-sdk-location.outputs.root }}/platforms/android-37.0
+            ${{ steps.android-sdk-location.outputs.root }}/build-tools/37.0.0
+            ${{ steps.android-sdk-location.outputs.root }}/ndk/27.1.12297006
+          key: afcon360-driver-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
 
       - name: Export the Driver Android bundle
         working-directory: mobile
@@ -218,6 +283,15 @@ jobs:
           EOF
           echo "build_id=local-$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
           echo "Verified OTA-enabled Driver APK package=$PACKAGE minSdk=$MINIMUM targetSdk=$TARGET"
+
+      - name: Save Driver Gradle dependency and build cache
+        if: success() && steps.driver-gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: afcon360-driver-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
 
       - name: Publish the initial Driver OTA bundle
         working-directory: mobile/apps/driver
