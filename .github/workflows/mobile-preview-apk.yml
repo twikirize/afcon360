@@ -195,6 +195,20 @@ jobs:
         with:
           node-version: "22.13.1"
 
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       - name: Restore reusable unsigned Android preview APK
         id: apk-cache
         uses: actions/cache/restore@v4
@@ -208,9 +222,46 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Resolve Android SDK path
+        id: android-sdk-location
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver Android SDK and NDK cache
+        id: driver-android-sdk-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.android-sdk-location.outputs.root }}/platform-tools
+            ${{ steps.android-sdk-location.outputs.root }}/platforms/android-37.0
+            ${{ steps.android-sdk-location.outputs.root }}/build-tools/37.0.0
+            ${{ steps.android-sdk-location.outputs.root }}/ndk/27.1.12297006
+          key: afcon360-driver-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
+
+      - name: Restore Driver Gradle dependency and build cache
+        id: driver-gradle-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: afcon360-driver-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
+          restore-keys: |
+            afcon360-driver-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-
       - name: Install app workspace dependencies
         working-directory: mobile
         run: pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache
+        if: matrix.app == 'driver' && success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Check Expo dependency compatibility
         working-directory: mobile
@@ -237,6 +288,17 @@ jobs:
           test -s "$ANDROID_HOME/platforms/android-37/android.jar"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+
+      - name: Save Driver Android SDK and NDK cache
+        if: matrix.app == 'driver' && success() && steps.driver-android-sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.android-sdk-location.outputs.root }}/platform-tools
+            ${{ steps.android-sdk-location.outputs.root }}/platforms/android-37.0
+            ${{ steps.android-sdk-location.outputs.root }}/build-tools/37.0.0
+            ${{ steps.android-sdk-location.outputs.root }}/ndk/27.1.12297006
+          key: afcon360-driver-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
 
       - name: Generate native Android project
         if: steps.apk-cache.outputs.cache-hit != 'true'
@@ -279,7 +341,16 @@ jobs:
       - name: Build standalone release APK
         if: steps.apk-cache.outputs.cache-hit != 'true'
         working-directory: mobile
-        run: cd "apps/$APP/android" && ./gradlew --no-daemon --stacktrace assembleRelease
+        run: cd "apps/$APP/android" && ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
+
+      - name: Save Driver Gradle dependency and build cache
+        if: matrix.app == 'driver' && success() && steps.driver-gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: afcon360-driver-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
 
       - name: Save reusable unsigned Android preview APK
         if: steps.apk-cache.outputs.cache-hit != 'true'
@@ -424,6 +495,21 @@ jobs:
           test -r /dev/kvm
           test -w /dev/kvm
 
+      - name: Resolve Android emulator SDK path
+        id: emulator-sdk-location
+        if: matrix.app == 'driver'
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver Android emulator system image
+        id: driver-emulator-image-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}-google_apis/x86_64
+          key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.api-level }}-google-apis-x86_64
       - name: Install and launch on Android API ${{ matrix.api-level }}
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
@@ -439,6 +525,13 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           script: bash mobile/scripts/verify-android-emulator-install.sh "$APP" "$EXPECTED_PACKAGE" "${{ matrix.api-level }}"
+
+      - name: Save Driver Android emulator system image
+        if: matrix.app == 'driver' && success() && steps.driver-emulator-image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}-google_apis/x86_64
+          key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.api-level }}-google-apis-x86_64
 
   apk-manifest-audit:
     name: Audit ${{ matrix.app }} APK permissions and components
@@ -588,6 +681,7 @@ jobs:
           node-version: "22.13.1"
 
       - name: Confirm Xcode 26.4 or later
+        id: ios-xcode-version
         shell: bash
         run: |
           set -euo pipefail
@@ -599,10 +693,56 @@ jobs:
             echo "::error::Expo SDK 58 needs Xcode 26.4 or later; found $XCODE_VERSION."
             exit 1
           fi
+          echo "version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve pnpm store path
+        id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Driver pnpm package cache
+        id: driver-pnpm-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+
+      - name: Restore Driver CocoaPods download cache
+        id: driver-pods-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: afcon360-driver-cocoapods-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/ios/**', 'mobile/packages/**/*.podspec', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
+          restore-keys: |
+            afcon360-driver-cocoapods-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-
+
+      - name: Prepare Driver Xcode DerivedData cache path
+        if: matrix.app == 'driver'
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/afcon360-driver-ios-derived-data"
+
+      - name: Restore Driver Xcode DerivedData cache
+        id: driver-ios-derived-cache
+        if: matrix.app == 'driver'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/afcon360-driver-ios-derived-data
+          key: afcon360-driver-ios-derived-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/apps/driver/ios/**', 'mobile/packages/**/package.json', 'mobile/packages/**/ios/**', 'mobile/packages/**/*.podspec', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
 
       - name: Install app workspace dependencies
         working-directory: mobile
         run: pnpm install --no-frozen-lockfile
+
+      - name: Save Driver pnpm package cache
+        if: matrix.app == 'driver' && success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/driver/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
 
       - name: Check Expo dependency compatibility
         working-directory: mobile
@@ -611,6 +751,13 @@ jobs:
       - name: Generate native iOS project and install Pods
         working-directory: mobile
         run: pnpm --filter "@afcon360/${{ matrix.app }}-app" exec expo prebuild --platform ios --clean
+
+      - name: Save Driver CocoaPods download cache
+        if: matrix.app == 'driver' && success() && steps.driver-pods-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: afcon360-driver-cocoapods-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/ios/**', 'mobile/packages/**/*.podspec', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
 
       - name: Build, install and launch on iOS 26.4 simulator
         id: ios-simulator-validation
@@ -680,6 +827,13 @@ jobs:
           xcrun simctl install "$SIMULATOR_UDID" "$APP_PATH"
           xcrun simctl launch "$SIMULATOR_UDID" "$EXPECTED_BUNDLE_ID"
           echo "PASS: $APP installed and launched on iOS 26.4; deployment minimum is iOS $MIN_IOS."
+
+      - name: Save Driver Xcode DerivedData cache
+        if: matrix.app == 'driver' && success() && steps.driver-ios-derived-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/afcon360-driver-ios-derived-data
+          key: afcon360-driver-ios-derived-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.ios-xcode-version.outputs.version }}-${{ hashFiles('mobile/apps/driver/package.json', 'mobile/apps/driver/app.config.ts', 'mobile/apps/driver/plugins/**', 'mobile/apps/driver/ios/**', 'mobile/packages/**/package.json', 'mobile/packages/**/ios/**', 'mobile/packages/**/*.podspec', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
 
       - name: Extract iOS Xcode failure diagnostics
         if: failure() && steps.ios-simulator-validation.outcome == 'failure'
