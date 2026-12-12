@@ -19,7 +19,6 @@ on:
       - "mobile/.npmrc"
       - "mobile/packages/**/package.json"
       - ".easignore"
-      - ".github/workflows/mobile-driver-preview-apk.yml"
 
 permissions:
   contents: read
