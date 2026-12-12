@@ -1,23 +1,15 @@
 name: Android 17 User journey retest
 
 on:
-  push:
-    branches:
-      - fix/user-e2e-ci-integration-20261112
-    paths:
-      - ".github/workflows/android17-user-retest.yml"
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches:
-      - feat/native-user-app-integration-20261108
-    paths:
-      - ".github/workflows/android17-user-retest.yml"
+  # Supplemental targeted retest only. The normal PR gate exercises Android 17
+  # in the complete User API 24–37 matrix and provides its own APK artifact.
+  # Dispatch this workflow with the run ID of a successful Mobile workspace CI
+  # run when an additional isolated Android 17 retest is required.
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: "Completed CI run containing the verified User APK artifact"
+        description: "Successful Mobile workspace CI run ID containing afcon360-user-platform-test-apk"
         required: true
-        default: "43440541728"
         type: string
 
 permissions:
@@ -93,15 +85,15 @@ jobs:
         run: |
           echo "User source revision: $(git rev-parse HEAD)"
           echo "Backend API revision: $(git -C backend-main rev-parse HEAD)"
-          echo "Source APK run: ${{ inputs.source_run_id || '43440541728' }}"
+          echo "Source APK run: ${{ inputs.source_run_id }}"
 
       - name: Download the exact verified User APK from the successful source run
         uses: actions/download-artifact@v8
         with:
           repository: ${{ github.repository }}
-          run-id: ${{ inputs.source_run_id || '43440541728' }}
+          run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
-          artifact-ids: "14046062129"
+          name: afcon360-user-platform-test-apk
           path: mobile-e2e-artifact
 
       - name: Verify User APK provenance and SHA-256
