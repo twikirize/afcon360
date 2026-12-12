@@ -586,7 +586,7 @@ def create_app(config_object=None) -> Flask:
     Application factory pattern.
     """
     start_time = time.time()
-    if config_object is None and os.getenv('FLASK_ENV') == 'testing':
+    if config_object is None and os.getenv('APP_ENV') == 'testing':
         from app.config import TestingConfig
         config_object = TestingConfig
 
