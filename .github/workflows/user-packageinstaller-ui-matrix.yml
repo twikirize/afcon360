@@ -261,9 +261,9 @@ jobs:
           if (end < 0) throw new Error("Could not parse Android defaultConfig block");
           let block = source.slice(start, end);
           if (!/versionCode\s+1\b/.test(block)) throw new Error("Expected versionCode 1 in generated 1.0.3 fixture");
-          if (!/versionName\s+["']1\.0\.2["']/.test(block)) throw new Error("Expected versionName 1.0.3 in generated Gradle config");
+          if (!/versionName\s+["']1\.0\.3["']/.test(block)) throw new Error("Expected versionName 1.0.3 in generated Gradle config");
           block = block.replace(/versionCode\s+1\b/, "versionCode 2");
-          block = block.replace(/versionName\s+["']1\.0\.2["']/, 'versionName "1.0.4"');
+          block = block.replace(/versionName\s+["']1\.0\.3["']/, 'versionName "1.0.4"');
           source = source.slice(0, start) + block + source.slice(end);
           fs.writeFileSync(path, source);
           NODE
