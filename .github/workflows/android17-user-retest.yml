@@ -164,7 +164,7 @@ jobs:
           nohup python mobile/scripts/mobile-user-e2e-backend.py serve \
             > "$AFCON360_E2E_EVIDENCE_DIR/backend.log" 2>&1 < /dev/null &
           echo $! > "$AFCON360_E2E_EVIDENCE_DIR/backend.pid"
-          for attempt in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if curl --silent --show-error --fail http://127.0.0.1:5000/api/health/ping >/dev/null; then
               echo "Isolated API is healthy for Android 17."
               exit 0

@@ -303,7 +303,7 @@ jobs:
           CERT2="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.3.txt | head -n 1)"
           test -n "$CERT1" && test "$CERT1" = "$CERT2"
           echo "Verified same signer for 1.0.2 -> 1.0.3: $CERT1"
-          (cd packageinstaller-apks && sha256sum *.apk > SHA256SUMS.txt)
+          (cd packageinstaller-apks && sha256sum -- ./*.apk > SHA256SUMS.txt)
 
       - name: Upload verified PackageInstaller fixtures
         uses: actions/upload-artifact@v7

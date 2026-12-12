@@ -886,7 +886,7 @@ jobs:
           path: mobile-e2e-cache/
           key: ${{ steps.user-apk-key.outputs.key }}
 
-      - name: Validate cached User APK against native fingerprint
+      - name: Validate cached User APK
         id: validate-user-apk
         shell: bash
         env:
