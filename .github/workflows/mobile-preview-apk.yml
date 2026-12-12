@@ -511,7 +511,7 @@ jobs:
         if: matrix.app == 'driver'
         uses: actions/cache/restore@v4
         with:
-          path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}-google_apis/x86_64
+          path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}/google_apis/x86_64
           key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.api-level }}-google-apis-x86_64
       - name: Install and verify Driver Android API ${{ matrix.api-level }} emulator system image
         if: matrix.app == 'driver'
@@ -532,7 +532,7 @@ jobs:
         if: matrix.app == 'driver' && success() && steps.driver-emulator-image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}-google_apis/x86_64
+          path: ${{ steps.emulator-sdk-location.outputs.root }}/system-images/android-${{ matrix.api-level }}/google_apis/x86_64
           key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.api-level }}-google-apis-x86_64
 
       - name: Install and launch on Android API ${{ matrix.api-level }}
@@ -1339,7 +1339,7 @@ jobs:
         id: driver-e2e-emulator-image-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ steps.driver-e2e-emulator-sdk-location.outputs.root }}/system-images/android-36-google_apis/x86_64
+          path: ${{ steps.driver-e2e-emulator-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
           key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google-apis-x86_64
 
       - name: Install supported Android emulator image for authenticated Driver journey
@@ -1357,7 +1357,7 @@ jobs:
         if: success() && steps.driver-e2e-emulator-image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ steps.driver-e2e-emulator-sdk-location.outputs.root }}/system-images/android-36-google_apis/x86_64
+          path: ${{ steps.driver-e2e-emulator-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
           key: afcon360-driver-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google-apis-x86_64
 
       - name: Install, sign in, read Driver screens, restore session and sign out on Android
