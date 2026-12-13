@@ -178,3 +178,33 @@ def test_compose_web_starts_without_healthy_redis_dependency():
         assert compose["services"][service_name]["depends_on"]["redis"] == {
             "condition": "service_healthy"
         }
+
+
+def test_auth_stores_use_the_short_timeout_redis_client(monkeypatch):
+    from types import SimpleNamespace
+    import app.extensions as extensions
+    from app.auth import mobile_tokens, otp_store
+
+    fast_client = object()
+    monkeypatch.setattr(
+        extensions,
+        "redis_client",
+        SimpleNamespace(optional_cache_client=fast_client),
+    )
+
+    assert otp_store._redis() is fast_client
+    assert mobile_tokens._redis() is fast_client
+
+
+def test_deployed_otp_storage_fails_closed_without_shared_redis(monkeypatch):
+    from app.auth import otp_store
+
+    app = Flask(__name__)
+    app.config["REDIS_REQUIRED"] = True
+    otp_store.reset_memory_store()
+    monkeypatch.setattr(otp_store, "_redis", lambda: None)
+
+    with app.app_context():
+        assert otp_store.store_set("otp:unit:login", "hashed", ttl=60) is False
+        assert otp_store.store_get("otp:unit:login") is None
+        assert otp_store.store_compare_and_delete("otp:unit:login", "hashed") is False
