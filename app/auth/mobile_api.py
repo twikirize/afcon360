@@ -3498,12 +3498,10 @@ def mobile_wallet_deposit_start():
             redirect_url=redirect_url,
             idempotency_key=reference,
         )
-        intent = get_deposit_intent(reference)
-        if not intent:
-            logger.error("Flutterwave native reference %s lost its pre-created deposit intent", reference)
-            return _error("deposit_state_unavailable", "AFCON360 could not verify the pending payment record. Contact support before retrying.", 503)
-
-        authorization_url = (intent or {}).get("authorization_url") or result.get("authorization_url")
+        # The reconciliation record was persisted before contacting the
+        # provider. Do not require another Redis read after a provider may have
+        # accepted the payment; the service result contains the checkout URL.
+        authorization_url = result.get("authorization_url")
         if not result.get("success") or result.get("status") != "pending" or not authorization_url:
             # The provider request may have reached Flutterwave even if the client
             # saw a timeout or malformed response. Keep the intent pending so a
