@@ -428,7 +428,7 @@ jobs:
 
             echo "Upgrading disposable $database to head"
             python -m flask --app 'app:create_app()' db upgrade head
-            verify_revision "$database" "20261208220000"
+            verify_revision "$database" "20261214010000"
 
             echo "Checking SQLAlchemy column/index/constraint metadata on $database"
             python -m flask --app 'app:create_app()' db check
@@ -520,6 +520,8 @@ jobs:
               tests/test_transport_concurrent_claim.py::TestOfferService::test_sweep_expired_cleans_index
               tests/notifications/test_scheduled_notification_delivery.py
               tests/notifications/test_models.py
+              tests/test_notification_idempotency.py
+              tests/test_resilient_redis_wiring.py
               tests/notifications/test_sms_service_adapter.py
               tests/notifications/test_shared_email_configuration.py
               tests/notifications/test_custom_channel_fallback.py
