@@ -430,3 +430,152 @@ def test_wallet_intents_fail_closed_without_shared_redis(monkeypatch):
         deposit_intent.save_deposit_intent("DEP-no-redis", {"user_id": 7})
     with pytest.raises(RuntimeError, match="Shared Redis"):
         withdrawal_intent.save_withdrawal_intent("WDR-no-redis", {"user_id": 7})
+
+
+def test_mobile_money_persists_intent_before_provider_push(monkeypatch):
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.mobile_money import MobileMoneyService
+    from app.wallet.services import deposit_intent
+
+    app = Flask(__name__)
+    sequence = []
+    stored = {}
+
+    class Wallet:
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+    service = MobileMoneyService("mtn", "UG")
+    service.wallet_service = Wallet()
+
+    def save_intent(reference, data, ttl=deposit_intent.INTENT_TTL_SECONDS):
+        sequence.append("intent")
+        stored.update(data)
+        stored["reference"] = reference
+
+    def provider_push(amount, phone_number, provider_reference):
+        sequence.append("provider")
+        assert stored["reference"] == provider_reference
+        return {"success": True, "reference": "provider-transaction-1"}
+
+    monkeypatch.setattr(deposit_intent, "save_deposit_intent", save_intent)
+    monkeypatch.setattr(AuditService, "financial", staticmethod(lambda **kwargs: None))
+    monkeypatch.setattr(service, "_mtn_uganda_deposit", provider_push)
+
+    with app.test_request_context("/wallet/deposit"):
+        result = service.initiate_deposit(
+            user_id=7,
+            account_id="account-7",
+            amount=Decimal("1000"),
+            currency="UGX",
+            phone_number="+256700000001",
+            idempotency_key="DEP-public-reference",
+        )
+
+    assert result["success"] is True
+    assert sequence == ["intent", "provider", "intent"]
+    assert result["reference"] == "DEP-public-reference"
+
+
+def test_mobile_money_does_not_call_provider_when_intent_persistence_fails(monkeypatch):
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.mobile_money import MobileMoneyService
+    from app.wallet.services import deposit_intent
+
+    app = Flask(__name__)
+    provider_called = []
+
+    class Wallet:
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+    service = MobileMoneyService("mtn", "UG")
+    service.wallet_service = Wallet()
+
+    def fail_save(*args, **kwargs):
+        raise RuntimeError("redis connection refused")
+
+    monkeypatch.setattr(deposit_intent, "save_deposit_intent", fail_save)
+    monkeypatch.setattr(AuditService, "financial", staticmethod(lambda **kwargs: None))
+    monkeypatch.setattr(
+        service,
+        "_mtn_uganda_deposit",
+        lambda *args, **kwargs: provider_called.append(True) or {"success": True},
+    )
+
+    with app.test_request_context("/wallet/deposit"):
+        result = service.initiate_deposit(
+            user_id=7,
+            account_id="account-7",
+            amount=Decimal("1000"),
+            currency="UGX",
+            phone_number="+256700000001",
+            idempotency_key="DEP-no-redis",
+        )
+
+    assert result["success"] is False
+    assert provider_called == []
+
+
+def test_mobile_money_webhook_keeps_completed_intent_for_safe_replay(monkeypatch):
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.mobile_money import MobileMoneyService
+    from app.wallet.services import deposit_intent
+
+    app = Flask(__name__)
+    stored = {
+        "reference": "DEP-webhook-replay",
+        "account_id": "account-7",
+        "user_id": 7,
+        "amount": "1000",
+        "currency": "UGX",
+        "operator": "mtn",
+        "country": "UG",
+        "phone_number": "+256700000001",
+        "audit_transaction_id": "AUDIT-7",
+        "status": "pending",
+    }
+
+    class Wallet:
+        def __init__(self):
+            self.deposit_calls = 0
+
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+        def deposit(self, **kwargs):
+            self.deposit_calls += 1
+            return {"status": "success", "transaction_id": "txn-7"}
+
+    wallet = Wallet()
+    service = MobileMoneyService("mtn", "UG")
+    service.wallet_service = wallet
+
+    monkeypatch.setattr(
+        deposit_intent,
+        "get_deposit_intent",
+        lambda reference: dict(stored) if reference == stored["reference"] else None,
+    )
+
+    def mark_status(reference, status):
+        assert reference == stored["reference"]
+        stored["status"] = status
+
+    monkeypatch.setattr(deposit_intent, "mark_deposit_intent_status", mark_status)
+    monkeypatch.setattr(AuditService, "financial", staticmethod(lambda **kwargs: None))
+
+    with app.app_context():
+        first = service.verify_webhook(
+            {"status": "success", "reference": "DEP-webhook-replay"},
+            {},
+        )
+        second = service.verify_webhook(
+            {"status": "success", "reference": "DEP-webhook-replay"},
+            {},
+        )
+
+    assert first["success"] is True
+    assert second["success"] is True
+    assert second["already_processed"] is True
+    assert stored["status"] == "completed"
+    assert wallet.deposit_calls == 1
