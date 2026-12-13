@@ -161,3 +161,20 @@ def test_fallback_cache_oom_write_keeps_reads_on_redis():
     assert cache._available() is True
     assert cache.get("existing:key") == b"cached-from-redis"
     primary.get.assert_called_once_with("existing:key")
+
+
+def test_compose_web_starts_without_healthy_redis_dependency():
+    import yaml
+    from pathlib import Path
+
+    compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+
+    web_dependencies = compose["services"]["web"]["depends_on"]
+    assert web_dependencies == {"db": {"condition": "service_healthy"}}
+
+    # Celery execution still uses the Redis broker and remains gated on it.
+    for service_name in ("celery", "celery-beat"):
+        assert compose["services"][service_name]["depends_on"]["redis"] == {
+            "condition": "service_healthy"
+        }
