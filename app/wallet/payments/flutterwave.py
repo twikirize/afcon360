@@ -344,20 +344,30 @@ class FlutterwaveService:
                 authorization_url = (provider_response.get('data') or {}).get('link')
                 provider_reference = (provider_response.get('data') or {}).get('reference')
 
-                save_deposit_intent(reference, {
-                    'account_id': str(account_id),
-                    'user_id': int(user_id),
-                    'amount': str(amount),
-                    'currency': currency,
-                    'source': 'flutterwave',
-                    'payment_method': payment_method,
-                    'reference': reference,
-                    'provider_request_id': provider_request_id,
-                    'provider_reference': provider_reference,
-                    'authorization_url': authorization_url,
-                    'audit_transaction_id': audit_transaction_id,
-                    'status': 'pending',
-                })
+                try:
+                    save_deposit_intent(reference, {
+                        'account_id': str(account_id),
+                        'user_id': int(user_id),
+                        'amount': str(amount),
+                        'currency': currency,
+                        'source': 'flutterwave',
+                        'payment_method': payment_method,
+                        'reference': reference,
+                        'provider_request_id': provider_request_id,
+                        'provider_reference': provider_reference,
+                        'authorization_url': authorization_url,
+                        'audit_transaction_id': audit_transaction_id,
+                        'status': 'pending',
+                    })
+                except Exception as exc:
+                    # The complete reconciliation record was stored before the
+                    # provider request. If Redis fails now, keep the checkout
+                    # result and callback reference rather than reporting a false
+                    # failure after the provider may have accepted payment.
+                    current_app.logger.warning(
+                        "Flutterwave intent enrichment skipped after provider acceptance: %s",
+                        type(exc).__name__,
+                    )
 
                 return {
                     'success': True,
