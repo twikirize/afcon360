@@ -214,7 +214,7 @@ class ProductionConsoleHandler(logging.Handler):
             if not redis_client._url:
                 return
             
-            client = redis_client.optional_cache_client
+            client = getattr(redis_client, "optional_cache_client", redis_client)
             if not client:
                 return
             
@@ -244,7 +244,7 @@ class ProductionConsoleHandler(logging.Handler):
             if not redis_client._url:
                 return []
             
-            client = redis_client.optional_cache_client
+            client = getattr(redis_client, "optional_cache_client", redis_client)
             if not client:
                 return []
             
@@ -282,7 +282,7 @@ class ProductionConsoleHandler(logging.Handler):
             if not redis_client._url:
                 return True
             
-            client = redis_client.optional_cache_client
+            client = getattr(redis_client, "optional_cache_client", redis_client)
             if not client:
                 return True
             
