@@ -690,3 +690,56 @@ def test_flutterwave_does_not_call_provider_when_initial_intent_write_fails(monk
 
     assert result["success"] is False
     assert provider_calls == []
+
+
+def test_best_effort_cache_lock_never_releases_another_workers_lock(monkeypatch):
+    import app.extensions as extensions
+    from app.utils import caching
+
+    class NotAcquiredRedis:
+        def __init__(self):
+            self.eval_calls = 0
+
+        def set(self, *args, **kwargs):
+            return False
+
+        def eval(self, *args, **kwargs):
+            self.eval_calls += 1
+            return 1
+
+    fake = NotAcquiredRedis()
+    monkeypatch.setattr(extensions, "redis_client", fake)
+    calls = []
+
+    @caching.with_cache_lock("provider-check")
+    def work():
+        calls.append("once")
+        return "done"
+
+    assert work() == "done"
+    assert calls == ["once"]
+    assert fake.eval_calls == 0
+
+
+def test_best_effort_cache_lock_does_not_retry_business_exception(monkeypatch):
+    import app.extensions as extensions
+    from app.utils import caching
+
+    class BrokenRedis:
+        def set(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+        def eval(self, *args, **kwargs):
+            pytest.fail("A lock not acquired must never be released")
+
+    monkeypatch.setattr(extensions, "redis_client", BrokenRedis())
+    calls = []
+
+    @caching.with_cache_lock("single-execution")
+    def work():
+        calls.append("once")
+        raise ValueError("business operation failed")
+
+    with pytest.raises(ValueError, match="business operation failed"):
+        work()
+    assert calls == ["once"]
