@@ -122,7 +122,7 @@ done
 if [[ -s "$CUSTOM_FILES/file_hashes.txt" ]]; then
   cp -a "$CUSTOM_FILES/file_hashes.txt" "$RUNTIME_DIR/file_hashes.txt"
 fi
-chown -R "$IMAGE_UID:$IMAGE_GID" "$RUNTIME_DIR"
+# chown removed - not needed for tar export
 (cd "$RUNTIME_DIR" && md5sum valhalla_tiles.tar > .file_hashes.txt)
 
 jq -e '
