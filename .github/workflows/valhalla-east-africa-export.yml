@@ -87,7 +87,7 @@ jobs:
           compression-level: 0
 
       - name: Report large artifact location
-        if: __ART_IF__
+        if: ${{ success() && fromJSON(steps.package.outputs.archive_bytes) >= 1900000000 }}
         shell: bash
         run: |
           {
