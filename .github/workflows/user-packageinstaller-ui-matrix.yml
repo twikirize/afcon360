@@ -9,6 +9,7 @@ on:
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
       - "mobile/scripts/verify-user-packageinstaller-ui.py"
       - "mobile/scripts/packageinstaller-harness/**"
+      - "mobile/scripts/packageinstaller-harness/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
@@ -337,8 +338,8 @@ jobs:
             --out "$FIXTURE" "$UNSIGNED"
           "$BUILD_TOOLS/apksigner" verify --verbose "$FIXTURE"
           BADGING="$("$BUILD_TOOLS/aapt" dump badging "$FIXTURE")"
-          printf '%s\\n' "$BADGING" | grep -F "package: name='space.pamoja.ci.packageinstallerharness'"
-          printf '%s\\n' "$BADGING" | grep -F "versionName='1.0.0'"
+          printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.ci.packageinstallerharness'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.0'"
           echo "Built and verified the isolated, debuggable PackageInstaller URI-provider harness."
           
       - name: Verify version, package and matching signatures
@@ -491,6 +492,7 @@ jobs:
             --old-apk packageinstaller-apks/AFCON360-User-1.0.0.apk
             --current-apk packageinstaller-apks/AFCON360-User-1.0.3.apk
             --upgrade-apk packageinstaller-apks/AFCON360-User-1.0.4.apk
+            --installer-harness-apk packageinstaller-apks/AFCON360-PackageInstaller-Harness.apk
             --evidence-dir packageinstaller-ui-evidence
 
       - name: Upload PackageInstaller evidence
