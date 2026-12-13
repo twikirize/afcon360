@@ -111,11 +111,15 @@ class TrackingService:
             # Store in Redis (resilient to Redis unavailability)
             redis_key = f"{TrackingService.REDIS_PREFIX}:{entity_type}:{entity_id}"
             try:
-                redis_client.setex(
-                    redis_key,
-                    TrackingService.LOCATION_TTL_SECONDS,
-                    json.dumps(location_update)
+                cache_client = getattr(
+                    redis_client, "optional_cache_client", redis_client
                 )
+                if cache_client is not None:
+                    cache_client.setex(
+                        redis_key,
+                        TrackingService.LOCATION_TTL_SECONDS,
+                        json.dumps(location_update)
+                    )
             except Exception as redis_error:
                 current_app.logger.warning(f"Redis unavailable during location update: {redis_error}")
 
@@ -216,7 +220,14 @@ class TrackingService:
             # fallback when Redis is unavailable, mirroring update_location)
             redis_key = f"{TrackingService.REDIS_PREFIX}:{entity_type}:{entity_id}"
             try:
-                location_json = redis_client.get(redis_key)
+                cache_client = getattr(
+                    redis_client, "optional_cache_client", redis_client
+                )
+                location_json = (
+                    cache_client.get(redis_key)
+                    if cache_client is not None
+                    else None
+                )
             except Exception as redis_error:
                 current_app.logger.warning(
                     f"Redis unavailable during location read: {redis_error}")
