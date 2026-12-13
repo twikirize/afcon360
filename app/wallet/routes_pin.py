@@ -176,7 +176,7 @@ def reset_pin():
         # Store OTP in Redis with 10 min TTL
         from app.extensions import redis_client
         redis_key = f"pin_reset_otp:{user.id}"
-        otp_client = redis_client.optional_cache_client
+        otp_client = getattr(redis_client, "optional_cache_client", redis_client)
         if otp_client is None:
             raise RuntimeError("Shared Redis is required for transaction PIN reset")
         otp_client.setex(redis_key, 600, otp)
