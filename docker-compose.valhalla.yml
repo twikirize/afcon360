@@ -1,0 +1,34 @@
+# /opt/afcon360/docker-compose.valhalla.yml
+# Replaces broken 2018-image deployment with official Valhalla 3.9.3.
+# Joins existing afcon360_afcon_net; no host port publishing.
+# List-form environment prevents YAML boolean coercion.
+
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted@sha256:de94848c387b2b12fd19b5d09018452c832bd843e385133a8e7e680ae00d3a09
+    container_name: afcon360_valhalla
+    restart: unless-stopped
+    user: "root"
+    command: ["build_tiles"]
+    environment:
+      - "use_tiles_ignore_pbf=True"
+      - "serve_tiles=True"
+      - "build_tar=True"
+      - "build_admins=False"
+      - "build_time_zones=False"
+      - "build_elevation=False"
+      - "build_transit=False"
+      - "force_rebuild=False"
+      - "server_threads=2"
+    volumes:
+      - /opt/afcon360/valhalla_data:/custom_files
+    networks:
+      - afcon360_afcon_net
+    mem_limit: 500m
+    mem_reservation: 250m
+    memswap_limit: 500m
+    cpus: 1.0
+
+networks:
+  afcon360_afcon_net:
+    external: true
