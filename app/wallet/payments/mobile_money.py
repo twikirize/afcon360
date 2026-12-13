@@ -474,6 +474,38 @@ class MobileMoneyService:
         except Exception as e:
             current_app.logger.error(f"Audit create failed: {e}")
 
+        # Persist the callback reconciliation record before sending a
+        # mobile-money push. A Redis failure must stop initiation before a
+        # customer is prompted to approve a payment we cannot reconcile.
+        try:
+            save_deposit_intent(reference, {
+                'account_id': str(account_id),
+                'user_id': int(user_id),
+                'amount': str(amount),
+                'currency': currency,
+                'source': 'mobile_money',
+                'operator': self.operator,
+                'country': self.country,
+                'phone_number': phone_number,
+                'reference': reference,
+                'provider_request_id': provider_request_id,
+                'provider_reference': None,
+                'audit_transaction_id': audit_transaction_id,
+                'status': 'pending',
+                'initiation_state': 'started',
+            })
+        except Exception as exc:
+            current_app.logger.error(
+                "Mobile-money intent could not be persisted before provider call: %s",
+                type(exc).__name__,
+            )
+            return {
+                'success': False,
+                'status': 'failed',
+                'error': 'Deposit service temporarily unavailable; no payment request was sent.',
+                'audit_transaction_id': audit_transaction_id,
+            }
+
         provider_reference = None
         try:
             if self.operator == 'mtn' and self.country == 'UG':
