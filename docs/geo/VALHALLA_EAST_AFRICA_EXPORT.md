@@ -1,6 +1,7 @@
 # Pamoja East Africa Valhalla export
 
-Build a single compressed Valhalla runtime archive for Kenya, Uganda and Tanzania.
+Build a single compressed Valhalla runtime archive for Kenya, Uganda and Tanzania,
+with a buffered East Africa routing envelope that retains neighbouring border roads.
 The PBF downloads and intermediate build products remain on a GitHub-hosted runner;
 they are never committed to Git or downloaded to the developer phone.
 
@@ -41,8 +42,11 @@ Unused preinstalled SDKs are removed to recover disk space. The build checks dis
 headroom before PBF download and tile generation and fails closed without creating
 a partial export if available storage is insufficient.
 
-If Geofabrik's extracts do not have identical replication timestamps, the workflow
-stops rather than combining non-history extracts from different OSM snapshots.
+The build uses one Africa PBF snapshot, not separate country extracts, so it does not
+combine non-history files from different dates. It fails closed when that PBF's
+replication timestamp is older than 60 days. The current mirror index listed the
+Africa source file as modified on 27 October 2026; inspect the exact internal
+replication timestamp in the generated build metadata before production use.
 
 ## Safety boundary
 
