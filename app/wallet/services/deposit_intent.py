@@ -33,6 +33,23 @@ def _key(reference: str) -> str:
     return f"{INTENT_KEY_PREFIX}:{reference}"
 
 
+_CONSUME_INTENT_SCRIPT = """
+local value = redis.call('GET', KEYS[1])
+if value then
+    redis.call('DEL', KEYS[1])
+end
+return value
+"""
+
+
+def _client():
+    """Use the fast shared client; payment intent state never falls back to memory."""
+    client = getattr(redis_client, "optional_cache_client", redis_client)
+    if client is None:
+        raise RuntimeError("Shared Redis is required for wallet deposit intents")
+    return client
+
+
 def generate_deposit_reference(prefix: str = "DEP") -> str:
     """Generate a unique, provider-safe deposit reference."""
     return f"{prefix}-{uuid.uuid4().hex[:16].upper()}"
@@ -42,12 +59,12 @@ def save_deposit_intent(reference: str, data: Dict[str, Any],
                         ttl: int = INTENT_TTL_SECONDS) -> None:
     """Persist a pending deposit intent in Redis."""
     payload = json.dumps(data, default=str).encode("utf-8")
-    redis_client.setex(_key(reference), ttl, payload)
+    _client().setex(_key(reference), ttl, payload)
 
 
 def get_deposit_intent(reference: str) -> Optional[Dict[str, Any]]:
     """Return the pending intent for a reference, or None if absent/expired."""
-    raw = redis_client.get(_key(reference))
+    raw = _client().get(_key(reference))
     if not raw:
         return None
     if isinstance(raw, bytes):
@@ -64,11 +81,15 @@ def consume_deposit_intent(reference: str) -> Optional[Dict[str, Any]]:
     Returns the intent if present, else None. Safe to call multiple times on
     the same reference: only the first call returns the data.
     """
-    intent = get_deposit_intent(reference)
-    if intent is None:
+    raw = _client().eval(_CONSUME_INTENT_SCRIPT, 1, _key(reference))
+    if not raw:
         return None
-    redis_client.delete(_key(reference))
-    return intent
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return None
 
 
 def mark_deposit_intent_status(reference: str, status: str) -> None:
