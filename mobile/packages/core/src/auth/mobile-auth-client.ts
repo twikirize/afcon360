@@ -45,6 +45,7 @@ export class MobileAuthClient {
   private readonly api: ApiClient;
   private readonly deviceName: string;
   private refreshInFlight: Promise<boolean> | null = null;
+  private lastRefreshFailure: unknown = null;
   private offlineReadOnly = false;
   private offlineStateListener: ((offline: boolean) => void) | null = null;
 
@@ -285,6 +286,7 @@ export class MobileAuthClient {
         // removed. Network errors, rate limiting and 5xx responses are
         // temporary: preserve the refresh credential so the user can retry
         // after connectivity/service recovery instead of being signed out.
+        this.lastRefreshFailure = error;
         if (error instanceof ApiError &&
             error.status >= 400 &&
             error.status < 500 &&
@@ -297,6 +299,15 @@ export class MobileAuthClient {
       }
     })();
     return this.refreshInFlight;
+  }
+
+  private isTemporaryFailure(error: unknown): boolean {
+    if (error == null) return false;
+    if (error instanceof ApiError) {
+      return error.status >= 500 || [408, 425, 429].includes(error.status);
+    }
+    // No HTTP status at all: the request never completed (offline, DNS, timeout).
+    return true;
   }
 
   setOfflineStateListener(listener: ((offline: boolean) => void) | null): void {
@@ -341,10 +352,19 @@ export class MobileAuthClient {
     } catch (error) {
       let failure = error;
       if (error instanceof ApiError && error.status === 401 && !path.endsWith("/auth/refresh")) {
+        this.lastRefreshFailure = null;
         try {
           if (await this.refresh()) return await this.api.request<T>(path, options);
         } catch (refreshError) {
           failure = refreshError;
+        }
+        // A refresh that failed for a temporary reason says nothing about the
+        // session: the access token may simply have expired while the server
+        // was unavailable. Report that temporary cause instead of the original
+        // 401 so callers keep the saved credentials and can present the cached
+        // identity instead of treating an outage as a signed-out user.
+        if (failure === error && this.isTemporaryFailure(this.lastRefreshFailure)) {
+          failure = this.lastRefreshFailure;
         }
       }
       const normalized = await this.envelopeError(failure);

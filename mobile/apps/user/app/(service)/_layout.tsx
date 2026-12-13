@@ -1,7 +1,5 @@
 import React from "react";
-import { Pressable, Text, View } from "react-native";
 import { Stack } from "expo-router";
-import { palette } from "@afcon360/mobile-ui";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { PamojaLoader } from "../../src/components/PamojaLoader";
 
@@ -24,13 +22,16 @@ import { PamojaLoader } from "../../src/components/PamojaLoader";
  * public pages stay open to everyone.
  */
 export default function UserServiceRoutes() {
-  const { user, loading, restoreError, retryRestoreSession } = useAuth();
+  const { user, loading } = useAuth();
 
   if (loading) {
     return <PamojaLoader />;
   }
 
-  if (restoreError) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: palette.canvas }}><Text style={{ color: palette.ink, textAlign: "center", lineHeight: 22 }}>{restoreError}</Text><Pressable accessibilityRole="button" onPress={() => void retryRestoreSession()} style={{ marginTop: 16, padding: 14, backgroundColor: palette.green, borderRadius: 10 }}><Text style={{ color: "#FFFFFF", fontWeight: "800" }}>Retry saved session</Text></Pressable></View>;
+  // A failed session check is not a dead end here either: the four public pages
+  // stay open, and the signed-in-only routes below already redirect to /login
+  // through the guard, which mounts the sign-in screen with the restore notice
+  // and the retry action. Nothing here clears the saved credentials.
 
   return (
     <Stack screenOptions={{ headerShown: false }}>

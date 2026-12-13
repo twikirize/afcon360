@@ -15,7 +15,9 @@
     "user:typecheck": "pnpm --filter @afcon360/user-app typecheck",
     "driver:typecheck": "pnpm --filter @afcon360/driver-app typecheck",
     "typecheck": "pnpm user:typecheck && pnpm driver:typecheck",
-    "navigation:check": "node scripts/check-navigation-contracts.mjs"
+    "navigation:check": "node scripts/check-navigation-contracts.mjs",
+    "map-assets:vendor": "node scripts/vendor-leaflet.mjs",
+    "map-assets:check": "node scripts/vendor-leaflet.mjs --check"
   },
   "devDependencies": {
     "expo-doctor": "^1.21.8"
