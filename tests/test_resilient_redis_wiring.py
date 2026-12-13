@@ -579,3 +579,114 @@ def test_mobile_money_webhook_keeps_completed_intent_for_safe_replay(monkeypatch
     assert second["already_processed"] is True
     assert stored["status"] == "completed"
     assert wallet.deposit_calls == 1
+
+
+def test_flutterwave_persists_intent_before_provider_and_survives_enrichment_failure(
+    monkeypatch,
+):
+    import app.wallet.payments.flutterwave as flutterwave_module
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.flutterwave import FlutterwaveService
+    from app.wallet.services import deposit_intent
+
+    app = Flask(__name__)
+    app.config["FLUTTERWAVE_BASE_URL"] = "https://provider.invalid"
+    app.config["FLUTTERWAVE_SECRET_KEY"] = "test-only-secret"
+    sequence = []
+    save_count = {"value": 0}
+
+    class Wallet:
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+    def save_intent(reference, data, ttl=deposit_intent.INTENT_TTL_SECONDS):
+        save_count["value"] += 1
+        sequence.append("intent")
+        if save_count["value"] == 2:
+            raise RuntimeError("redis connection refused after provider acceptance")
+        assert data["reference"] == reference
+
+    class ProviderResponse:
+        status_code = 201
+
+        def json(self):
+            return {
+                "status": "success",
+                "data": {
+                    "link": "https://checkout.flutterwave.com/hosted/accepted",
+                    "reference": "provider-ref-1",
+                },
+            }
+
+    def provider_post(*args, **kwargs):
+        sequence.append("provider")
+        assert sequence == ["intent", "provider"]
+        assert kwargs["json"]["tx_ref"] == "FW-public-reference"
+        return ProviderResponse()
+
+    service = FlutterwaveService.__new__(FlutterwaveService)
+    service.wallet_service = Wallet()
+
+    monkeypatch.setattr(deposit_intent, "save_deposit_intent", save_intent)
+    monkeypatch.setattr(AuditService, "financial", staticmethod(lambda **kwargs: None))
+    monkeypatch.setattr(flutterwave_module.requests, "post", provider_post)
+
+    with app.test_request_context("/wallet/deposit", method="POST"):
+        result = service.initiate_deposit(
+            user_id=7,
+            account_id="account-7",
+            amount=Decimal("1000"),
+            currency="UGX",
+            payment_method="mobilemoney",
+            redirect_url="https://pamoja.space/callback",
+            idempotency_key="FW-public-reference",
+        )
+
+    assert sequence == ["intent", "provider", "intent"]
+    assert result["success"] is True
+    assert result["status"] == "pending"
+    assert result["authorization_url"] == "https://checkout.flutterwave.com/hosted/accepted"
+
+
+def test_flutterwave_does_not_call_provider_when_initial_intent_write_fails(monkeypatch):
+    import app.wallet.payments.flutterwave as flutterwave_module
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.flutterwave import FlutterwaveService
+    from app.wallet.services import deposit_intent
+
+    app = Flask(__name__)
+    app.config["FLUTTERWAVE_BASE_URL"] = "https://provider.invalid"
+    app.config["FLUTTERWAVE_SECRET_KEY"] = "test-only-secret"
+    provider_calls = []
+
+    class Wallet:
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+    service = FlutterwaveService.__new__(FlutterwaveService)
+    service.wallet_service = Wallet()
+
+    def fail_save(*args, **kwargs):
+        raise RuntimeError("redis connection refused")
+
+    monkeypatch.setattr(deposit_intent, "save_deposit_intent", fail_save)
+    monkeypatch.setattr(AuditService, "financial", staticmethod(lambda **kwargs: None))
+    monkeypatch.setattr(
+        flutterwave_module.requests,
+        "post",
+        lambda *args, **kwargs: provider_calls.append(True),
+    )
+
+    with app.test_request_context("/wallet/deposit", method="POST"):
+        result = service.initiate_deposit(
+            user_id=7,
+            account_id="account-7",
+            amount=Decimal("1000"),
+            currency="UGX",
+            payment_method="mobilemoney",
+            redirect_url="https://pamoja.space/callback",
+            idempotency_key="FW-no-redis-reference",
+        )
+
+    assert result["success"] is False
+    assert provider_calls == []
