@@ -897,7 +897,7 @@ def login():
     # Shared IP throttle is best-effort during Redis outage; per-account
     # lockout remains authoritative in PostgreSQL. Use the fast client so a
     # missing broker/cache cannot stall a login request for 30 seconds.
-    login_rate_client = redis_client.optional_cache_client
+    login_rate_client = getattr(redis_client, "optional_cache_client", redis_client)
 
     if request.method == "POST":
         # Do not carry a successful second-factor marker between login attempts.
