@@ -444,8 +444,6 @@ class NotificationService:
                 notification.status = NotificationStatus.PENDING
                 notification.scheduled_for = None
                 notification.link = link
-                if idempotency_digest:
-                    notification.idempotency_key = idempotency_digest
             else:
                 # Keep the historical external_id for provider correlation and
                 # SMTP Message-ID compatibility. The new column is the
@@ -499,38 +497,38 @@ class NotificationService:
                                 )
                                 if notification is None:
                                     raise
-                            idempotent_retry = notification is not None
+                    idempotent_retry = notification is not None
 
-                    if notification is None:
-                        # The unique index arbitrates concurrent first
-                        # deliveries. A savepoint leaves the outer transaction
-                        # usable when another worker wins the insert race.
-                        _primary = NotificationChannel.IN_APP
-                        if len(channels) == 1:
-                            try:
-                                _primary = NotificationChannel(channels[0])
-                            except ValueError:
-                                _primary = NotificationChannel.EMAIL
+                if notification is None:
+                    # Create only one row per recipient-scoped digest. The
+                    # unique index arbitrates concurrent first deliveries.
+                    _primary = NotificationChannel.IN_APP
+                    if len(channels) == 1:
+                        try:
+                            _primary = NotificationChannel(channels[0])
+                        except ValueError:
+                            _primary = NotificationChannel.EMAIL
 
-                        candidate = Notification(
-                            user_id=user_id,
-                            email=recipient_email,
-                            phone=recipient_phone,
-                            type=notification_type,
-                            module=cls._resolve_module(module, notification_type),
-                            channel=_primary,
-                            context=data or context or {},
-                            subject=title,
-                            body=message,
-                            priority=priority,
-                            status=NotificationStatus.PENDING,
-                            scheduled_for=None,
-                            attempts=0,
-                            external_id=legacy_external_id,
-                            idempotency_key=idempotency_digest,
-                            link=link,
-                            is_read=False,
-                        )
+                    candidate = Notification(
+                        user_id=user_id,
+                        email=recipient_email,
+                        phone=recipient_phone,
+                        type=notification_type,
+                        module=cls._resolve_module(module, notification_type),
+                        channel=_primary,
+                        context=data or context or {},
+                        subject=title,
+                        body=message,
+                        priority=priority,
+                        status=NotificationStatus.PENDING,
+                        scheduled_for=None,
+                        attempts=0,
+                        external_id=legacy_external_id,
+                        idempotency_key=idempotency_digest,
+                        link=link,
+                        is_read=False,
+                    )
+                    if idempotency_digest:
                         try:
                             with db.session.begin_nested():
                                 db.session.add(candidate)
@@ -547,36 +545,11 @@ class NotificationService:
                                 raise
                             idempotent_retry = True
                     else:
-                        idempotent_retry = True
-                else:
-                    _primary = NotificationChannel.IN_APP
-                    if len(channels) == 1:
-                        try:
-                            _primary = NotificationChannel(channels[0])
-                        except ValueError:
-                            # Future custom channel (e.g. 'mailgun_email').
-                            _primary = NotificationChannel.EMAIL
-
-                    notification = Notification(
-                        user_id=user_id,
-                        email=recipient_email,
-                        phone=recipient_phone,
-                        type=notification_type,
-                        module=cls._resolve_module(module, notification_type),
-                        channel=_primary,
-                        context=data or context or {},
-                        subject=title,
-                        body=message,
-                        priority=priority,
-                        status=NotificationStatus.PENDING,
-                        scheduled_for=None,
-                        attempts=0,
-                        external_id=legacy_external_id,
-                        link=link,
-                        is_read=False,
-                    )
-                    db.session.add(notification)
-                    db.session.flush()
+                        db.session.add(candidate)
+                        db.session.flush()
+                        notification = candidate
+                elif idempotency_digest:
+                    idempotent_retry = True
 
             # A completed idempotent replay is read-only. Do not contact
             # external providers again or demote an already-read inbox item.
