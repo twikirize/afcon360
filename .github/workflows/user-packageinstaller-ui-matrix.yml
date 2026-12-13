@@ -325,22 +325,27 @@ jobs:
         include:
           - android-label: "13 / API 33"
             api-level: "33"
+            expected-api: "33"
             system-image-api-level: "33"
             target: google_apis
           - android-label: "14 / API 34"
             api-level: "34"
+            expected-api: "34"
             system-image-api-level: "34"
             target: google_apis
           - android-label: "15 / API 35"
             api-level: "35"
+            expected-api: "35"
             system-image-api-level: "35"
             target: google_apis
           - android-label: "16 / API 36"
             api-level: "36"
+            expected-api: "36"
             system-image-api-level: "36"
             target: google_apis
           - android-label: "17 / API 37"
             api-level: "37.0"
+            expected-api: "37"
             system-image-api-level: "37.0"
             target: default
 
@@ -362,7 +367,7 @@ jobs:
 
       - name: Resolve selected User emulator image path
         id: user-packageinstaller-image-location
-        if: matrix.api-level == '36' || matrix.api-level == '37'
+        if: matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0'
         shell: bash
         run: |
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -370,14 +375,14 @@ jobs:
 
       - name: Restore shared User API 36/37 emulator system image
         id: user-packageinstaller-image-cache
-        if: matrix.api-level == '36' || matrix.api-level == '37'
+        if: matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0'
         uses: actions/cache/restore@v5
         with:
           path: ${{ steps.user-packageinstaller-image-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target }}/x86_64
           key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target }}-x86_64
 
       - name: Install selected User API 36/37 emulator image
-        if: matrix.api-level == '36' || matrix.api-level == '37'
+        if: matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0'
         shell: bash
         run: |
           set -euo pipefail
@@ -390,7 +395,7 @@ jobs:
           "$SDKMANAGER" --list_installed | grep -F "$IMAGE"
 
       - name: Save User API 36/37 emulator image
-        if: (matrix.api-level == '36' || matrix.api-level == '37') && success() && steps.user-packageinstaller-image-cache.outputs.cache-hit != 'true'
+        if: (matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0') && success() && steps.user-packageinstaller-image-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         continue-on-error: true
         with:
@@ -427,7 +432,7 @@ jobs:
           emulator-boot-timeout: 900
           script: >-
             python mobile/scripts/verify-user-packageinstaller-ui.py
-            --expected-api ${{ matrix.api-level }}
+            --expected-api ${{ matrix.expected-api }}
             --old-apk packageinstaller-apks/AFCON360-User-1.0.0.apk
             --current-apk packageinstaller-apks/AFCON360-User-1.0.3.apk
             --upgrade-apk packageinstaller-apks/AFCON360-User-1.0.4.apk
@@ -437,7 +442,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: afcon360-user-packageinstaller-ui-${{ matrix.android-label }}
+          name: afcon360-user-packageinstaller-ui-api-${{ matrix.expected-api }}
           path: packageinstaller-ui-evidence/
           if-no-files-found: warn
           retention-days: 30
