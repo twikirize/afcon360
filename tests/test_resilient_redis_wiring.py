@@ -3,6 +3,7 @@
 import logging
 import time
 from datetime import timedelta
+from decimal import Decimal
 
 from unittest.mock import MagicMock
 
