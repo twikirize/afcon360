@@ -597,7 +597,7 @@ class MobileMoneyService:
         balance can never be inflated by a push the user never approved.
         """
         from app.wallet.services.deposit_intent import (
-            consume_deposit_intent, mark_deposit_intent_status
+            get_deposit_intent, mark_deposit_intent_status
         )
 
         # Validate Signature
@@ -614,13 +614,24 @@ class MobileMoneyService:
                 or (payload.get('data') or {}).get('tx_ref')
             )
 
-            # Resolve the pending intent created at initiation.
-            intent = consume_deposit_intent(reference) if reference else None
+            # Read, but do not consume, the intent until the wallet credit
+            # is committed. A provider may retry after a transient DB failure;
+            # retaining the intent allows the idempotent ledger request to finish.
+            intent = get_deposit_intent(reference) if reference else None
             if not intent:
                 current_app.logger.warning(
                     f"Mobile money webhook: no pending intent for reference {reference}"
                 )
                 return {'success': False, 'error': 'Unknown or expired deposit reference'}
+
+            if intent.get("status") == "completed":
+                return {
+                    "success": True,
+                    "message": "Mobile money deposit already completed",
+                    "reference": reference,
+                    "account_id": str(intent["account_id"]),
+                    "already_processed": True,
+                }
 
             account_id = intent['account_id']
             user_id = intent['user_id']
