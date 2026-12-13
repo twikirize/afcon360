@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
       - "mobile/scripts/verify-user-packageinstaller-ui.py"
+      - "mobile/scripts/packageinstaller-harness/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
@@ -286,6 +287,60 @@ jobs:
             ~/.gradle/wrapper
           key: afcon360-user-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/user/package.json', 'mobile/apps/user/app.config.ts', 'mobile/apps/user/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
 
+      - name: Build app-owned PackageInstaller content-provider harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ANDROID_JAR="$SDK/platforms/android-37.0/android.jar"
+          BUILD_TOOLS="$SDK/build-tools/37.0.0"
+          SOURCE="mobile/scripts/packageinstaller-harness"
+          BUILD="$RUNNER_TEMP/packageinstaller-harness"
+          UNSIGNED="$BUILD/harness-unsigned.apk"
+          KEYSTORE="$RUNNER_TEMP/packageinstaller-harness.jks"
+          FIXTURE="packageinstaller-apks/AFCON360-PackageInstaller-Harness.apk"
+          mkdir -p "$BUILD/classes" "$BUILD/dex" packageinstaller-apks
+          test -s "$ANDROID_JAR"
+          test -x "$BUILD_TOOLS/aapt"
+          test -x "$BUILD_TOOLS/d8"
+          test -x "$BUILD_TOOLS/apksigner"
+
+          "$BUILD_TOOLS/aapt" package \
+            -f \
+            -M "$SOURCE/AndroidManifest.xml" \
+            -I "$ANDROID_JAR" \
+            -F "$UNSIGNED"
+
+          mapfile -t JAVA_SOURCES < <(find "$SOURCE" -type f -name '*.java' -print | sort)
+          test "${#JAVA_SOURCES[@]}" -eq 2
+          javac -source 8 -target 8 -classpath "$ANDROID_JAR" \
+            -d "$BUILD/classes" "${JAVA_SOURCES[@]}"
+          mapfile -t CLASS_FILES < <(find "$BUILD/classes" -type f -name '*.class' -print | sort)
+          test "${#CLASS_FILES[@]}" -ge 2
+          "$BUILD_TOOLS/d8" --min-api 23 --lib "$ANDROID_JAR" \
+            --output "$BUILD/dex" "${CLASS_FILES[@]}"
+          test -s "$BUILD/dex/classes.dex"
+          zip -q -j "$UNSIGNED" "$BUILD/dex/classes.dex"
+
+          keytool -genkeypair -noprompt \
+            -keystore "$KEYSTORE" \
+            -storepass changeit \
+            -keypass changeit \
+            -alias packageinstaller-harness \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=AFCON360 CI PackageInstaller Harness"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias packageinstaller-harness \
+            --ks-pass pass:changeit \
+            --key-pass pass:changeit \
+            --out "$FIXTURE" "$UNSIGNED"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$FIXTURE"
+          BADGING="$("$BUILD_TOOLS/aapt" dump badging "$FIXTURE")"
+          printf '%s\\n' "$BADGING" | grep -F "package: name='space.pamoja.ci.packageinstallerharness'"
+          printf '%s\\n' "$BADGING" | grep -F "versionName='1.0.0'"
+          echo "Built and verified the isolated, debuggable PackageInstaller URI-provider harness."
+          
       - name: Verify version, package and matching signatures
         shell: bash
         run: |
