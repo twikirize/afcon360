@@ -376,8 +376,9 @@ class NotificationService:
                 deliver in place. When supplied, no duplicate Notification row
                 is created; its lifecycle status is updated by this delivery.
             idempotency_key: Stable key for retried async deliveries. It is
-                persisted as ``external_id`` so a provider can suppress the
-                same logical message across retries.
+                stored as a recipient-scoped digest in the unique
+                ``Notification.idempotency_key`` column. The legacy
+                ``external_id`` remains available for provider correlation.
 
         Returns:
             Notification record or None on failure
@@ -451,7 +452,7 @@ class NotificationService:
                 # database uniqueness authority.
                 legacy_external_id = (
                     _legacy_notification_external_id(idempotency_key)
-                    if idempotency_key is not None
+                    if idempotency_digest
                     else str(uuid.uuid4())
                 )
 
