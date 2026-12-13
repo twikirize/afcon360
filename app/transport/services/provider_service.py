@@ -78,7 +78,11 @@ def _redis_lock(key: str, ttl: int = 10):
     acquired = False
     try:
         from app.extensions import redis_client
-        acquired = bool(redis_client.set(key, "1", nx=True, ex=ttl))
+        lock_client = getattr(redis_client, "optional_cache_client", redis_client)
+        acquired = bool(
+            lock_client is not None
+            and lock_client.set(key, "1", nx=True, ex=ttl)
+        )
     except Exception:
         acquired = False
     try:
@@ -87,7 +91,9 @@ def _redis_lock(key: str, ttl: int = 10):
         if acquired:
             try:
                 from app.extensions import redis_client
-                redis_client.delete(key)
+                lock_client = getattr(redis_client, "optional_cache_client", redis_client)
+                if lock_client is not None:
+                    lock_client.delete(key)
             except Exception:
                 pass
 
