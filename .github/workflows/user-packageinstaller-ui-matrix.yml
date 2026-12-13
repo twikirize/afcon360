@@ -274,7 +274,7 @@ jobs:
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
           EXPO_PUBLIC_API_BASE_URL: "http://127.0.0.1:5000"
-        run: ./gradlew --no-daemon --build-cache --stacktrace clean assembleRelease
+        run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
       - name: Save User Gradle dependency and task cache
         if: success() && steps.user-packageinstaller-gradle-cache.outputs.cache-hit != 'true'
