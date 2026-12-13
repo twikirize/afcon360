@@ -123,13 +123,12 @@ _memory_store = _MemoryStore()
 
 
 def _redis():
-    """Return a live Redis client, or ``None`` to use the memory fallback."""
+    """Return the short-timeout Redis client, or None when it is unavailable."""
     try:
         from app.extensions import redis_client
-        client = redis_client.client
-        return client
+        return redis_client.optional_cache_client
     except Exception as e:
-        logger.debug("Redis unavailable, using in-memory auth store: %s", e)
+        logger.debug("Redis unavailable, using the configured auth-store policy: %s", e)
         return None
 
 
