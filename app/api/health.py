@@ -49,7 +49,7 @@ def ready():
         if not REDIS_AVAILABLE:
             redis_state = "disabled"
         else:
-            health_client = redis_client.optional_cache_client
+            health_client = getattr(redis_client, "optional_cache_client", redis_client)
             if health_client is None:
                 redis_state = "unavailable"
             else:
