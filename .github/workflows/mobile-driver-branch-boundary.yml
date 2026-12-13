@@ -1,0 +1,63 @@
+name: Driver branch boundary
+
+on:
+  pull_request_target:
+    branches:
+      - feat/native-driver-app-integration-20261108
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: driver-branch-boundary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  keep-driver-line-isolated:
+    name: Prevent User and website/backend work entering Driver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect changed paths using the trusted base workflow
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          files="$(gh api --paginate --jq '.[].filename' \
+            "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100")"
+
+          blocked=()
+          while IFS= read -r path; do
+            [[ -n "${path}" ]] || continue
+            case "${path}" in
+              mobile/apps/driver/*)
+                ;;
+              mobile/packages/*|mobile/package.json|mobile/pnpm-lock.yaml|mobile/pnpm-workspace.yaml|mobile/.npmrc|.easignore)
+                ;;
+              mobile/scripts/*driver*|mobile/scripts/check-navigation-contracts.mjs)
+                ;;
+              mobile/docs/driver-*|mobile/docs/backend-contracts.md|mobile/docs/api-inventory.md|mobile/docs/release-gates.md|mobile/AGENTS.md|mobile/README.md|mobile/DEVELOPMENT_WORKFLOW.md)
+                ;;
+              .github/workflows/mobile-driver-*.yml|.github/workflows/mobile-preview-apk.yml|.github/workflows/mobile-workspace.yml|.github/workflows/driver-branch-boundary.yml)
+                ;;
+              *)
+                blocked+=("${path}")
+                ;;
+            esac
+          done <<< "${files}"
+
+          if (("${#blocked[@]}" > 0)); then
+            printf 'Out-of-scope path: %s\n' "${blocked[@]}"
+            message="This PR has been closed by the Driver branch-boundary guard. The Driver canonical branch accepts Driver-app source, its Driver-owned tests/workflows, and explicitly shared mobile packages only. User-app source, website/backend code, migrations, server configuration and unrelated files must be submitted to their own canonical line. Keep User changes on feat/native-user-app-integration-20261108 and website/backend changes on main. No files were merged."
+            gh api --method POST "repos/${REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="${message}"
+            gh api --method PATCH "repos/${REPOSITORY}/pulls/${PR_NUMBER}" -f state=closed
+            echo "::error title=Driver branch boundary::Out-of-scope paths were detected. The PR was commented on and closed."
+            exit 1
+          fi
+
+          echo "PASS: this PR contains only Driver-owned files and approved shared mobile workspace paths."
