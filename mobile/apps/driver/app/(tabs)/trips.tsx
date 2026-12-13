@@ -1,5 +1,5 @@
-import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Pressable, Text, View } from "react-native";
+import React, { useCallback, useState, useRef } from "react";
+import { ActivityIndicator, Alert, AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   ActionButton,
   AppScreen,
@@ -12,6 +12,7 @@ import {
 } from "@afcon360/mobile-ui";
 import { useFocusEffect } from "expo-router";
 import { authClient } from "../../src/services/api";
+import { useResilientRealtime } from "../../src/hooks/useResilientRealtime";
 import { DriverTripRoutePanel } from "../../src/map/DriverTripRoutePanel";
 
 type ActiveTrip = {
@@ -179,6 +180,10 @@ export default function Trips() {
     }
   }, []);
 
+  // Resilient realtime: HTTP polling fallback when Socket.IO degrades.
+  const socketRef = useRef<any>(null);
+  const { isDegraded } = useResilientRealtime(socketRef, 12000, load);
+
   const loadHistory = useCallback(async (scope: TripHistoryScope) => {
     setHistoryLoading(true);
     setHistoryLoaded(false);
@@ -344,6 +349,12 @@ export default function Trips() {
         title="Your assigned work."
         description="Follow each server-confirmed trip step, review upcoming work and revisit completed trips."
       />
+      {/* Subtle non-blocking banner when realtime connectivity is degraded */}
+      {isDegraded ? (
+        <View style={styles.degradedBanner}>
+          <Text style={styles.degradedBannerText}>Live update timeout — Refreshing status...</Text>
+        </View>
+      ) : null}
       <Panel>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
           <SectionTitle>Current trip</SectionTitle>
@@ -539,3 +550,19 @@ export default function Trips() {
     </AppScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  degradedBanner: {
+    backgroundColor: palette.warningSoft,
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    marginBottom: 12
+  },
+  degradedBannerText: {
+    color: palette.ink,
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center"
+  }
+});
