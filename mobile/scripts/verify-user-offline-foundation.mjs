@@ -97,7 +97,17 @@ const checks = [
   ["Generated native projects are excluded from Git and EAS archives", /\/mobile\/apps\/user\/android\//.test(read("../.gitignore")) && /\/mobile\/apps\/user\/android\//.test(read("../.easignore"))],
   ["Signed APK metadata parser is self-tested before builds and checks package/version/SDK identity", read("scripts/verify-user-dev-apk-metadata.mjs").includes("targetSdk must be at least 36") && read("../.github/workflows/mobile-workspace.yml").includes("verify-user-dev-apk-metadata.mjs --self-test") && read("../.github/workflows/mobile-workspace.yml").includes("verify-user-dev-apk-metadata.mjs \"$RUNNER_TEMP/afcon360-user-dev-badging.txt\" \"$EXPECTED_VERSION_NAME\"")],
   ["Explicit Metro APK verification-recipe changes request one gated candidate requalification", /^\s*AFCON360_USER_DEV_APK_RECIPE_VERSION: "v\d+"$/m.test(read("../.github/workflows/mobile-workspace.yml")) && read("../.github/workflows/mobile-workspace.yml").includes("outputs.dev_apk_recipe == \'true\'") && read("../.github/workflows/mobile-workspace.yml").includes("dev_apk_recipe = any(")],
-  ["E2E APK cache uses the v6 native-fingerprint key without legacy restore keys", /AFCON360_USER_E2E_APK_RECIPE_VERSION: "v6"/.test(read("../.github/workflows/mobile-workspace.yml")) && /Restore native-fingerprint-keyed User E2E APK[\s\S]*?key: \$\{\{ steps\.user-apk-key\.outputs\.key \}\}[\s\S]*?- name: Validate cached User APK/.test(read("../.github/workflows/mobile-workspace.yml")) && !/Restore native-fingerprint-keyed User E2E APK[\s\S]*?restore-keys:/.test(read("../.github/workflows/mobile-workspace.yml"))],
+  ["E2E APK cache uses the v6 native-fingerprint key without legacy restore keys", (() => {
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    const restoreStart = workflow.indexOf("      - name: Restore native-fingerprint-keyed User E2E APK");
+    const validateStart = workflow.indexOf("      - name: Validate cached User APK", restoreStart);
+    const cacheRestore = restoreStart >= 0 && validateStart > restoreStart
+      ? workflow.slice(restoreStart, validateStart)
+      : "";
+    return workflow.includes('AFCON360_USER_E2E_APK_RECIPE_VERSION: "v6"')
+      && cacheRestore.includes("key: ${{ steps.user-apk-key.outputs.key }}")
+      && !cacheRestore.includes("restore-keys:");
+  })()],
   ["Authenticated-journey APK is reused across OTA-only commits when the native fingerprint matches", /afcon360-user-e2e-apk-recipe-\$\{AFCON360_USER_E2E_APK_RECIPE_VERSION\}-native-\$FINGERPRINT/.test(read("../.github/workflows/mobile-workspace.yml")) && !/source-\$GITHUB_SHA/.test(read("../.github/workflows/mobile-workspace.yml")) && !/EXPECTED_SOURCE_COMMIT/.test(read("../.github/workflows/mobile-workspace.yml"))],
 
   ["CI parses PowerShell development helpers before APK-related validation", /Parse Windows User App development helpers/.test(read("../.github/workflows/mobile-workspace.yml")) && /Parser\]::ParseFile/.test(read("../.github/workflows/mobile-workspace.yml"))],

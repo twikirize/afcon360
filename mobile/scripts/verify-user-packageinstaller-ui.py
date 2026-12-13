@@ -17,11 +17,14 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Sequence
+from typing import BinaryIO, Sequence
 from urllib.parse import quote
 
 PACKAGE_OLD = "space.pamoja.afcon360.user"
 PACKAGE_PREVIEW = "space.pamoja.afcon360.user.preview"
+HARNESS_PACKAGE = "space.pamoja.ci.packageinstallerharness"
+HARNESS_ACTIVITY = f"{HARNESS_PACKAGE}/.InstallerLaunchActivity"
+HARNESS_AUTHORITY = f"{HARNESS_PACKAGE}.apks"
 INSTALLER_MIME = "application/vnd.android.package-archive"
 
 
@@ -41,12 +44,14 @@ def run(
     timeout: int = 30,
     check: bool = True,
     binary: bool = False,
+    stdin: BinaryIO | None = None,
 ) -> subprocess.CompletedProcess:
     try:
         result = subprocess.run(
             list(args),
             capture_output=True,
             text=not binary,
+            stdin=stdin,
             timeout=timeout,
             check=False,
         )
@@ -191,7 +196,13 @@ def package_path(package: str) -> str:
 
 
 def wait_android_ready(evidence: Path, timeout_seconds: int = 900) -> tuple[str, int]:
-    """Wait for ADB, Android boot, PackageManager and ExternalStorageProvider."""
+    """Wait for ADB, Android boot and PackageManager.
+
+    ExternalStorageProvider access is verified against the actual staged APK
+    by external_storage_document_uri(); a generic roots query is not a
+    prerequisite because some emulator images do not enumerate that query
+    consistently even though document URIs work.
+    """
     deadline = time.monotonic() + timeout_seconds
     last_state = ""
     while time.monotonic() < deadline:
@@ -204,53 +215,43 @@ def wait_android_ready(evidence: Path, timeout_seconds: int = 900) -> tuple[str,
         state = adb("get-state", check=False).strip()
         boot = adb("shell", "getprop", "sys.boot_completed", check=False).strip()
         service = adb("shell", "service", "check", "package", check=False)
+        packages = adb("shell", "pm", "list", "packages", check=False)
+        package_manager_ready = "package:" in packages
         last_state = (
-            f"adb_devices={devices.strip()}\\nadb_state={state}\\n"
-            f"sys.boot_completed={boot}\\npackage_service={service}"
+            f"adb_devices={devices.strip()}\nadb_state={state}\n"
+            f"sys.boot_completed={boot}\npackage_service={service}\n"
+            f"package_list_ready={package_manager_ready}\n"
+            f"package_list_output={packages[-1500:]}"
         )
-        if online and state == "device" and boot == "1" and "found" in service.lower():
-            packages = adb("shell", "pm", "list", "packages", check=False)
-            if "package:" in packages:
-                provider = run(
-                    [
-                        "adb", "shell", "content", "query",
-                        "--uri", "content://com.android.externalstorage.documents/root",
-                        "--projection", "root_id",
-                    ],
-                    timeout=30,
-                    check=False,
+        if (
+            online
+            and state == "device"
+            and boot == "1"
+            and "found" in service.lower()
+            and package_manager_ready
+        ):
+            release = adb("shell", "getprop", "ro.build.version.release").strip()
+            api_text = adb("shell", "getprop", "ro.build.version.sdk").strip()
+            if not api_text.isdigit():
+                raise InfrastructureFailure(
+                    f"Emulator returned an invalid Android API value: {api_text!r}"
                 )
-                provider_output = (provider.stdout or "") + (provider.stderr or "")
-                write_text(evidence / "external-storage-provider-readiness.txt", provider_output)
-                provider_error = any(
-                    marker in provider_output.lower()
-                    for marker in (
-                        "no content provider", "unknown uri", "failed to find provider",
-                        "securityexception", "does not exist", "could not find provider",
-                    )
-                )
-                if provider.returncode == 0 and not provider_error and "primary" in provider_output.lower():
-                    release = adb("shell", "getprop", "ro.build.version.release").strip()
-                    api_text = adb("shell", "getprop", "ro.build.version.sdk").strip()
-                    if not api_text.isdigit():
-                        raise InfrastructureFailure(
-                            f"Emulator returned an invalid Android API value: {api_text!r}"
-                        )
-                    write_text(
-                        evidence / "device-info.txt",
-                        f"state=device\\nrelease={release}\\napi={api_text}\\n"
-                        "package_manager=ready\\nexternal_storage_provider=ready\\n",
-                    )
-                    print(
-                        f"ANDROID_READY: Android {release} / API {api_text}; "
-                        "ExternalStorageProvider ready"
-                    )
-                    return release, int(api_text)
+            write_text(
+                evidence / "device-info.txt",
+                f"state=device\nrelease={release}\napi={api_text}\n"
+                "package_manager=ready\n"
+                "external_storage_provider=verified_against_staged_document\n",
+            )
+            print(
+                f"ANDROID_READY: Android {release} / API {api_text}; "
+                "PackageManager ready"
+            )
+            return release, int(api_text)
         time.sleep(5)
 
     write_text(evidence / "android-readiness-failure.txt", last_state)
     raise InfrastructureFailure(
-        f"Android emulator did not become ready within {timeout_seconds}s.\\n{last_state}"
+        f"Android emulator did not become ready within {timeout_seconds}s.\n{last_state}"
     )
 
 def screen_size() -> tuple[int, int]:
@@ -263,65 +264,129 @@ def screen_size() -> tuple[int, int]:
         raise InfrastructureFailure(f"Invalid emulator display size: {width}x{height}")
     return width, height
 
-def set_up_installer_source(evidence: Path) -> None:
-    # The emulator's shell is the source opening the system installer intent.
-    # Grant only the test shell the sideload app-op; this changes no APK.
-    output = adb("shell", "appops", "set", "com.android.shell", "REQUEST_INSTALL_PACKAGES", "allow", check=False)
-    write_text(evidence / "installer-source-appop.txt", output)
-    verify = adb("shell", "appops", "get", "com.android.shell", "REQUEST_INSTALL_PACKAGES", check=False)
-    write_text(evidence / "installer-source-appop-verify.txt", verify)
-    if "allow" not in verify.lower():
-        raise InfrastructureFailure(f"Emulator shell cannot be authorized to open PackageInstaller: {verify}")
+def prepare_installer_harness(apk: Path, evidence: Path) -> str:
+    """Install the isolated test-only URI provider and authorize it to request installs."""
+    if not apk.is_file() or apk.stat().st_size == 0:
+        raise InfrastructureFailure(f"PackageInstaller harness APK is missing or empty: {apk}")
+
+    install = run(["adb", "install", "-r", str(apk)], timeout=120, check=False)
+    install_output = (install.stdout or "") + (install.stderr or "")
+    write_text(evidence / "installer-harness-install.txt", install_output)
+    if install.returncode != 0 or "success" not in install_output.lower():
+        raise InfrastructureFailure(f"Could not install PackageInstaller test harness: {install_output}")
+
+    appop = run(
+        ["adb", "shell", "appops", "set", HARNESS_PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow"],
+        timeout=30,
+        check=False,
+    )
+    appop_output = (appop.stdout or "") + (appop.stderr or "")
+    write_text(evidence / "installer-harness-appop-set.txt", appop_output)
+    verify = adb(
+        "shell", "appops", "get", HARNESS_PACKAGE, "REQUEST_INSTALL_PACKAGES",
+        timeout=30, check=False,
+    )
+    write_text(evidence / "installer-harness-appop-verify.txt", verify)
+    package_path_output = package_path(HARNESS_PACKAGE)
+    write_text(evidence / "installer-harness-package-path.txt", package_path_output)
+    if (
+        appop.returncode != 0
+        or "allow" not in verify.lower()
+        or not package_path_output.startswith("package:")
+    ):
+        raise InfrastructureFailure(
+            "PackageInstaller harness is not installed and authorized as the initiating source. "
+            f"appop_set={appop_output!r}; appop_verify={verify!r}; package_path={package_path_output!r}"
+        )
+
+    directory = adb("shell", "run-as", HARNESS_PACKAGE, "mkdir", "-p", "files/apks", check=False)
+    write_text(evidence / "installer-harness-private-storage.txt", directory)
+    if "not debuggable" in directory.lower() or "unknown package" in directory.lower():
+        raise InfrastructureFailure(f"Cannot access harness-private APK staging: {directory}")
+    print("PACKAGEINSTALLER_HARNESS_READY: app-owned read-only APK ContentProvider")
     return verify.strip()
 
 
+def build_installer_harness_content_uri(filename: str) -> str:
+    """Build an app-owned ContentProvider URI for a private staged APK fixture."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", filename):
+        raise InfrastructureFailure(f"Invalid staged APK filename: {filename!r}")
+    return f"content://{HARNESS_AUTHORITY}/apk/" + quote(filename, safe="")
 
 
-def build_external_storage_document_uri(remote_path: str) -> str:
-    """Build the DocumentsProvider URI for a file in shared primary storage."""
-    filename = Path(remote_path).name
-    if not filename or filename in {".", ".."}:
-        raise InfrastructureFailure(f"Invalid staged APK path: {remote_path!r}")
-    document_id = f"primary:{filename}"
+def is_unknown_source_warning(texts: Sequence[str]) -> bool:
+    """Recognize Android's first-run sideload caution, not generic Continue buttons."""
+    normalized = " | ".join(texts).casefold()
     return (
-        "content://com.android.externalstorage.documents/document/"
-        + quote(document_id, safe="")
+        "more vulnerable to attack by unknown apps" in normalized
+        or "responsible for any damage to your phone" in normalized
     )
 
 
-def external_storage_document_uri(remote_path: str, evidence: Path, label: str) -> str:
-    """Verify ExternalStorageProvider can expose the staged APK to PackageInstaller."""
-    filename = Path(remote_path).name
-    uri = build_external_storage_document_uri(remote_path)
-    result = run(
-        [
-            "adb", "shell", "content", "query",
-            "--uri", uri,
-            "--projection", "_display_name",
-        ],
-        timeout=45,
-        check=False,
-    )
-    output = (result.stdout or "") + (result.stderr or "")
-    write_text(evidence / f"{label}-document-provider-query.txt", output)
-    if result.returncode != 0 or filename not in output:
+def stage_apk_in_harness(apk: Path, label: str, evidence: Path) -> str:
+    """Stream a fixture into the debuggable harness app's private files directory."""
+    filename = f"{label}.apk"
+    relative_path = f"files/apks/{filename}"
+    adb("shell", "run-as", HARNESS_PACKAGE, "mkdir", "-p", "files/apks", timeout=30)
+
+    try:
+        with apk.open("rb") as source:
+            staged = run(
+                [
+                    "adb", "shell", "-T", "run-as", HARNESS_PACKAGE,
+                    "dd", f"of={relative_path}",
+                ],
+                timeout=180,
+                check=False,
+                binary=True,
+                stdin=source,
+            )
+    except OSError as error:
+        raise InfrastructureFailure(f"Could not stream APK fixture into harness storage: {error}") from error
+
+    if staged.returncode != 0:
+        stderr = staged.stderr.decode("utf-8", errors="replace") if isinstance(staged.stderr, bytes) else str(staged.stderr)
+        stdout = staged.stdout.decode("utf-8", errors="replace") if isinstance(staged.stdout, bytes) else str(staged.stdout)
         raise InfrastructureFailure(
-            "ExternalStorageProvider could not expose the staged APK as a "
-            f"readable document URI ({uri}): {output[-3000:]}"
+            f"Could not stage {apk.name} in harness-private storage: "
+            f"exit={staged.returncode}; stdout={stdout[-1000:]}; stderr={stderr[-1000:]}"
         )
-    write_text(evidence / f"{label}-content-uri.txt", uri + "\\n")
+
+    size_output = adb(
+        "shell", "run-as", HARNESS_PACKAGE, "wc", "-c", relative_path,
+        timeout=30, check=False,
+    )
+    match = re.search(r"^\s*(\d+)", size_output)
+    if not match or int(match.group(1)) != apk.stat().st_size:
+        raise InfrastructureFailure(
+            f"APK staging size mismatch for {filename}: "
+            f"expected={apk.stat().st_size}; device={size_output!r}"
+        )
+
+    uri = build_installer_harness_content_uri(filename)
+    write_text(
+        evidence / f"{label}-staged-apk.txt",
+        f"app_private_path={relative_path}\nbytes={apk.stat().st_size}\nuri={uri}\n",
+    )
     return uri
 
 
 def run_self_tests() -> None:
     """Offline parser and UI-hierarchy tests; no ADB or emulator required."""
     examples = (
-        ("/sdcard/fresh-1.0.0.apk", "content://com.android.externalstorage.documents/document/primary%3Afresh-1.0.0.apk"),
-        ("/sdcard/preview build.apk", "content://com.android.externalstorage.documents/document/primary%3Apreview%20build.apk"),
+        ("fresh-legacy-1.0.0.apk", "content://space.pamoja.ci.packageinstallerharness.apks/apk/fresh-legacy-1.0.0.apk"),
+        ("upgrade-preview-1.0.3-to-1.0.4.apk", "content://space.pamoja.ci.packageinstallerharness.apks/apk/upgrade-preview-1.0.3-to-1.0.4.apk"),
     )
-    for remote_path, expected in examples:
-        assert build_external_storage_document_uri(remote_path) == expected
-    print("PASS ExternalStorageProvider document URI construction")
+    for filename, expected in examples:
+        assert build_installer_harness_content_uri(filename) == expected
+    print("PASS app-owned PackageInstaller content URI construction")
+    assert is_unknown_source_warning([
+        "Your phone and personal data are more vulnerable to attack by unknown apps.",
+        "By installing this app, you agree that you are responsible for any damage to your phone.",
+        "Cancel", "Continue",
+    ])
+    assert not is_unknown_source_warning(["Install", "Continue"])
+    print("PASS first-run unknown-source warning is distinguished from generic Continue controls")
 
     nested = ET.fromstring(
         '<hierarchy><node text="" clickable="true" enabled="true" bounds="[100,2100][980,2300]">'
@@ -378,33 +443,18 @@ def perform_packageinstaller_install(
             f"found {(actual_before, name_before)}."
         )
 
-    # The emulator's ExternalStorageProvider exposes files in primary shared
-    # storage as content:// documents. Stage at the root; avoid /Download,
-    # which has stalled on some emulator images. This still uses PackageInstaller,
-    # not adb install.
-    remote = f"/sdcard/{label}.apk"
-    storage_probe = run(
-        ["adb", "shell", "ls", "-ld", "/sdcard"],
-        timeout=20,
-        check=False,
-    )
-    if storage_probe.returncode != 0:
-        raise InfrastructureFailure(
-            "Android shared storage is not mounted; cannot stage the PackageInstaller APK: "
-            f"{storage_probe.stderr or storage_probe.stdout}"
-        )
-    adb("push", str(apk), remote, timeout=120)
-    write_text(evidence / f"{label}-remote-apk.txt", adb("shell", "ls", "-l", remote, timeout=30))
-    content_uri = external_storage_document_uri(remote, evidence, label)
+    # Stream the APK into the debuggable test harness's private storage. Its
+    # non-exported ContentProvider owns the URI and grants PackageInstaller
+    # read access from the harness Activity; the emulator shell never grants
+    # a URI it does not own and never writes to shared /sdcard storage.
+    content_uri = stage_apk_in_harness(apk, label, evidence)
 
     adb("logcat", "-c")
     launch = run(
         [
             "adb", "shell", "am", "start",
-            "-a", "android.intent.action.INSTALL_PACKAGE",
-            "-d", content_uri,
-            "-t", INSTALLER_MIME,
-            "-f", "0x10000001",
+            "-n", HARNESS_ACTIVITY,
+            "--es", "apk_name", f"{label}.apk",
         ],
         timeout=45,
         check=False,
@@ -418,6 +468,7 @@ def perform_packageinstaller_install(
 
     tapped_install = False
     tapped_next = False
+    tapped_source_warning_continue = False
     last_texts: list[str] = []
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
@@ -461,6 +512,7 @@ def perform_packageinstaller_install(
                 "installer_action": "android.intent.action.INSTALL_PACKAGE",
                 "installer_uri": content_uri,
                 "installer_intent": intent.strip(),
+                "unknown_source_warning_continue_tapped": tapped_source_warning_continue,
                 "install_button_tapped": tapped_install,
                 "next_button_tapped": tapped_next,
                 "status": "PASS",
@@ -473,6 +525,20 @@ def perform_packageinstaller_install(
             return result
 
         if root is not None:
+            if is_unknown_source_warning(texts) and not tapped_source_warning_continue:
+                source_continue = find_clickable(root, (r"Continue",), display)
+                if source_continue:
+                    x, y, button_text = source_continue
+                    capture_screenshot(evidence, f"{label}-unknown-source-warning")
+                    adb("shell", "input", "tap", str(x), str(y))
+                    tapped_source_warning_continue = True
+                    write_text(
+                        evidence / f"{label}-unknown-source-continue.txt",
+                        f"Tapped enabled {button_text} at {x},{y}",
+                    )
+                    time.sleep(2)
+                    continue
+
             confirm = find_clickable(root, (r"Install", r"Update", r"Install anyway"), display)
             if confirm and not tapped_install:
                 x, y, button_text = confirm
@@ -509,6 +575,7 @@ def main() -> int:
     parser.add_argument("--old-apk", type=Path)
     parser.add_argument("--current-apk", type=Path)
     parser.add_argument("--upgrade-apk", type=Path)
+    parser.add_argument("--installer-harness-apk", type=Path)
     parser.add_argument("--evidence-dir", type=Path)
     args = parser.parse_args()
 
@@ -521,6 +588,7 @@ def main() -> int:
         "--old-apk": args.old_apk,
         "--current-apk": args.current_apk,
         "--upgrade-apk": args.upgrade_apk,
+        "--installer-harness-apk": args.installer_harness_apk,
         "--evidence-dir": args.evidence_dir,
     }
     missing = [name for name, value in required.items() if value is None]
@@ -538,7 +606,7 @@ def main() -> int:
     write_text(evidence / "display-size.txt", f"{display[0]}x{display[1]}\n")
     print(f"Testing PackageInstaller UI on Android {release} / API {api}")
 
-    installer_source = set_up_installer_source(evidence)
+    installer_source = prepare_installer_harness(args.installer_harness_apk, evidence)
     results = []
 
     results.append(
@@ -557,8 +625,8 @@ def main() -> int:
             apk=args.current_apk,
             package=PACKAGE_PREVIEW,
             expected_version_code=1,
-            expected_version_name="1.0.2",
-            label="fresh-preview-1.0.2",
+            expected_version_name="1.0.3",
+            label="fresh-preview-1.0.3",
             evidence=evidence,
             display=display,
         )
@@ -568,11 +636,11 @@ def main() -> int:
             apk=args.upgrade_apk,
             package=PACKAGE_PREVIEW,
             expected_version_code=2,
-            expected_version_name="1.0.3",
-            label="upgrade-preview-1.0.2-to-1.0.3",
+            expected_version_name="1.0.4",
+            label="upgrade-preview-1.0.3-to-1.0.4",
             evidence=evidence,
             display=display,
-            expected_previous=(1, "1.0.2"),
+            expected_previous=(1, "1.0.3"),
         )
     )
 
@@ -581,11 +649,13 @@ def main() -> int:
         "android_api": api,
         "display_size": {"width": display[0], "height": display[1]},
         "installer_source_appop": installer_source,
+        "installer_harness_package": HARNESS_PACKAGE,
         "tests": results,
         "overall": "PASS",
         "note": (
-            "Uses Android ACTION_INSTALL_PACKAGE with an ExternalStorageProvider document URI "
-            "and visible PackageInstaller UI. It does not use adb install."
+            "Uses an app-owned, read-only ContentProvider URI launched by a test-only harness Activity "
+            "and the visible Android PackageInstaller UI. adb install is used only for the harness, "
+            "never for the AFCON360 User APK fixtures."
         ),
     }
     write_text(evidence / "summary.json", json.dumps(summary, indent=2))

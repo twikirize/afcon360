@@ -156,6 +156,7 @@ def wait_for_text(
     """
     deadline = time.monotonic() + timeout
     last = ""
+    launcher_anr_wait_recoveries = 0
     while time.monotonic() < deadline:
         try:
             root = dump_tree()
@@ -166,6 +167,41 @@ def wait_for_text(
         if all(needle in last for needle in needles):
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
+
+        # A system ANR dialog can cover a healthy User app. Recover only the
+        # known Pixel Launcher overlay, and only while this User app process
+        # is still alive. Never choose "Close app" or weaken the expected UI
+        # assertion; if the process is gone or the overlay repeats, fail.
+        if "pixel launcher isn't responding" in last.casefold():
+            if launcher_anr_wait_recoveries >= 2:
+                raise AssertionError(
+                    f"Pixel Launcher kept becoming unresponsive while waiting for {label}. "
+                    f"User-app process was confirmed alive for the first recoveries. "
+                    f"Last visible hierarchy:\\n{last[:6000]}"
+                )
+            app_pid = run_adb("shell", "pidof", PACKAGE).strip()
+            if not app_pid:
+                raise AssertionError(
+                    f"Pixel Launcher showed an ANR while waiting for {label}, but the "
+                    "AFCON360 User app process was not running; refusing to dismiss it."
+                )
+            try:
+                tap_text("Wait", timeout=4)
+            except Exception as error:
+                raise AssertionError(
+                    f"Pixel Launcher ANR overlay appeared while AFCON360 User process "
+                    f"{app_pid} was alive, but its Wait action could not be safely selected: {error}"
+                ) from error
+            launcher_anr_wait_recoveries += 1
+            print(
+                "ANDROID_SYSTEM_OVERLAY_RECOVERY: selected Pixel Launcher Wait; "
+                f"AFCON360 User process remains alive (pid={app_pid}), "
+                f"recovery={launcher_anr_wait_recoveries}/2.",
+                flush=True,
+            )
+            time.sleep(1)
+            continue
+
         if resolve_location_prompt and resolve_android_location_prompt(root):
             # The sheet owned the window, so this hierarchy proved nothing about
             # the app screen. Take a fresh one immediately.
