@@ -551,15 +551,6 @@ class NotificationService:
                 elif idempotency_digest:
                     idempotent_retry = True
 
-            # A completed idempotent replay is read-only. Do not contact
-            # external providers again or demote an already-read inbox item.
-            if idempotent_retry and notification.status in (
-                NotificationStatus.DELIVERED,
-                NotificationStatus.READ,
-            ):
-                db.session.commit()
-                return notification
-
             successful_channels = set()
             if idempotent_retry:
                 successful_channels = {
@@ -571,6 +562,28 @@ class NotificationService:
                     )
                     .all()
                 }
+
+                # A delivered row is complete. A READ row may have been read
+                # while one external channel was still pending, so only treat
+                # it as complete when every requested logical channel has a
+                # recorded success (OCI email may be satisfied by SMTP fallback).
+                all_requested_channels_succeeded = all(
+                    any(
+                        completed_channel in successful_channels
+                        for completed_channel in (
+                            [channel_name, "email"]
+                            if channel_name == "oci_email"
+                            else [channel_name]
+                        )
+                    )
+                    for channel_name in channels
+                )
+                if notification.status == NotificationStatus.DELIVERED or (
+                    notification.status == NotificationStatus.READ
+                    and all_requested_channels_succeeded
+                ):
+                    db.session.commit()
+                    return notification
 
             # Deliver via each channel
             results = []
