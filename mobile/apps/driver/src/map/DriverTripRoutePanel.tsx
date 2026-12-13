@@ -374,7 +374,6 @@ export function DriverTripRoutePanel({
       <ActionButton
         label={loading ? "Refreshing routes…" : "Refresh passenger route"}
         disabled={loading}
-        variant="secondary"
         onPress={() => { void refreshRoutes(); }}
       />
     </Panel>
