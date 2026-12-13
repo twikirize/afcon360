@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import requests
+import logging
 from decimal import Decimal
 from flask import current_app
 
@@ -21,6 +22,9 @@ from app.wallet.models.transaction import TransactionModel, TransactionStatus, T
 from app.wallet.services.wallet_service import WalletService
 from app.wallet.services.provider_config_resolver import ProviderConfigResolver
 from app.wallet.enums import PaymentProvider, PaymentMethod
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
