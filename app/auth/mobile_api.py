@@ -3455,8 +3455,17 @@ def mobile_wallet_deposit_start():
     # Prevent concurrent native retries from creating multiple hosted checkouts.
     lock_key = f"wallet:native-deposit:init:{reference}"
     lock_token = secrets.token_urlsafe(24)
+    # Native checkout deduplication is shared state, not a process-local lock.
+    # Use the short-timeout client and fail closed before any provider request.
+    lock_client = getattr(redis_client, "optional_cache_client", redis_client)
+    if lock_client is None:
+        return _error(
+            "deposit_service_unavailable",
+            "AFCON360 could not securely start a deposit. Please try again.",
+            503,
+        )
     try:
-        if not redis_client or not redis_client.set(lock_key, lock_token, ex=60, nx=True):
+        if not lock_client.set(lock_key, lock_token, ex=60, nx=True):
             return _error("deposit_request_in_progress", "This deposit request is already being prepared. Please check its status.", 409)
     except Exception:
         logger.exception("Native wallet deposit idempotency lock unavailable")
@@ -3533,7 +3542,7 @@ def mobile_wallet_deposit_start():
         # Compare-and-delete so an expired lock acquired by a later request is
         # never deleted by this request.
         try:
-            redis_client.eval(
+            lock_client.eval(
                 "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
                 1,
                 lock_key,
