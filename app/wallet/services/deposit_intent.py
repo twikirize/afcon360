@@ -27,10 +27,15 @@ from app.extensions import redis_client
 
 INTENT_TTL_SECONDS = 1800  # 30 minutes
 INTENT_KEY_PREFIX = "wallet:deposit_intent"
+PROVIDER_REFERENCE_KEY_PREFIX = "wallet:deposit_provider_reference"
 
 
 def _key(reference: str) -> str:
     return f"{INTENT_KEY_PREFIX}:{reference}"
+
+
+def _provider_reference_key(reference: str) -> str:
+    return f"{PROVIDER_REFERENCE_KEY_PREFIX}:{reference}"
 
 
 _CONSUME_INTENT_SCRIPT = """
@@ -59,7 +64,16 @@ def save_deposit_intent(reference: str, data: Dict[str, Any],
                         ttl: int = INTENT_TTL_SECONDS) -> None:
     """Persist a pending deposit intent in Redis."""
     payload = json.dumps(data, default=str).encode("utf-8")
-    _client().setex(_key(reference), ttl, payload)
+    client = _client()
+    client.setex(_key(reference), ttl, payload)
+
+    provider_reference = data.get("provider_reference")
+    if provider_reference and str(provider_reference) != str(reference):
+        client.setex(
+            _provider_reference_key(str(provider_reference)),
+            ttl,
+            str(reference),
+        )
 
 
 def get_deposit_intent(reference: str) -> Optional[Dict[str, Any]]:
@@ -73,6 +87,22 @@ def get_deposit_intent(reference: str) -> Optional[Dict[str, Any]]:
         return json.loads(raw)
     except (ValueError, TypeError):
         return None
+
+
+def get_deposit_intent_by_provider_reference(
+    provider_reference: str,
+) -> Optional[Dict[str, Any]]:
+    """Resolve provider callback IDs to our own persisted intent reference."""
+    if not provider_reference:
+        return None
+    raw_reference = _client().get(
+        _provider_reference_key(str(provider_reference))
+    )
+    if not raw_reference:
+        return None
+    if isinstance(raw_reference, bytes):
+        raw_reference = raw_reference.decode("utf-8")
+    return get_deposit_intent(str(raw_reference))
 
 
 def consume_deposit_intent(reference: str) -> Optional[Dict[str, Any]]:
