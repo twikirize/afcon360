@@ -61,3 +61,10 @@ then prove internal Docker connectivity and real routes from `afcon360_web`.
 Derived from OpenStreetMap data, © OpenStreetMap contributors, available under
 the Open Database License (ODbL) 1.0:
 <https://www.openstreetmap.org/copyright>.
+
+## Release lifecycle
+
+Generated datasets are published as pre-release assets, not production releases.
+The build records its source snapshot and Valhalla image digest inside the package.
+A new build creates a separate timestamped export; it does not overwrite a prior
+dataset or trigger any server-side deployment.
