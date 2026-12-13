@@ -41,10 +41,16 @@ def _geo_cache_key(q: str) -> str:
     return "geo:geocode:v1:" + hashlib.sha1(norm.encode("utf-8")).hexdigest()
 
 
+def _geo_redis_client():
+    """Return the fast optional Redis client, accepting direct test doubles."""
+    from app.extensions import redis_client
+
+    return getattr(redis_client, "optional_cache_client", redis_client)
+
+
 def _geo_cache_get(key: str):
     try:
-        from app.extensions import redis_client
-        cache_client = redis_client.optional_cache_client
+        cache_client = _geo_redis_client()
         if cache_client is None:
             return None
         raw = cache_client.get(key)
@@ -55,8 +61,7 @@ def _geo_cache_get(key: str):
 
 def _geo_cache_set(key: str, value, empty: bool = False) -> None:
     try:
-        from app.extensions import redis_client
-        cache_client = redis_client.optional_cache_client
+        cache_client = _geo_redis_client()
         if cache_client is None:
             return
         ttl = 300 if empty else 86400
@@ -657,8 +662,7 @@ def location_stream(entity_type, public_ref):
             snapshot = None
 
     try:
-        from app.extensions import redis_client
-        cache_client = redis_client.optional_cache_client
+        cache_client = _geo_redis_client()
         if cache_client is None:
             raise RuntimeError("Shared Redis is unavailable")
         pubsub = cache_client.pubsub()
