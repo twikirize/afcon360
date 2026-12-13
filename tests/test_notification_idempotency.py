@@ -78,3 +78,128 @@ def test_message_id_strips_header_injection_and_wraps_once():
     )
     assert normalize_message_id("<already@wrapped>") == "<already@wrapped>"
     assert normalize_message_id("  ") is None
+
+
+def test_notification_model_has_unique_nullable_idempotency_index():
+    from app.notifications.models import Notification
+
+    index = next(
+        item for item in Notification.__table__.indexes
+        if item.name == "uq_notifications_idempotency_key"
+    )
+    assert index.unique is True
+    assert [column.name for column in index.columns] == ["idempotency_key"]
+
+
+def test_idempotency_digest_is_scoped_to_recipient():
+    from app.notifications.services import _notification_idempotency_digest
+
+    first = _notification_idempotency_digest(
+        "same-event", user_id=101, email="one@example.com"
+    )
+    retry = _notification_idempotency_digest(
+        "same-event", user_id=101, email="one@example.com"
+    )
+    other_recipient = _notification_idempotency_digest(
+        "same-event", user_id=202, email="two@example.com"
+    )
+
+    assert first == retry
+    assert first != other_recipient
+    assert len(first) == 64
+
+
+def test_notification_retry_reuses_row_and_only_retries_failed_channels(
+    app, db_session, monkeypatch
+):
+    import uuid
+
+    from app.identity.models.user import User
+    from app.notifications.models import (
+        Notification,
+        NotificationChannel,
+        NotificationModule,
+        NotificationStatus,
+        NotificationType,
+    )
+    from app.notifications.preferences import PreferenceService
+
+    user = User(
+        username=f"idem-{uuid.uuid4().hex[:10]}",
+        email=f"idem-{uuid.uuid4().hex[:10]}@example.com",
+        password_hash="test-hash",
+        is_verified=True,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.flush()
+
+    class SuccessfulInAppHandler:
+        def __init__(self):
+            self.calls = 0
+
+        def validate_recipient(self, recipient):
+            return bool(recipient.get("user_id"))
+
+        def deliver(self, notification, recipient):
+            self.calls += 1
+            return {"success": True, "response_code": 200}
+
+    class RetryEmailHandler:
+        def __init__(self):
+            self.calls = 0
+
+        def validate_recipient(self, recipient):
+            return bool(recipient.get("email"))
+
+        def deliver(self, notification, recipient):
+            self.calls += 1
+            if self.calls == 1:
+                return {"success": False, "error_code": "temporary", "response_code": 503}
+            return {"success": True, "external_id": "smtp-accepted", "response_code": 250}
+
+    in_app = SuccessfulInAppHandler()
+    email = RetryEmailHandler()
+
+    monkeypatch.setattr(
+        NotificationService,
+        "_resolve_delivery_zone",
+        lambda *args, **kwargs: ["in_app", "email"],
+    )
+    monkeypatch.setattr(
+        PreferenceService,
+        "is_allowed",
+        staticmethod(lambda *args, **kwargs: True),
+    )
+    monkeypatch.setitem(NotificationService.HANDLERS, "in_app", in_app)
+    monkeypatch.setitem(NotificationService.HANDLERS, "email", email)
+
+    send_args = {
+        "user_id": user.id,
+        "notification_type": NotificationType.SYSTEM_ALERT,
+        "title": "Idempotency test",
+        "message": "One logical notification, retried safely.",
+        "channels": ["in_app", "email"],
+        "module": NotificationModule.SYSTEM,
+        "idempotency_key": "test-event:retry-1",
+    }
+
+    first = NotificationService.send(**send_args)
+    assert first is not None
+    assert first.status == NotificationStatus.SENT
+    assert in_app.calls == 1
+    assert email.calls == 1
+
+    second = NotificationService.send(**send_args)
+    assert second is not None
+    assert second.id == first.id
+    assert second.status == NotificationStatus.DELIVERED
+    assert in_app.calls == 1  # already-successful channel was not sent twice
+    assert email.calls == 2  # only the previously failed channel was retried
+    assert Notification.query.filter_by(user_id=user.id).count() == 1
+
+    third = NotificationService.send(**send_args)
+    assert third is not None
+    assert third.id == first.id
+    assert in_app.calls == 1
+    assert email.calls == 2  # completed retries are read-only replays
