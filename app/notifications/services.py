@@ -77,7 +77,7 @@ def _notification_idempotency_digest(key, user_id, email=None, phone=None):
     else:
         recipient = "recipient:none"
 
-    material = f"notification-v1\\0{recipient}\\0{logical_key}"
+    material = chr(0).join(("notification-v1", recipient, logical_key))
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
