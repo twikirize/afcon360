@@ -218,5 +218,13 @@ def test_deployed_otp_storage_fails_closed_without_shared_redis(monkeypatch):
 
     with app.app_context():
         assert otp_store.store_set("otp:unit:login", "hashed", ttl=60) is False
+        assert otp_store.store_set_if_absent("otp:unit:login", "hashed", ttl=60) is False
         assert otp_store.store_get("otp:unit:login") is None
+        assert otp_store.store_delete("otp:unit:login") is False
+        assert otp_store.store_expire("otp:unit:login", 60) is False
         assert otp_store.store_compare_and_delete("otp:unit:login", "hashed") is False
+
+        with pytest.raises(RuntimeError, match="Required Redis"):
+            otp_store.store_incr("otp:unit:failures", ttl=60)
+        with pytest.raises(RuntimeError, match="Required Redis"):
+            otp_store.store_ttl("otp:unit:login")
