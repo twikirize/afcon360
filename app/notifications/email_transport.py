@@ -32,7 +32,26 @@ def _format_sender(value):
     return sender
 
 
-def send_smtp_email(*, recipient: str, subject: str, body: str, html: str = None) -> str:
+def normalize_message_id(value) -> str | None:
+    """Return a single RFC 5322 angle-bracketed Message-ID, or None.
+
+    Caller-supplied values are stripped of all whitespace (including CR/LF) so
+    header injection cannot break out of the field; the result is always
+    wrapped once in ``<...>``.
+    """
+    if not value:
+        return None
+    safe = "".join(str(value).split())
+    if not safe:
+        return None
+    if safe.startswith("<") and safe.endswith(">"):
+        return safe
+    return f"<{safe}>"
+
+
+def send_smtp_email(
+    *, recipient: str, subject: str, body: str, html: str = None, message_id: str = None
+) -> str:
     """Send one message using the active Owner-managed SMTP settings.
 
     The resolver reads the same PostgreSQL row from web and worker processes.
@@ -68,6 +87,9 @@ def send_smtp_email(*, recipient: str, subject: str, body: str, html: str = None
     message["Subject"] = str(subject or "AFCON360 notification")
     message["From"] = _format_sender(config.get("default_sender"))
     message["To"] = recipient
+    normalized_message_id = normalize_message_id(message_id)
+    if normalized_message_id:
+        message["Message-ID"] = normalized_message_id
     message.set_content(str(body or ""))
     if html:
         message.add_alternative(str(html), subtype="html")

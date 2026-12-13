@@ -7,12 +7,19 @@ Use this when you want to run something asynchronously but gracefully
 degrade if Celery/Redis is unavailable. DB must be working.
 """
 
+import logging
 import threading
 import time
 from functools import wraps
 from typing import Callable, Any, Optional, Dict
 
 from flask import current_app
+
+logger = logging.getLogger(__name__)
+
+# Hard cap on fallback threads so a Redis/Celery outage cannot exhaust a
+# 1 GB web process by creating one daemon thread per notification.
+_fallback_slots = threading.BoundedSemaphore(4)
 
 
 # Cache worker availability to avoid repeated broker pings
@@ -46,7 +53,13 @@ def celery_worker_available(force: bool = False) -> bool:
 
 
 def _run_in_thread(target_fn: Callable, app, *args, **kwargs):
-    """Run target_fn(*args, **kwargs) in a daemon thread with its own app context."""
+    """Run target_fn(*args, **kwargs) in a bounded daemon thread with app context."""
+    if not _fallback_slots.acquire(blocking=False):
+        logger.error(
+            "Async fallback saturated; dropping background delivery to protect the web process"
+        )
+        return False
+
     def _target():
         with app.app_context():
             try:
@@ -61,8 +74,10 @@ def _run_in_thread(target_fn: Callable, app, *args, **kwargs):
                     db.session.remove()
                 except Exception:
                     pass
+                _fallback_slots.release()
 
     threading.Thread(target=_target, name="async-fallback", daemon=True).start()
+    return True
 
 
 def with_app_context(fn: Callable) -> Callable:

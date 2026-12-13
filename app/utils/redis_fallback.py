@@ -299,14 +299,13 @@ class RedisFallbackManager:
     def get_fallback_cache(self):
         """Get or create fallback cache implementation."""
         if self._cache_fallback is None:
-            from flask_caching.backends.simple import SimpleCache
+            from flask_caching.backends.simplecache import SimpleCache
             self._cache_fallback = SimpleCache()
         return self._cache_fallback
     
     def get_fallback_session_store(self):
         """Get or create fallback session store."""
         if self._session_fallback is None:
-            from flask_session import SessionInterface
             import tempfile
             import os
             
@@ -361,6 +360,13 @@ class RedisFallbackManager:
             )
         return self._rate_limit_fallback
     
+    def reset_all(self) -> None:
+        """Reset every circuit breaker and re-enable optimistic health."""
+        for cb in self.circuit_breakers.values():
+            cb.reset()
+        self._redis_available = True
+        self._last_health_check = 0
+
     def get_status(self) -> dict:
         """Get comprehensive status for monitoring."""
         return {

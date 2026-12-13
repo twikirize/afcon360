@@ -58,7 +58,10 @@ def user_or_ip():
 limiter = Limiter(
     key_func=user_or_ip,
     default_limits=["2000 per day", "500 per hour"],
-    storage_options={"socket_connect_timeout": 30},
+    storage_options={
+        "socket_connect_timeout": 0.5,
+        "socket_timeout": 0.5,
+    },
     strategy="fixed-window",
 )
 

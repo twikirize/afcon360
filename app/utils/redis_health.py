@@ -2,93 +2,102 @@
 Redis Health Check & Monitoring Endpoints
 
 Adds /api/health/redis endpoint for monitoring Redis fallback status.
+
+The endpoint performs a live, short-timeout ping. Circuit-breaker state alone
+is not health: a breaker can still be closed for up to its failure threshold
+while Redis is already unreachable. A live ping is the only truthful signal.
 """
 
-from flask import Blueprint, jsonify, current_app
-from datetime import datetime
+import time
+from datetime import datetime, timezone
+
+from flask import Blueprint, current_app, jsonify
+from flask_login import current_user, login_required
 
 from app.utils.redis_fallback import redis_fallback
 
 redis_health_bp = Blueprint('redis_health', __name__, url_prefix='/api/health')
 
 
+def _live_ping():
+    """Ping Redis with the short-timeout client; never raise to the caller."""
+    from app.extensions import redis_client
+
+    client = redis_client.optional_cache_client
+    if client is None:
+        return False, None
+    started = time.perf_counter()
+    try:
+        client.ping()
+    except Exception:
+        return False, None
+    return True, round((time.perf_counter() - started) * 1000, 2)
+
+
+def _is_privileged() -> bool:
+    try:
+        return bool(
+            current_user.is_authenticated
+            and (
+                current_user.is_app_owner()
+                or current_user.has_global_role('super_admin')
+            )
+        )
+    except Exception:
+        return False
+
+
 @redis_health_bp.route('/redis')
 def redis_health():
     """
-    Redis fallback health check endpoint.
-    
+    Redis health check endpoint.
+
     Returns:
-    - 200: Redis fully available
-    - 503: Redis unavailable, fallbacks active
-    
-    Response includes circuit breaker states and fallback status.
+    - 200: Redis responds to a live ping
+    - 503: Redis is unavailable; cache/session/rate-limit fallbacks active
     """
+    live, latency_ms = _live_ping()
     status = redis_fallback.get_status()
     status.update({
         'redis_configured': bool(current_app.config.get('REDIS_URL')),
-        'timestamp': datetime.utcnow().isoformat() + 'Z',
+        'live_ping': {'ok': live, 'latency_ms': latency_ms},
+        'timestamp': datetime.now(timezone.utc).isoformat(),
         'environment': current_app.config.get('APP_ENV', 'unknown'),
     })
-    
-    # Determine overall health
+
     critical_circuits = ['cache', 'sessions', 'rate_limit', 'celery_broker']
-    all_healthy = all(
-        status['circuits'].get(c, {}).get('state') == 'closed' 
+    circuits_closed = all(
+        status['circuits'].get(c, {}).get('state') == 'closed'
         for c in critical_circuits
     )
-    
-    http_status = 200 if all_healthy else 503
-    
-    # Add human-readable summary
+    healthy = bool(live and circuits_closed)
+
     status['summary'] = {
-        'redis_healthy': all_healthy,
-        'fallbacks_active': any(
-            status['circuits'].get(c, {}).get('state') != 'closed' 
-            for c in critical_circuits
-        ),
-        'degraded_mode': not all_healthy,
+        'redis_healthy': healthy,
+        'fallbacks_active': not healthy,
+        'degraded_mode': not healthy,
     }
-    
-    return jsonify(status), http_status
+
+    return jsonify(status), (200 if healthy else 503)
 
 
 @redis_health_bp.route('/redis/circuits')
 def redis_circuits():
-    """Detailed circuit breaker status."""
-    status = redis_fallback.get_status()
-    return jsonify(status)
+    """Detailed circuit breaker status (no connection details)."""
+    return jsonify(redis_fallback.get_status())
 
 
 @redis_health_bp.route('/redis/test')
 def redis_test():
-    """Test Redis connectivity and fallback."""
-    from app.extensions import redis_client
-    from app.utils.redis_fallback import redis_fallback
-    
-    results = {}
-    
-    # Test direct Redis connection
-    if redis_client._url:
-        try:
-            client = redis_client.client
-            start = datetime.utcnow()
-            client.ping()
-            latency = (datetime.utcnow() - start).total_seconds() * 1000
-            results['direct_redis'] = {
-                'status': 'ok',
-                'latency_ms': round(latency, 2),
-            }
-            redis_fallback.circuit_breakers['general'].record_success()
-        except Exception as e:
-            results['direct_redis'] = {
-                'status': 'failed',
-                'error': str(e),
-            }
-            redis_fallback.circuit_breakers['general'].record_failure()
-    else:
-        results['direct_redis'] = {'status': 'not_configured'}
-    
-    # Test fallback cache
+    """Read-only Redis connectivity and local fallback cache test."""
+    live, latency_ms = _live_ping()
+    results = {
+        'direct_redis': {
+            'status': 'ok' if live else 'failed',
+            'latency_ms': latency_ms,
+        }
+    }
+
     try:
         fallback_cache = redis_fallback.get_fallback_cache()
         fallback_cache.set('health_test', 'ok', timeout=10)
@@ -96,49 +105,29 @@ def redis_test():
         results['fallback_cache'] = {
             'status': 'ok' if value == 'ok' else 'failed',
         }
-    except Exception as e:
-        results['fallback_cache'] = {'status': 'failed', 'error': str(e)}
-    
-    # Test database broker
-    try:
-        from app.utils.celery_db_broker import get_database_broker
-        db_broker = get_database_broker(current_app)
-        db_broker.publish('health_test', {'test': 'ok'})
-        messages = db_broker.consume('health_test')
-        results['database_broker'] = {
-            'status': 'ok' if messages else 'empty',
-            'messages_received': len(messages),
+    except Exception as exc:
+        results['fallback_cache'] = {
+            'status': 'failed',
+            'error_type': type(exc).__name__,
         }
-    except Exception as e:
-        results['database_broker'] = {'status': 'failed', 'error': str(e)}
-    
+
     return jsonify({
         'tests': results,
         'circuits': redis_fallback.get_status()['circuits'],
-        'timestamp': datetime.utcnow().isoformat() + 'Z',
-    })
+        'timestamp': datetime.now(timezone.utc).isoformat(),
+    }), (200 if live else 503)
 
 
 @redis_health_bp.route('/redis/reset-circuits', methods=['POST'])
+@login_required
 def reset_circuits():
-    """Manually reset all circuit breakers (admin only)."""
-    # In production, add authentication check here
+    """Reset all circuit breakers (platform owner / super admin only)."""
+    if not _is_privileged():
+        return jsonify({'error': 'Unauthorized'}), 403
+
     redis_fallback.reset_all()
     return jsonify({
         'status': 'ok',
         'message': 'All circuit breakers reset',
-        'timestamp': datetime.utcnow().isoformat() + 'Z',
+        'timestamp': datetime.now(timezone.utc).isoformat(),
     })
-
-
-# Add reset_all method to RedisFallbackManager
-def reset_all(self):
-    """Reset all circuit breakers."""
-    for cb in self.circuit_breakers.values():
-        cb.reset()
-    self._redis_available = True
-    self._last_health_check = 0
-
-# Monkey-patch the method
-from app.utils.redis_fallback import RedisFallbackManager
-RedisFallbackManager.reset_all = reset_all
