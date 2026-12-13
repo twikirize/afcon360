@@ -354,3 +354,26 @@ def test_singleflight_computes_once_when_lock_or_cache_write_fails(monkeypatch):
     )
     assert result == {"drivers": [2]}
     assert calls == ["computed"]
+
+
+def test_event_sale_guard_fails_closed_on_redis_outage(monkeypatch):
+    from app.events import sale_guard
+
+    class BrokenRedis:
+        def get(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+        def setex(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+        def delete(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+    app = Flask(__name__)
+    monkeypatch.setattr(sale_guard, "redis_client", BrokenRedis())
+
+    with app.app_context():
+        assert sale_guard.global_sale_mode() == "closed"
+        assert sale_guard.event_sale_mode(123) == "closed"
+        with pytest.raises(RuntimeError, match="Redis is unavailable"):
+            sale_guard.set_event_sale_mode(123, "open")
