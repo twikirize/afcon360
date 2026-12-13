@@ -176,8 +176,8 @@ Data Commons Open Database License (ODbL) 1.0.
 https://www.openstreetmap.org/copyright
 https://opendatacommons.org/licenses/odbl/1-0/
 
-Geographic extracts: Geofabrik GmbH — https://www.geofabrik.de/
-Source extracts: Kenya, Uganda and Tanzania from download.geofabrik.de.
+Source extract: https://download.openstreetmap.fr/extracts/africa-latest.osm.pbf
+Regional coverage is an Osmium extract from the single Africa source snapshot.
 ATTRIBUTION
 
 if find "$RUNTIME_DIR" -type f \( -name '*.osm.pbf' -o -name '*.pbf' \) -print -quit | grep -q .; then
