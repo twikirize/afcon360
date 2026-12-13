@@ -17,6 +17,7 @@ on:
     paths:
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
       - "mobile/scripts/verify-user-packageinstaller-ui.py"
+      - "mobile/scripts/packageinstaller-harness/**"
   workflow_dispatch:
 
 concurrency:
