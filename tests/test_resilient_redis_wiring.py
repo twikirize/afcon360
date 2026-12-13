@@ -418,6 +418,41 @@ def test_wallet_intents_use_fast_redis_and_atomic_single_consumer(monkeypatch):
     assert fast_client.eval_calls == 4
 
 
+def test_deposit_intent_can_be_resolved_by_provider_callback_reference(monkeypatch):
+    from types import SimpleNamespace
+    from app.wallet.services import deposit_intent
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+
+        def setex(self, key, ttl, value):
+            self.values[key] = value
+
+        def get(self, key):
+            return self.values.get(key)
+
+    fast_client = FakeRedis()
+    monkeypatch.setattr(
+        deposit_intent,
+        "redis_client",
+        SimpleNamespace(optional_cache_client=fast_client),
+    )
+
+    intent = {
+        "reference": "DEP-public-reference",
+        "provider_reference": "MTN-provider-checkout",
+        "user_id": 7,
+        "status": "pending",
+    }
+    deposit_intent.save_deposit_intent("DEP-public-reference", intent)
+
+    resolved = deposit_intent.get_deposit_intent_by_provider_reference(
+        "MTN-provider-checkout"
+    )
+    assert resolved == intent
+
+
 def test_wallet_intents_fail_closed_without_shared_redis(monkeypatch):
     from types import SimpleNamespace
     from app.wallet.services import deposit_intent, withdrawal_intent
@@ -525,6 +560,7 @@ def test_mobile_money_webhook_keeps_completed_intent_for_safe_replay(monkeypatch
     app = Flask(__name__)
     stored = {
         "reference": "DEP-webhook-replay",
+        "provider_reference": "MTN-CHECKOUT-7",
         "account_id": "account-7",
         "user_id": 7,
         "amount": "1000",
@@ -556,6 +592,15 @@ def test_mobile_money_webhook_keeps_completed_intent_for_safe_replay(monkeypatch
         "get_deposit_intent",
         lambda reference: dict(stored) if reference == stored["reference"] else None,
     )
+    monkeypatch.setattr(
+        deposit_intent,
+        "get_deposit_intent_by_provider_reference",
+        lambda reference: (
+            dict(stored)
+            if reference == stored["provider_reference"]
+            else None
+        ),
+    )
 
     def mark_status(reference, status):
         assert reference == stored["reference"]
@@ -566,11 +611,11 @@ def test_mobile_money_webhook_keeps_completed_intent_for_safe_replay(monkeypatch
 
     with app.app_context():
         first = service.verify_webhook(
-            {"status": "success", "reference": "DEP-webhook-replay"},
+            {"status": "success", "CheckoutRequestID": "MTN-CHECKOUT-7"},
             {},
         )
         second = service.verify_webhook(
-            {"status": "success", "reference": "DEP-webhook-replay"},
+            {"status": "success", "CheckoutRequestID": "MTN-CHECKOUT-7"},
             {},
         )
 
