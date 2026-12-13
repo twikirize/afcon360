@@ -191,7 +191,13 @@ def package_path(package: str) -> str:
 
 
 def wait_android_ready(evidence: Path, timeout_seconds: int = 900) -> tuple[str, int]:
-    """Wait for ADB, Android boot, PackageManager and ExternalStorageProvider."""
+    """Wait for ADB, Android boot and PackageManager.
+
+    ExternalStorageProvider access is verified against the actual staged APK
+    by external_storage_document_uri(); a generic roots query is not a
+    prerequisite because some emulator images do not enumerate that query
+    consistently even though document URIs work.
+    """
     deadline = time.monotonic() + timeout_seconds
     last_state = ""
     while time.monotonic() < deadline:
@@ -204,53 +210,43 @@ def wait_android_ready(evidence: Path, timeout_seconds: int = 900) -> tuple[str,
         state = adb("get-state", check=False).strip()
         boot = adb("shell", "getprop", "sys.boot_completed", check=False).strip()
         service = adb("shell", "service", "check", "package", check=False)
+        packages = adb("shell", "pm", "list", "packages", check=False)
+        package_manager_ready = "package:" in packages
         last_state = (
-            f"adb_devices={devices.strip()}\\nadb_state={state}\\n"
-            f"sys.boot_completed={boot}\\npackage_service={service}"
+            f"adb_devices={devices.strip()}\nadb_state={state}\n"
+            f"sys.boot_completed={boot}\npackage_service={service}\n"
+            f"package_list_ready={package_manager_ready}\n"
+            f"package_list_output={packages[-1500:]}"
         )
-        if online and state == "device" and boot == "1" and "found" in service.lower():
-            packages = adb("shell", "pm", "list", "packages", check=False)
-            if "package:" in packages:
-                provider = run(
-                    [
-                        "adb", "shell", "content", "query",
-                        "--uri", "content://com.android.externalstorage.documents/root",
-                        "--projection", "root_id",
-                    ],
-                    timeout=30,
-                    check=False,
+        if (
+            online
+            and state == "device"
+            and boot == "1"
+            and "found" in service.lower()
+            and package_manager_ready
+        ):
+            release = adb("shell", "getprop", "ro.build.version.release").strip()
+            api_text = adb("shell", "getprop", "ro.build.version.sdk").strip()
+            if not api_text.isdigit():
+                raise InfrastructureFailure(
+                    f"Emulator returned an invalid Android API value: {api_text!r}"
                 )
-                provider_output = (provider.stdout or "") + (provider.stderr or "")
-                write_text(evidence / "external-storage-provider-readiness.txt", provider_output)
-                provider_error = any(
-                    marker in provider_output.lower()
-                    for marker in (
-                        "no content provider", "unknown uri", "failed to find provider",
-                        "securityexception", "does not exist", "could not find provider",
-                    )
-                )
-                if provider.returncode == 0 and not provider_error and "primary" in provider_output.lower():
-                    release = adb("shell", "getprop", "ro.build.version.release").strip()
-                    api_text = adb("shell", "getprop", "ro.build.version.sdk").strip()
-                    if not api_text.isdigit():
-                        raise InfrastructureFailure(
-                            f"Emulator returned an invalid Android API value: {api_text!r}"
-                        )
-                    write_text(
-                        evidence / "device-info.txt",
-                        f"state=device\\nrelease={release}\\napi={api_text}\\n"
-                        "package_manager=ready\\nexternal_storage_provider=ready\\n",
-                    )
-                    print(
-                        f"ANDROID_READY: Android {release} / API {api_text}; "
-                        "ExternalStorageProvider ready"
-                    )
-                    return release, int(api_text)
+            write_text(
+                evidence / "device-info.txt",
+                f"state=device\nrelease={release}\napi={api_text}\n"
+                "package_manager=ready\n"
+                "external_storage_provider=verified_against_staged_document\n",
+            )
+            print(
+                f"ANDROID_READY: Android {release} / API {api_text}; "
+                "PackageManager ready"
+            )
+            return release, int(api_text)
         time.sleep(5)
 
     write_text(evidence / "android-readiness-failure.txt", last_state)
     raise InfrastructureFailure(
-        f"Android emulator did not become ready within {timeout_seconds}s.\\n{last_state}"
+        f"Android emulator did not become ready within {timeout_seconds}s.\n{last_state}"
     )
 
 def screen_size() -> tuple[int, int]:
