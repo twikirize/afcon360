@@ -44,7 +44,10 @@ def _geo_cache_key(q: str) -> str:
 def _geo_cache_get(key: str):
     try:
         from app.extensions import redis_client
-        raw = redis_client.get(key)
+        cache_client = redis_client.optional_cache_client
+        if cache_client is None:
+            return None
+        raw = cache_client.get(key)
         return json.loads(raw) if raw else None
     except Exception:
         return None
@@ -53,8 +56,11 @@ def _geo_cache_get(key: str):
 def _geo_cache_set(key: str, value, empty: bool = False) -> None:
     try:
         from app.extensions import redis_client
+        cache_client = redis_client.optional_cache_client
+        if cache_client is None:
+            return
         ttl = 300 if empty else 86400
-        redis_client.setex(key, ttl, json.dumps(value))
+        cache_client.setex(key, ttl, json.dumps(value))
     except Exception:
         pass
 
@@ -652,7 +658,10 @@ def location_stream(entity_type, public_ref):
 
     try:
         from app.extensions import redis_client
-        pubsub = redis_client.pubsub()
+        cache_client = redis_client.optional_cache_client
+        if cache_client is None:
+            raise RuntimeError("Shared Redis is unavailable")
+        pubsub = cache_client.pubsub()
         pubsub.subscribe(location_channel(entity_type, public_ref))
         get_message = pubsub.get_message
         channel_ok = True
@@ -989,7 +998,10 @@ def booking_location_stream(booking_reference):
 
     try:
         from app.extensions import redis_client
-        pubsub = redis_client.pubsub()
+        cache_client = redis_client.optional_cache_client
+        if cache_client is None:
+            raise RuntimeError("Shared Redis is unavailable")
+        pubsub = cache_client.pubsub()
         pubsub.subscribe(location_channel("driver", driver_public_ref))
         get_message = pubsub.get_message
         channel_ok = True
