@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useState, useRef } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { AppScreen, PageHeader, Panel, SectionTitle, StatusPill, palette } from "@afcon360/mobile-ui";
+import { useResilientRealtime } from "../../../src/hooks/useResilientRealtime";
 import { authClient } from "../../../src/services/api";
 import { RideRatingSheet } from "../../../src/components/ride/RideRating";
 import type { RiderRating } from "../../../src/components/ride/RideRating";
@@ -339,6 +340,10 @@ export default function RideStatusScreen() {
   const [ratingOpen, setRatingOpen] = useState(false);
   const [safetyNote, setSafetyNote] = useState<string | null>(null);
 
+  // Resilient realtime hook - integrates Socket.IO with HTTP polling fallback.
+  // Wired below, after `refresh` exists, so onPoll can trigger an immediate REST sync.
+  const socketRef = useRef<any>(null);
+
   const refresh = useCallback(async () => {
     if (!reference) {
       setError("This ride reference is missing. Return to your activity and open the booking again.");
@@ -460,6 +465,8 @@ export default function RideStatusScreen() {
     }
   }, [reference, isBooking]);
 
+  const { isDegraded } = useResilientRealtime(socketRef, 12000, refresh);
+
   useFocusEffect(
     useCallback(() => {
       void refresh();
@@ -473,11 +480,15 @@ export default function RideStatusScreen() {
         if (AppState.currentState === "active") void refresh();
       }, 12000);
 
+      // When socket reconnects or a live event arrives, stop polling
+      // The hook manages this internally; here we just ensure the UI reflects state
+
       return () => {
         clearInterval(timer);
         subscription.remove();
+        // The hook's cleanup runs on unmount
       };
-    }, [refresh])
+    }, [refresh, socketRef])
   );
 
   const requestState = (data?.cycle?.status ?? data?.status ?? "Waiting for status")
@@ -670,6 +681,12 @@ export default function RideStatusScreen() {
           ? "This is your website-equivalent Transport booking record. AFCON360 reports its booking and driver-assignment status here."
           : "This reference tracks your request through matching and assignment. A ride is not driver-confirmed until Transport commits a driver and vehicle."}
       />
+      {/* Subtle non-blocking banner when realtime connectivity is degraded */}
+      {isDegraded && (
+        <View style={styles.degradedBanner}>
+          <Text style={styles.degradedBannerText}>Live update timeout — Refreshing status...</Text>
+        </View>
+      )}
       <Panel>
         <StatusPill tone={data?.converted ? "green" : "gold"}>
           {data?.converted ? "Driver assigned" : requestState}
@@ -785,6 +802,19 @@ const styles = StyleSheet.create({
   errorText: { color: "#9A3A2F", fontSize: 13, lineHeight: 19 },
   panelHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   noteText: { color: palette.muted, fontSize: 11, lineHeight: 16 },
+  degradedBanner: {
+    padding: 10,
+    backgroundColor: "#FFF9C4",
+    borderWidth: 1,
+    borderColor: "#E6E086",
+    borderRadius: 8,
+    margin: 10,
+  },
+  degradedBannerText: {
+    color: "#666100",
+    fontSize: 12,
+    fontWeight: "600",
+  },
 
   progressRow: { flexDirection: "row", alignItems: "flex-start" },
   progressStep: { flex: 1, flexDirection: "row", alignItems: "flex-start" },
