@@ -537,22 +537,31 @@ class MobileMoneyService:
                 'audit_transaction_id': audit_transaction_id
             }
 
-        # Persist pending intent so the confirming webhook credits the right wallet.
-        save_deposit_intent(reference, {
-            'account_id': str(account_id),
-            'user_id': int(user_id),
-            'amount': str(amount),
-            'currency': currency,
-            'source': 'mobile_money',
-            'operator': self.operator,
-            'country': self.country,
-            'phone_number': phone_number,
-            'reference': reference,
-            'provider_request_id': provider_request_id,
-            'provider_reference': provider_reference,
-            'audit_transaction_id': audit_transaction_id,
-            'status': 'pending',
-        })
+        # Enrich the pre-provider intent with provider-specific metadata. The
+        # initial intent already contains everything required to reconcile and
+        # credit the callback, so a transient Redis outage here must not turn a
+        # provider-accepted push into an apparent failed request.
+        try:
+            save_deposit_intent(reference, {
+                'account_id': str(account_id),
+                'user_id': int(user_id),
+                'amount': str(amount),
+                'currency': currency,
+                'source': 'mobile_money',
+                'operator': self.operator,
+                'country': self.country,
+                'phone_number': phone_number,
+                'reference': reference,
+                'provider_request_id': provider_request_id,
+                'provider_reference': provider_reference,
+                'audit_transaction_id': audit_transaction_id,
+                'status': 'pending',
+            })
+        except Exception as exc:
+            current_app.logger.warning(
+                "Mobile-money intent enrichment skipped after provider acceptance: %s",
+                type(exc).__name__,
+            )
 
         return {
             'success': True,
