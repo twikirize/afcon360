@@ -1,0 +1,163 @@
+"""Unit contracts for Redis outage fallbacks and durable job callables."""
+
+import logging
+import time
+from datetime import timedelta
+
+from unittest.mock import MagicMock
+
+import pytest
+import redis
+from flask import Flask
+from flask_caching.backends.simplecache import SimpleCache
+from flask_session.redis import RedisSessionInterface
+from redis.exceptions import ResponseError
+
+from app.utils.async_fallback import _fallback_slots, _run_in_thread
+from app.utils.durable_jobs import callable_path, resolve_callable
+from app.utils.resilient_cache import FallbackRedisCache
+from app.utils.resilient_sessions import ResilientRedisSessionInterface
+from app.utils.resilient_socketio import ResilientRedisManager
+
+pytestmark = pytest.mark.no_database
+
+
+class _BrokenRedis:
+    default_timeout = 60
+
+    def get(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def set(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def add(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def has(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def get_many(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def set_many(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def delete_many(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    def clear(self):
+        raise RuntimeError("redis down")
+
+    def inc(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+
+def test_fallback_cache_serves_local_values_when_redis_fails():
+    from flask_caching.backends.simplecache import SimpleCache
+
+    cache = FallbackRedisCache(_BrokenRedis(), SimpleCache())
+
+    assert cache.set("key", "value") is True
+    assert cache.get("key") == "value"
+    assert cache.has("key") is True
+
+    cache.delete("key")
+    assert cache.get("key") is None
+
+
+def test_session_interface_uses_filesystem_when_redis_fails(monkeypatch, tmp_path):
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr(RedisSessionInterface, "_upsert_session", fail)
+    monkeypatch.setattr(RedisSessionInterface, "_retrieve_session_data", fail)
+
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.config["SESSION_PERMANENT"] = True
+
+    interface = ResilientRedisSessionInterface(
+        app,
+        client=redis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.01),
+        cache_dir=str(tmp_path),
+    )
+    session = interface.session_class({"user_id": 7}, sid="sid1")
+
+    interface._upsert_session(timedelta(hours=1), session, "session:sid1")
+    assert interface._retrieve_session_data("session:sid1") == {"user_id": 7}
+
+    interface._delete_session("session:sid1")
+    assert interface._retrieve_session_data("session:sid1") is None
+
+
+def test_job_callable_path_must_be_importable_and_app_scoped():
+    from app.notifications.delivery import deliver_kyc_submitted
+
+    assert callable_path(deliver_kyc_submitted).startswith("app.")
+    assert resolve_callable(callable_path(deliver_kyc_submitted)) is deliver_kyc_submitted
+
+    with pytest.raises(ValueError):
+        resolve_callable("os:system")
+
+    def local_helper():
+        return None
+
+    with pytest.raises(ValueError):
+        callable_path(local_helper)
+
+
+def test_bounded_thread_fallback_rejects_saturation():
+    class App:
+        def app_context(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    acquired = [_fallback_slots.acquire(blocking=False) for _ in range(4)]
+    try:
+        assert all(acquired)
+        assert _run_in_thread(lambda: None, App()) is False
+    finally:
+        for _ in range(4):
+            _fallback_slots.release()
+
+
+def test_socketio_manager_drops_broadcasts_fast_and_logs_once(caplog):
+    manager = ResilientRedisManager("redis://127.0.0.1:1/0")
+
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING):
+        for index in range(10):
+            assert manager._publish({"index": index}) is None
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 2.0
+    assert manager._available() is False
+    assert sum("Socket.IO Redis unavailable" in record.message for record in caplog.records) == 1
+
+
+def test_fallback_cache_oom_write_keeps_reads_on_redis():
+    primary = MagicMock()
+    primary.default_timeout = 300
+    primary.set.side_effect = ResponseError(
+        "OOM command not allowed when used memory > 'maxmemory'."
+    )
+    primary.get.return_value = b"cached-from-redis"
+
+    fallback = SimpleCache(threshold=100, default_timeout=300)
+    cache = FallbackRedisCache(primary, fallback, circuit_seconds=15.0)
+
+    assert cache.set("ride:123", b"local-value") is True
+    assert fallback.get("ride:123") == b"local-value"
+
+    assert cache._available() is True
+    assert cache.get("existing:key") == b"cached-from-redis"
+    primary.get.assert_called_once_with("existing:key")

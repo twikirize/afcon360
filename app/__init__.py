@@ -387,31 +387,6 @@ def _subscribe_csp_strict_changes(app):
         pass
 
 
-def require_redis(url: str, purpose: str, existing_client=None):
-    """
-    Ensure Redis is available before starting the app.
-    Never raises RuntimeError – always falls back to None and logs error.
-    """
-    if existing_client:
-        try:
-            existing_client.ping()
-            return existing_client
-        except Exception:
-            pass
-
-    if not REDIS_AVAILABLE:
-        logging.warning(f"Redis not available for {purpose} - using fallback")
-        return None
-
-    try:
-        client = redis.Redis.from_url(url, decode_responses=False, socket_connect_timeout=1, socket_timeout=1)
-        client.ping()
-        return client
-    except Exception as e:
-        logging.error(f"Redis not available for {purpose}. Error: {e}")
-        return None
-
-
 def _socketio_async_mode() -> str:
     """Resolve the async mode python-engineio would pick for this process.
 
@@ -758,37 +733,42 @@ def create_app(config_object=None) -> Flask:
 
     from app.extensions import limiter, cache, redis_client
 
-    # Prove the shared Redis endpoint is reachable before using it for any
-    # production state. Docker/prod must never silently fall back to
-    # process-local rate limits, filesystem sessions, or SimpleCache.
-    _redis_available_for_cache = False
+    # Prove the shared Redis endpoint is reachable before using it for
+    # production state. A deployed process must not fail to boot merely
+    # because Redis is temporarily down: the resilient cache, session
+    # interface, and Flask-Limiter in-memory fallback below keep serving.
+    redis_startup_ok = False
     redis_runtime_client = None
     if REDIS_AVAILABLE:
         try:
             redis_client.configure(redis_url)
-            redis_runtime_client = redis_client.client  # creates client and pings
-            redis_runtime_client.ping()
+            # Short-timeout client: no startup ping, no 5s block per request.
+            redis_runtime_client = redis_client.optional_cache_client
+            if redis_runtime_client is not None:
+                try:
+                    redis_runtime_client.ping()
+                    redis_startup_ok = True
+                except Exception as exc:
+                    logger.warning(
+                        "Shared Redis is unreachable at startup; resilient "
+                        "cache/session fallbacks are active: %s",
+                        exc,
+                    )
             cache.config.update({
-                "CACHE_TYPE": "RedisCache",
+                "CACHE_TYPE": "app.utils.resilient_cache.FallbackRedisCache",
                 "CACHE_REDIS_URL": redis_url,
-                "CACHE_DEFAULT_TIMEOUT": 300
+                "CACHE_DEFAULT_TIMEOUT": 300,
             })
-            _redis_available_for_cache = True
         except Exception as exc:
-            if deployed_runtime:
-                raise RuntimeError(
-                    "Required shared Redis is unavailable; refusing to start "
-                    "a deployed AFCON360 worker with local-state fallbacks."
-                ) from exc
-            cache.config.update({"CACHE_TYPE": "SimpleCache"})
             logger.warning(
-                "Redis cache configuration failed in local development; using SimpleCache"
+                "Redis cache configuration failed; using process-local cache: %s",
+                exc,
             )
+            cache.config.update({"CACHE_TYPE": "SimpleCache"})
     else:
-        if deployed_runtime:
-            raise RuntimeError(
-                "The Redis Python client is required for a deployed AFCON360 process."
-            )
+        logger.warning(
+            "Redis Python client unavailable; cache and sessions use local fallbacks"
+        )
         cache.config.update({"CACHE_TYPE": "SimpleCache"})
 
     # Deployment mode, not Flask DEBUG, determines whether local process
@@ -800,19 +780,12 @@ def create_app(config_object=None) -> Flask:
     )
     limiter.storage_uri = app.config["RATELIMIT_STORAGE_URI"]
 
-    # Reuse the connection already proven above for server-side sessions.
+    # Reuse the short-timeout client configured above for server-side sessions.
     redis_session_client = redis_runtime_client
-    if not redis_session_client:
-        redis_session_client = require_redis(redis_url, "sessions")
 
-    if deployed_runtime and not redis_session_client:
-        raise RuntimeError(
-            "Required Redis session storage is unavailable; refusing to start "
-            "a deployed AFCON360 worker with filesystem-session fallback."
-        )
     if deployed_runtime and not FLASK_SESSION_AVAILABLE:
         raise RuntimeError(
-            "Flask-Session is required for deployed AFCON360 server-side Redis sessions."
+            "Flask-Session is required for deployed AFCON360 server-side sessions."
         )
 
     # Configuration is fully resolved at this point; report it before the
@@ -861,19 +834,38 @@ def create_app(config_object=None) -> Flask:
         if not observability_enabled:
             logger.info("ℹ️ Observability disabled via OBSERVABILITY_ENABLED flag")
 
-    if REDIS_AVAILABLE and redis_session_client and FLASK_SESSION_AVAILABLE:
+    if redis_session_client and FLASK_SESSION_AVAILABLE:
+        from app.utils.resilient_sessions import ResilientRedisSessionInterface
+
         app.config["SESSION_TYPE"] = "redis"
         app.config["SESSION_REDIS"] = redis_session_client
-        Session(app)
+        app.session_interface = ResilientRedisSessionInterface(
+            app,
+            client=redis_session_client,
+            key_prefix=app.config.get("SESSION_KEY_PREFIX", "session:"),
+            use_signer=app.config.get("SESSION_USE_SIGNER", False),
+            permanent=app.config.get("SESSION_PERMANENT", True),
+            sid_length=app.config.get("SESSION_ID_LENGTH", 32),
+            serialization_format=app.config.get(
+                "SESSION_SERIALIZATION_FORMAT", "msgpack"
+            ),
+            cache_dir=app.config.get("SESSION_FILE_DIR"),
+        )
     elif FLASK_SESSION_AVAILABLE:
         app.config["SESSION_TYPE"] = "filesystem"
         Session(app)
-        logging.warning("Using filesystem sessions - Redis not available")
+        logging.warning(
+            "Using filesystem sessions - Redis client is not available"
+        )
 
-    if _redis_available_for_cache:
-        cache.init_app(app, config={"CACHE_TYPE": "RedisCache", "CACHE_REDIS_URL": redis_url})
-    else:
-        cache.init_app(app, config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(
+        app,
+        config={
+            "CACHE_TYPE": "app.utils.resilient_cache.FallbackRedisCache",
+            "CACHE_REDIS_URL": redis_url,
+            "CACHE_DEFAULT_TIMEOUT": 300,
+        },
+    )
 
     # Initialize limiter with app
     limiter.init_app(app)
@@ -1281,7 +1273,10 @@ def create_app(config_object=None) -> Flask:
         # emit blocks for several seconds retrying, and the production
         # console handler can recursively log those retries. Without a
         # message queue Flask-SocketIO still works in single-process mode.
-        socketio_message_queue = app.config.get('REDIS_URL') if redis_session_client else None
+        socketio_client_manager = None
+        socketio_message_queue = (
+            app.config.get('REDIS_URL') if redis_startup_ok else None
+        )
         if not socketio_message_queue:
             logger.warning(
                 "🔌 Socket.IO Redis message queue unavailable; "
@@ -1295,8 +1290,11 @@ def create_app(config_object=None) -> Flask:
                 "process; cross-worker emit fan-out is tracked separately.",
                 _socketio_async_mode(),
             )
-            socketio_message_queue = None
-        socketio.init_app(app, message_queue=socketio_message_queue)
+        else:
+            from app.utils.resilient_socketio import ResilientRedisManager
+
+            socketio_client_manager = ResilientRedisManager(socketio_message_queue)
+        socketio.init_app(app, client_manager=socketio_client_manager)
     else:
         logger.info("🔌 Socket.IO disabled for this process; skipping init_app and Redis message queue")
 
@@ -3361,6 +3359,15 @@ def create_app(config_object=None) -> Flask:
     @app.route('/favicon.ico')
     def favicon():
         return redirect(url_for('static', filename='favicon.svg'))
+
+    # Durable Redis/Celery outage fallback: one bounded poller thread per
+    # process executes notification jobs stored in the existing outbox table.
+    try:
+        from app.utils.durable_jobs import start_durable_job_poller
+
+        start_durable_job_poller(app)
+    except Exception as exc:
+        logger.warning("Durable job poller not started: %s", exc)
 
     # Celery CLI tasks bind lazily through the shared worker context helper.
 

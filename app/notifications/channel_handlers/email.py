@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from . import BaseChannelHandler
 
@@ -58,6 +59,14 @@ class EmailHandler(BaseChannelHandler):
                 type(exc).__name__,
             )
 
+        stable_key = getattr(notification, "external_id", None)
+        message_id = None
+        if stable_key:
+            digest = hashlib.sha256(
+                f"{stable_key}\0{to_email}".encode("utf-8")
+            ).hexdigest()
+            message_id = f"<{digest}@pamoja.space>"
+
         try:
             from app.notifications.email_transport import send_smtp_email
 
@@ -66,6 +75,7 @@ class EmailHandler(BaseChannelHandler):
                 subject=subject,
                 body=body_text,
                 html=html,
+                message_id=message_id,
             )
             logger.info(
                 "Email provider accepted notification (notification_id=%s, provider=%s)",

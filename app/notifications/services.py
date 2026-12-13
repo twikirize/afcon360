@@ -8,6 +8,7 @@ Connects to all domain models for contextual notification delivery.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from typing import Dict, Any, Optional, List, Union, TYPE_CHECKING
@@ -295,6 +296,7 @@ class NotificationService:
         force_external: bool = False,
         module: Union[str, 'NotificationModule'] = None,
         existing_notification: Notification = None,
+        idempotency_key: str = None,
     ) -> Optional[Notification]:
         """
         Send a notification to a user across configured channels.
@@ -322,6 +324,9 @@ class NotificationService:
             existing_notification: Optional scheduled notification row to
                 deliver in place. When supplied, no duplicate Notification row
                 is created; its lifecycle status is updated by this delivery.
+            idempotency_key: Stable key for retried async deliveries. It is
+                persisted as ``external_id`` so a provider can suppress the
+                same logical message across retries.
 
         Returns:
             Notification record or None on failure
@@ -406,7 +411,17 @@ class NotificationService:
                     status=NotificationStatus.PENDING,
                     scheduled_for=None,
                     attempts=0,
-                    external_id=str(uuid.uuid4()),
+                    external_id=(
+                        (
+                            str(idempotency_key)
+                            if len(str(idempotency_key)) <= 128
+                            else hashlib.sha256(
+                                str(idempotency_key).encode("utf-8")
+                            ).hexdigest()
+                        )
+                        if idempotency_key
+                        else str(uuid.uuid4())
+                    ),
                     link=link,
                     is_read=False,
                 )
@@ -1531,7 +1546,7 @@ class NotificationService:
         )
 
     @classmethod
-    def notify_kyc_submitted(cls, user_id: int, kyc_record=None):
+    def notify_kyc_submitted(cls, user_id: int, kyc_record=None, idempotency_key: str = None):
         cls.send(
             user_id=user_id,
             notification_type=NotificationType.VERIFICATION_EMAIL,
@@ -1541,6 +1556,7 @@ class NotificationService:
             channels=['email', 'in_app'],
             link="/profile/kyc",
             priority='normal',
+            idempotency_key=idempotency_key,
         )
         # Surface the incoming submission to the review team — owner, super_admin,
         # admin, compliance_officer and auditor — so it shows up in their dashboard
@@ -1561,6 +1577,9 @@ class NotificationService:
                 },
                 link="/admin/compliance/kyc-queue",
                 domain='kyc',
+                idempotency_key=(
+                    f"{idempotency_key}:admin" if idempotency_key else None
+                ),
             )
         except Exception as e:
             logger.error(f"KYC submission admin alert failed: {e}")
@@ -1593,7 +1612,7 @@ class NotificationService:
         )
 
     @classmethod
-    def notify_kyc_approved(cls, user_id: int, kyc_record=None):
+    def notify_kyc_approved(cls, user_id: int, kyc_record=None, idempotency_key: str = None):
         cls.send(
             user_id=user_id,
             notification_type=NotificationType.VERIFICATION_EMAIL,
@@ -1603,6 +1622,7 @@ class NotificationService:
             channels=['email', 'in_app', 'push'],
             link="/profile/kyc",
             priority='high',
+            idempotency_key=idempotency_key,
         )
         cls._notify_admins(
             notification_type=NotificationType.KYC_APPROVED if hasattr(NotificationType, 'KYC_APPROVED') else NotificationType.VERIFICATION_EMAIL,
@@ -1611,6 +1631,9 @@ class NotificationService:
             data={'user_id': user_id},
             link="/admin/users",
             domain='kyc',
+            idempotency_key=(
+                f"{idempotency_key}:admin" if idempotency_key else None
+            ),
         )
 
     @classmethod
@@ -2433,6 +2456,7 @@ class NotificationService:
         channels=None,
         priority='high',
         module=None,
+        idempotency_key: str = None,
     ) -> int:
         """
         Send an operational notification to every active user holding any of
@@ -2477,6 +2501,9 @@ class NotificationService:
                     link=link,
                     priority=priority,
                     module=module,
+                    idempotency_key=(
+                        f"{idempotency_key}:u{user.id}" if idempotency_key else None
+                    ),
                 )
                 count += 1
             except Exception as e:
@@ -2495,6 +2522,7 @@ class NotificationService:
         domain: str = None,
         extra_roles=None,
         module=None,
+        idempotency_key: str = None,
     ):
         """
         Notify platform administrators of a system event.
@@ -2518,6 +2546,7 @@ class NotificationService:
             channels=channels,
             priority='high',
             module=module or domain,
+            idempotency_key=idempotency_key,
         )
 
 

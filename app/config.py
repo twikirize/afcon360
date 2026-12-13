@@ -341,7 +341,14 @@ class Config:
     RATELIMIT_DEFAULT       = os.getenv("RATELIMIT_DEFAULT", "2000 per day;500 per hour")
     RATELIMIT_ENABLED       = True
     RATELIMIT_HEADERS_ENABLED = True
+    # A Redis outage must not turn every request into a 500. Flask-Limiter's
+    # in-memory fallback keeps enforcement per worker at the same limits.
+    RATELIMIT_IN_MEMORY_FALLBACK_ENABLED = True
     RATELIMIT_SWALLOW_ERRORS  = False
+
+    # ---- Durable background jobs (Redis/Celery outage fallback) ------------
+    DURABLE_JOB_POLL_ENABLED = True
+    DURABLE_JOB_POLL_INTERVAL = float(os.getenv("DURABLE_JOB_POLL_INTERVAL", "10"))
 
     # ---- Module toggles (kill switches) ------------------------------------
     # NOTE: Dashboard is the live source of truth.
@@ -736,6 +743,7 @@ class TestingConfig(Config):
     SESSION_REDIS_URL = None
     SESSION_COOKIE_SECURE = False
     RATELIMIT_ENABLED = False
+    DURABLE_JOB_POLL_ENABLED = False
 
     SECURITY_PASSWORD_SALT = "test-salt-only-not-for-production"
 

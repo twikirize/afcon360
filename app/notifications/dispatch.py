@@ -9,16 +9,16 @@ KYC approve ~50s).
 Hybrid delivery strategy — chosen by runtime capability, not by environment:
 
   * A Celery worker answers a broker ping  -> enqueue the registered Celery task.
-  * No worker answers                      -> run delivery in a daemon thread
-                                              that owns its own app context and
-                                              DB session.
+  * No worker answers                      -> persist a durable job in the
+                                              existing transactional outbox;
+                                              the bounded job poller delivers it.
   * Tests (``app.testing``)                -> run inline so assertions remain
                                               deterministic.
 
 Rationale: forwarding to Celery requires a live worker that consumes the
 ``notifications.*`` (bulk) queue; otherwise queued tasks would never run and
-notifications would be silently dropped. When no such worker is present, the
-background-thread fallback still delivers while keeping the HTTP response fast.
+notifications would be silently dropped. The database outbox keeps delivery
+durable without Redis and without spawning one daemon thread per notification.
 """
 
 import logging
@@ -58,8 +58,19 @@ def dispatch_notification(deliver, celery_task=None, **kwargs):
             return
         except Exception:
             logger.warning(
-                "Celery enqueue failed; falling back to background thread",
+                "Celery enqueue failed; falling back to durable job",
                 exc_info=True,
             )
 
-    _run_in_thread(deliver, app, kwargs)
+    try:
+        from app.utils.durable_jobs import enqueue_job
+
+        enqueue_job(deliver, kwargs)
+        return
+    except Exception:
+        logger.warning(
+            "Durable job enqueue failed; falling back to bounded thread",
+            exc_info=True,
+        )
+
+    _run_in_thread(deliver, app, **kwargs)
