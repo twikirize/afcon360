@@ -96,7 +96,7 @@ IMAGE_DIGEST=$(docker image inspect "$VALHALLA_IMAGE" --format '{{if .RepoDigest
 IMAGE_ID=$(docker image inspect "$VALHALLA_IMAGE" --format '{{.Id}}')
 IMAGE_UID=$(docker run --rm --entrypoint id "$VALHALLA_IMAGE" -u)
 IMAGE_GID=$(docker run --rm --entrypoint id "$VALHALLA_IMAGE" -g)
-chown -R "$IMAGE_UID:$IMAGE_GID" "$CUSTOM_FILES"
+# chown removed - not needed for tar export; files are packaged by root in container
 VALHALLA_VERSION=$(docker run --rm --entrypoint valhalla_service "$VALHALLA_IMAGE" --version 2>&1 | head -n 1 || true)
 
 log "Building graph, admins, timezones and valhalla_tiles.tar"
