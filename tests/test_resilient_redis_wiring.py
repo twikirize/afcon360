@@ -278,3 +278,79 @@ def test_deployed_otp_helpers_fail_closed_when_connected_redis_errors(monkeypatc
             otp_store.store_incr("otp:unit:failures", ttl=60)
         with pytest.raises(RuntimeError, match="Required Redis"):
             otp_store.store_ttl("otp:unit:login")
+
+
+def test_singleflight_computes_when_initial_redis_read_fails(monkeypatch):
+    from app.utils import singleflight
+
+    class BrokenRedis:
+        def get(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+    calls = []
+    monkeypatch.setattr(singleflight, "redis_client", BrokenRedis())
+
+    result = singleflight.singleflight_json(
+        "availability:nearby",
+        lambda: calls.append("computed") or {"drivers": []},
+        ttl=30,
+    )
+
+    assert result == {"drivers": []}
+    assert calls == ["computed"]
+
+
+def test_singleflight_computes_once_when_lock_or_cache_write_fails(monkeypatch):
+    from app.utils import singleflight
+
+    class BrokenLock:
+        def acquire(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+    class RedisWithBrokenLock:
+        def get(self, *args, **kwargs):
+            return None
+
+        def lock(self, *args, **kwargs):
+            return BrokenLock()
+
+    calls = []
+    monkeypatch.setattr(singleflight, "redis_client", RedisWithBrokenLock())
+    result = singleflight.singleflight_json(
+        "availability:nearby",
+        lambda: calls.append("computed") or {"drivers": [1]},
+        ttl=30,
+    )
+    assert result == {"drivers": [1]}
+    assert calls == ["computed"]
+
+    class BrokenWriteLock:
+        def acquire(self, *args, **kwargs):
+            return True
+
+        def release(self):
+            return None
+
+    class RedisWithBrokenWrite:
+        def __init__(self):
+            self.reads = 0
+
+        def get(self, *args, **kwargs):
+            self.reads += 1
+            return None
+
+        def lock(self, *args, **kwargs):
+            return BrokenWriteLock()
+
+        def setex(self, *args, **kwargs):
+            raise RuntimeError("redis connection refused")
+
+    calls.clear()
+    monkeypatch.setattr(singleflight, "redis_client", RedisWithBrokenWrite())
+    result = singleflight.singleflight_json(
+        "availability:nearby",
+        lambda: calls.append("computed") or {"drivers": [2]},
+        ttl=30,
+    )
+    assert result == {"drivers": [2]}
+    assert calls == ["computed"]
