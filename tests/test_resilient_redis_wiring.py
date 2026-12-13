@@ -228,3 +228,53 @@ def test_deployed_otp_storage_fails_closed_without_shared_redis(monkeypatch):
             otp_store.store_incr("otp:unit:failures", ttl=60)
         with pytest.raises(RuntimeError, match="Required Redis"):
             otp_store.store_ttl("otp:unit:login")
+
+
+def test_deployed_otp_helpers_fail_closed_when_connected_redis_errors(monkeypatch):
+    from app.auth import otp_store
+
+    class BrokenRedis:
+        def set(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def get(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def delete(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def expire(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def ttl(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def eval(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def pipeline(self, *args, **kwargs):
+            return self
+
+        def incr(self, *args, **kwargs):
+            raise RuntimeError("connection refused")
+
+        def execute(self):
+            raise RuntimeError("connection refused")
+
+    app = Flask(__name__)
+    app.config["REDIS_REQUIRED"] = True
+    otp_store.reset_memory_store()
+    monkeypatch.setattr(otp_store, "_redis", lambda: BrokenRedis())
+
+    with app.app_context():
+        assert otp_store.store_set("otp:unit:login", "hashed", ttl=60) is False
+        assert otp_store.store_set_if_absent("otp:unit:login", "hashed", ttl=60) is False
+        assert otp_store.store_get("otp:unit:login") is None
+        assert otp_store.store_delete("otp:unit:login") is False
+        assert otp_store.store_expire("otp:unit:login", 60) is False
+        assert otp_store.store_compare_and_delete("otp:unit:login", "hashed") is False
+
+        with pytest.raises(RuntimeError, match="Required Redis"):
+            otp_store.store_incr("otp:unit:failures", ttl=60)
+        with pytest.raises(RuntimeError, match="Required Redis"):
+            otp_store.store_ttl("otp:unit:login")
