@@ -26,21 +26,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Reclaim runner disk space and install OSM tooling
+      - name: Install OSM tooling and confirm runner resources
         shell: bash
         run: |
           set -Eeuo pipefail
-          # Standard public runner: 4 CPUs, 16 GB RAM and 14 GB SSD.
-          # Remove unused preinstalled SDKs; keep Docker and GitHub tooling.
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /opt/ghc \
-            /usr/local/share/powershell /usr/share/swift /usr/local/.ghcup
-          sudo apt-get clean
+          # Keep setup minimal; build script checks for at least 20 GiB free.
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends osmium-tool jq
           nproc
           free -h
           df -h "$GITHUB_WORKSPACE"
-
       - name: Build and verify runtime archive
         id: package
         shell: bash
