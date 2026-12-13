@@ -204,3 +204,71 @@ def test_notification_retry_reuses_row_and_only_retries_failed_channels(
     assert third.id == first.id
     assert in_app.calls == 1
     assert email.calls == 2  # completed retries are read-only replays
+
+
+def test_idempotency_retry_adopts_preexisting_228_external_id_row(
+    app, db_session, monkeypatch
+):
+    import uuid
+
+    from app.identity.models.user import User
+    from app.notifications.models import (
+        Notification,
+        NotificationChannel,
+        NotificationModule,
+        NotificationStatus,
+        NotificationType,
+    )
+    from app.notifications.preferences import PreferenceService
+
+    user = User(
+        public_id=str(uuid.uuid4()),
+        username=f"legacy-idem-{uuid.uuid4().hex[:10]}",
+        email=f"legacy-idem-{uuid.uuid4().hex[:10]}@example.com",
+        password_hash="test-hash",
+        is_verified=True,
+        is_active=True,
+    )
+    db_session.add(user)
+    db_session.flush()
+
+    legacy = Notification(
+        user_id=user.id,
+        email=user.email,
+        type=NotificationType.SYSTEM_ALERT,
+        module=NotificationModule.SYSTEM,
+        channel=NotificationChannel.IN_APP,
+        subject="Legacy idempotent notification",
+        body="Created before the dedicated idempotency column.",
+        status=NotificationStatus.DELIVERED,
+        external_id="legacy-event-228",
+    )
+    db_session.add(legacy)
+    db_session.commit()
+    original_id = legacy.id
+
+    monkeypatch.setattr(
+        NotificationService,
+        "_resolve_delivery_zone",
+        lambda *args, **kwargs: ["in_app"],
+    )
+    monkeypatch.setattr(
+        PreferenceService,
+        "is_allowed",
+        staticmethod(lambda *args, **kwargs: True),
+    )
+
+    result = NotificationService.send(
+        user_id=user.id,
+        notification_type=NotificationType.SYSTEM_ALERT,
+        title="Legacy idempotent notification",
+        message="Created before the dedicated idempotency column.",
+        channels=["in_app"],
+        module=NotificationModule.SYSTEM,
+        idempotency_key="legacy-event-228",
+    )
+
+    assert result is not None
+    assert result.id == original_id
+    assert result.idempotency_key is not None
+    assert Notification.query.filter_by(user_id=user.id).count() == 1
