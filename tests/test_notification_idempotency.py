@@ -191,10 +191,14 @@ def test_notification_retry_reuses_row_and_only_retries_failed_channels(
     assert in_app.calls == 1
     assert email.calls == 1
 
+    # Reading the in-app item must not suppress a still-pending external retry.
+    first.mark_read()
+    db_session.commit()
+
     second = NotificationService.send(**send_args)
     assert second is not None
     assert second.id == first.id
-    assert second.status == NotificationStatus.DELIVERED
+    assert second.status == NotificationStatus.READ
     assert in_app.calls == 1  # already-successful channel was not sent twice
     assert email.calls == 2  # only the previously failed channel was retried
     assert Notification.query.filter_by(user_id=user.id).count() == 1
@@ -202,6 +206,7 @@ def test_notification_retry_reuses_row_and_only_retries_failed_channels(
     third = NotificationService.send(**send_args)
     assert third is not None
     assert third.id == first.id
+    assert third.status == NotificationStatus.READ
     assert in_app.calls == 1
     assert email.calls == 2  # completed retries are read-only replays
 
