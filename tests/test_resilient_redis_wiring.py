@@ -179,6 +179,18 @@ def test_compose_web_starts_without_healthy_redis_dependency():
             "condition": "service_healthy"
         }
 
+    # The deployed production override must not silently restore eviction of
+    # session, rate-limit, or Celery state when the cache reaches maxmemory.
+    production_path = (
+        Path(__file__).resolve().parents[1]
+        / ".codebuddy"
+        / "docker-compose.prod.yml"
+    )
+    production = yaml.safe_load(production_path.read_text(encoding="utf-8-sig"))
+    redis_command = production["services"]["redis"]["command"]
+    assert "--maxmemory-policy noeviction" in redis_command
+    assert "--maxmemory-policy allkeys-lru" not in redis_command
+
 
 def test_auth_stores_use_the_short_timeout_redis_client(monkeypatch):
     from types import SimpleNamespace
