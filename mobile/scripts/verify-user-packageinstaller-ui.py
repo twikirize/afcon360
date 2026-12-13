@@ -309,7 +309,7 @@ def prepare_installer_harness(apk: Path, evidence: Path) -> str:
 
 def build_installer_harness_content_uri(filename: str) -> str:
     """Build an app-owned ContentProvider URI for a private staged APK fixture."""
-    if not re.fullmatch(r"[A-Za-z0-9._-]+\\.apk", filename):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", filename):
         raise InfrastructureFailure(f"Invalid staged APK filename: {filename!r}")
     return f"content://{HARNESS_AUTHORITY}/apk/" + quote(filename, safe="")
 
@@ -356,7 +356,7 @@ def stage_apk_in_harness(apk: Path, label: str, evidence: Path) -> str:
         "shell", "run-as", HARNESS_PACKAGE, "wc", "-c", relative_path,
         timeout=30, check=False,
     )
-    match = re.search(r"^\\s*(\\d+)", size_output)
+    match = re.search(r"^\s*(\d+)", size_output)
     if not match or int(match.group(1)) != apk.stat().st_size:
         raise InfrastructureFailure(
             f"APK staging size mismatch for {filename}: "
@@ -366,7 +366,7 @@ def stage_apk_in_harness(apk: Path, label: str, evidence: Path) -> str:
     uri = build_installer_harness_content_uri(filename)
     write_text(
         evidence / f"{label}-staged-apk.txt",
-        f"app_private_path={relative_path}\\nbytes={apk.stat().st_size}\\nuri={uri}\\n",
+        f"app_private_path={relative_path}\nbytes={apk.stat().st_size}\nuri={uri}\n",
     )
     return uri
 
