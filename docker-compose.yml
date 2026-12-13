@@ -63,12 +63,12 @@ services:
       - afcon_net
     volumes:
       - redis_data:/data
+    # Never evict sessions, rate-limit counters, or Celery state to make room
+    # for cache entries. Cache writes fail closed into the local fallback;
+    # durable jobs and filesystem sessions cover the rest.
     command: >
       redis-server
       --maxmemory 256mb
-      # Never evict sessions, rate-limit counters, or Celery state to make
-      # room for cache entries. Cache writes fail closed into the local
-      # fallback; durable jobs and filesystem sessions cover the rest.
       --maxmemory-policy noeviction
       --save 60 1
       --appendonly yes

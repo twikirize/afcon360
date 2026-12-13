@@ -144,7 +144,14 @@ class DurableJobPoller:
             OutboxEvent.query.filter(
                 OutboxEvent.event_type.like(f"{JOB_EVENT_PREFIX}%"),
                 OutboxEvent.status.in_(
-                    [OutboxStatus.PENDING.value, OutboxStatus.FAILED.value]
+                    [
+                        OutboxStatus.PENDING.value,
+                        OutboxStatus.FAILED.value,
+                        # A worker that died after claiming a row leaves it in
+                        # PUBLISHING; the locked_at guard below only re-claims
+                        # it after the stale-lock window.
+                        OutboxStatus.PUBLISHING.value,
+                    ]
                 ),
                 OutboxEvent.available_at <= now,
                 or_(
