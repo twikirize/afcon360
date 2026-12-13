@@ -237,6 +237,9 @@ test_route nairobi_dar_es_salaam -1.286389 36.817223 -6.792354 39.208328
 test_route kampala_dar_es_salaam 0.3476 32.5825 -6.792354 39.208328
 cleanup_verify
 trap - EXIT
+# The runtime test extracts valhalla_tiles.tar into the bind mount; remove that
+# temporary graph directory so the export contains the tar, not a second copy.
+rm -rf "$RUNTIME_DIR/valhalla_tiles"
 
 # The validation startup may update valhalla.json and create its hash marker.
 # Generate checksums only after that runtime-only verification has completed.
