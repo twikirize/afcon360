@@ -169,7 +169,8 @@ class TrackingService:
                 # public_ref resolved above for the history append; reuse it.
                 if public_ref is not None:
                     publish_location_event(
-                        redis_client.optional_cache_client, entity_type, public_ref,
+                        getattr(redis_client, "optional_cache_client", redis_client),
+                        entity_type, public_ref,
                         build_location_event(entity_type, public_ref,
                                              location_update))
             except Exception as publish_error:
