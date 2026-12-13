@@ -125,6 +125,7 @@ def test_notification_retry_reuses_row_and_only_retries_failed_channels(
     from app.notifications.preferences import PreferenceService
 
     user = User(
+        public_id=str(uuid.uuid4()),
         username=f"idem-{uuid.uuid4().hex[:10]}",
         email=f"idem-{uuid.uuid4().hex[:10]}@example.com",
         password_hash="test-hash",
