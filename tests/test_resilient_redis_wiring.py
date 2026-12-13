@@ -789,3 +789,72 @@ def test_best_effort_cache_lock_does_not_retry_business_exception(monkeypatch):
     with pytest.raises(ValueError, match="business operation failed"):
         work()
     assert calls == ["once"]
+
+
+def test_mobile_money_webhook_keeps_intent_pending_until_ledger_succeeds(monkeypatch):
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.mobile_money import MobileMoneyService
+    from app.wallet.services import deposit_intent
+
+    app = Flask(__name__)
+    stored = {
+        "reference": "DEP-ledger-retry",
+        "account_id": "account-7",
+        "user_id": 7,
+        "amount": "1000",
+        "currency": "UGX",
+        "operator": "mtn",
+        "country": "UG",
+        "phone_number": "+256700000001",
+        "audit_transaction_id": "AUDIT-7",
+        "status": "pending",
+    }
+
+    class Wallet:
+        def __init__(self):
+            self.calls = 0
+
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+        def deposit(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {"status": "failed", "error": "temporary DB problem"}
+            return {"status": "success", "transaction_id": "txn-7"}
+
+    wallet = Wallet()
+    service = MobileMoneyService("mtn", "UG")
+    service.wallet_service = wallet
+    monkeypatch.setattr(
+        deposit_intent,
+        "get_deposit_intent",
+        lambda reference: dict(stored) if reference == stored["reference"] else None,
+    )
+    marked = []
+
+    def mark_status(reference, status):
+        marked.append((reference, status))
+        stored["status"] = status
+
+    monkeypatch.setattr(deposit_intent, "mark_deposit_intent_status", mark_status)
+    monkeypatch.setattr(AuditService, "financial", staticmethod(lambda **kwargs: None))
+
+    with app.app_context():
+        first = service.verify_webhook(
+            {"status": "success", "reference": "DEP-ledger-retry"},
+            {},
+        )
+        assert first["success"] is False
+        assert stored["status"] == "pending"
+        assert marked == []
+
+        second = service.verify_webhook(
+            {"status": "success", "reference": "DEP-ledger-retry"},
+            {},
+        )
+
+    assert second["success"] is True
+    assert stored["status"] == "completed"
+    assert marked == [("DEP-ledger-retry", "completed")]
+    assert wallet.calls == 2
