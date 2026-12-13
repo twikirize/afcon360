@@ -509,15 +509,15 @@ class MobileMoneyService:
         provider_reference = None
         try:
             if self.operator == 'mtn' and self.country == 'UG':
-                result = self._mtn_uganda_deposit(amount, phone_number, audit_transaction_id)
+                result = self._mtn_uganda_deposit(amount, phone_number, reference)
             elif self.operator == 'airtel' and self.country == 'UG':
-                result = self._airtel_uganda_deposit(amount, phone_number, audit_transaction_id)
+                result = self._airtel_uganda_deposit(amount, phone_number, reference)
             elif self.operator == 'safaricom' and self.country == 'KE':
-                result = self._mpesa_deposit(amount, phone_number, audit_transaction_id)
+                result = self._mpesa_deposit(amount, phone_number, reference)
             elif self.operator == 'mtn' and self.country == 'NG':
-                result = self._mtn_nigeria_deposit(amount, phone_number, audit_transaction_id)
+                result = self._mtn_nigeria_deposit(amount, phone_number, reference)
             elif self.operator == 'airtel' and self.country == 'NG':
-                result = self._airtel_nigeria_deposit(amount, phone_number, audit_transaction_id)
+                result = self._airtel_nigeria_deposit(amount, phone_number, reference)
             else:
                 return {
                     'success': False, 'status': 'failed',
