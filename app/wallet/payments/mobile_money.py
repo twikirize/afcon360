@@ -678,9 +678,11 @@ class MobileMoneyService:
                     }
                 )
 
-                mark_deposit_intent_status(intent_reference, 'completed')
-
                 if deposit_result.get('status') == 'success':
+                    # Only mark the callback intent complete after the wallet
+                    # ledger confirms the idempotent credit. A failed DB/ledger
+                    # attempt must remain retryable when the provider retries.
+                    mark_deposit_intent_status(intent_reference, 'completed')
                     try:
                         AuditService.financial(
                             transaction_id=intent.get('audit_transaction_id'),
