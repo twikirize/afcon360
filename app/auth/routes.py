@@ -894,6 +894,10 @@ def is_safe_url(target):
 def login():
     from app.auth.services import authenticate_user, AuthResult, start_server_session
     from app.extensions import redis_client
+    # Shared IP throttle is best-effort during Redis outage; per-account
+    # lockout remains authoritative in PostgreSQL. Use the fast client so a
+    # missing broker/cache cannot stall a login request for 30 seconds.
+    login_rate_client = redis_client.optional_cache_client
 
     if request.method == "POST":
         # Do not carry a successful second-factor marker between login attempts.
@@ -920,9 +924,9 @@ def login():
         # Check IP-based rate limit
         ip_key = f"login_ip:{ip}"
         try:
-            ip_attempts = redis_client.get(ip_key)
+            ip_attempts = login_rate_client.get(ip_key) if login_rate_client is not None else None
             if ip_attempts and int(ip_attempts) >= 3:
-                ttl = redis_client.ttl(ip_key)
+                ttl = login_rate_client.ttl(ip_key)
                 minutes = max(1, ttl // 60 + 1)
                 current_app.logger.warning(f"IP rate limit exceeded: {ip} ({ip_attempts} attempts)")
                 flash(f"Too many attempts from this IP. Try again in {minutes} minute(s).", "danger")
@@ -1326,7 +1330,9 @@ def login():
         # Increment IP-based attempt counter
         try:
             ip_key = f"login_ip:{ip}"
-            pipe = redis_client.pipeline()
+            if login_rate_client is None:
+                raise RuntimeError("Shared Redis unavailable for IP throttling")
+            pipe = login_rate_client.pipeline()
             pipe.incr(ip_key)
             pipe.expire(ip_key, 900)  # 15 minutes
             pipe.execute()
@@ -1336,7 +1342,7 @@ def login():
         # Get current IP attempts after increment
         ip_attempts = 0
         try:
-            val = redis_client.get(f"login_ip:{ip}")
+            val = login_rate_client.get(f"login_ip:{ip}") if login_rate_client is not None else None
             if val:
                 ip_attempts = int(val)
         except Exception:
