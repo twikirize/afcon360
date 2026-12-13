@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="space.pamoja.ci.packageinstallerharness"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+    <uses-sdk
+        android:minSdkVersion="23"
+        android:targetSdkVersion="32" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application
+        android:allowBackup="false"
+        android:debuggable="true"
+        android:label="Pamoja CI PackageInstaller Harness"
+        android:supportsRtl="true">
+        <provider
+            android:name=".ApkContentProvider"
+            android:authorities="space.pamoja.ci.packageinstallerharness.apks"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <activity
+            android:name=".InstallerLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>
