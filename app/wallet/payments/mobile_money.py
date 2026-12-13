@@ -606,7 +606,9 @@ class MobileMoneyService:
         balance can never be inflated by a push the user never approved.
         """
         from app.wallet.services.deposit_intent import (
-            get_deposit_intent, mark_deposit_intent_status
+            get_deposit_intent,
+            get_deposit_intent_by_provider_reference,
+            mark_deposit_intent_status,
         )
 
         # Validate Signature
@@ -627,17 +629,21 @@ class MobileMoneyService:
             # is committed. A provider may retry after a transient DB failure;
             # retaining the intent allows the idempotent ledger request to finish.
             intent = get_deposit_intent(reference) if reference else None
+            if not intent and reference:
+                intent = get_deposit_intent_by_provider_reference(reference)
             if not intent:
                 current_app.logger.warning(
                     f"Mobile money webhook: no pending intent for reference {reference}"
                 )
                 return {'success': False, 'error': 'Unknown or expired deposit reference'}
 
+            intent_reference = str(intent.get("reference") or reference)
+
             if intent.get("status") == "completed":
                 return {
                     "success": True,
                     "message": "Mobile money deposit already completed",
-                    "reference": reference,
+                    "reference": intent_reference,
                     "account_id": str(intent["account_id"]),
                     "already_processed": True,
                 }
@@ -656,7 +662,7 @@ class MobileMoneyService:
                     account_id=str(account_id),
                     amount=amount,
                     currency=currency,
-                    client_request_id=intent['reference'],
+                    client_request_id=intent_reference,
                     system_initiated=True,
                     payment_provider=f"{intent['operator']}_{intent['country']}",
                     payment_method=f"{intent['operator']}_mobile_money",
@@ -672,7 +678,7 @@ class MobileMoneyService:
                     }
                 )
 
-                mark_deposit_intent_status(intent['reference'], 'completed')
+                mark_deposit_intent_status(intent_reference, 'completed')
 
                 if deposit_result.get('status') == 'success':
                     try:
@@ -709,7 +715,7 @@ class MobileMoneyService:
                         'detail': deposit_result,
                     }
             else:
-                mark_deposit_intent_status(intent['reference'], 'failed')
+                mark_deposit_intent_status(intent_reference, 'failed')
                 try:
                     AuditService.financial(
                         transaction_id=intent.get('audit_transaction_id'),
@@ -747,10 +753,13 @@ def handle_mobile_money_webhook(payload: Dict[str, Any],
     """Module entry point for the provider webhook.
 
     The operator/country needed to build the service are stored on the pending
-    deposit intent, so we peek at it to construct the correct gateway before
-    delegating to verify_webhook (which consumes the intent and credits).
+    deposit intent, so we peek it (by our reference or provider callback ID)
+    before delegating to verify_webhook.
     """
-    from app.wallet.services.deposit_intent import get_deposit_intent
+    from app.wallet.services.deposit_intent import (
+        get_deposit_intent,
+        get_deposit_intent_by_provider_reference,
+    )
 
     reference = (
         payload.get('reference')
@@ -759,6 +768,8 @@ def handle_mobile_money_webhook(payload: Dict[str, Any],
         or (payload.get('data') or {}).get('tx_ref')
     )
     intent = get_deposit_intent(reference) if reference else None
+    if not intent and reference:
+        intent = get_deposit_intent_by_provider_reference(reference)
     operator = (intent or {}).get('operator', 'mtn')
     country = (intent or {}).get('country', 'UG')
     service = MobileMoneyService(operator, country)
