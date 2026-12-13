@@ -76,35 +76,6 @@ class FlutterwaveService:
         provider_reference = None
         start_time = datetime.now(timezone.utc)
 
-        # Persist reconciliation state before contacting the provider. If Redis is
-        # unavailable, stop here rather than opening a checkout with no callback
-        # record available to identify the user's wallet.
-        try:
-            save_deposit_intent(reference, {
-                'account_id': str(account_id),
-                'user_id': int(user_id),
-                'amount': str(amount),
-                'currency': currency,
-                'source': 'flutterwave',
-                'payment_method': payment_method,
-                'reference': reference,
-                'provider_request_id': provider_request_id,
-                'audit_transaction_id': audit_transaction_id,
-                'status': 'pending',
-                'initiation_state': 'started',
-            })
-        except Exception as exc:
-            current_app.logger.error(
-                "Flutterwave deposit intent could not be persisted before provider call: %s",
-                type(exc).__name__,
-            )
-            return {
-                'success': False,
-                'status': 'failed',
-                'error': 'Deposit service temporarily unavailable; no payment request was sent.',
-                'audit_transaction_id': audit_transaction_id,
-            }
-
         try:
             url = f"{current_app.config['FLUTTERWAVE_BASE_URL']}/payments"
             payload = {
@@ -318,6 +289,36 @@ class FlutterwaveService:
             )
         except Exception as e:
             current_app.logger.error(f"Audit create failed: {e}")
+
+        # Persist the callback reconciliation record before contacting Flutterwave.
+        # If this write fails, do not create a provider checkout without a wallet
+        # destination/amount record to verify later.
+        try:
+            save_deposit_intent(reference, {
+                'account_id': str(account_id),
+                'user_id': int(user_id),
+                'amount': str(amount),
+                'currency': currency,
+                'source': 'flutterwave',
+                'payment_method': payment_method,
+                'reference': reference,
+                'provider_request_id': provider_request_id,
+                'audit_transaction_id': audit_transaction_id,
+                'status': 'pending',
+                'initiation_state': 'started',
+            })
+        except Exception as exc:
+            current_app.logger.error(
+                "Flutterwave intent could not be persisted before provider call: %s",
+                type(exc).__name__,
+            )
+            return {
+                'success': False,
+                'status': 'failed',
+                'error': 'Deposit service temporarily unavailable; no payment request was sent.',
+                'audit_transaction_id': audit_transaction_id,
+            }
+
 
         try:
             url = f"{current_app.config['FLUTTERWAVE_BASE_URL']}/payments"
