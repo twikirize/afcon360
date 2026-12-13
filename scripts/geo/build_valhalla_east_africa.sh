@@ -31,57 +31,65 @@ log "Runner resources"
 nproc
 free -h
 df -h "$BUILD_ROOT"
-require_free_gib 8 "PBF download"
+require_free_gib 20 "Africa PBF download"
 
-KENYA_FILE="$BUILD_ROOT/downloads/kenya.osm.pbf"
-UGANDA_FILE="$BUILD_ROOT/downloads/uganda.osm.pbf"
-TANZANIA_FILE="$BUILD_ROOT/downloads/tanzania.osm.pbf"
+# Use one coherent Africa PBF snapshot from the public OpenStreetMap France mirror.
+# Geofabrik primary download host was unreachable from the GitHub-hosted runner.
+# Extract a buffered East Africa envelope from this ONE snapshot; do not merge
+# country PBFs generated from different replication timestamps.
+AFRICA_SOURCE_URL="https://download.openstreetmap.fr/extracts/africa-latest.osm.pbf"
+AFRICA_FILE="$BUILD_ROOT/downloads/africa-latest.osm.pbf"
+REGION_BBOX="27,-13.5,43.5,6.5"
 
-KENYA_EFFECTIVE_URL=$(curl -fLsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 3600 -o "$KENYA_FILE" -w '%{url_effective}' https://download.geofabrik.de/africa/kenya-latest.osm.pbf)
-UGANDA_EFFECTIVE_URL=$(curl -fLsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 3600 -o "$UGANDA_FILE" -w '%{url_effective}' https://download.geofabrik.de/africa/uganda-latest.osm.pbf)
-TANZANIA_EFFECTIVE_URL=$(curl -fLsS --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 3600 -o "$TANZANIA_FILE" -w '%{url_effective}' https://download.geofabrik.de/africa/tanzania-latest.osm.pbf)
+log "Downloading one coherent Africa source snapshot from OpenStreetMap France"
+curl --fail --location --show-error \
+  --retry 5 --retry-all-errors --retry-delay 5 \
+  --connect-timeout 30 --max-time 7200 \
+  --output "$AFRICA_FILE" "$AFRICA_SOURCE_URL"
 
-KENYA_SIZE=$(stat -c '%s' "$KENYA_FILE")
-UGANDA_SIZE=$(stat -c '%s' "$UGANDA_FILE")
-TANZANIA_SIZE=$(stat -c '%s' "$TANZANIA_FILE")
-for item in "Kenya:$KENYA_FILE:$KENYA_SIZE" "Uganda:$UGANDA_FILE:$UGANDA_SIZE" "Tanzania:$TANZANIA_FILE:$TANZANIA_SIZE"; do
-  size=$(printf '%s' "$item" | awk -F: '{print $NF}')
-  path=$(printf '%s' "$item" | cut -d: -f2)
-  country=$(printf '%s' "$item" | cut -d: -f1)
-  if (( size < 50000000 )); then
-    echo "$country PBF too small ($size bytes); likely an error response." >&2
-    file "$path" || true
-    exit 1
-  fi
-done
-
-KENYA_STAMP=$(osmium fileinfo -g header.option.osmosis_replication_timestamp "$KENYA_FILE" 2>/dev/null || true)
-UGANDA_STAMP=$(osmium fileinfo -g header.option.osmosis_replication_timestamp "$UGANDA_FILE" 2>/dev/null || true)
-TANZANIA_STAMP=$(osmium fileinfo -g header.option.osmosis_replication_timestamp "$TANZANIA_FILE" 2>/dev/null || true)
-if [[ -z "$KENYA_STAMP" || -z "$UGANDA_STAMP" || -z "$TANZANIA_STAMP" ]]; then
-  echo "A Geofabrik PBF has no replication timestamp in its header." >&2
+AFRICA_SIZE=$(stat -c '%s' "$AFRICA_FILE")
+if (( AFRICA_SIZE < 5000000000 )); then
+  echo "Africa source PBF is unexpectedly small: $AFRICA_SIZE bytes" >&2
+  file "$AFRICA_FILE" || true
   exit 1
 fi
-if [[ "$KENYA_STAMP" != "$UGANDA_STAMP" || "$KENYA_STAMP" != "$TANZANIA_STAMP" ]]; then
-  printf 'Refusing to merge different OSM snapshots: Kenya=%s Uganda=%s Tanzania=%s\n' \
-    "$KENYA_STAMP" "$UGANDA_STAMP" "$TANZANIA_STAMP" >&2
+SOURCE_TIMESTAMP=$(osmium fileinfo -g header.option.osmosis_replication_timestamp "$AFRICA_FILE" 2>/dev/null || true)
+if [[ -z "$SOURCE_TIMESTAMP" ]]; then
+  echo "Africa PBF header has no OSM replication timestamp." >&2
+  osmium fileinfo "$AFRICA_FILE" || true
   exit 1
 fi
-KENYA_SHA=$(sha256sum "$KENYA_FILE" | awk '{print $1}')
-UGANDA_SHA=$(sha256sum "$UGANDA_FILE" | awk '{print $1}')
-TANZANIA_SHA=$(sha256sum "$TANZANIA_FILE" | awk '{print $1}')
-SOURCE_TIMESTAMP=$KENYA_STAMP
-SOURCE_DATE=$(printf '%s' "$SOURCE_TIMESTAMP" | cut -c1-10)
+SOURCE_EPOCH=$(date -u -d "$SOURCE_TIMESTAMP" +%s)
+NOW_EPOCH=$(date -u +%s)
+SOURCE_AGE_DAYS=$(( (NOW_EPOCH - SOURCE_EPOCH) / 86400 ))
+if (( SOURCE_AGE_DAYS < 0 || SOURCE_AGE_DAYS > 60 )); then
+  echo "Source snapshot is outside the 60-day freshness gate: $SOURCE_TIMESTAMP ($SOURCE_AGE_DAYS days old)." >&2
+  exit 1
+fi
+AFRICA_SHA=$(sha256sum "$AFRICA_FILE" | awk '{print $1}')
+printf 'Africa PBF: %s bytes, snapshot=%s, age=%s days, sha256=%s\n' \
+  "$AFRICA_SIZE" "$SOURCE_TIMESTAMP" "$SOURCE_AGE_DAYS" "$AFRICA_SHA"
 
-log "Merging same-snapshot regional extracts; osmium merge deduplicates shared OSM objects"
+log "Extracting buffered East Africa routing envelope from the single snapshot"
 MERGED_PBF="$CUSTOM_FILES/east-africa.osm.pbf"
-osmium merge --progress -o "$MERGED_PBF" "$KENYA_FILE" "$UGANDA_FILE" "$TANZANIA_FILE"
+osmium extract \
+  --bbox="$REGION_BBOX" \
+  --strategy=complete_ways \
+  --set-bounds \
+  --output="$MERGED_PBF" \
+  "$AFRICA_FILE"
 osmium fileinfo "$MERGED_PBF"
 MERGED_SIZE=$(stat -c '%s' "$MERGED_PBF")
-(( MERGED_SIZE > 500000000 )) || { echo "Merged PBF is unexpectedly small" >&2; exit 1; }
-rm -rf "$BUILD_ROOT/downloads"
-require_free_gib 6 "Valhalla tile generation"
+if (( MERGED_SIZE < 500000000 )); then
+  echo "East Africa routing extract is unexpectedly small: $MERGED_SIZE bytes" >&2
+  exit 1
+fi
+REGION_SHA=$(sha256sum "$MERGED_PBF" | awk '{print $1}')
 
+# Discard full Africa PBF before the Valhalla graph build.
+rm -f "$AFRICA_FILE"
+require_free_gib 6 "Valhalla tile generation"
+SOURCE_DATE=$(printf '%s' "$SOURCE_TIMESTAMP" | cut -c1-10)
 log "Pulling the official scripted image"
 docker pull "$VALHALLA_IMAGE"
 IMAGE_DIGEST=$(docker image inspect "$VALHALLA_IMAGE" --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}{{.Id}}{{end}}')
@@ -129,7 +137,7 @@ jq -e '
 }
 
 jq -n \
-  --arg region "East Africa (Kenya, Uganda, Tanzania)" \
+  --arg region "East Africa routing envelope (Kenya, Uganda, Tanzania plus border buffer)" \
   --arg snapshot "$SOURCE_TIMESTAMP" \
   --arg build_time "$(date -u +%FT%TZ)" \
   --arg commit "$GITHUB_SHA" \
@@ -138,31 +146,28 @@ jq -n \
   --arg image_digest "$IMAGE_DIGEST" \
   --arg image_id "$IMAGE_ID" \
   --arg version "$VALHALLA_VERSION" \
-  --arg kenya_url "$KENYA_EFFECTIVE_URL" \
-  --arg uganda_url "$UGANDA_EFFECTIVE_URL" \
-  --arg tanzania_url "$TANZANIA_EFFECTIVE_URL" \
-  --arg kenya_stamp "$KENYA_STAMP" \
-  --arg uganda_stamp "$UGANDA_STAMP" \
-  --arg tanzania_stamp "$TANZANIA_STAMP" \
-  --arg kenya_sha "$KENYA_SHA" \
-  --arg uganda_sha "$UGANDA_SHA" \
-  --arg tanzania_sha "$TANZANIA_SHA" \
-  --argjson kenya_size "$KENYA_SIZE" \
-  --argjson uganda_size "$UGANDA_SIZE" \
-  --argjson tanzania_size "$TANZANIA_SIZE" \
-  --argjson merged_size "$MERGED_SIZE" \
+  --arg source_url "$AFRICA_SOURCE_URL" \
+  --arg source_sha "$AFRICA_SHA" \
+  --arg region_sha "$REGION_SHA" \
+  --arg region_bbox "$REGION_BBOX" \
+  --argjson source_size "$AFRICA_SIZE" \
+  --argjson region_size "$MERGED_SIZE" \
+  --argjson source_age_days "$SOURCE_AGE_DAYS" \
   '{
-    schema_version:1, region:$region, source_replication_timestamp:$snapshot,
-    build_timestamp_utc:$build_time, source_commit:$commit, workflow_run_id:$run_id,
-    valhalla_image:$image, valhalla_image_digest_or_id:$image_digest,
-    valhalla_image_id:$image_id, valhalla_version:$version, merged_pbf_bytes:$merged_size,
-    source_extracts:[
-      {country:"Kenya",url:$kenya_url,replication_timestamp:$kenya_stamp,size_bytes:$kenya_size,sha256:$kenya_sha},
-      {country:"Uganda",url:$uganda_url,replication_timestamp:$uganda_stamp,size_bytes:$uganda_size,sha256:$uganda_sha},
-      {country:"Tanzania",url:$tanzania_url,replication_timestamp:$tanzania_stamp,size_bytes:$tanzania_size,sha256:$tanzania_sha}
-    ]
+    schema_version:1,
+    region:$region,
+    source_replication_timestamp:$snapshot,
+    source_age_days:$source_age_days,
+    build_timestamp_utc:$build_time,
+    source_commit:$commit,
+    workflow_run_id:$run_id,
+    valhalla_image:$image,
+    valhalla_image_digest_or_id:$image_digest,
+    valhalla_image_id:$image_id,
+    valhalla_version:$version,
+    source_dataset:{provider:"OpenStreetMap France extracts",url:$source_url,file:"africa-latest.osm.pbf",size_bytes:$source_size,sha256:$source_sha},
+    regional_extract:{bbox:$region_bbox,size_bytes:$region_size,sha256:$region_sha}
   }' > "$RUNTIME_DIR/build_metadata.json"
-
 cat > "$RUNTIME_DIR/ATTRIBUTION.txt" <<'ATTRIBUTION'
 OpenStreetMap data
 Copyright OpenStreetMap contributors.

@@ -15,18 +15,20 @@ the workflow uploads the compressed tar as a 14-day Actions artifact instead.
 
 ## Build and verification
 
-1. Download Geofabrik Kenya, Uganda and Tanzania PBF extracts.
-2. Read their PBF header replication timestamps and require one common snapshot.
-3. Merge the sorted extracts with `osmium merge`, which emits overlapping OSM
-   objects once and requires same-time non-history input files.
-4. Build routing graph tiles, the tile tar, admin database, timezone database and
+1. Download one Africa PBF snapshot from OpenStreetMap France.
+2. Verify its OSM replication timestamp is no more than 60 days old.
+3. Extract a buffered East Africa routing envelope (longitude 27 to 43.5,
+   latitude -13.5 to 6.5) using Osmium's `complete_ways` strategy. The envelope
+   includes the three target countries and neighbouring border connectivity.
+4. Delete the full Africa source PBF before tile generation.
+5. Build routing graph tiles, the tile tar, admin database, timezone database and
    default speed configuration using the official scripted Valhalla image.
-5. Copy only runtime files into the package; exclude source PBFs and unpacked graph
+6. Copy only runtime files into the package; exclude source PBFs and unpacked graph
    directories.
-6. Start the official image again using the runtime-only package.
-7. Verify `/status` and road routes Kampala–Nairobi, Nairobi–Dar es Salaam and
+7. Start the official image again using the runtime-only package.
+8. Verify `/status` and road routes Kampala–Nairobi, Nairobi–Dar es Salaam and
    Kampala–Dar es Salaam.
-8. Export `pamoja-valhalla-east-africa-YYYYMMDD.tar.gz`.
+9. Export `pamoja-valhalla-east-africa-YYYYMMDD.tar.gz`.
 
 The archive contains `valhalla_tiles.tar`, `valhalla.json`, `admins.sqlite`,
 `timezones.sqlite`, `default_speeds.json`, hash metadata, build metadata,
@@ -68,3 +70,8 @@ Generated datasets are published as pre-release assets, not production releases.
 The build records its source snapshot and Valhalla image digest inside the package.
 A new build creates a separate timestamped export; it does not overwrite a prior
 dataset or trigger any server-side deployment.
+
+
+## Source snapshot note
+
+The OpenStreetMap France Africa extract index showed the Africa PBF snapshot dated 27 October 2026 when this workflow was prepared. The workflow records the internal replication timestamp and fails closed when the source is more than 60 days old. The bounding box deliberately includes a buffer around the three target countries; it is a routing coverage envelope, not exact national borders. Review the recorded source date and refresh with a newer coherent snapshot before production installation.
