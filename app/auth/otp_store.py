@@ -185,12 +185,19 @@ def store_set(key: str, value: Any, ttl: Optional[int] = None) -> bool:
 def store_set_if_absent(key: str, value: Any, ttl: Optional[int] = None) -> bool:
     """Atomically store *value* only when *key* does not already exist."""
     client = _redis()
-    if client is not None:
-        try:
-            return bool(client.set(key, _encode(value), ex=ttl, nx=True))
-        except Exception as e:
-            logger.warning("Redis SETNX failed for %s (%s); falling back to memory", key, e)
-    return _memory_store.set_if_absent(key, value, ttl)
+    if client is None:
+        if _redis_required():
+            logger.error("Required Redis unavailable; refusing auth-state SETNX for %s", key)
+            return False
+        return _memory_store.set_if_absent(key, value, ttl)
+    try:
+        return bool(client.set(key, _encode(value), ex=ttl, nx=True))
+    except Exception as exc:
+        if _redis_required():
+            logger.error("Required Redis SETNX failed for %s: %s", key, exc)
+            return False
+        logger.warning("Redis SETNX failed for %s (%s); falling back to memory", key, exc)
+        return _memory_store.set_if_absent(key, value, ttl)
 
 
 def store_get(key: str) -> Optional[Any]:
@@ -237,40 +244,66 @@ def store_incr(key: str, ttl: Optional[int] = None) -> int:
     rate-limit window is not extended by subsequent hits.
     """
     client = _redis()
-    if client is not None:
-        try:
-            pipe = client.pipeline()
-            pipe.incr(key)
-            pipe.ttl(key)
-            count, current_ttl = pipe.execute()
-            if ttl and current_ttl is not None and current_ttl < 0:
-                client.expire(key, ttl)
-            return int(count)
-        except Exception as e:
-            logger.warning("Redis INCR failed for %s (%s); falling back to memory", key, e)
-    return _memory_store.incr(key, ttl)
+    if client is None:
+        if _redis_required():
+            raise RuntimeError(
+                f"Required Redis unavailable; cannot increment auth-state counter {key}"
+            )
+        return _memory_store.incr(key, ttl)
+
+    try:
+        pipe = client.pipeline()
+        pipe.incr(key)
+        pipe.ttl(key)
+        count, current_ttl = pipe.execute()
+        if ttl and current_ttl is not None and current_ttl < 0:
+            client.expire(key, ttl)
+        return int(count)
+    except Exception as exc:
+        if _redis_required():
+            raise RuntimeError(
+                f"Required Redis INCR failed for auth-state counter {key}"
+            ) from exc
+        logger.warning("Redis INCR failed for %s (%s); falling back to memory", key, exc)
+        return _memory_store.incr(key, ttl)
 
 
 def store_ttl(key: str) -> int:
     """Seconds remaining for *key*: ``-2`` if absent, ``-1`` if no expiry."""
     client = _redis()
-    if client is not None:
-        try:
-            return int(client.ttl(key))
-        except Exception as e:
-            logger.warning("Redis TTL failed for %s (%s); falling back to memory", key, e)
-    return _memory_store.ttl(key)
+    if client is None:
+        if _redis_required():
+            raise RuntimeError(
+                f"Required Redis unavailable; cannot read auth-state TTL for {key}"
+            )
+        return _memory_store.ttl(key)
+    try:
+        return int(client.ttl(key))
+    except Exception as exc:
+        if _redis_required():
+            raise RuntimeError(
+                f"Required Redis TTL failed for auth-state key {key}"
+            ) from exc
+        logger.warning("Redis TTL failed for %s (%s); falling back to memory", key, exc)
+        return _memory_store.ttl(key)
 
 
 def store_expire(key: str, ttl: int) -> bool:
     """Reset the expiry of an existing *key* to *ttl* seconds."""
     client = _redis()
-    if client is not None:
-        try:
-            return bool(client.expire(key, ttl))
-        except Exception as e:
-            logger.warning("Redis EXPIRE failed for %s (%s); falling back to memory", key, e)
-    return _memory_store.expire(key, ttl)
+    if client is None:
+        if _redis_required():
+            logger.error("Required Redis unavailable; refusing auth-state EXPIRE for %s", key)
+            return False
+        return _memory_store.expire(key, ttl)
+    try:
+        return bool(client.expire(key, ttl))
+    except Exception as exc:
+        if _redis_required():
+            logger.error("Required Redis EXPIRE failed for %s: %s", key, exc)
+            return False
+        logger.warning("Redis EXPIRE failed for %s (%s); falling back to memory", key, exc)
+        return _memory_store.expire(key, ttl)
 
 
 def reset_memory_store() -> None:
