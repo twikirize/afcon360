@@ -13,9 +13,11 @@ on:
 permissions:
   contents: write
 
+# This build takes a long time. A manual dispatch must not cancel a push run
+# (or vice versa); serialize runs per ref so every requested validation finishes.
 concurrency:
-  group: valhalla-east-africa-export
-  cancel-in-progress: true
+  group: valhalla-east-africa-export-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-verify:
