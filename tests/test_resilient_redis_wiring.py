@@ -377,3 +377,56 @@ def test_event_sale_guard_fails_closed_on_redis_outage(monkeypatch):
         assert sale_guard.event_sale_mode(123) == "closed"
         with pytest.raises(RuntimeError, match="Redis is unavailable"):
             sale_guard.set_event_sale_mode(123, "open")
+
+
+def test_wallet_intents_use_fast_redis_and_atomic_single_consumer(monkeypatch):
+    from types import SimpleNamespace
+    from app.wallet.services import deposit_intent, withdrawal_intent
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+            self.eval_calls = 0
+
+        def setex(self, key, ttl, value):
+            self.values[key] = value
+            return True
+
+        def get(self, key):
+            return self.values.get(key)
+
+        def eval(self, script, numkeys, key):
+            self.eval_calls += 1
+            assert numkeys == 1
+            assert "redis.call('DEL', KEYS[1])" in script
+            return self.values.pop(key, None)
+
+    fast_client = FakeRedis()
+    redis_wrapper = SimpleNamespace(optional_cache_client=fast_client)
+    monkeypatch.setattr(deposit_intent, "redis_client", redis_wrapper)
+    monkeypatch.setattr(withdrawal_intent, "redis_client", redis_wrapper)
+
+    deposit_intent.save_deposit_intent("DEP-atomic", {"user_id": 7})
+    assert deposit_intent.get_deposit_intent("DEP-atomic") == {"user_id": 7}
+    assert deposit_intent.consume_deposit_intent("DEP-atomic") == {"user_id": 7}
+    assert deposit_intent.consume_deposit_intent("DEP-atomic") is None
+
+    withdrawal_intent.save_withdrawal_intent("WDR-atomic", {"user_id": 7})
+    assert withdrawal_intent.get_withdrawal_intent("WDR-atomic") == {"user_id": 7}
+    assert withdrawal_intent.consume_withdrawal_intent("WDR-atomic") == {"user_id": 7}
+    assert withdrawal_intent.consume_withdrawal_intent("WDR-atomic") is None
+    assert fast_client.eval_calls == 4
+
+
+def test_wallet_intents_fail_closed_without_shared_redis(monkeypatch):
+    from types import SimpleNamespace
+    from app.wallet.services import deposit_intent, withdrawal_intent
+
+    redis_wrapper = SimpleNamespace(optional_cache_client=None)
+    monkeypatch.setattr(deposit_intent, "redis_client", redis_wrapper)
+    monkeypatch.setattr(withdrawal_intent, "redis_client", redis_wrapper)
+
+    with pytest.raises(RuntimeError, match="Shared Redis"):
+        deposit_intent.save_deposit_intent("DEP-no-redis", {"user_id": 7})
+    with pytest.raises(RuntimeError, match="Shared Redis"):
+        withdrawal_intent.save_withdrawal_intent("WDR-no-redis", {"user_id": 7})
