@@ -351,7 +351,9 @@ def publish_csp_strict_changed():
     """Notify all workers to re-read the flag. Silent no-op, never raises."""
     try:
         from app.extensions import redis_client
-        redis_client.publish(CSP_STRICT_CHANNEL, "CSP_STRICT_ENFORCE")
+        client = getattr(redis_client, "optional_cache_client", redis_client)
+        if client is not None:
+            client.publish(CSP_STRICT_CHANNEL, "CSP_STRICT_ENFORCE")
     except Exception:
         pass
 
@@ -366,7 +368,10 @@ def _subscribe_csp_strict_changes(app):
         if os.getenv("DISABLE_REDIS", "false").lower() in ("1", "true", "yes"):
             return
         from app.extensions import redis_client
-        pubsub = redis_client.pubsub()
+        client = getattr(redis_client, "optional_cache_client", redis_client)
+        if client is None:
+            return
+        pubsub = client.pubsub()
         pubsub.subscribe(CSP_STRICT_CHANNEL)
 
         def _listen():
