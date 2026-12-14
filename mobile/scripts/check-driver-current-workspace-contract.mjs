@@ -53,6 +53,10 @@ has(gradlePortalPlugin, /findInstalledPackageRoot\([\s\S]*?@react-native\/gradle
 has(gradlePortalPlugin, /gradlePluginPortal\(\)/, "Gradle compatibility mod must restore Gradle Plugin Portal when it is missing");
 has(config, /http:\/\/127\.0\.0\.1:5000/, "Driver development client must default to the local API origin");
 has(eas, /"driver-development"/, "EAS development profile must use the isolated Driver development channel");
+has(eas, /"environment": "development"/, "Driver local development client must use the development EAS environment");
+has(eas, /"credentialsSource": "remote"/, "Driver local development client must use EAS-managed credentials");
+has(eas, /"buildType": "apk"/, "Driver local development client must produce an installable APK");
+has(eas, /"autoIncrement": true/, "Driver local development client must use remote auto-incremented build versions");
 
 // Connection settings remain reachable from an authenticated Driver account.
 has(account, /SERVER_SELECTION_ENABLED/, "Account must gate connection settings to internal preview builds");
