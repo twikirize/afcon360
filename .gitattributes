@@ -1,0 +1,5 @@
+# Leaflet vendor files are CDN release bytes whose SHA-256 digests are pinned
+# in tests/test_geo_leaflet_vendor.py and mobile/scripts/vendor-leaflet.mjs.
+# EOL normalization on commit/checkout would change the bytes and break the
+# pinned-digest chain of custody, so these files are stored verbatim.
+app/geo/static/vendor/leaflet/** -text
