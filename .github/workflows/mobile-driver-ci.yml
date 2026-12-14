@@ -228,6 +228,15 @@ jobs:
           fi
           pnpm install --no-frozen-lockfile
 
+      - name: Upload the resolved Driver workspace lockfile for review
+        if: success() && hashFiles('mobile/pnpm-lock.yaml') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-driver-pnpm-lockfile-${{ github.run_id }}
+          path: mobile/pnpm-lock.yaml
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Save Driver pnpm package cache
         if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
