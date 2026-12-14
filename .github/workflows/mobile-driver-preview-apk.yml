@@ -8,6 +8,8 @@ on:
       - feat/native-driver-app-integration-20261108
     paths:
       - "mobile/apps/driver/app.config.ts"
+      - "mobile/apps/driver/app/**"
+      - "mobile/apps/driver/src/**"
       - "mobile/apps/driver/eas.json"
       - "mobile/apps/driver/package.json"
       - "mobile/apps/driver/android/**"
