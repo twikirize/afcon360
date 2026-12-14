@@ -393,3 +393,6 @@ run_with_otel.py
 # User App uses Expo CNG; keep generated native projects out of source control.
 /mobile/apps/user/android/
 /mobile/apps/user/ios/
+
+# Local git worktrees must never be committed as gitlinks.
+/.worktrees/
