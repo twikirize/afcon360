@@ -8,8 +8,16 @@ def ws_broadcast(event_name, payload):
     Replace with your WebSocket broadcaster or job queue.
     """
     channel = f"events:{event_name}"
-    # Keep payload small; do not include secrets
-    redis_client.publish(channel, payload)  # ensure redis_client exists and is configured
+    # Keep payload small; do not include secrets. This is an ephemeral
+    # cross-worker hint; durable admin state is stored elsewhere.
+    client = getattr(redis_client, "optional_cache_client", redis_client)
+    if client is None:
+        return False
+    try:
+        client.publish(channel, payload)
+        return True
+    except Exception:
+        return False
 
 def register_admin_hooks():
     # register handlers for events we care about in admin UI

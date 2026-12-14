@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import requests
+import logging
 from decimal import Decimal
 from flask import current_app
 
@@ -21,6 +22,9 @@ from app.wallet.models.transaction import TransactionModel, TransactionStatus, T
 from app.wallet.services.wallet_service import WalletService
 from app.wallet.services.provider_config_resolver import ProviderConfigResolver
 from app.wallet.enums import PaymentProvider, PaymentMethod
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -133,15 +137,28 @@ class BasePaymentGateway(ABC):
         return f"payment:{self.provider.value}:{key}"
     
     def _cache_transaction(self, ref: str, data: Dict, ttl: int = 3600):
-        """Cache transaction data in Redis"""
+        """Best-effort transaction cache; provider/ledger state is authoritative."""
         key = self._get_cache_key(ref)
-        redis_client.setex(key, ttl, json.dumps(data))
-    
+        client = getattr(redis_client, "optional_cache_client", redis_client)
+        if client is None:
+            return
+        try:
+            client.setex(key, ttl, json.dumps(data))
+        except Exception:
+            logger.debug("Payment transaction cache write skipped", exc_info=True)
+
     def _get_cached_transaction(self, ref: str) -> Optional[Dict]:
-        """Get cached transaction data"""
+        """Return cached provider data, or None when Redis is unavailable."""
         key = self._get_cache_key(ref)
-        data = redis_client.get(key)
-        return json.loads(data) if data else None
+        client = getattr(redis_client, "optional_cache_client", redis_client)
+        if client is None:
+            return None
+        try:
+            data = client.get(key)
+            return json.loads(data) if data else None
+        except Exception:
+            logger.debug("Payment transaction cache read skipped", exc_info=True)
+            return None
 
 
 class FlutterwaveGateway(BasePaymentGateway):

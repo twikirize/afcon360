@@ -20,8 +20,18 @@ SESSION_REVOKE_TTL_SECONDS = 90 * 24 * 60 * 60
 
 
 def _redis():
+    """Return the short-timeout Redis client used for token authority.
+
+    Native bearer tokens deliberately fail closed when shared Redis is down;
+    using the optional client makes that failure quick rather than waiting on
+    the legacy long-timeout startup-ping client.
+    """
     from app.extensions import redis_client
-    return redis_client.client
+
+    client = redis_client.optional_cache_client
+    if client is None:
+        raise RuntimeError("Shared Redis is required for native mobile tokens")
+    return client
 
 
 def _digest(token: str) -> str:

@@ -160,8 +160,12 @@ class SanctionsService:
     def screen_name(cls, name: str) -> Tuple[bool, Optional[str]]:
         name_hash = hashlib.sha256(name.lower().encode()).hexdigest()
         cache_key = f"sanctions:{name_hash}"
-        cached_result = redis_client.get(cache_key)
-        
+        cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+        try:
+            cached_result = cache_client.get(cache_key) if cache_client is not None else None
+        except Exception:
+            cached_result = None
+
         if cached_result:
             result = json.loads(cached_result)
             return result.get("match"), result.get("list")
@@ -169,10 +173,14 @@ class SanctionsService:
         is_match = False
         matched_list = None
         
-        redis_client.setex(cache_key, 86400, json.dumps({
-            "match": is_match,
-            "list": matched_list
-        }))
+        if cache_client is not None:
+            try:
+                cache_client.setex(cache_key, 86400, json.dumps({
+                    "match": is_match,
+                    "list": matched_list
+                }))
+            except Exception:
+                pass
         
         return is_match, matched_list
     

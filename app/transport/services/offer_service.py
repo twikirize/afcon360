@@ -27,7 +27,20 @@ from typing import Any, Dict, List, Optional
 
 from flask import current_app
 
-from app.extensions import redis_client
+from app.extensions import redis_client as _redis_wrapper
+
+
+class _FastRedisProxy:
+    """Resolve the fast optional client at call time; never use the long-timeout client."""
+
+    def __getattr__(self, name):
+        client = getattr(_redis_wrapper, "optional_cache_client", _redis_wrapper)
+        if client is None:
+            raise RuntimeError("Shared Redis is required for offer state")
+        return getattr(client, name)
+
+
+redis_client = _FastRedisProxy()
 from app.transport.services.assignment_service import DispatchClaimError
 
 logger = logging.getLogger(__name__)

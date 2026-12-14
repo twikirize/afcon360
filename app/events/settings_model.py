@@ -168,8 +168,9 @@ class EventSettings(BaseModel):
         # Try Redis cache first
         try:
             from app.extensions import redis_client
-            if redis_client:
-                cached = redis_client.get(_CACHE_KEY)
+            cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+            if cache_client is not None:
+                cached = cache_client.get(_CACHE_KEY)
                 if cached:
                     data = json.loads(cached)
                     obj = cls()
@@ -201,13 +202,14 @@ class EventSettings(BaseModel):
         """Write settings to Redis cache."""
         try:
             from app.extensions import redis_client
-            if redis_client:
+            cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+            if cache_client is not None:
                 data = {
                     c.key: getattr(row, c.key)
                     for c in cls.__table__.columns
                     if not c.key.startswith('_')
                 }
-                redis_client.setex(_CACHE_KEY, _CACHE_TTL, json.dumps(data, default=str))
+                cache_client.setex(_CACHE_KEY, _CACHE_TTL, json.dumps(data, default=str))
         except Exception as e:
             log.debug(f"EventSettings cache write failed: {e}")
 
@@ -216,8 +218,9 @@ class EventSettings(BaseModel):
         """Clear the Redis cache - call after saving changes."""
         try:
             from app.extensions import redis_client
-            if redis_client:
-                redis_client.delete(_CACHE_KEY)
+            cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+            if cache_client is not None:
+                cache_client.delete(_CACHE_KEY)
         except Exception:
             pass
 

@@ -570,3 +570,67 @@ def test_flutterwave_amount_or_currency_mismatch_fails_without_wallet_credit(app
     assert result["success"] is False
     assert result["status"] == "failed"
     assert marked == [("NATDEP-MISMATCH-REFERENCE", "failed")]
+
+
+def test_native_deposit_fails_fast_without_shared_redis_before_provider_call(
+    client, monkeypatch
+):
+    from app.auth import mobile_api
+    import app.wallet.models.ledger as ledger_models
+    import app.extensions as extensions
+    from app.wallet.services import deposit_intent
+
+    user = SimpleNamespace(id=747, public_id="native-deposit-user-747")
+    account = SimpleNamespace(
+        id="wallet-account-747",
+        owner_type="user",
+        status="active",
+        is_frozen=False,
+    )
+
+    class FakeAccountModel:
+        query = _FilterQuery(account)
+
+    class MustNotInitiate:
+        def initiate_deposit(self, **kwargs):
+            pytest.fail("No provider checkout may be opened without the shared Redis lock")
+
+    _authenticated_mobile_user(monkeypatch, user)
+    monkeypatch.setattr(ledger_models, "AccountModel", FakeAccountModel)
+    monkeypatch.setattr(
+        extensions,
+        "redis_client",
+        SimpleNamespace(optional_cache_client=None),
+    )
+    monkeypatch.setattr(
+        deposit_intent,
+        "get_deposit_intent",
+        lambda reference: None,
+    )
+    monkeypatch.setattr(
+        deposit_intent,
+        "save_deposit_intent",
+        lambda *args, **kwargs: pytest.fail(
+            "No payment intent may be created when the shared lock is unavailable"
+        ),
+    )
+    monkeypatch.setattr(
+        "app.wallet.payments.flutterwave.FlutterwaveService",
+        MustNotInitiate,
+    )
+
+    response = client.post(
+        "/api/mobile/v1/wallet/deposits",
+        json={
+            "amount": "25000.00",
+            "currency": "UGX",
+            "payment_method": "mobilemoney",
+        },
+        headers={
+            "Authorization": "Bearer native-test-token",
+            "X-Idempotency-Key": "native-deposit-no-redis-0001",
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.get_json()["code"] == "deposit_service_unavailable"

@@ -78,12 +78,13 @@ def process_event_registration(self, registration_id: int, event_slug: str, task
     """
     try:
         from app.extensions import redis_client
-        if task_idempotency_key and redis_client and hasattr(redis_client, 'get'):
+        cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+        if task_idempotency_key and cache_client is not None:
             cache_key = f"task_idempotency:{task_idempotency_key}"
-            if redis_client.get(cache_key):
+            if cache_client.get(cache_key):
                 logger.info(f"Task already processed: {task_idempotency_key}")
                 return {"status": "skipped", "reason": "already_processed"}
-            redis_client.setex(cache_key, 3600, "1")
+            cache_client.setex(cache_key, 3600, "1")
     except ImportError:
         logger.warning("redis_client not available, skipping idempotency check")
     except Exception as e:

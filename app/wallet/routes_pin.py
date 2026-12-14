@@ -176,7 +176,10 @@ def reset_pin():
         # Store OTP in Redis with 10 min TTL
         from app.extensions import redis_client
         redis_key = f"pin_reset_otp:{user.id}"
-        redis_client.setex(redis_key, 600, otp)
+        otp_client = getattr(redis_client, "optional_cache_client", redis_client)
+        if otp_client is None:
+            raise RuntimeError("Shared Redis is required for transaction PIN reset")
+        otp_client.setex(redis_key, 600, otp)
 
         if method == "email" and user.email:
             from app.auth.email import send_otp_email
@@ -220,15 +223,24 @@ def reset_pin_confirm():
 
     user = User.get_by_private_id(current_user.id)
     redis_key = f"pin_reset_otp:{user.id}"
-    stored_otp = redis_client.get(redis_key)
+    otp_client = redis_client.optional_cache_client
+    if otp_client is None:
+        return jsonify({"success": False, "message": "PIN reset is temporarily unavailable"}), 503
+    try:
+        stored_otp = otp_client.get(redis_key)
+    except Exception:
+        current_app.logger.warning("PIN reset OTP store unavailable")
+        return jsonify({"success": False, "message": "PIN reset is temporarily unavailable"}), 503
 
-    if not stored_otp or stored_otp.decode() != otp:
+    if not stored_otp or (
+        stored_otp.decode("utf-8") if isinstance(stored_otp, bytes) else str(stored_otp)
+    ) != otp:
         return jsonify({"success": False, "message": "Invalid or expired OTP"}), 400
 
     try:
         user.set_transaction_pin(pin, session=db.session)
         db.session.commit()
-        redis_client.delete(redis_key)  # consume OTP
+        otp_client.delete(redis_key)  # consume OTP
         return jsonify({"success": True, "message": "PIN reset successfully"})
     except Exception as e:
         db.session.rollback()

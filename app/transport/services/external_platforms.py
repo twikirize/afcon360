@@ -39,6 +39,14 @@ class CircuitOpenError(Exception):
 DIRECTIONS_FALLBACK_EXCEPTIONS = (CircuitOpenError,) + PROVIDER_FAILURE_EXCEPTIONS
 
 
+def _redis_client():
+    """Return the short-timeout Redis client, preserving direct test doubles."""
+    client = getattr(redis_client, "optional_cache_client", redis_client)
+    if client is None:
+        raise RuntimeError("Redis unavailable")
+    return client
+
+
 def _circuit_keys(provider: str) -> Tuple[str, str]:
     prefix = f"transport:circuit:{provider}:{CIRCUIT_OPERATION}"
     return f"{prefix}:failures", f"{prefix}:state"
@@ -59,7 +67,7 @@ def _circuit_state(provider: str) -> Tuple[bool, int]:
     """Read circuit state. Returns (is_open, failure_count). Fails open."""
     failures_key, state_key = _circuit_keys(provider)
     try:
-        pipe = redis_client.pipeline()
+        pipe = _redis_client().pipeline()
         pipe.get(state_key)
         pipe.get(failures_key)
         state_raw, failures_raw = pipe.execute()
@@ -71,7 +79,7 @@ def _circuit_state(provider: str) -> Tuple[bool, int]:
                 # command, so exactly one worker's DEL returns 1 and only
                 # that claimant emits the recovery transition. Every
                 # observer still resumes CLOSED (unconditional resume).
-                claimed = redis_client.delete(failures_key)
+                claimed = _redis_client().delete(failures_key)
                 if claimed:
                     logger.info(
                         "Circuit recovery: provider=%s operation=%s failure_count=%d reason=recovery_expired",
@@ -91,13 +99,13 @@ def _circuit_state(provider: str) -> Tuple[bool, int]:
 def _record_failure(provider: str) -> None:
     failures_key, state_key = _circuit_keys(provider)
     try:
-        pipe = redis_client.pipeline()
+        pipe = _redis_client().pipeline()
         pipe.incr(failures_key)
         pipe.expire(failures_key, CIRCUIT_FAILURE_TTL)
         results = pipe.execute()
         count = _as_int(results[0])
         if count == CIRCUIT_FAILURE_THRESHOLD:
-            redis_client.set(state_key, "open", ex=CIRCUIT_RECOVERY_TIMEOUT)
+            _redis_client().set(state_key, "open", ex=CIRCUIT_RECOVERY_TIMEOUT)
             logger.error(
                 "Circuit opened: provider=%s operation=%s failure_count=%d reason=threshold_reached",
                 provider, CIRCUIT_OPERATION, count,
@@ -113,7 +121,7 @@ def _record_failure(provider: str) -> None:
 def _record_success(provider: str) -> None:
     failures_key, _ = _circuit_keys(provider)
     try:
-        redis_client.delete(failures_key)
+        _redis_client().delete(failures_key)
     except Exception as exc:
         logger.warning(
             "Circuit success reset unavailable for %s: %s",
