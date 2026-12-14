@@ -6,6 +6,7 @@ const map = read("apps/driver/src/map/DriverMapPanel.tsx");
 const api = read("apps/driver/src/services/api.ts");
 const connection = read("apps/driver/app/server-settings.tsx");
 const config = read("apps/driver/app.config.ts");
+const gradlePortalPlugin = read("apps/driver/plugins/withReactNativeGradlePluginPortal.js");
 const eas = read("apps/driver/eas.json");
 const account = read("apps/driver/app/(tabs)/account.tsx");
 const notifications = read("apps/driver/app/notifications.tsx");
@@ -47,6 +48,9 @@ has(connection, /SecureStore\.setItemAsync\(METRO_URL_KEY/, "Metro URL must be s
 has(config, /AFCON360_DEVELOPMENT_CLIENT/, "Expo config must support a separate Driver development client");
 has(config, /afcon360-driver-preview-dev/, "Driver development client must have its own URL scheme");
 has(config, /driver-development/, "Driver development client must use an isolated EAS update channel");
+has(config, /\.\/plugins\/withReactNativeGradlePluginPortal/, "Driver Expo config must register the guarded React Native Gradle plugin portal compatibility mod");
+has(gradlePortalPlugin, /findInstalledPackageRoot\([\s\S]*?@react-native\/gradle-plugin/, "Gradle compatibility mod must locate the exact installed React Native Gradle plugin");
+has(gradlePortalPlugin, /gradlePluginPortal\(\)/, "Gradle compatibility mod must restore Gradle Plugin Portal when it is missing");
 has(config, /http:\/\/127\.0\.0\.1:5000/, "Driver development client must default to the local API origin");
 has(eas, /"driver-development"/, "EAS development profile must use the isolated Driver development channel");
 
