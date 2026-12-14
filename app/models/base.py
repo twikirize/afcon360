@@ -109,6 +109,7 @@ class BaseModel(TimestampMixin, db.Model):
             'delivery_id',     # WebhookDelivery attempt chain - 'whd_<...>'
             'actor_id',        # polymorphic actor reference stored as string
             'aggregate_id',    # polymorphic aggregate reference stored as string
+            'external_id',  # Notification provider correlation/reference; not a Pamoja public resource ID
             'provider_message_id',  # NotificationDelivery - provider-side id
             'org_id',  # Organisation.org_id - internal ORG- prefixed business key, not a UUID
             'tax_id',  # Organisation.tax_id / HostProfile.tax_id - tax identification number, not a UUID
