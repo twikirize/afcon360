@@ -50,7 +50,12 @@ export default function DriverNotifications() {
       const response = await authClient.request<InboxResponse>(
         "/api/mobile/v1/driver/notifications?limit=50&offset=0"
       );
-      setItems(response.data.items ?? []);
+      // Stable server references make inbox display idempotent across
+      // retries/reconnects. Keep the server's unread count authoritative.
+      const uniqueItems = Array.from(
+        new Map((response.data.items ?? []).map(item => [item.notification_ref, item])).values()
+      );
+      setItems(uniqueItems);
       setUnread(response.data.unread_count ?? 0);
       setError(null);
     } catch (e) {
