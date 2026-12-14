@@ -73,3 +73,10 @@ CHANGELOG*
 # Development-only mobile LAN/USB server discovery — never ship in container images.
 app/api/discovery.py
 app/utils/network.py
+
+# Server-only runtime data and deploy artifacts (never send to build context).
+/backups/
+/valhalla_data/
+/valhalla.json
+/migrations/h3b_candidate/
+/Configure

@@ -364,4 +364,15 @@ def make_celery(app=None):
 
 # Module-level instance for CLI usage:
 #   celery -A app.celery_app worker
-celery_app = make_celery()
+try:
+    from app import create_app as _create_app
+
+    _flask_app = _create_app()
+    celery_app = make_celery(_flask_app)
+except Exception as _exc:  # noqa: BLE001 - CLI import must not hard-fail
+    import logging as _logging
+
+    _logging.getLogger(__name__).warning(
+        "Could not initialize Celery with the Flask app: %s", _exc
+    )
+    celery_app = make_celery()

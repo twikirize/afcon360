@@ -153,7 +153,7 @@ class ValhallaRouter(BaseProvider, RoutingProvider):
             if not isinstance(trip, dict) or trip.get("status", 0) not in (0, "0"):
                 raise ValueError("Valhalla route did not succeed")
             summary = trip["summary"]
-            units = trip.get("units", data.get("units"))
+            units = trip.get("units", data.get("units")) or "kilometers"
             if not self._is_kilometres(units):
                 raise ValueError("Unexpected Valhalla route distance units")
 
