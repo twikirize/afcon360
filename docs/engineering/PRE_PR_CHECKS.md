@@ -266,8 +266,10 @@ Decide before you build, not after.
 | Screen layout, text, styles, navigation, business logic, images | No | Yes |
 | New or removed native module, native plugin, native code | **Yes** | No |
 | Android permission or `app.config.ts` change | **Yes** | No |
-| `eas.json`, `package.json`, lockfile, Expo SDK version | **Yes** | No |
+| `eas.json`, `package.json` dependency/build fields, lockfile, Expo SDK version | **Yes** | No |
 | Backend/API only | No | No |
+
+A `package.json` edit is OTA-compatible only when every changed top-level field is metadata (`scripts`, `name`, `version`, `description`, `author`, `license`, and similar). Dependency, `engines`, `packageManager`, workspace or any other runtime/build field still counts as APK-only. The Preview classifier enforces exactly this distinction.
 
 If any APK-only item changed: bump `version` in `apps/user/app.config.ts`, then build and install the APK in the same step. Never bump `version` without a matching build — a JS-only bump publishes to a runtime no installed binary has, which is a silent no-op. See `mobile/README.md`, "Runtime version discipline".
 
@@ -291,7 +293,7 @@ The static contract test is `.github/scripts/check-preview-ota-contract.mjs`; it
 
 - [ ] The source is the exact commit being validated and published.
 - [ ] The complete change range is classified. The automatic route passes the push `before` SHA; the manual route accepts `ota_base_sha` when the selected source contains multiple unshipped commits or when a new native APK establishes a new compatibility baseline. If left blank, manual uses the selected commit's first parent.
-- [ ] Any native-incompatible change in the selected range blocks OTA. This includes app config, EAS build profiles, native modules/plugins/code, dependency manifests and lockfiles. A compatible APK/runtime must be built and installed before the release baseline is advanced.
+- [ ] Any native-incompatible change in the selected range blocks OTA. This includes app config, EAS build profiles, native modules/plugins/code, dependency manifests and lockfiles. A compatible APK/runtime must be built and installed before the release baseline is advanced. A `package.json` change is exempt only when every changed top-level field is metadata (for example `scripts`); dependency, `engines`, `packageManager` and workspace changes still block.
 - [ ] User TypeScript, Android export and iOS export checks pass.
 - [ ] Expo dependency compatibility is reported and does not block. `expo install --check` exits non-zero whenever
       upstream publishes newer recommended patches, even though the committed lockfile still pins the versions the

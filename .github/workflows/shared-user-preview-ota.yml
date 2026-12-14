@@ -81,6 +81,8 @@ jobs:
           git diff --name-only "$BASE" "$SOURCE" > "$RUNNER_TEMP/ota-changed-paths.txt"
 
           python - "$RUNNER_TEMP/ota-changed-paths.txt" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" "$BASE" "$SOURCE" <<'PY'
+          import json
+          import subprocess
           import sys
           from pathlib import PurePosixPath
 
@@ -120,6 +122,44 @@ jobs:
               "mobile/packages/ui/assets/",
           )
 
+          # A package.json edit is native-incompatible only when it changes a
+          # field that can alter the dependency graph or build. Pure metadata
+          # edits (for example adding an npm script) do not change the
+          # JavaScript bundle or the native binary, so they stay OTA-eligible.
+          metadata_only_keys = {
+              "name", "version", "description", "private", "author",
+              "license", "keywords", "repository", "bugs", "homepage",
+              "scripts", "publishConfig",
+          }
+
+          def load_manifest(sha, path):
+              try:
+                  raw = subprocess.check_output(
+                      ["git", "show", f"{sha}:{path}"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  return json.loads(raw)
+              except Exception:
+                  return None
+
+          def manifest_change_is_metadata_only(path):
+              if not path.endswith("package.json"):
+                  return False
+              before = load_manifest(base, path)
+              after = load_manifest(source, path)
+              if (
+                  not isinstance(before, dict)
+                  or not isinstance(after, dict)
+              ):
+                  return False
+              changed_keys = {
+                  key
+                  for key in set(before) | set(after)
+                  if before.get(key) != after.get(key)
+              }
+              return changed_keys.issubset(metadata_only_keys)
+
           native = False
           ota = False
           native_paths = []
@@ -137,6 +177,8 @@ jobs:
                   or "ios" in PurePosixPath(path).parts
                   or suffix in native_extensions
               )
+              if is_native and manifest_change_is_metadata_only(path):
+                  is_native = False
               if is_native:
                   native = True
                   native_paths.append(path)
