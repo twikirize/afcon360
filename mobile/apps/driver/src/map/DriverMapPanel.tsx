@@ -126,14 +126,14 @@ function buildMapHtml(
     const count = Number(cell.request_count) || 0;
     if (!Number.isInteger(count) || count < 3) return;
     const tone = count >= 10 ? "#dc2626" : count >= 6 ? "#ea580c" : "#d97706";
-    const marker = L.circleMarker([point.latitude, point.longitude], {
-      radius:Math.min(18, 7 + count),
+    const zone = L.circle([point.latitude, point.longitude], {
+      radius:420,
       color:tone,
       weight:1,
       fillColor:tone,
       fillOpacity:Math.min(0.36, 0.16 + (count / 40))
     }).addTo(map);
-    addTextPopup(marker, count + " recent ride requests in this demand area");
+    addTextPopup(zone, "Booking requests in last 24 hours: " + count);
   });
   if (!driver && !selected && !(data.cells || []).length) {
     const centre = L.circleMarker([fallback.latitude, fallback.longitude], {
