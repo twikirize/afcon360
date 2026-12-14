@@ -858,3 +858,24 @@ def test_mobile_money_webhook_keeps_intent_pending_until_ledger_succeeds(monkeyp
     assert stored["status"] == "completed"
     assert marked == [("DEP-ledger-retry", "completed")]
     assert wallet.calls == 2
+
+
+def test_worker_id_uses_process_pid():
+    import os
+    import socket
+
+    from app.utils.durable_jobs import _worker_id
+
+    host, pid = _worker_id().rsplit(":", 1)
+    assert host == socket.gethostname()
+    assert pid == str(os.getpid())
+
+
+def test_worker_id_uses_process_pid():
+    import os
+    import socket
+
+    from app.utils.durable_jobs import _worker_id
+
+    assert host == socket.gethostname()
+    assert pid == str(os.getpid())
