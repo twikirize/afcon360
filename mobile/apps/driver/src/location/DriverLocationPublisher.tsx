@@ -2,15 +2,18 @@ import { useEffect } from "react";
 import { AppState, AppStateStatus } from "react-native";
 import * as Location from "expo-location";
 import { authClient } from "../services/api";
+import { useDriverLocationStatus } from "./DriverLocationStatusContext";
 
 /**
  * Foreground-only location publisher for an online Driver.
  *
  * The server remains authoritative for dispatch eligibility and location
- * freshness. This publisher only sends device fixes; it never changes
- * Driver online state and does not request background-location permission.
+ * freshness. This publisher sends device fixes only; it never changes Driver
+ * online state and never requests background-location permission.
  */
 export function DriverLocationPublisher({ active }: { active: boolean }) {
+  const { reportStatus } = useDriverLocationStatus();
+
   useEffect(() => {
     let mounted = true;
     let online = false;
@@ -19,7 +22,17 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
     let watcher: Location.LocationSubscription | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let lastPublishedAt = 0;
+    let lastAttemptAt = 0;
+    let retryDelayMs = 15_000;
     let statusRequestInFlight = false;
+
+    const status = (
+      state: Parameters<typeof reportStatus>[0],
+      message: string,
+      updatedAt: number | null = null
+    ) => {
+      if (mounted) reportStatus(state, message, updatedAt);
+    };
 
     const stopWatcher = () => {
       if (watcher) {
@@ -37,12 +50,23 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
       ) return;
 
       const now = Date.now();
-      // Guard against duplicate device callbacks. The watcher is configured
-      // for the website's 120-second reporting cadence; allow modest
-      // scheduling jitter but never flood the mobile API.
+      if (!Number.isFinite(location.timestamp) || location.timestamp <= 0) {
+        status("retrying", "The device did not provide a valid GPS observation. Waiting for a fresh fix.");
+        return;
+      }
+      if (now - location.timestamp > 5 * 60_000 || location.timestamp - now > 30_000) {
+        status("retrying", "The latest GPS observation is stale. Waiting for a fresh location fix.");
+        return;
+      }
       if (now - lastPublishedAt < 90_000) return;
+      if (lastAttemptAt && now - lastAttemptAt < retryDelayMs) {
+        status("retrying", "Location publishing is backing off after a network error. Waiting for the next safe retry.");
+        return;
+      }
 
       publishInFlight = true;
+      lastAttemptAt = now;
+      status("publishing", "Sending a fresh foreground location to AFCON360 Transport…");
       try {
         await authClient.request("/api/mobile/v1/driver/location", {
           method: "POST",
@@ -56,10 +80,19 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
           }
         });
         lastPublishedAt = now;
+        retryDelayMs = 15_000;
+        status(
+          "published",
+          "Your latest foreground location was accepted by AFCON360 Transport.",
+          location.timestamp
+        );
       } catch {
-        // A failed GPS publish must not take the Driver workspace offline.
-        // The next fresh device fix can retry; stale coordinates are not
-        // replayed from a local queue.
+        // Never replay stale coordinates. A later fresh GPS fix may retry.
+        retryDelayMs = Math.min(5 * 60_000, Math.max(15_000, retryDelayMs * 2));
+        status(
+          "retrying",
+          "Location could not be sent. Driver work remains available; the app will retry with a fresh GPS fix."
+        );
       } finally {
         publishInFlight = false;
       }
@@ -80,7 +113,14 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
           permissionRequested = true;
           permission = await Location.requestForegroundPermissionsAsync();
         }
-        if (!mounted || permission.status !== "granted") return;
+        if (!mounted) return;
+        if (permission.status !== "granted") {
+          status(
+            "permission_required",
+            "Allow location while using AFCON360 Driver to share your position and refresh pickup navigation."
+          );
+          return;
+        }
 
         watcher = await Location.watchPositionAsync(
           {
@@ -89,15 +129,19 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
             distanceInterval: 50,
             mayShowUserSettingsDialog: true
           },
-          location => {
-            void publish(location);
-          }
+          location => { void publish(location); }
         );
         if (!mounted || AppState.currentState !== "active" || !online) {
           stopWatcher();
+        } else if (!lastPublishedAt) {
+          status("waiting_for_fix", "Location permission is ready. Waiting for a fresh GPS fix.");
         }
       } catch {
         stopWatcher();
+        status(
+          "unavailable",
+          "The device location service is unavailable. Check Android location settings and retry."
+        );
       }
     };
 
@@ -105,6 +149,7 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
       if (!mounted || !active || statusRequestInFlight) return;
       if (AppState.currentState !== "active") {
         stopWatcher();
+        status("paused", "Location sharing pauses while AFCON360 Driver is in the background.");
         return;
       }
       statusRequestInFlight = true;
@@ -118,16 +163,25 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
           await startWatcher();
         } else {
           stopWatcher();
+          status("offline", "You are offline. Location publishing will resume only after you go online.");
         }
       } catch {
-        // Fail closed for location publishing when Driver status cannot be
-        // confirmed. A later foreground refresh can safely resume it.
+        // Fail closed for publishing when the server cannot confirm online state.
         online = false;
         stopWatcher();
+        status(
+          "unavailable",
+          "AFCON360 could not confirm your online status. Location publishing is paused until the server connection returns."
+        );
       } finally {
         statusRequestInFlight = false;
       }
     };
+
+    if (!active) {
+      status("paused", "Location sharing is not active for this session.");
+      return () => { mounted = false; };
+    }
 
     void refreshStatus();
     pollTimer = setInterval(() => {
@@ -139,6 +193,7 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
         void refreshStatus();
       } else {
         stopWatcher();
+        status("paused", "Location sharing pauses while AFCON360 Driver is in the background.");
       }
     };
     const subscription = AppState.addEventListener("change", onAppState);
@@ -150,7 +205,7 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
       subscription.remove();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [active]);
+  }, [active, reportStatus]);
 
   return null;
 }
