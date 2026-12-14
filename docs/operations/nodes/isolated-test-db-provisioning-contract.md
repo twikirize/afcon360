@@ -20,6 +20,10 @@ No production, staging, Oracle-hosted, shared-development, or pre-existing share
 
 ## 2. Current Behavior
 
+**Owner-supplied execution clarification (14 December 2026):** The owner reports that the only database changed for this work item was the disposable `afcon360_isolated_test`. Neither `afcon_prod` nor `afcon_test` was accessed or changed. This is recorded as an owner-supplied operational statement; this documentation update does not independently verify database audit logs or connection history.
+
+**Repository-branch migration discrepancy — not database evidence:** At the branch snapshot checked on 14 December 2026, `main` (commit `8be6da5afe85bdd07ae65cf59eada5d45cda6975`) contains migration file `20261214010000_notification_idempotency.py`. The Native User integration branch `feat/native-user-app-integration-20261108` (commit `1c5950f1a6c2be90cbbacb9f6e9b0c95f3b82e4e`) contains migrations through `20261115100000_add_auditseverity_levels.py` and does not contain the later `20261208220000` or `20261214010000` migration files. This establishes a difference between repository branches only. It does **not** establish the Alembic revision or physical schema of either `afcon_test` or `afcon_prod`. Their actual database revisions remain unknown because this session has no configured connection to those database endpoints. Do not infer database state from a Git branch, migration filename, or branch head.
+
 The repository currently has these relevant behaviors:
 
 - app/config.py defines TestingConfig. It prefers TEST_DATABASE_URL; otherwise it derives a database name by appending _test to DATABASE_URL; if neither is set, it defaults to postgresql://localhost:5432/afcon360_test. The derived-name fallback is not acceptable for this node because it can select a differently named database than the operator intended.
@@ -50,6 +54,7 @@ This contract explicitly excludes:
 
 - Any connection to or operation against production, staging, Oracle, or any remote PostgreSQL server.
 - Any SSH tunnel, port-forward, Docker service hostname, VPN route, or other indirect route that makes a remote database appear as localhost.
+- afcon_test and afcon_prod (the real test and production database names), including their endpoints; neither was accessed or changed for this work item.
 - The existing afcon360_test database, afcon360_prod, afcon360_prod_old, afcon360_p1_candidate, afcon360_h3_candidate_cutover_test, or any other shared, restored, candidate, or production database.
 - Any database name other than afcon360_isolated_test.
 - Dropping, renaming, restoring, cloning, overwriting, or changing ownership/permissions on any existing database.
@@ -135,6 +140,8 @@ If a test fails, preserve the failure output and database state needed to diagno
 
 Dropping afcon360_isolated_test after the work is complete, or after a failed attempt, requires a separate explicit human approval naming that exact database. No other database may be dropped as cleanup or rollback.
 
+This contract does not authorize inspection, migration, rollback, or any other operation on afcon_test or afcon_prod. Any later work on either database requires a separate authorization that explicitly names the database and its exact endpoint (host, port, and connection target). Any production migration on afcon_prod additionally requires its own reviewed rollout plan, pre-migration recovery point, rollback plan, and explicit approval.
+
 ## 8. Constraints
 
 This is a narrow, explicit human-owner authorisation for the local developer environment only. It authorizes the implementing operator to create the one named disposable database, execute flask db upgrade only against that database, and run only the targeted tests defined in this contract and its implementation task.
@@ -145,7 +152,8 @@ The authorisation does not relax any other rule in AGENTS.md. In particular:
 - The current local checkout must be inspected before running the command. Do not infer the active head from memory, an old transcript, or a documentation snippet.
 - The database must be a new, empty disposable database. No snapshot import, model bootstrap, or schema shortcut is allowed.
 - The root AGENTS.md migration and UTC rules apply. Keep PostgreSQL and migration sessions at UTC.
-- No production/shared database, Oracle host, remote endpoint, or remote tunnel is in scope.
+- No production/shared database, Oracle host, remote endpoint, or remote tunnel is in scope. In particular, afcon_test and afcon_prod are expressly excluded; their endpoints and current revisions have not been verified in this session.
+- Repository branch migration differences are not database-revision evidence. A separate, explicit authorization must name the exact database and endpoint before either afcon_test or afcon_prod can be inspected or changed. Any production migration needs its own rollout and rollback plan.
 - No password, dump, backup, or local environment file is to be committed.
 - The register remains human-owned. Evidence and record files are not created until the human confirms the gate result.
 - Any scope expansion requires a separate human decision before action.
