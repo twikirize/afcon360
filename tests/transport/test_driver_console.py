@@ -104,13 +104,16 @@ def _login(client, user):
 
 def _make_ready(app, driver):
     """Licence + assigned active vehicle (go-live gates)."""
-    from app.transport.models import DriverProfile, Vehicle, VehicleClass
-    from app.transport.models import DriverVehicleHistory
+    from app.transport.models import (
+        DriverProfile, DriverVehicleHistory, Vehicle, VehicleClass, VerificationTier,
+    )
 
     with app.app_context():
         profile = db.session.get(DriverProfile, driver.driver_profile_id)
+        now = datetime.now(timezone.utc)
+        profile.verification_tier = VerificationTier.PLATFORM_VERIFIED
         profile.license_number = f"DL-{uuid.uuid4().hex[:8].upper()}"
-        profile.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        profile.license_expiry = now + timedelta(days=365)
         profile.license_verified = True
         vehicle = Vehicle(
             owner_type="driver",
@@ -124,6 +127,10 @@ def _make_ready(app, driver):
             passenger_capacity=4,
             status="active",
             is_available=True,
+            insurance_verified=True,
+            insurance_expiry=now + timedelta(days=365),
+            roadworthiness_certificate="RW-TEST-VERIFIED",
+            roadworthiness_expiry=now + timedelta(days=365),
         )
         db.session.add(vehicle)
         db.session.flush()
@@ -303,6 +310,14 @@ def test_accept_offer_assigns_booking(app, client, db_session, monkeypatch):
         profile = db.session.get(DriverProfile, driver.driver_profile_id)
         profile.is_online = True
         profile.is_available = True
+        # The dispatch eligibility contract requires fresh server-recorded
+        # GPS, not merely an online flag and an assigned vehicle.
+        from app.transport.services.tracking_service import TrackingService
+        TrackingService.update_location(
+            "driver",
+            profile.id,
+            {"latitude": 0.3136, "longitude": 32.5811, "accuracy": 5.0},
+        )
         db.session.commit()
         OfferService.create_offer(ref, profile.id, vehicle_id)
 

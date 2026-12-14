@@ -46,10 +46,11 @@ def _store_bulk_upload(attendees, errors=None, ttl_seconds=3600):
         "created_at": time.time(),
     }
 
-    if redis_client:
+    cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+    if cache_client is not None:
         upload_id = secrets.token_urlsafe(24)
         try:
-            redis_client.setex(
+            cache_client.setex(
                 f"bulk:upload:{upload_id}",
                 ttl_seconds,
                 json.dumps(payload),
@@ -72,10 +73,15 @@ def _load_bulk_upload(upload_id):
     if upload_id == "session":
         return session.get("bulk_attendees", []), session.get("bulk_errors", [])
 
-    if not redis_client:
+    cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+    if cache_client is None:
         return [], []
 
-    raw = redis_client.get(f"bulk:upload:{upload_id}")
+    try:
+        raw = cache_client.get(f"bulk:upload:{upload_id}")
+    except Exception as exc:
+        logger.warning("Redis bulk upload read unavailable: %s", type(exc).__name__)
+        return [], []
     if not raw:
         return [], []
 
@@ -95,9 +101,10 @@ def _clear_bulk_upload(upload_id):
         session.pop("bulk_errors", None)
         return
 
-    if redis_client:
+    cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+    if cache_client is not None:
         try:
-            redis_client.delete(f"bulk:upload:{upload_id}")
+            cache_client.delete(f"bulk:upload:{upload_id}")
         except Exception as exc:
             logger.warning("Failed to clear bulk upload key: %s", exc)
 

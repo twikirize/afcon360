@@ -49,8 +49,12 @@ def ready():
         if not REDIS_AVAILABLE:
             redis_state = "disabled"
         else:
-            redis_client.ping()
-            redis_state = "ok"
+            health_client = getattr(redis_client, "optional_cache_client", redis_client)
+            if health_client is None:
+                redis_state = "unavailable"
+            else:
+                health_client.ping()
+                redis_state = "ok"
     except Exception:
         redis_state = "unavailable"
         current_app.logger.warning("Readiness check: shared store unavailable")

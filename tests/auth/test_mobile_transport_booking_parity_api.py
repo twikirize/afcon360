@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def _authenticated_mobile_user(monkeypatch, user):
     from app.auth import mobile_api
@@ -83,6 +85,137 @@ def _prepare_booking_gate(monkeypatch, user):
     )
 
 
+def _seed_matchable_rider_quote_supply(app, latitude=0.3136, longitude=32.5811):
+    """Native fare discovery must be tested against actual dispatchable supply."""
+    import uuid
+    from datetime import datetime, timezone
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        DriverVehicleHistory,
+        Vehicle,
+        VerificationTier,
+    )
+    from app.transport.services.tracking_service import TrackingService
+
+    with app.app_context():
+        suffix = uuid.uuid4().hex[:8]
+        user = User(
+            username=f"native_supply_{suffix}",
+            email=f"native_supply_{suffix}@test.example.com",
+            is_active=True,
+        )
+        user.set_password("TestPassword123!")
+        db.session.add(user)
+        db.session.flush()
+        driver = DriverProfile(
+            user_id=user.id,
+            driver_code=f"NATIVE-{suffix.upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        db.session.add(driver)
+        db.session.flush()
+        TrackingService.update_location(
+            "driver", driver.id,
+            {"latitude": latitude, "longitude": longitude},
+        )
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=driver.id,
+            license_plate=f"UG-NATIVE-{suffix.upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class="comfort",
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver.id,
+            vehicle_id=vehicle.id,
+            assignment_reason="test_native_ride_options",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
+        db.session.commit()
+
+
+def test_native_ride_options_returns_the_same_geo_road_quote(client, monkeypatch):
+    _seed_matchable_rider_quote_supply(client.application)
+    from app.geo.interfaces import GeoPoint, RouteResult
+    from app.transport.services import road_distance_service
+
+    class _Provider:
+        def route(self, origin, destination, profile="auto"):
+            return RouteResult(
+                distance_m=18420.0,
+                duration_s=1681.0,
+                geometry=[
+                    GeoPoint(0.3136, 32.5811),
+                    GeoPoint(0.20, 32.52),
+                    GeoPoint(0.0464, 32.4435),
+                ],
+                provider="test-native-routing-provider",
+                resolved=True,
+            )
+
+    monkeypatch.setattr(
+        road_distance_service, "get_routing_service", lambda: _Provider()
+    )
+    response = client.post(
+        "/api/mobile/v1/transport/ride-options",
+        json={
+            "service_type": "on_demand",
+            "currency": "USD",
+            "pickup_latitude": 0.3136,
+            "pickup_longitude": 32.5811,
+            "dropoff_latitude": 0.0464,
+            "dropoff_longitude": 32.4435,
+        },
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["success"] is True
+    data = body["data"]
+    assert data["distance_basis"] == "road_network"
+    assert data["distance_km"] == 18.42
+    assert data["duration_s"] == 1681.0
+    assert data["duration_minutes"] == 29
+    assert data["route_provider"] == "test-native-routing-provider"
+    assert len(data["route_geometry"]) == 3
+    assert data["options"]
+    quote = data["options"][0]["quote_token"]
+    assert isinstance(quote, str) and quote
+    assert data["options"][0]["fare_total"] > 0
+
+    from app.transport.services.fare_quote_service import (
+        load_fare_quote,
+        road_measurements_from_quote,
+    )
+    with client.application.app_context():
+        route_facts = road_measurements_from_quote(load_fare_quote(quote))
+    assert route_facts["route_identity"] == data["route_identity"]
+    assert route_facts["route_geometry"] == data["route_geometry"]
+    assert route_facts["distance_km"] == pytest.approx(data["distance_km"])
+    assert route_facts["route_duration_s"] == pytest.approx(data["duration_s"])
+
+
 def test_native_scheduled_airport_booking_uses_booking_service_without_early_dispatch(
     client, monkeypatch
 ):
@@ -138,6 +271,23 @@ def test_native_scheduled_airport_booking_uses_booking_service_without_early_dis
     assert captured["payload"]["dropoff_address"] == "Entebbe Airport"
     assert captured["payload"]["pickup_geocode"]["provider"] == "nominatim"
     assert service_calls["transition"] == 0
+
+
+def test_native_booking_rejects_missing_road_fare_quote(client, monkeypatch):
+    user = SimpleNamespace(id=9810)
+    _prepare_booking_gate(monkeypatch, user)
+    payload = _booking_payload(service_type="airport_departure", booking_mode="scheduled")
+    payload.pop("fare_quote_token")
+    payload.pop("confirmed_fare_amount")
+
+    response = client.post(
+        "/api/mobile/v1/transport/bookings",
+        json=payload,
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "fare_quote_required"
 
 
 def test_native_instant_airport_booking_uses_website_cash_dispatch_path(
@@ -306,6 +456,10 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
         service_type=SimpleNamespace(value="airport_departure"),
         assigned_driver_id=None,
         created_at=datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc),
+        # My Trips columns: rider_trip_row() reads these for the route line.
+        pickup_address="Kampala City",
+        dropoff_address="Entebbe Airport",
+        pickup_time=datetime(2026, 12, 20, 10, 30, tzinfo=timezone.utc),
     )
 
     class FakeQuery:
@@ -366,3 +520,157 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
     assert items[1]["service_type"] == "airport_departure"
     assert items[1]["fare_estimate"] == {"amount": 125000.0, "currency": "UGX"}
     assert "booking_id" not in items[1]
+    # My Trips parity: the same route, pickup moment and money the web panel
+    # prints for the same Booking, from one shared projection (rider_trip_row).
+    assert items[1]["pickup_location"] == "Kampala City"
+    assert items[1]["dropoff_location"] == "Entebbe Airport"
+    assert items[1]["pickup_time"] == "2026-12-20T10:30:00+00:00"
+
+
+def test_native_activity_routes_converted_request_to_booking(app, client, monkeypatch):
+    """A converted request IS the Booking the web ride page serves.
+
+    Before this parity fix the app kept opening the request tracker for a trip
+    the website shows as /transport/rides/<booking_reference>, so the rider
+    landed on a different record with a different section set.
+    """
+    from datetime import datetime, timezone
+    from app.transport.models import Booking, RideRequest, SearchCycle
+    from app.transport.services import ride_request_service
+
+    user = SimpleNamespace(id=9807)
+    _authenticated_mobile_user(monkeypatch, user)
+    request_row = SimpleNamespace(
+        id=89,
+        public_id="RIDE-REQUEST-9807",
+        status="converted",
+        created_at=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
+    )
+    cycle = SimpleNamespace(cycle_number=1, status="converted", terminal_reason=None)
+    booking_row = SimpleNamespace(
+        id=7701,
+        booking_reference="TR2612107VB8QK",
+        status=SimpleNamespace(value="completed"),
+        service_type=SimpleNamespace(value="on_demand"),
+        created_at=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
+        pickup_time=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
+        pickup_address="K & A Glass Mart",
+        dropoff_address="20 Kampala Road, Kampala, Uganda",
+        final_price=36.72,
+        currency=SimpleNamespace(value="USD"),
+        driver=SimpleNamespace(driver_code="DRV-1", average_rating=4.5, user=None),
+        vehicle=SimpleNamespace(make="Toyota", model="Corolla", license_plate="UGX123A"),
+        payment_method="cash",
+        payment_status=SimpleNamespace(value="pending"),
+        rating=None,
+    )
+
+    class FakeFeedQuery:
+        """Booking.query serves both the converted lookup and the booking-first list."""
+
+        def __init__(self, first_row, list_rows):
+            self.first_row = first_row
+            self.list_rows = list_rows
+
+        def filter_by(self, **kwargs):
+            return self
+
+        def filter(self, *criteria):
+            return self
+
+        def order_by(self, *criteria):
+            return self
+
+        def limit(self, value):
+            return self
+
+        def all(self):
+            return self.list_rows
+
+        def first(self):
+            return self.first_row
+
+    with app.app_context():
+        # The request pass lists RideRequest rows via .all(); the cycle lookup
+        # takes .first(); the Booking double must serve the converted lookup
+        # (.first()) while listing nothing in the booking-first pass (.all()),
+        # so the converted trip can only come from the request side.
+        monkeypatch.setattr(RideRequest, "query", FakeFeedQuery(request_row, [request_row]))
+        monkeypatch.setattr(SearchCycle, "query", FakeFeedQuery(cycle, [cycle]))
+        monkeypatch.setattr(Booking, "query", FakeFeedQuery(booking_row, []))
+    monkeypatch.setattr(
+        ride_request_service,
+        "serialize_request",
+        lambda _request, _cycle: {
+            "request_id": "RIDE-REQUEST-9807",
+            "status": "converted",
+            "created_at": request_row.created_at.isoformat(),
+            "fare_estimate": {"amount": 30.0, "currency": "USD"},
+        },
+    )
+
+    response = client.get(
+        "/api/mobile/v1/activity",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    items = response.get_json()["data"]["items"]
+    converted = [item for item in items if item["request_id"] == "RIDE-REQUEST-9807"]
+    assert len(converted) == 1
+    item = converted[0]
+    assert item["kind"] == "booking"
+    assert item["booking_reference"] == "TR2612107VB8QK"
+    assert item["booking_status"] == "completed"
+    assert item["pickup_location"] == "K & A Glass Mart"
+    assert item["dropoff_location"] == "20 Kampala Road, Kampala, Uganda"
+    assert item["pickup_time"] == "2026-12-10T13:20:00+00:00"
+    assert item["service_type"] == "on_demand"
+    # A priced booking supersedes the pre-match estimate the request carried.
+    assert item["fare_estimate"] == {"amount": 36.72, "currency": "USD"}
+    assert item["rated"] is False
+    assert "booking_id" not in item
+    # The trip appears exactly once: the converted request owns the Booking row.
+    assert len([row for row in items if row["booking_reference"] == "TR2612107VB8QK"]) == 1
+
+
+def test_native_rating_submit_delegates_to_canonical_resource(client, monkeypatch):
+    from flask import jsonify, request
+    from flask_login import current_user
+    from app.transport.api import booking_routes
+
+    user = SimpleNamespace(id=9808)
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    class FakeRiderBookingRatingResource:
+        def post(self, booking_reference):
+            captured["reference"] = booking_reference
+            captured["user"] = current_user._get_current_object()
+            captured["json"] = request.get_json(silent=True)
+            return jsonify({
+                "success": True,
+                "data": {
+                    "booking_reference": booking_reference,
+                    "rating": {"overall_rating": 5, "felt_safe": True},
+                    "safety_review_required": False,
+                },
+            }), 201
+
+    monkeypatch.setattr(
+        booking_routes,
+        "RiderBookingRatingResource",
+        FakeRiderBookingRatingResource,
+    )
+
+    response = client.post(
+        "/api/mobile/v1/transport/rides/TR2612107VB8QK/rating",
+        json={"overall_rating": 5, "felt_safe": True, "review_text": "Safe drive."},
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 201
+    assert response.get_json()["data"]["rating"]["overall_rating"] == 5
+    assert captured["reference"] == "TR2612107VB8QK"
+    assert captured["user"] is user
+    assert captured["json"]["felt_safe"] is True

@@ -1,6 +1,6 @@
 {% extends "admin/moderator/base_moderator.html" %}
 
-{% block title %}Driver: {{ driver.first_name }} {{ driver.last_name }} — AFCON360{% endblock %}
+{% block title %}Driver: {{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }} — AFCON360{% endblock %}
 
 {% block topbar_title %}Driver Details{% endblock %}
 
@@ -12,13 +12,13 @@
   <span class="sep">/</span>
   <a href="{{ url_for('admin.moderator.transport_drivers') }}">Drivers</a>
   <span class="sep">/</span>
-  <span class="crumb-active">{{ driver.first_name }} {{ driver.last_name }}</span>
+  <span class="crumb-active">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</span>
 </div>
 
 <div class="heading-row">
   <div>
-    <h1 class="page-heading">{{ driver.first_name }} {{ driver.last_name }}</h1>
-    <p class="page-subheading">Driver Code: {{ driver.driver_code }}</p>
+    <h1 class="page-heading">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</h1>
+    <p class="page-subheading">Driver Code: {{ driver.driver_code }} | {{ driver.user.email }}</p>
   </div>
   <div class="action-buttons">
     {% if driver.verification_tier == 'pending' %}
@@ -41,332 +41,801 @@
         <i class="fas fa-flag"></i> Flag
       </button>
     </form>
+    <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-outline">
+      <i class="fas fa-arrow-left"></i> Back to List
+    </a>
   </div>
 </div>
 
-<div class="col-layout-2-1">
-  <!-- Main Content -->
-  <div>
-    <!-- Driver Information -->
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <i class="fas fa-user" style="background:var(--blue-lt);color:var(--blue);"></i>
-          Driver Information
-        </div>
+<!-- Quick Stats -->
+<div class="stats-bar">
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.total_bookings }}</span>
+    <span class="stat-label">Total Bookings</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.completed_bookings }}</span>
+    <span class="stat-label">Completed</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.cancelled_bookings }}</span>
+    <span class="stat-label">Cancelled</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.disputed_bookings }}</span>
+    <span class="stat-label">Disputed</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.total_vehicles }}</span>
+    <span class="stat-label">Vehicles</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.active_vehicles }}</span>
+    <span class="stat-label">Active Vehicles</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.flags_open }}</span>
+    <span class="stat-label">Open Flags</span>
+  </div>
+  <div class="stat-item">
+    <span class="stat-value">{{ stats.kyc_records }}</span>
+    <span class="stat-label">KYC Records</span>
+  </div>
+</div>
+
+<!-- Tab Navigation -->
+<div class="tab-nav">
+  <a href="#overview" class="tab-link active" data-tab="overview">
+    <i class="fas fa-user"></i> Overview
+  </a>
+  <a href="#kyc" class="tab-link" data-tab="kyc">
+    <i class="fas fa-id-card"></i> KYC & Verification
+    {% if kyc_records %}<span class="tab-count">{{ kyc_records|length }}</span>{% endif %}
+  </a>
+  <a href="#verifications" class="tab-link" data-tab="verifications">
+    <i class="fas fa-file-alt"></i> Documents
+    {% if verifications %}<span class="tab-count">{{ verifications|length }}</span>{% endif %}
+  </a>
+  <a href="#compliance" class="tab-link" data-tab="compliance">
+    <i class="fas fa-shield-alt"></i> Compliance
+    {% if driver_flags %}<span class="tab-count">{{ driver_flags|selectattr('status', 'equalto', 'open')|list|length }}</span>{% endif %}
+  </a>
+  <a href="#history" class="tab-link" data-tab="history">
+    <i class="fas fa-history"></i> History & Audit
+    {% if audit_trail %}<span class="tab-count">{{ audit_trail|length }}</span>{% endif %}
+  </a>
+  <a href="#bookings" class="tab-link" data-tab="bookings">
+    <i class="fas fa-calendar-alt"></i> Bookings
+    {% if driver_bookings %}<span class="tab-count">{{ driver_bookings|length }}</span>{% endif %}
+  </a>
+</div>
+
+<!-- Tab Panels -->
+<div class="tab-panel active" id="overview">
+  <!-- Driver Information -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-user" style="background:var(--blue-lt);color:var(--blue);"></i>
+        Driver Information
       </div>
-      <div class="panel-body">
-        <div class="info-grid">
-          <div class="info-item">
-            <div class="info-label">Full Name</div>
-            <div class="info-value">{{ driver.first_name }} {{ driver.last_name }}</div>
+    </div>
+    <div class="panel-body">
+      <div class="info-grid">
+        <div class="info-item">
+          <div class="info-label">Full Name</div>
+          <div class="info-value">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Driver Code</div>
+          <div class="info-value mono">{{ driver.driver_code }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">User ID</div>
+          <div class="info-value mono">{{ driver.user.public_id }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Email</div>
+          <div class="info-value">{{ driver.user.email }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Phone</div>
+          <div class="info-value">{{ driver.user.phone }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Verification Tier</div>
+          <div class="info-value">
+            <span class="badge badge-{{ 
+              'amber' if driver.verification_tier == 'pending' 
+              else 'blue' if driver.verification_tier == 'basic_verified'
+              else 'green' if driver.verification_tier == 'platform_verified'
+              else 'purple' if driver.verification_tier == 'event_certified'
+              else 'gray' }}">
+              {{ driver.verification_tier.replace('_', ' ').title() }}
+            </span>
           </div>
-          <div class="info-item">
-            <div class="info-label">Driver Code</div>
-            <div class="info-value mono">{{ driver.driver_code }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Compliance Status</div>
+          <div class="info-value">
+            <span class="badge badge-{{ 
+              'green' if driver.compliance_status == 'approved'
+              else 'amber' if driver.compliance_status == 'pending_review'
+              else 'red' if driver.compliance_status == 'suspended'
+              else 'gray' }}">
+              {{ driver.compliance_status.replace('_', ' ').title() }}
+            </span>
           </div>
-          <div class="info-item">
-            <div class="info-label">Email</div>
-            <div class="info-value">{{ driver.email }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Account Status</div>
+          <div class="info-value">
+            <span class="badge badge-{{ 'green' if driver.is_active else 'gray' }}">
+              {{ 'Active' if driver.is_active else 'Inactive' }}
+            </span>
           </div>
-          <div class="info-item">
-            <div class="info-label">Phone</div>
-            <div class="info-value">{{ driver.phone }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Online Status</div>
+          <div class="info-value">
+            <span class="badge badge-{{ 'green' if driver.is_online else 'gray' }}">
+              {{ 'Online' if driver.is_online else 'Offline' }}
+            </span>
           </div>
-          <div class="info-item">
-            <div class="info-label">Verification Tier</div>
-            <div class="info-value">
-              <span class="badge badge-{{ 
-                'amber' if driver.verification_tier == 'pending' 
-                else 'blue' if driver.verification_tier == 'basic_verified'
-                else 'green' if driver.verification_tier == 'platform_verified'
-                else 'purple' if driver.verification_tier == 'event_certified'
-                else 'gray' }}">
-                {{ driver.verification_tier.replace('_', ' ').title() }}
-              </span>
-            </div>
-          </div>
-          <div class="info-item">
-            <div class="info-label">Compliance Status</div>
-            <div class="info-value">
-              <span class="badge badge-{{ 
-                'green' if driver.compliance_status == 'approved'
-                else 'amber' if driver.compliance_status == 'pending_review'
-                else 'red' if driver.compliance_status == 'suspended'
-                else 'gray' }}">
-                {{ driver.compliance_status.replace('_', ' ').title() }}
-              </span>
-            </div>
-          </div>
-          <div class="info-item">
-            <div class="info-label">Status</div>
-            <div class="info-value">
-              <span class="badge badge-{{ 'green' if driver.is_active else 'gray' }}">
-                {{ 'Active' if driver.is_active else 'Inactive' }}
-              </span>
-            </div>
-          </div>
-          <div class="info-item">
-            <div class="info-label">Online Status</div>
-            <div class="info-value">
-              <span class="badge badge-{{ 'green' if driver.is_online else 'gray' }}">
-                {{ 'Online' if driver.is_online else 'Offline' }}
-              </span>
-            </div>
-          </div>
-          <div class="info-item">
-            <div class="info-label">Joined</div>
-            <div class="info-value">{{ driver.created_at.strftime('%Y-%m-%d') }}</div>
-          </div>
-          <div class="info-item">
-            <div class="info-label">Last Seen</div>
-            <div class="info-value">{{ driver.last_seen_at.strftime('%Y-%m-%d %H:%M') if driver.last_seen_at else 'Never' }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Joined</div>
+          <div class="info-value">{{ driver.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Last Seen</div>
+          <div class="info-value">{{ driver.last_seen_at.strftime('%Y-%m-%d %H:%M') if driver.last_seen_at else 'Never' }}</div>
+        </div>
+        <div class="info-item">
+          <div class="info-label">Organisations</div>
+          <div class="info-value">
+            {% if org_memberships %}
+              {% for om in org_memberships %}
+              <span class="badge badge-blue">{{ om.organisation.name }}</span>
+              {% endfor %}
+            {% else %}
+              <span class="text-muted">None</span>
+            {% endif %}
           </div>
         </div>
       </div>
     </div>
+  </div>
 
-    <!-- Verification Documents -->
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <i class="fas fa-file-alt" style="background:var(--green-lt);color:var(--green);"></i>
-          Verification Documents
-        </div>
+  <!-- Verification Documents Summary -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-file-alt" style="background:var(--green-lt);color:var(--green);"></i>
+        Verification Documents
       </div>
-      <div class="panel-body">
-        <div class="verification-grid">
-          <div class="verification-item">
-            <div class="verification-icon {{ 'verified' if driver.license_verified else 'pending' }}">
-              <i class="fas fa-id-card"></i>
-            </div>
-            <div class="verification-content">
-              <div class="verification-title">Driver License</div>
-              <div class="verification-status">
-                {{ 'Verified' if driver.license_verified else 'Not Verified' }}
-              </div>
+    </div>
+    <div class="panel-body">
+      <div class="verification-grid">
+        <div class="verification-item">
+          <div class="verification-icon {{ 'verified' if driver.license_verified else 'pending' }}">
+            <i class="fas fa-id-card"></i>
+          </div>
+          <div class="verification-content">
+            <div class="verification-title">Driver License</div>
+            <div class="verification-status">
+              {{ 'Verified' if driver.license_verified else 'Not Verified' }}
+              {% if driver.license_verified_at %}<small>({{ driver.license_verified_at.strftime('%Y-%m-%d') }})</small>{% endif %}
             </div>
           </div>
-          <div class="verification-item">
-            <div class="verification-icon {{ 'verified' if driver.police_clearance_verified else 'pending' }}">
-              <i class="fas fa-shield-alt"></i>
-            </div>
-            <div class="verification-content">
-              <div class="verification-title">Police Clearance</div>
-              <div class="verification-status">
-                {{ 'Verified' if driver.police_clearance_verified else 'Not Verified' }}
-              </div>
+        </div>
+        <div class="verification-item">
+          <div class="verification-icon {{ 'verified' if driver.police_clearance_verified else 'pending' }}">
+            <i class="fas fa-shield-alt"></i>
+          </div>
+          <div class="verification-content">
+            <div class="verification-title">Police Clearance</div>
+            <div class="verification-status">
+              {{ 'Verified' if driver.police_clearance_verified else 'Not Verified' }}
+              {% if driver.police_clearance_date %}<small>({{ driver.police_clearance_date.strftime('%Y-%m-%d') }})</small>{% endif %}
             </div>
           </div>
-          <div class="verification-item">
-            <div class="verification-icon {{ 'verified' if driver.background_check_passed else 'pending' }}">
-              <i class="fas fa-search"></i>
+        </div>
+        <div class="verification-item">
+          <div class="verification-icon {{ 'verified' if driver.background_check_passed else 'pending' }}">
+            <i class="fas fa-search"></i>
+          </div>
+          <div class="verification-content">
+            <div class="verification-title">Background Check</div>
+            <div class="verification-status">
+              {{ 'Passed' if driver.background_check_passed else 'Not Passed' }}
             </div>
-            <div class="verification-content">
-              <div class="verification-title">Background Check</div>
-              <div class="verification-status">
-                {{ 'Passed' if driver.background_check_passed else 'Not Passed' }}
-              </div>
+          </div>
+        </div>
+        <div class="verification-item">
+          <div class="verification-icon {{ 'verified' if driver.medical_certificate_verified else 'pending' }}">
+            <i class="fas fa-notes-medical"></i>
+          </div>
+          <div class="verification-content">
+            <div class="verification-title">Medical Certificate</div>
+            <div class="verification-status">
+              {{ 'Verified' if driver.medical_certificate_verified else 'Not Verified' }}
+              {% if driver.medical_certificate_expiry %}<small>Expires: {{ driver.medical_certificate_expiry.strftime('%Y-%m-%d') }}</small>{% endif %}
             </div>
           </div>
         </div>
       </div>
     </div>
+  </div>
 
-    <!-- Vehicles -->
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <i class="fas fa-car" style="background:var(--amber-lt);color:var(--amber);"></i>
-          Vehicles ({{ driver_vehicles|length }})
-        </div>
-      </div>
-      <div class="panel-body">
-        {% if driver_vehicles %}
-          <div class="vehicle-list">
-            {% for vehicle in driver_vehicles %}
-            <div class="vehicle-item">
-              <div class="vehicle-icon">
-                <i class="fas fa-car"></i>
-              </div>
-              <div class="vehicle-content">
-                <div class="vehicle-name">{{ vehicle.make }} {{ vehicle.model }}</div>
-                <div class="vehicle-details">{{ vehicle.license_plate }} • {{ vehicle.year }}</div>
-                <div class="vehicle-status">
-                  <span class="badge badge-{{ 
-                    'green' if vehicle.status == 'active'
-                    else 'amber' if vehicle.status == 'pending'
-                    else 'gray' }}">
-                    {{ vehicle.status.title() }}
-                  </span>
-                </div>
-              </div>
-              <div class="vehicle-actions">
-                <a href="{{ url_for('admin.moderator.view_transport_vehicle', vehicle_id=vehicle.id) }}" 
-                   class="btn btn-xs btn-outline">
-                  <i class="fas fa-eye"></i> View
-                </a>
-              </div>
-            </div>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="empty-state">
-            <i class="fas fa-car" style="font-size:32px;color:var(--muted);margin-bottom:12px;"></i>
-            <div>No vehicles registered</div>
-          </div>
-        {% endif %}
+  <!-- Vehicles -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-car" style="background:var(--amber-lt);color:var(--amber);"></i>
+        Vehicles ({{ driver_vehicles|length }})
       </div>
     </div>
-
-    <!-- Recent Bookings -->
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <i class="fas fa-calendar-alt" style="background:var(--purple-lt);color:var(--purple);"></i>
-          Recent Bookings ({{ driver_bookings|length }})
-        </div>
-      </div>
-      <div class="panel-body">
-        {% if driver_bookings %}
-          <div class="booking-list">
-            {% for booking in driver_bookings %}
-            <div class="booking-item">
-              <div class="booking-icon">
-                <i class="fas fa-calendar-alt"></i>
-              </div>
-              <div class="booking-content">
-                <div class="booking-ref">{{ booking.booking_reference }}</div>
-                <div class="booking-route">{{ booking.pickup_address[:30] }}... → {{ booking.dropoff_address[:30] }}...</div>
-                <div class="booking-date">{{ booking.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
-              </div>
-              <div class="booking-status">
+    <div class="panel-body">
+      {% if driver_vehicles %}
+        <div class="vehicle-list">
+          {% for vehicle in driver_vehicles %}
+          <div class="vehicle-item">
+            <div class="vehicle-icon">
+              <i class="fas fa-car"></i>
+            </div>
+            <div class="vehicle-content">
+              <div class="vehicle-name">{{ vehicle.make }} {{ vehicle.model }}</div>
+              <div class="vehicle-details">{{ vehicle.license_plate }} • {{ vehicle.year }} • {{ vehicle.vehicle_class }}</div>
+              <div class="vehicle-status">
                 <span class="badge badge-{{ 
-                  'green' if booking.status == 'confirmed'
-                  else 'blue' if booking.status == 'in_progress'
-                  else 'red' if booking.status == 'disputed'
-                  else 'gray' }}">
-                  {{ booking.status.replace('_', ' ').title() }}
-                </span>
+                  'green' if vehicle.status == 'active'
+                  else 'amber' if vehicle.status == 'pending'
+                  else 'gray' }}">{{ vehicle.status.title() }}</span>
+                <span class="badge badge-{{ 
+                  'green' if vehicle.verification_status == 'approved'
+                  else 'amber' if vehicle.verification_status == 'pending'
+                  else 'red' if vehicle.verification_status == 'rejected'
+                  else 'gray' }}">{{ vehicle.verification_status or 'Not Submitted' }}</span>
               </div>
             </div>
-            {% endfor %}
+            <div class="vehicle-actions">
+              <a href="{{ url_for('admin.moderator.view_transport_vehicle', vehicle_id=vehicle.id) }}" 
+                 class="btn btn-xs btn-outline">
+                <i class="fas fa-eye"></i> View
+              </a>
+            </div>
           </div>
-        {% else %}
-          <div class="empty-state">
-            <i class="fas fa-calendar-alt" style="font-size:32px;color:var(--muted);margin-bottom:12px;"></i>
-            <div>No recent bookings</div>
-          </div>
-        {% endif %}
-      </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <i class="fas fa-car" style="font-size:32px;color:var(--muted);margin-bottom:12px;"></i>
+          <div>No vehicles registered</div>
+        </div>
+      {% endif %}
     </div>
   </div>
 
-  <!-- Sidebar -->
-  <div>
-    <!-- Flags -->
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <i class="fas fa-flag" style="background:var(--red-lt);color:var(--red);"></i>
-          Flags ({{ driver_flags|length }})
-        </div>
-      </div>
-      <div class="panel-body">
-        {% if driver_flags %}
-          <div class="flag-list">
-            {% for flag in driver_flags %}
-            <div class="flag-item">
-              <div class="flag-priority {{ flag.priority }}">
-                <i class="fas fa-flag"></i>
-              </div>
-              <div class="flag-content">
-                <div class="flag-reason">{{ flag.reason[:100] }}{% if flag.reason|length > 100 %}...{% endif %}</div>
-                <div class="flag-date">{{ flag.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
-              </div>
-            </div>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="empty-state">
-            <i class="fas fa-shield-alt" style="font-size:32px;color:var(--muted);margin-bottom:12px;"></i>
-            <div>No flags</div>
-          </div>
-        {% endif %}
+  <!-- Recent Bookings -->
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-calendar-alt" style="background:var(--purple-lt);color:var(--purple);"></i>
+        Recent Bookings ({{ driver_bookings|length }})
       </div>
     </div>
-
-    <!-- Quick Actions -->
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <i class="fas fa-bolt" style="background:var(--amber-lt);color:var(--amber);"></i>
-          Quick Actions
+    <div class="panel-body">
+      {% if driver_bookings %}
+        <div class="booking-list">
+          {% for booking in driver_bookings %}
+          <div class="booking-item">
+            <div class="booking-icon">
+              <i class="fas fa-calendar-alt"></i>
+            </div>
+            <div class="booking-content">
+              <div class="booking-ref">{{ booking.booking_reference }}</div>
+              <div class="booking-route">{{ booking.pickup_address[:40] }}... → {{ booking.dropoff_address[:40] }}...</div>
+              <div class="booking-date">{{ booking.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+            </div>
+            <div class="booking-status">
+              <span class="badge badge-{{ 
+                'green' if booking.status == 'completed'
+                else 'blue' if booking.status == 'in_progress'
+                else 'amber' if booking.status == 'confirmed'
+                else 'red' if booking.status == 'disputed'
+                else 'gray' }}">{{ booking.status.replace('_', ' ').title() }}</span>
+            </div>
+          </div>
+          {% endfor %}
         </div>
-      </div>
-      <div class="panel-body">
-        <div class="action-list">
-          {% if driver.verification_tier == 'pending' %}
-          <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}">
-            <button type="submit" class="btn btn-success btn-block" onclick="return confirm('Approve this driver?')">
-              <i class="fas fa-check"></i> Approve Driver
-            </button>
-          </form>
-          <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='reject') }}">
-            <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="width:100%;margin-bottom:8px;">
-            <button type="submit" class="btn btn-danger btn-block" onclick="return confirm('Reject this driver?')">
-              <i class="fas fa-times"></i> Reject Driver
-            </button>
-          </form>
-          {% endif %}
-          <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}">
-            <input type="hidden" name="reason" value="Flagged for review">
-            <input type="hidden" name="priority" value="medium">
-            <button type="submit" class="btn btn-outline btn-block">
-              <i class="fas fa-flag"></i> Flag Driver
-            </button>
-          </form>
+      {% else %}
+        <div class="empty-state">
+          <i class="fas fa-calendar-alt" style="font-size:32px;color:var(--muted);margin-bottom:12px;"></i>
+          <div>No recent bookings</div>
         </div>
-      </div>
+      {% endif %}
     </div>
   </div>
 </div>
+
+<!-- KYC & Verification Tab -->
+<div class="tab-panel" id="kyc">
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-id-card" style="background:var(--blue-lt);color:var(--blue);"></i>
+        KYC Records ({{ kyc_records|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if kyc_records %}
+        <div class="kyc-list">
+          {% for kyc in kyc_records %}
+          <div class="kyc-item">
+            <div class="kyc-header">
+              <div class="kyc-type">{{ kyc.kyc_type or 'Standard KYC' }}</div>
+              <span class="badge badge-{{ 
+                'green' if kyc.status == 'verified'
+                else 'amber' if kyc.status == 'pending'
+                else 'red' if kyc.status == 'rejected'
+                else 'gray' }}">{{ kyc.status|upper }}</span>
+            </div>
+            <div class="kyc-details">
+              <div class="kyc-row">
+                <span class="kyc-label">Submitted:</span>
+                <span class="kyc-value">{{ kyc.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+              </div>
+              <div class="kyc-row">
+                <span class="kyc-label">Reviewed:</span>
+                <span class="kyc-value">{{ kyc.reviewed_at.strftime('%Y-%m-%d %H:%M') if kyc.reviewed_at else '—' }}</span>
+              </div>
+              <div class="kyc-row">
+                <span class="kyc-label">Reviewed By:</span>
+                <span class="kyc-value">{{ kyc.reviewed_by_user.username if kyc.reviewed_by_user else '—' }}</span>
+              </div>
+              {% if kyc.rejection_reason %}
+              <div class="kyc-row">
+                <span class="kyc-label">Rejection Reason:</span>
+                <span class="kyc-value text-danger">{{ kyc.rejection_reason }}</span>
+              </div>
+              {% endif %}
+              {% if kyc.notes %}
+              <div class="kyc-row">
+                <span class="kyc-label">Notes:</span>
+                <span class="kyc-value">{{ kyc.notes }}</span>
+              </div>
+              {% endif %}
+            </div>
+            <div class="kyc-actions">
+              {% if kyc.status == 'pending' %}
+              <form method="POST" action="{{ url_for('admin.moderator.kyc_review', kyc_id=kyc.id, action='approve') }}" style="display:inline;">
+                <button type="submit" class="btn btn-xs btn-success" onclick="return confirm('Approve this KYC?')">
+                  <i class="fas fa-check"></i> Approve
+                </button>
+              </form>
+              <form method="POST" action="{{ url_for('admin.moderator.kyc_review', kyc_id=kyc.id, action='reject') }}" style="display:inline;">
+                <input type="text" name="reason" placeholder="Rejection reason" required style="margin-right:6px;">
+                <button type="submit" class="btn btn-xs btn-danger" onclick="return confirm('Reject this KYC?')">
+                  <i class="fas fa-times"></i> Reject
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <i class="fas fa-id-card" style="font-size:48px;color:var(--muted);margin-bottom:16px;"></i>
+          <h3>No KYC Records</h3>
+          <p>This driver has not submitted any KYC verification.</p>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Documents / Verifications Tab -->
+<div class="tab-panel" id="verifications">
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-file-alt" style="background:var(--green-lt);color:var(--green);"></i>
+        Verification Documents ({{ verifications|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if verifications %}
+        <div class="verification-list">
+          {% for v in verifications %}
+          <div class="verification-item">
+            <div class="verification-type">{{ v.verification_type or 'Document' }}</div>
+            <span class="badge badge-{{ 
+              'green' if v.status == 'verified'
+              else 'amber' if v.status == 'pending'
+              else 'red' if v.status == 'rejected'
+              else 'gray' }}">{{ v.status|upper }}</span>
+            <div class="verification-meta">
+              <small>Requested: {{ v.requested_at.strftime('%Y-%m-%d %H:%M') }}</small>
+              {% if v.reviewed_at %}<small>Reviewed: {{ v.reviewed_at.strftime('%Y-%m-%d %H:%M') }}</small>{% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <i class="fas fa-file-alt" style="font-size:48px;color:var(--muted);margin-bottom:16px;"></i>
+          <h3>No Verification Documents</h3>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+  
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-folder" style="background:var(--amber-lt);color:var(--amber);"></i>
+        Uploaded Documents ({{ documents|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if documents %}
+        <div class="document-grid">
+          {% for doc in documents %}
+          <div class="document-item">
+            <div class="document-icon">
+              <i class="fas fa-file-{{ doc.document_type|lower if doc.document_type else 'alt' }}"></i>
+            </div>
+            <div class="document-info">
+              <div class="document-name">{{ doc.document_type or 'Document' }}</div>
+              <div class="document-meta">
+                <small>{{ doc.created_at.strftime('%Y-%m-%d') }}</small>
+                {% if doc.status %}<span class="badge badge-gray">{{ doc.status }}</span>{% endif %}
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">No documents uploaded</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Compliance Tab -->
+<div class="tab-panel" id="compliance">
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-flag" style="background:var(--red-lt);color:var(--red);"></i>
+        Flags & Moderation ({{ driver_flags|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if driver_flags %}
+        <div class="flag-list">
+          {% for flag in driver_flags %}
+          <div class="flag-item">
+            <div class="flag-priority {{ flag.priority }}">
+              <i class="fas fa-flag"></i>
+            </div>
+            <div class="flag-content">
+              <div class="flag-reason">{{ flag.reason }}</div>
+              <div class="flag-meta">
+                <small>{{ flag.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
+                <span class="badge badge-{{ 
+                  'green' if flag.status == 'resolved'
+                  else 'amber' if flag.status == 'in_review'
+                  else 'red' }}">{{ flag.status|upper }}</span>
+              </div>
+            </div>
+            <div class="flag-actions">
+              {% if flag.status == 'open' %}
+              <form method="POST" action="{{ url_for('admin.moderator.resolve_flag_route', flag_id=flag.id) }}" style="display:inline;">
+                <input type="hidden" name="action" value="reviewed">
+                <input type="text" name="notes" placeholder="Resolution notes" style="margin-right:6px;">
+                <button type="submit" class="btn btn-xs btn-success">
+                  <i class="fas fa-check"></i> Resolve
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <i class="fas fa-shield-alt" style="font-size:32px;color:var(--muted);margin-bottom:12px;"></i>
+          <div>No flags</div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+  
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-clipboard-list" style="background:var(--purple-lt);color:var(--purple);"></i>
+        Moderation Log ({{ moderation_logs|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if moderation_logs %}
+        <div class="log-list">
+          {% for log in moderation_logs %}
+          <div class="log-item">
+            <div class="log-action">{{ log.action|upper }}</div>
+            <div class="log-details">{{ log.notes or '—' }}</div>
+            <div class="log-meta">
+              <small>{{ log.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
+              <small>by {{ log.moderator.username if log.moderator else 'system' }}</small>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">No moderation logs</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- History & Audit Tab -->
+<div class="tab-panel" id="history">
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-history" style="background:var(--amber-lt);color:var(--amber);"></i>
+        Forensic Audit Trail ({{ audit_trail|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if audit_trail %}
+        <div class="audit-list">
+          {% for entry in audit_trail %}
+          <div class="audit-item">
+            <div class="audit-action">{{ entry.action }}</div>
+            <div class="audit-details">{{ entry.details|tojson }}</div>
+            <div class="audit-meta">
+              <small>{{ entry.timestamp }}</small>
+              <small>by {{ entry.user_id or 'system' }}</small>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state">No audit trail entries</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Bookings Tab -->
+<div class="tab-panel" id="bookings">
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <i class="fas fa-calendar-alt" style="background:var(--purple-lt);color:var(--purple);"></i>
+        All Bookings ({{ driver_bookings|length }})
+      </div>
+    </div>
+    <div class="panel-body">
+      {% if driver_bookings %}
+        <div class="data-table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Route</th>
+                <th>Status</th>
+                <th>Payment</th>
+                <th>Vehicle</th>
+                <th>Created</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for booking in driver_bookings %}
+              <tr>
+                <td><span class="mono">{{ booking.booking_reference }}</span></td>
+                <td>{{ booking.pickup_address[:30] }}... → {{ booking.dropoff_address[:30] }}...</td>
+                <td><span class="badge badge-{{ 'green' if booking.status == 'completed' else 'blue' if booking.status == 'in_progress' else 'amber' if booking.status == 'confirmed' else 'red' if booking.status == 'disputed' else 'gray' }}">{{ booking.status }}</span></td>
+                <td>{{ booking.payment_method or '—' }}</td>
+                <td>{{ booking.vehicle.license_plate if booking.vehicle else '—' }}</td>
+                <td class="mono">{{ booking.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td>
+                  <a href="{{ url_for('admin.moderator.view_transport_booking', booking_id=booking.id) }}" class="btn btn-xs btn-outline">
+                    <i class="fas fa-eye"></i>
+                  </a>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="empty-state">No bookings found</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+document.addEventListener('DOMContentLoaded', function() {
+  const tabs = document.querySelectorAll('.tab-nav .tab-link');
+  const panels = document.querySelectorAll('.tab-panel');
+  
+  tabs.forEach(tab => {
+    tab.addEventListener('click', function(e) {
+      e.preventDefault();
+      const targetId = this.getAttribute('href').substring(1);
+      
+      tabs.forEach(t => t.classList.remove('active'));
+      panels.forEach(p => p.classList.remove('active'));
+      
+      this.classList.add('active');
+      document.getElementById(targetId).classList.add('active');
+    });
+  });
+});
+</script>
 
 <style nonce="{{ csp_nonce }}">
-.action-buttons {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-
-.info-grid {
+.stats-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
 }
 
-.info-item {
+.stat-item {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 4px;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 8px;
+  border: 1px solid var(--border);
 }
 
-.info-label {
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text);
+  font-family: var(--font-mono);
+}
+
+.stat-label {
   font-size: 11px;
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  font-weight: 600;
+  text-align: center;
 }
 
-.info-value {
-  font-size: 14px;
-  color: var(--text);
+.tab-nav {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  border-bottom: 2px solid var(--border);
+  padding-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.tab-nav .tab-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 8px 8px 0 0;
+  font-size: 13px;
   font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  transition: all 0.2s;
 }
 
-.info-value.mono {
-  font-family: var(--font-mono);
+.tab-nav .tab-link:hover {
+  color: var(--text);
+  background: var(--bg);
+}
+
+.tab-nav .tab-link.active {
+  color: var(--accent);
+  background: var(--surface);
+  border-color: var(--border);
+  border-bottom-color: var(--surface);
+}
+
+.tab-count {
+  background: var(--accent);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 10px;
+  min-width: 18px;
+  text-align: center;
+}
+
+.tab-panel {
+  display: none;
+}
+
+.tab-panel.active {
+  display: block;
+  animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.kyc-list, .verification-list, .flag-list, .log-list, .audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kyc-item, .verification-item, .flag-item, .log-item, .audit-item {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.kyc-header, .flag-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.kyc-type {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.kyc-details, .flag-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.kyc-row, .flag-row {
+  display: flex;
+  gap: 12px;
+}
+
+.kyc-label, .flag-label {
+  font-weight: 600;
+  color: var(--text);
+  min-width: 140px;
+}
+
+.kyc-value, .flag-value {
+  color: var(--muted);
+  flex: 1;
+}
+
+.kyc-actions, .flag-actions {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
 .verification-grid {
@@ -404,28 +873,60 @@
   color: var(--amber);
 }
 
-.verification-content {
-  flex: 1;
-}
-
-.verification-title {
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 2px;
-}
-
-.verification-status {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.vehicle-list, .booking-list, .flag-list {
+.vehicle-list, .booking-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.vehicle-item, .booking-item, .flag-item {
+.vehicle-item, .booking-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.vehicle-icon, .booking-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+
+.vehicle-content, .booking-content {
+  flex: 1;
+}
+
+.vehicle-name, .booking-ref {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.vehicle-details, .booking-route {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.vehicle-status {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.document-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+}
+
+.document-item {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -434,10 +935,10 @@
   border-radius: 8px;
 }
 
-.vehicle-icon, .booking-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
+.document-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
   background: var(--surface);
   display: flex;
   align-items: center;
@@ -445,57 +946,20 @@
   color: var(--text);
 }
 
-.vehicle-content, .booking-content, .flag-content {
-  flex: 1;
-}
-
-.vehicle-name, .booking-ref {
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 2px;
-}
-
-.vehicle-details, .booking-route, .flag-reason {
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 2px;
-}
-
-.booking-date, .flag-date {
-  font-size: 11px;
-  color: var(--muted);
-  font-family: var(--font-mono);
-}
-
 .flag-priority {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 12px;
 }
 
-.flag-priority.critical {
-  background: rgba(248,113,113,0.15);
-  color: var(--red);
-}
-
-.flag-priority.high {
-  background: rgba(251,191,36,0.15);
-  color: var(--amber);
-}
-
-.flag-priority.medium {
-  background: rgba(96,165,250,0.15);
-  color: var(--blue);
-}
-
-.flag-priority.low {
-  background: rgba(107,107,128,0.15);
-  color: var(--muted);
-}
+.flag-priority.critical { background: rgba(248,113,113,0.15); color: var(--red); }
+.flag-priority.high { background: rgba(251,191,36,0.15); color: var(--amber); }
+.flag-priority.medium { background: rgba(96,165,250,0.15); color: var(--blue); }
+.flag-priority.low { background: rgba(107,107,128,0.15); color: var(--muted); }
 
 .empty-state {
   text-align: center;
@@ -503,28 +967,28 @@
   color: var(--muted);
 }
 
-.action-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.empty-state h3 {
+  margin-bottom: 8px;
+  color: var(--text);
 }
 
-.btn-block {
-  width: 100%;
-  justify-content: center;
-}
+.text-muted { color: var(--muted); }
+.text-danger { color: var(--red); }
 
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
+
+.badge-sm { padding: 2px 8px; font-size: 10px; }
+.badge-lg { padding: 5px 12px; font-size: 13px; }
 
 .badge-amber { background: rgba(251,191,36,0.15); color: var(--amber); border: 1px solid rgba(251,191,36,0.25); }
 .badge-blue { background: rgba(96,165,250,0.15); color: var(--blue); border: 1px solid rgba(96,165,250,0.25); }
@@ -532,5 +996,7 @@
 .badge-purple { background: rgba(196,181,253,0.15); color: var(--purple); border: 1px solid rgba(196,181,253,0.25); }
 .badge-red { background: rgba(248,113,113,0.15); color: var(--red); border: 1px solid rgba(248,113,113,0.25); }
 .badge-gray { background: rgba(107,107,128,0.15); color: var(--muted); border: 1px solid rgba(107,107,128,0.25); }
+
+.mono { font-family: var(--font-mono); font-size: 12px; }
 </style>
 {% endblock %}

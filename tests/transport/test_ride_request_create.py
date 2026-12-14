@@ -39,35 +39,8 @@ def _payload(app, **overrides):
         # catalogue. Seed its standard config for this isolated test database.
         from app.wallet.models.payment_method import PaymentMethodConfig
         PaymentMethodConfig.initialize_defaults()
-        from app.transport.services.booking_service import _measured_distance_km
-        from app.transport.services.fare_service import calculate_estimate
-        from app.transport.services.fare_quote_service import (
-            issue_fare_quote, money_amount,
-        )
-
-        quoted_at = datetime.now().replace(microsecond=0)
-        distance_km = _measured_distance_km(body["pickup"], body["dropoff"])
-        estimate = calculate_estimate(
-            service_type=body["service_type"],
-            vehicle_class=body["vehicle_class"],
-            distance_km=distance_km,
-            at=quoted_at,
-        )
-        currency = str(estimate.get("currency") or "USD").upper()
-        amount = money_amount(estimate["total"])
-        body["currency"] = currency
-        body["confirmed_fare_amount"] = format(amount, ".2f")
-        body["fare_quote_token"] = issue_fare_quote(
-            service_type=body["service_type"],
-            vehicle_class=body["vehicle_class"],
-            currency=currency,
-            amount=amount,
-            fare_version=estimate.get("version"),
-            pickup=body["pickup"],
-            dropoff=body["dropoff"],
-            distance_km=distance_km,
-            quoted_at=quoted_at,
-        )
+        from tests.transport_road_quote_helpers import add_test_ride_request_quote
+        add_test_ride_request_quote(body)
     return body
 
 
@@ -83,6 +56,65 @@ def _seed_rider(app, label="rrc"):
         db.session.add(user)
         db.session.commit()
         return user.id
+
+
+@pytest.fixture(autouse=True)
+def _seed_current_matchable_supply(app, db_session):
+    """Positive request journeys must have real current supply behind them."""
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        DriverVehicleHistory,
+        Vehicle,
+        VerificationTier,
+    )
+    from app.transport.services.tracking_service import TrackingService
+    driver_user_id = _seed_rider(app, "dispatch_supply")
+    with app.app_context():
+        profile = DriverProfile(
+            user_id=driver_user_id,
+            driver_code=f"REQ-{uuid.uuid4().hex[:8].upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+            is_online=True,
+            is_available=True,
+            max_passenger_capacity=4,
+            vehicle_classes=["comfort"],
+            service_types=["on_demand"],
+        )
+        db.session.add(profile)
+        db.session.flush()
+        TrackingService.update_location(
+            "driver", profile.id,
+            {"latitude": PICKUP["latitude"], "longitude": PICKUP["longitude"]},
+        )
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=profile.id,
+            license_plate=f"UG-REQ-{uuid.uuid4().hex[:6].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class="comfort",
+            passenger_capacity=4,
+            luggage_capacity=2,
+            status="active",
+            is_available=True,
+            is_reserved=False,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=profile.id,
+            vehicle_id=vehicle.id,
+            assignment_reason="test_request_matchable_supply",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
+        db.session.commit()
+        return profile.id
 
 
 def _promote_to_tier2(app, user_id):
@@ -149,7 +181,8 @@ class TestRequestCreate:
         _promote_to_tier2(app, rider_id)
         _login_as(app, client, rider_id)
 
-        resp = client.post(URL, json=_payload(app))
+        body = _payload(app, booking_mode="instant")
+        resp = client.post(URL, json=body)
         assert resp.status_code == 201, resp.get_data(as_text=True)
         data = resp.get_json()["data"]
         assert data["request_id"] and len(data["request_id"]) >= 16
@@ -158,6 +191,25 @@ class TestRequestCreate:
         assert data["cycle"]["status"] == "searching"
         assert data["cycle"]["deadline"]
         assert data["fare_estimate"]["amount"] > 0
+        from app.transport.models import RideRequest
+        with app.app_context():
+            request_row = RideRequest.query.filter_by(
+                user_id=rider_id, idempotency_key=body["idempotency_key"],
+                is_deleted=False,
+            ).first()
+            # The route quote is authoritative; the durable request retains
+            # exactly its measured road distance, duration and provider.
+            assert request_row is not None
+            route_meta = request_row.request_metadata
+            assert route_meta["distance_basis"] == "road_network"
+            assert route_meta["distance_km"] == pytest.approx(8.75)
+            assert route_meta["route_duration_s"] == pytest.approx(1260.0)
+            assert route_meta["estimated_duration_minutes"] == 21
+            assert route_meta["route_provider"] == "test-routing-provider"
+            assert route_meta["route_geometry_polyline"]
+            assert len(route_meta["route_identity"]) == 64
+            from app.transport.services.fare_quote_service import _decode_route_geometry
+            assert len(_decode_route_geometry(route_meta["route_geometry_polyline"])) == 3
         from app.wallet.models.marketplace_invoice import MarketplaceInvoice
         with app.app_context():
             invoice = MarketplaceInvoice.query.filter_by(
@@ -167,9 +219,11 @@ class TestRequestCreate:
             assert invoice.payer_user_id == rider_id
             assert invoice.status == "pending"
             assert invoice.transaction_id is None
-        # Safe serialization: opaque id only.
+        # Safe serialization: opaque public id and nullable pickup schedule.
+        # Instant rides explicitly carry no future pickup schedule.
+        assert data["pickup_schedule"] is None
         assert set(data) <= {"request_id", "status", "cycle", "service_type",
-                             "vehicle_class", "passenger_count", "pickup_time",
+                             "vehicle_class", "passenger_count", "pickup_time", "pickup_schedule",
                              "fare_estimate", "payment_method", "created_at"}
         assert set(data["cycle"]) <= {"number", "status", "started_at", "deadline"}
         blob = resp.get_data(as_text=True).lower()
@@ -179,6 +233,39 @@ class TestRequestCreate:
 
         requests, cycles, bookings = _counts(app, rider_id)
         assert (requests, cycles, bookings) == (1, 1, 0)
+
+    def test_supply_disappearing_before_confirmation_creates_nothing(
+            self, app, client, _seed_current_matchable_supply):
+        from app.transport.models import DriverProfile, RideRequest, SearchCycle, Booking
+        from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+
+        driver_id = _seed_current_matchable_supply
+        rider_id = _seed_rider(app, "no_supply_confirm")
+        _promote_to_tier2(app, rider_id)
+        _login_as(app, client, rider_id)
+        body = _payload(app, booking_mode="instant")
+
+        # The quote is already signed; the selected class goes unavailable
+        # before the Rider confirms it.
+        with app.app_context():
+            driver = db.session.get(DriverProfile, driver_id)
+            driver.is_online = False
+            db.session.commit()
+
+        response = client.post(URL, json=body)
+        assert response.status_code == 409, response.get_data(as_text=True)
+        assert response.get_json()["code"] == "NO_SUPPLY"
+        with app.app_context():
+            assert RideRequest.query.filter_by(
+                user_id=rider_id, is_deleted=False
+            ).count() == 0
+            assert SearchCycle.query.count() == 0
+            assert Booking.query.filter_by(
+                user_id=rider_id, is_deleted=False
+            ).count() == 0
+            assert MarketplaceInvoice.query.filter_by(
+                service_code="transport"
+            ).count() == 0
 
     def test_zero_booking_rows_and_no_reference(self, app, client):
         from app.transport.models import Booking

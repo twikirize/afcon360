@@ -14,8 +14,16 @@ import time
 from functools import wraps
 from typing import Any, Optional, Callable
 import logging
+import secrets
 
 logger = logging.getLogger(__name__)
+
+
+def _redis_cache_client():
+    """Return the short-timeout optional Redis client, or None."""
+    from app.extensions import redis_client
+
+    return getattr(redis_client, "optional_cache_client", redis_client)
 
 
 def get_cached(key: str, default: Any = None) -> Any:
@@ -30,8 +38,10 @@ def get_cached(key: str, default: Any = None) -> Any:
         Cached value or default
     """
     try:
-        from app.extensions import redis_client
-        value = redis_client.get(key)
+        client = _redis_cache_client()
+        if client is None:
+            return default
+        value = client.get(key)
         if value:
             return json.loads(value)
     except Exception as e:
@@ -53,8 +63,10 @@ def set_cached(key: str, value: Any, ttl: int = 300) -> bool:
         True if successful, False otherwise
     """
     try:
-        from app.extensions import redis_client
-        redis_client.setex(key, ttl, json.dumps(value))
+        client = _redis_cache_client()
+        if client is None:
+            return False
+        client.setex(key, ttl, json.dumps(value))
         return True
     except Exception as e:
         logger.error(f"Cache set error for key {key}: {e}")
@@ -72,8 +84,10 @@ def delete_cached(key: str) -> bool:
         True if successful, False otherwise
     """
     try:
-        from app.extensions import redis_client
-        redis_client.delete(key)
+        client = _redis_cache_client()
+        if client is None:
+            return False
+        client.delete(key)
         return True
     except Exception as e:
         logger.warning(f"Cache delete error for key {key}: {e}")
@@ -91,10 +105,12 @@ def invalidate_cache_pattern(pattern: str) -> int:
         Number of keys invalidated
     """
     try:
-        from app.extensions import redis_client
-        keys = redis_client.keys(f"*{pattern}*")
+        client = _redis_cache_client()
+        if client is None:
+            return 0
+        keys = client.keys(f"*{pattern}*")
         if keys:
-            count = redis_client.delete(*keys)
+            count = client.delete(*keys)
             logger.info(f"Invalidated {count} cache keys matching pattern: {pattern}")
             return count
     except Exception as e:
@@ -201,8 +217,11 @@ def cache_invalidate_on_change(invalidate_patterns: list):
 def clear_cache():
     """Clear all cache from Redis."""
     try:
-        from app.extensions import redis_client
-        redis_client.flushdb()
+        client = _redis_cache_client()
+        if client is None:
+            logger.warning("Redis cache clear skipped; shared Redis unavailable")
+            return
+        client.flushdb()
         logger.info("Cache cleared")
     except Exception as e:
         logger.error(f"Cache clear error: {e}")
@@ -210,50 +229,64 @@ def clear_cache():
 
 def with_cache_lock(key: str, ttl: int = 10):
     """
-    Decorator to provide cache-based locking.
-    
-    This is a Redis-based distributed lock for backward compatibility.
-    The old in-memory lock was not safe for distributed systems.
-    
-    Args:
-        key: Lock key
-        ttl: Lock TTL in seconds
+    Decorator to provide best-effort cache locking.
+
+    Redis is an optimization for duplicate work, not the source of truth. If
+    Redis is unavailable or another worker owns the lock, preserve the legacy
+    fail-open behavior and execute the wrapped function exactly once. Only
+    release a lock when this invocation acquired its unique token.
     """
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
             lock_key = f"lock:{key}"
-            
+            lock_token = secrets.token_urlsafe(24)
+            client = None
+            acquired = False
+
             try:
-                from app.extensions import redis_client
-                # Try to acquire lock
-                acquired = redis_client.set(lock_key, "1", nx=True, ex=ttl)
-                
+                client = _redis_cache_client()
+                if client is not None:
+                    acquired = bool(
+                        client.set(lock_key, lock_token, nx=True, ex=ttl)
+                    )
                 if not acquired:
-                    logger.warning(f"Could not acquire cache lock for key: {key}")
-                    # Proceed anyway for backward compatibility
-                    # In production, you might want to raise an error here
-                
-                result = func(*args, **kwargs)
-                
-                return result
-            except Exception as e:
-                logger.warning(f"Cache lock error: {e}")
-                # Proceed anyway for backward compatibility
+                    logger.warning(
+                        "Could not acquire cache lock for key: %s; proceeding without it",
+                        key,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Cache lock unavailable for key %s; proceeding without it: %s",
+                    key,
+                    type(exc).__name__,
+                )
+
+            try:
+                # Never retry the business function just because its own
+                # execution raised; Redis failure must not duplicate side effects.
                 return func(*args, **kwargs)
             finally:
-                try:
-                    from app.extensions import redis_client
-                    redis_client.delete(lock_key)
-                except Exception:
-                    pass  # Lock may have expired
-            
-            return result
+                if acquired and client is not None:
+                    try:
+                        client.eval(
+                            "if redis.call('get', KEYS[1]) == ARGV[1] "
+                            "then return redis.call('del', KEYS[1]) "
+                            "else return 0 end",
+                            1,
+                            lock_key,
+                            lock_token,
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Cache lock release deferred to TTL for key %s",
+                            key,
+                            exc_info=True,
+                        )
 
         return wrapper
 
     return decorator
-
 
 # ===== ACCOMMODATION-SPECIFIC CACHE HELPERS =====
 
@@ -274,12 +307,17 @@ def cache_property_detail(property_id: int, timeout: int = 300):
 
 def invalidate_property_cache(property_id: int):
     """Call whenever a property is updated/approved/rejected."""
-    from app.extensions import redis_client
-    redis_client.delete(f'property_detail:{property_id}')
-    redis_client.delete_many(
-        f'property_urgency:{property_id}',
-        f'property_reviews:{property_id}',
-    )
+    client = _redis_cache_client()
+    if client is None:
+        return
+    try:
+        client.delete(f'property_detail:{property_id}')
+        client.delete_many(
+            f'property_urgency:{property_id}',
+            f'property_reviews:{property_id}',
+        )
+    except Exception:
+        logger.warning("Property cache invalidation skipped", exc_info=True)
 
 
 def get_or_set(key: str, fn, timeout: int = 300):

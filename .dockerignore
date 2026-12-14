@@ -52,6 +52,13 @@ Dockerfile*
 docker-compose*.yml
 docker/
 
+# Database backups / dumps — never include production or test data in images.
+backups/
+*.dump
+*.dump.*
+*.backup
+*.sql.gz
+
 # Migrations backup
 migrations/versions/*.pyc
 
@@ -63,3 +70,13 @@ npm-debug.log
 *.md
 README*
 CHANGELOG*
+# Development-only mobile LAN/USB server discovery — never ship in container images.
+app/api/discovery.py
+app/utils/network.py
+
+# Server-only runtime data and deploy artifacts (never send to build context).
+/backups/
+/valhalla_data/
+/valhalla.json
+/migrations/h3b_candidate/
+/Configure

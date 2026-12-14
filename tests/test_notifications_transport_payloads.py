@@ -118,3 +118,78 @@ def test_4_no_internal_id_in_transport_payloads():
         blobs.append(str(call.kwargs.get("message")))
     for blob in blobs:
         assert "999" not in blob, blob
+
+
+def test_driver_assigned_notification_uses_supported_user_name_fields(app, monkeypatch):
+    """The User model has no .name field; fall back to legal/display name."""
+    from types import SimpleNamespace
+
+    from app.extensions import db
+    from app.transport.services.notification_service import NotificationService
+
+    with app.app_context():
+        booking = SimpleNamespace(
+            booking_metadata={},
+            pickup_time=None,
+            booking_reference="TR-NAME-TEST",
+            pickup_location="Nakawa",
+            final_price=None,
+            base_price=None,
+            cancellation_reason=None,
+            assigned_driver_id=91,
+        )
+        driver = SimpleNamespace(
+            user=SimpleNamespace(
+                legal_name="Verified Driver Name",
+                display_name="Driver Nickname",
+            )
+        )
+        monkeypatch.setattr(
+            db.session,
+            "get",
+            lambda model, driver_id: driver if driver_id == 91 else None,
+        )
+
+        message = NotificationService._format_message(
+            "Driver {driver_name} has been assigned to booking #{booking_reference}.",
+            booking,
+            {},
+        )
+
+        assert message == (
+            "Driver Verified Driver Name has been assigned to booking #TR-NAME-TEST."
+        )
+
+
+def test_driver_assigned_notification_falls_back_to_display_name(app, monkeypatch):
+    """A missing legal name should not suppress an assigned-driver notification."""
+    from types import SimpleNamespace
+
+    from app.extensions import db
+    from app.transport.services.notification_service import NotificationService
+
+    with app.app_context():
+        booking = SimpleNamespace(
+            booking_metadata={},
+            pickup_time=None,
+            booking_reference="TR-NAME-FALLBACK",
+            pickup_location="Nakawa",
+            final_price=None,
+            base_price=None,
+            cancellation_reason=None,
+            assigned_driver_id=92,
+        )
+        driver = SimpleNamespace(user=SimpleNamespace(display_name="Public Driver"))
+        monkeypatch.setattr(
+            db.session,
+            "get",
+            lambda model, driver_id: driver if driver_id == 92 else None,
+        )
+
+        message = NotificationService._format_message(
+            "Driver {driver_name} has been assigned to booking #{booking_reference}.",
+            booking,
+            {},
+        )
+
+        assert "Driver Public Driver" in message

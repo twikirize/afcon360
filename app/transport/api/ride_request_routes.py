@@ -45,7 +45,12 @@ class RideRequestCreateResource(Resource):
             return {"success": False, "error": e.message,
                     "code": "idempotency_conflict"}, 409
         except ValidationError as e:
-            return {"success": False, "error": e.message}, 400
+            code = e.code or "ride_request_rejected"
+            return {
+                "success": False,
+                "error": e.message,
+                "code": code,
+            }, 409 if code == "NO_SUPPLY" else 400
 
         ride_request = result["request"]
         cycle = result["cycle"]

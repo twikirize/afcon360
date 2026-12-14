@@ -47,6 +47,33 @@ TRANSPORT_STALL_TIMEOUT_SECONDS = int(
     os.environ.get("TRANSPORT_STALL_TIMEOUT_SECONDS", "600")
 )
 
+# Trip timeout recovery configuration
+# Base timeout multipliers for intelligent detection
+TRIP_TIMEOUT_MULTIPLIER = float(os.environ.get("TRANSPORT_TRIP_TIMEOUT_MULTIPLIER", "3.0"))  # 3x estimated duration
+TRIP_TIMEOUT_BUFFER_SECONDS = int(os.environ.get("TRANSPORT_TRIP_TIMEOUT_BUFFER_SECONDS", "1800"))  # 30 min buffer
+# Hard maximum limits - no trip can exceed these regardless of estimates
+TRIP_HARD_MAX_SECONDS = int(os.environ.get("TRANSPORT_TRIP_HARD_MAX_SECONDS", "14400"))  # 4 hours absolute max
+TRIP_EN_ROUTE_MAX_SECONDS = int(os.environ.get("TRANSPORT_TRIP_EN_ROUTE_MAX_SECONDS", "3600"))  # 1 hour max en route
+TRIP_ARRIVED_MAX_SECONDS = int(os.environ.get("TRANSPORT_TRIP_ARRIVED_MAX_SECONDS", "1800"))  # 30 min max at pickup
+# Per-status minimum timeouts (fallback when no estimates available)
+TRIP_IN_PROGRESS_MIN_SECONDS = int(os.environ.get("TRANSPORT_TRIP_IN_PROGRESS_MIN_SECONDS", "7200"))  # 2 hours
+TRIP_PICKUP_ARRIVED_MIN_SECONDS = int(os.environ.get("TRANSPORT_TRIP_PICKUP_ARRIVED_MIN_SECONDS", "1800"))  # 30 min
+TRIP_DRIVER_EN_ROUTE_MIN_SECONDS = int(os.environ.get("TRANSPORT_TRIP_DRIVER_EN_ROUTE_MIN_SECONDS", "3600"))  # 1 hour
+
+# Enhanced timeout configuration
+# Grace period for system outages (seconds) - trips won't be cancelled during this window after recovery
+TRIP_GRACE_PERIOD_SECONDS = int(os.environ.get("TRANSPORT_TRIP_GRACE_PERIOD_SECONDS", "1800"))  # 30 min grace
+# Maximum time for a trip to be considered "abandoned" even if parties are active (seconds)
+TRIP_ABANDONED_MAX_SECONDS = int(os.environ.get("TRANSPORT_TRIP_ABANDONED_MAX_SECONDS", "86400"))  # 24 hours
+# Minimum trip duration to apply "genuine long trip" logic (seconds) - below this, use stricter rules
+TRIP_MIN_GENUINE_DURATION_SECONDS = int(os.environ.get("TRANSPORT_TRIP_MIN_GENUINE_DURATION_SECONDS", "600"))  # 10 min
+# Driver/passenger activity TTL (seconds) - how long to consider a party "active" after last heartbeat
+TRIP_ACTIVITY_TTL_SECONDS = int(os.environ.get("TRANSPORT_TRIP_ACTIVITY_TTL_SECONDS", "300"))  # 5 min
+# Short trip threshold (seconds) - trips below this use stricter cancellation rules
+TRIP_SHORT_THRESHOLD_SECONDS = int(os.environ.get("TRANSPORT_TRIP_SHORT_THRESHOLD_SECONDS", "1800"))  # 30 min
+# Cancellation check interval for driver/passenger offline scenario (seconds)
+TRIP_OFFLINE_CHECK_INTERVAL = int(os.environ.get("TRANSPORT_TRIP_OFFLINE_CHECK_INTERVAL", "3600"))  # 1 hour
+
 
 def _with_app_context(fn):
     """Run *fn* inside a Flask app context.
@@ -353,6 +380,389 @@ def stall_recovery(
         return {"candidates": [], "recovered": [], "error": str(e)}
     finally:
         db.session.rollback()
+
+
+@celery_app.task(name="transport.trip_timeout_recovery", bind=True)
+@_with_app_context
+def trip_timeout_recovery(
+    self,
+    dry_run: bool = False,
+    batch: int = 25,
+    after_booking_id: int = 0,
+) -> dict:
+    """Cancel trips that have exceeded their expected duration.
+
+    This task handles bookings stuck in active trip statuses:
+    - IN_PROGRESS: trip started but never completed
+    - PICKUP_ARRIVED: driver arrived but never started trip
+    - DRIVER_EN_ROUTE: driver en route but never arrived
+
+    Intelligent timeout calculation:
+    1. If estimated_duration_minutes exists: timeout = estimated * MULTIPLIER + BUFFER
+    2. Else if route_duration_s in booking_metadata: timeout = route_duration * MULTIPLIER + BUFFER
+    3. Else use per-status minimums
+    4. All timeouts capped at HARD_MAX_SECONDS (default 4 hours)
+    5. Per-status hard caps also apply (EN_ROUTE=1hr, ARRIVED=30min)
+
+    Recovered bookings transition through canonical release path
+    (AssignmentService.release -> CANCELLED) freeing driver/vehicle.
+    Passenger and driver are notified with recovery instructions.
+
+    Args:
+        dry_run: When True, report candidates without mutating.
+        batch: Max bookings per task slice.
+        after_booking_id: Keyset pagination cursor.
+
+    Returns:
+        dict: candidates found / recovered counts and booking ids.
+    """
+    try:
+        from flask import current_app
+
+        # Load configurable timeouts
+        multiplier = float(
+            current_app.config.get(
+                "TRANSPORT_TRIP_TIMEOUT_MULTIPLIER", TRIP_TIMEOUT_MULTIPLIER
+            )
+        )
+        buffer_seconds = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_TIMEOUT_BUFFER_SECONDS", TRIP_TIMEOUT_BUFFER_SECONDS
+            )
+        )
+        hard_max = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_HARD_MAX_SECONDS", TRIP_HARD_MAX_SECONDS
+            )
+        )
+        en_route_max = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_EN_ROUTE_MAX_SECONDS", TRIP_EN_ROUTE_MAX_SECONDS
+            )
+        )
+        arrived_max = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_ARRIVED_MAX_SECONDS", TRIP_ARRIVED_MAX_SECONDS
+            )
+        )
+        in_progress_min = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_IN_PROGRESS_MIN_SECONDS", TRIP_IN_PROGRESS_MIN_SECONDS
+            )
+        )
+        arrived_min = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_PICKUP_ARRIVED_MIN_SECONDS", TRIP_PICKUP_ARRIVED_MIN_SECONDS
+            )
+        )
+        en_route_min = int(
+            current_app.config.get(
+                "TRANSPORT_TRIP_DRIVER_EN_ROUTE_MIN_SECONDS", TRIP_DRIVER_EN_ROUTE_MIN_SECONDS
+            )
+        )
+
+        batch = max(1, min(int(batch), 50))
+        after_booking_id = max(0, int(after_booking_id))
+        now = datetime.now(timezone.utc)
+
+        # Statuses that indicate an active trip that could be stuck
+        active_statuses = [
+            BookingStatus.IN_PROGRESS.value,
+            BookingStatus.PICKUP_ARRIVED.value,
+            BookingStatus.DRIVER_EN_ROUTE.value,
+        ]
+
+        candidates = (
+            Booking.query.filter(
+                Booking.status.in_(active_statuses),
+                Booking.is_deleted.is_(False),
+                Booking.id > after_booking_id,
+            )
+            .order_by(Booking.id.asc())
+            .limit(batch)
+            .all()
+        )
+
+        recovered = []
+        skipped = []
+        for booking in candidates:
+            try:
+                # Calculate intelligent timeout for this booking
+                timeout_seconds = _calculate_trip_timeout(
+                    booking,
+                    multiplier=multiplier,
+                    buffer_seconds=buffer_seconds,
+                    hard_max=hard_max,
+                    en_route_max=en_route_max,
+                    arrived_max=arrived_max,
+                    in_progress_min=in_progress_min,
+                    arrived_min=arrived_min,
+                    en_route_min=en_route_min,
+                )
+
+                # Determine the reference timestamp based on status
+                ref_time = _get_trip_reference_time(booking)
+                if ref_time is None:
+                    skipped.append({
+                        "booking_id": booking.id,
+                        "reason": "no_reference_timestamp",
+                    })
+                    continue
+
+                elapsed = (now - ref_time).total_seconds()
+                if elapsed < timeout_seconds:
+                    skipped.append({
+                        "booking_id": booking.id,
+                        "reason": "not_overdue",
+                        "elapsed_seconds": elapsed,
+                        "timeout_seconds": timeout_seconds,
+                    })
+                    continue
+
+                if dry_run:
+                    skipped.append({
+                        "booking_id": booking.id,
+                        "reason": "dry_run_would_recover",
+                        "elapsed_seconds": elapsed,
+                        "timeout_seconds": timeout_seconds,
+                    })
+                    continue
+
+                # Canonical release via AssignmentService
+                from app.transport.services.assignment_service import get_assignment_service
+
+                get_assignment_service().release(
+                    booking.id,
+                    BookingStatus.CANCELLED,
+                    actor=None,
+                    reason="trip_timeout",
+                    audit_extra={
+                        "timeout_seconds": timeout_seconds,
+                        "elapsed_seconds": elapsed,
+                        "status_when_cancelled": booking.status,
+                        "reference_time": ref_time.isoformat(),
+                    },
+                )
+                recovered.append(booking.id)
+                logger.info(
+                    f"Trip timeout recovery cancelled booking {booking.id} "
+                    f"(ref {booking.booking_reference}) after {elapsed:.0f}s "
+                    f"(timeout: {timeout_seconds}s, status: {booking.status})"
+                )
+                _notify_trip_timeout_cancelled(booking, elapsed, timeout_seconds)
+
+            except Exception as e:
+                logger.warning(
+                    f"Trip timeout recovery failed for booking {booking.id}: {e}",
+                    exc_info=True,
+                )
+                skipped.append({
+                    "booking_id": booking.id,
+                    "reason": "error",
+                    "error": str(e),
+                })
+
+        if recovered:
+            logger.info(
+                f"Transport trip timeout recovery handled {len(recovered)} "
+                f"overstayed trip(s): {recovered}"
+            )
+
+        continuation_queued = False
+        if not dry_run and len(candidates) >= batch:
+            try:
+                self.apply_async(
+                    kwargs={
+                        "dry_run": False,
+                        "batch": batch,
+                        "after_booking_id": candidates[-1].id,
+                    },
+                    countdown=5,
+                )
+                continuation_queued = True
+            except Exception:
+                logger.exception(
+                    "Could not schedule next trip-timeout-recovery batch; Beat will retry"
+                )
+
+        return {
+            "candidates": [b.id for b in candidates],
+            "recovered": recovered,
+            "skipped": skipped,
+            "dry_run": dry_run,
+            "batch_size": batch,
+            "continuation_queued": continuation_queued,
+        }
+    except Exception as e:
+        logger.error(f"Transport trip timeout recovery failed: {e}", exc_info=True)
+        return {"candidates": [], "recovered": [], "error": str(e)}
+    finally:
+        db.session.rollback()
+
+
+def _calculate_trip_timeout(
+    booking: Booking,
+    multiplier: float,
+    buffer_seconds: int,
+    hard_max: int,
+    en_route_max: int,
+    arrived_max: int,
+    in_progress_min: int,
+    arrived_min: int,
+    en_route_min: int,
+) -> int:
+    """Calculate intelligent timeout for a booking based on its data.
+
+    Priority:
+    1. estimated_duration_minutes (from booking creation)
+    2. route_duration_s from booking_metadata (road network route)
+    3. Per-status minimums
+
+    All results capped at hard_max and per-status hard caps.
+    """
+    metadata = booking.booking_metadata or {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    # Try estimated_duration_minutes first (set at booking creation)
+    estimated_min = booking.estimated_duration_minutes
+    if estimated_min and estimated_min > 0:
+        timeout = int(estimated_min * 60 * multiplier) + buffer_seconds
+        logger.debug(f"Booking {booking.id}: using estimated_duration {estimated_min}min -> {timeout}s")
+    else:
+        # Fallback: route_duration_s from road network calculation
+        route_duration = metadata.get("route_duration_s")
+        if route_duration and isinstance(route_duration, (int, float)) and route_duration > 0:
+            timeout = int(route_duration * multiplier) + buffer_seconds
+            logger.debug(f"Booking {booking.id}: using route_duration {route_duration}s -> {timeout}s")
+        else:
+            # Final fallback: per-status minimums
+            status = booking.status
+            if status == BookingStatus.IN_PROGRESS.value:
+                timeout = in_progress_min
+            elif status == BookingStatus.PICKUP_ARRIVED.value:
+                timeout = arrived_min
+            elif status == BookingStatus.DRIVER_EN_ROUTE.value:
+                timeout = en_route_min
+            else:
+                timeout = in_progress_min  # conservative default
+            logger.debug(f"Booking {booking.id}: using status fallback {status} -> {timeout}s")
+
+    # Apply hard maximum caps
+    timeout = min(timeout, hard_max)
+    
+    # Per-status hard caps (additional safety)
+    status = booking.status
+    if status == BookingStatus.DRIVER_EN_ROUTE.value:
+        timeout = min(timeout, en_route_max)
+    elif status == BookingStatus.PICKUP_ARRIVED.value:
+        timeout = min(timeout, arrived_max)
+    # IN_PROGRESS only gets the global hard_max
+
+    return timeout
+
+
+def _get_trip_reference_time(booking: Booking) -> datetime | None:
+    """Get the reference timestamp for trip timeout calculation.
+
+    Returns the most relevant timestamp based on status:
+    - IN_PROGRESS: driver_en_route_at -> pickup_actual_time -> pickup_time -> created_at
+    - PICKUP_ARRIVED: pickup_actual_time -> pickup_time -> driver_en_route_at -> created_at
+    - DRIVER_EN_ROUTE: driver_en_route_at -> pickup_time -> created_at
+    """
+    status = booking.status
+
+    if status == BookingStatus.IN_PROGRESS.value:
+        # Trip has started - use actual start time if available
+        if booking.pickup_actual_time:
+            return _ensure_utc(booking.pickup_actual_time)
+        if booking.pickup_time:
+            return _ensure_utc(booking.pickup_time)
+        if booking.driver_en_route_at:
+            return _ensure_utc(booking.driver_en_route_at)
+    elif status == BookingStatus.PICKUP_ARRIVED.value:
+        # Driver arrived at pickup
+        if booking.pickup_actual_time:
+            return _ensure_utc(booking.pickup_actual_time)
+        if booking.pickup_time:
+            return _ensure_utc(booking.pickup_time)
+        if booking.driver_en_route_at:
+            return _ensure_utc(booking.driver_en_route_at)
+    elif status == BookingStatus.DRIVER_EN_ROUTE.value:
+        # Driver en route to pickup
+        if booking.driver_en_route_at:
+            return _ensure_utc(booking.driver_en_route_at)
+        if booking.pickup_time:
+            return _ensure_utc(booking.pickup_time)
+
+    # Final fallback: created_at
+    if booking.created_at:
+        return _ensure_utc(booking.created_at)
+
+    return None
+
+
+def _ensure_utc(dt) -> datetime:
+    """Ensure datetime is timezone-aware UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _notify_trip_timeout_cancelled(booking: Booking, elapsed: float, timeout: int) -> None:
+    """Notify passenger and driver of trip timeout cancellation.
+
+    Includes recovery instructions for false positives.
+    """
+    try:
+        from app.notifications.models import NotificationModule, NotificationType
+        from app.notifications.services import NotificationService
+
+        # Passenger notification
+        NotificationService.send(
+            user_id=booking.user_id,
+            notification_type=NotificationType.BOOKING_CANCELLED,
+            title="Your ride was cancelled due to timeout",
+            message=(
+                f"Booking #{booking.booking_reference} was automatically cancelled "
+                f"after the trip exceeded the expected duration ({int(elapsed/60)} min elapsed)."
+            ),
+            data={
+                "booking_id": booking.id,
+                "reason": "trip_timeout",
+                "elapsed_minutes": int(elapsed / 60),
+                "timeout_minutes": int(timeout / 60),
+                "recovery_url": f"/transport/rides/{booking.booking_reference}/recover",
+            },
+            channels=["in_app"],
+            module=NotificationModule.TRANSPORT,
+        )
+
+        # Driver notification (if assigned)
+        if booking.assigned_driver_id:
+            from app.transport.models import DriverProfile
+            driver = db.session.get(DriverProfile, booking.assigned_driver_id)
+            if driver and driver.user_id:
+                NotificationService.send(
+                    user_id=driver.user_id,
+                    notification_type=NotificationType.BOOKING_CANCELLED,
+                    title="Trip cancelled due to timeout",
+                    message=(
+                        f"Booking #{booking.booking_reference} was automatically cancelled "
+                        f"due to trip timeout. The trip exceeded {int(timeout/60)} minutes."
+                    ),
+                    data={
+                        "booking_id": booking.id,
+                        "reason": "trip_timeout",
+                        "recovery_url": f"/transport/drivers/trips/{booking.booking_reference}/recover",
+                    },
+                    channels=["in_app"],
+                    module=NotificationModule.TRANSPORT,
+                )
+    except Exception as e:
+        logger.warning(
+            f"Trip timeout notification for booking {booking.id} failed: {e}"
+        )
 
 
 def _notify_stall_cancelled(booking: Booking) -> None:
@@ -702,3 +1112,221 @@ def scheduled_booking_dispatch(
         db.session.rollback()
 
     return result
+
+# =============================================================================
+# ENHANCED HELPER FUNCTIONS FOR TRIP TIMEOUT RECOVERY
+# =============================================================================
+
+def _check_abandoned_trip(booking: Booking, now: datetime, abandoned_max: int, activity_ttl: int) -> dict:
+    """
+    Check if a trip is abandoned (both driver and passenger offline for >24hrs).
+    
+    Returns: {"abandoned": bool, "details": str}
+    """
+    try:
+        from app.transport.models import DriverProfile
+        from app.transport.services.tracking_service import get_tracking_service
+        
+        driver = None
+        if booking.assigned_driver_id:
+            driver = db.session.get(DriverProfile, booking.assigned_driver_id)
+        
+        # Check driver activity
+        driver_active = False
+        if driver and driver.last_seen_at:
+            driver_last_seen = _ensure_utc(driver.last_seen_at)
+            driver_offline_duration = (now - driver_last_seen).total_seconds()
+            driver_active = driver_offline_duration < activity_ttl
+        
+        # Check passenger activity (via location updates or polling)
+        passenger_active = False
+        # For passenger, we check if they've been polling for trip updates
+        # This could be via last_location on user or recent API calls
+        if booking.user_id:
+            from app.identity.models.user import User
+            user = db.session.get(User, booking.user_id)
+            if user and user.last_login:
+                user_last_login = _ensure_utc(user.last_login)
+                user_offline_duration = (now - user_last_login).total_seconds()
+                passenger_active = user_offline_duration < activity_ttl
+        
+        # Both offline for > abandoned_max
+        driver_offline_long = driver and driver.last_seen_at and (now - _ensure_utc(driver.last_seen_at)).total_seconds() > abandoned_max
+        passenger_offline_long = True  # Default to true, will be refined
+        
+        if booking.user_id:
+            from app.identity.models.user import User
+            user = db.session.get(User, booking.user_id)
+            if user and user.last_login:
+                user_offline_duration = (now - _ensure_utc(user.last_login)).total_seconds()
+                passenger_offline_long = user_offline_duration > abandoned_max
+        
+        abandoned = False
+        details = ""
+        if driver and driver_offline_long and passenger_offline_long:
+            abandoned = True
+            details = f"driver_offline_since={driver.last_seen_at}, passenger_offline_since={user.last_login if 'user' in locals() else 'unknown'}"
+        elif not driver and passenger_offline_long:
+            # No driver assigned but passenger abandoned
+            abandoned = True
+            details = f"no_driver_assigned, passenger_offline_since={user.last_login if 'user' in locals() else 'unknown'}"
+        
+        return {"abandoned": abandoned, "details": details}
+    except Exception as e:
+        logger.warning(f"Error checking abandoned trip for booking {booking.id}: {e}")
+        return {"abandoned": False, "details": f"error: {e}"}
+
+
+def _was_system_outage_during(ref_time: datetime, now: datetime, grace_period: int) -> bool:
+    """
+    Check if there was a system outage during the trip duration.
+    
+    This is a placeholder - in production, you'd check against an outage log/DB table.
+    For now, checks if the trip started during a known maintenance window.
+    """
+    try:
+        # Check if there's an outage log file or Redis key
+        # This is a simplified check - in production, check actual outage records
+        from app.extensions import redis_client
+        
+        # Check Redis for system outage flag during this period
+        # Outage keys would be set like: "system:outage:{start_timestamp}"
+        outage_keys = redis_client.keys("system:outage:*")
+        for key in outage_keys:
+            try:
+                outage_start = int(key.split(":")[-1])
+                outage_start_dt = datetime.fromtimestamp(outage_start, tz=timezone.utc)
+                # If outage started during the trip, apply grace period
+                if ref_time <= outage_start_dt <= now:
+                    return True
+            except (ValueError, IndexError):
+                continue
+    except Exception:
+        pass
+    return False
+
+
+def _check_short_trip_offline(booking: Booking, now: datetime, activity_ttl: int, offline_check: int) -> dict:
+    """
+    Check short trip scenario where both parties are offline.
+    
+    Returns: {"should_cancel": bool, "driver_offline_passenger_active": bool, "details": str}
+    """
+    try:
+        from app.transport.models import DriverProfile
+        from app.identity.models.user import User
+        
+        driver_active = False
+        passenger_active = False
+        
+        # Check driver
+        if booking.assigned_driver_id:
+            driver = db.session.get(DriverProfile, booking.assigned_driver_id)
+            if driver and driver.last_seen_at:
+                driver_last_seen = _ensure_utc(driver.last_seen_at)
+                driver_offline_duration = (now - driver_last_seen).total_seconds()
+                driver_active = driver_offline_duration < activity_ttl
+        
+        # Check passenger
+        if booking.user_id:
+            user = db.session.get(User, booking.user_id)
+            if user and user.last_login:
+                user_last_login = _ensure_utc(user.last_login)
+                user_offline_duration = (now - user_last_login).total_seconds()
+                passenger_active = user_offline_duration < activity_ttl
+        
+        # Short trip with both offline for > offline_check interval
+        if not driver_active and not passenger_active:
+            return {
+                "should_cancel": True,
+                "driver_offline_passenger_active": False,
+                "details": f"short_trip_both_offline_driver_offline={not driver_active}_passenger_offline={not passenger_active}"
+            }
+        
+        # Driver offline but passenger active
+        if not driver_active and passenger_active:
+            return {
+                "should_cancel": False,
+                "driver_offline_passenger_active": True,
+                "details": "driver_offline_passenger_polling"
+            }
+        
+        return {"should_cancel": False, "driver_offline_passenger_active": False, "details": "at_least_one_active"}
+    except Exception as e:
+        logger.warning(f"Error checking short trip offline for booking {booking.id}: {e}")
+        return {"should_cancel": False, "driver_offline_passenger_active": False, "details": f"error: {e}"}
+
+
+def _check_party_activity(booking: Booking, now: datetime, activity_ttl: int) -> dict:
+    """
+    Check if driver or passenger have recent activity.
+    
+    Returns: {"driver_active": bool, "passenger_active": bool}
+    """
+    driver_active = False
+    passenger_active = False
+    
+    try:
+        from app.transport.models import DriverProfile
+        from app.identity.models.user import User
+        from app.transport.services.tracking_service import get_tracking_service
+        
+        # Check driver via last_seen_at
+        if booking.assigned_driver_id:
+            driver = db.session.get(DriverProfile, booking.assigned_driver_id)
+            if driver and driver.last_seen_at:
+                driver_last_seen = _ensure_utc(driver.last_seen_at)
+                driver_offline_duration = (now - driver_last_seen).total_seconds()
+                driver_active = driver_offline_duration < activity_ttl
+        
+        # Check passenger via last_login
+        if booking.user_id:
+            user = db.session.get(User, booking.user_id)
+            if user and user.last_login:
+                user_last_login = _ensure_utc(user.last_login)
+                user_offline_duration = (now - user_last_login).total_seconds()
+                passenger_active = user_offline_duration < activity_ttl
+        
+    except Exception as e:
+        logger.warning(f"Error checking party activity for booking {booking.id}: {e}")
+    
+    return {"driver_active": driver_active, "passenger_active": passenger_active}
+
+
+def _cancel_with_reason(booking: Booking, reason: str, elapsed: float, timeout: int, details: str) -> None:
+    """
+    Cancel booking with specific reason and audit trail.
+    """
+    from app.transport.services.assignment_service import get_assignment_service
+    
+    get_assignment_service().release(
+        booking.id,
+        BookingStatus.CANCELLED,
+        actor=None,
+        reason=reason,
+        audit_extra={
+            "timeout_seconds": timeout,
+            "elapsed_seconds": elapsed,
+            "status_when_cancelled": booking.status,
+            "cancel_reason": reason,
+            "cancel_details": details,
+        },
+    )
+    logger.info(
+        f"Trip timeout recovery cancelled booking {booking.id} "
+        f"(ref {booking.booking_reference}) after {elapsed:.0f}s "
+        f"(reason: {reason}, details: {details})"
+    )
+    _notify_trip_timeout_cancelled(booking, elapsed, timeout)
+
+
+# Add recovery endpoint markers (these should be implemented in routes)
+# Recovery endpoints:
+# POST /transport/rides/{booking_reference}/recover - passenger recovers
+# POST /transport/drivers/trips/{booking_reference}/recover - driver recovers
+# Both endpoints should:
+# 1. Verify the booking was cancelled via trip_timeout/abandoned_trip
+# 2. Verify the requester is the passenger/driver
+# 3. Restore booking to IN_PROGRESS (or appropriate status)
+# 4. Re-assign driver/vehicle if they're still available
+# 5. Log recovery in audit trail

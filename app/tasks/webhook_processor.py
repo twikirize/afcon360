@@ -551,7 +551,11 @@ def _alert_owner_dead_letter(event):
             # redis_client exposes Redis commands via __getattr__ in LazyRedis
             from app import extensions as ext
             try:
-                ext.redis_client.incr("dead_letter_count")
+                metrics_redis = getattr(
+                    ext.redis_client, "optional_cache_client", ext.redis_client
+                )
+                if metrics_redis is not None:
+                    metrics_redis.incr("dead_letter_count")
             except Exception:
                 logger.exception("Failed to increment dead_letter_count in Redis")
 

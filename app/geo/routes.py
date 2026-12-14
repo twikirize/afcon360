@@ -41,10 +41,19 @@ def _geo_cache_key(q: str) -> str:
     return "geo:geocode:v1:" + hashlib.sha1(norm.encode("utf-8")).hexdigest()
 
 
+def _geo_redis_client():
+    """Return the fast optional Redis client, accepting direct test doubles."""
+    from app.extensions import redis_client
+
+    return getattr(redis_client, "optional_cache_client", redis_client)
+
+
 def _geo_cache_get(key: str):
     try:
-        from app.extensions import redis_client
-        raw = redis_client.get(key)
+        cache_client = _geo_redis_client()
+        if cache_client is None:
+            return None
+        raw = cache_client.get(key)
         return json.loads(raw) if raw else None
     except Exception:
         return None
@@ -52,9 +61,11 @@ def _geo_cache_get(key: str):
 
 def _geo_cache_set(key: str, value, empty: bool = False) -> None:
     try:
-        from app.extensions import redis_client
+        cache_client = _geo_redis_client()
+        if cache_client is None:
+            return
         ttl = 300 if empty else 86400
-        redis_client.setex(key, ttl, json.dumps(value))
+        cache_client.setex(key, ttl, json.dumps(value))
     except Exception:
         pass
 
@@ -76,11 +87,15 @@ def _geo_rate_limited(error):
     }), 429
 
 
-def _health_payload():
-    """GEO health payload shared by the JSON (tooling) and UX endpoints."""
+def _health_payload(app=None):
+    """GEO health payload based on the effective Flask app configuration."""
+    from flask import has_app_context
+
     from app.geo.config import load_geo_config
 
-    config = load_geo_config()
+    if app is None and has_app_context():
+        app = current_app._get_current_object()
+    config = load_geo_config(app)
     geoapify = getattr(config, "geoapify", None)
     return {
         "module": "geo",
@@ -99,6 +114,110 @@ def _health_payload():
                       "configured": bool(config.tiles.base_url)},
         },
     }
+
+
+def _geocode_json_response(payload, service="transport"):
+    """Return a fresh policy annotation; never let browsers cache eligibility."""
+    response = jsonify(_annotate_service_area_payload(payload, service=service))
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    return response
+
+
+def _annotate_service_area_payload(payload, service="transport"):
+    """Attach fresh operating-area status after Redis geocode-cache lookup.
+
+    Geocoding candidates are cached, but service-area decisions are not:
+    an owner may activate, disable or redraw an area at any time.
+    """
+    from app.geo.service_areas import (
+        check_service_area_point,
+        get_service_area_config,
+    )
+
+    response = dict(payload or {})
+    settings = get_service_area_config()
+    annotated = []
+    for item in response.get("results", []):
+        if not isinstance(item, dict):
+            continue
+        candidate = dict(item)
+        status = check_service_area_point(
+            candidate.get("latitude"), candidate.get("longitude"),
+            service=service, config=settings,
+        )
+        candidate["service_area"] = status
+        annotated.append(candidate)
+    response["results"] = annotated
+    return response
+
+
+@geo_bp.post("/api/service-area/check")
+@rate_limit("geo_service_area_check", limit=60, period=60)
+def service_area_check():
+    """Anonymous-allowed coordinate support check for map/GPS clients."""
+    from flask import request
+    from app.geo.validation import normalize_point
+    from app.utils.exceptions import ValidationError
+    from app.geo.service_areas import (
+        assess_service_area_trip,
+        check_service_area_point,
+        service_area_error,
+    )
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "error": "A JSON object is required.",
+                        "code": "INVALID_SERVICE_AREA_INPUT"}), 400
+
+    service_name = str(data.get("service") or "transport").strip().lower()
+    if service_name not in {"transport", "accommodation", "events", "tourism"}:
+        return jsonify({
+            "success": False,
+            "error": "Unsupported service type for geographic availability.",
+            "code": "INVALID_SERVICE",
+        }), 400
+
+    try:
+        if isinstance(data.get("pickup"), dict) and isinstance(data.get("dropoff"), dict):
+            pickup = normalize_point(
+                data["pickup"].get("latitude"), data["pickup"].get("longitude")
+            )
+            dropoff = normalize_point(
+                data["dropoff"].get("latitude"), data["dropoff"].get("longitude")
+            )
+            result = assess_service_area_trip(
+                {"latitude": pickup.latitude, "longitude": pickup.longitude},
+                {"latitude": dropoff.latitude, "longitude": dropoff.longitude},
+                service=service_name,
+            )
+        else:
+            point = normalize_point(data.get("latitude"), data.get("longitude"))
+            result = check_service_area_point(
+                point.latitude, point.longitude,
+                service=service_name,
+            )
+            result.setdefault("field", "location")
+    except (ValidationError, TypeError, ValueError):
+        return jsonify({
+            "success": False,
+            "error": "Provide valid latitude and longitude coordinates.",
+            "code": "INVALID_SERVICE_AREA_INPUT",
+        }), 400
+
+    response_data = dict(result)
+    if not result.get("supported"):
+        response_data["message"] = service_area_error(result)
+    elif result.get("enabled"):
+        response_data["message"] = (
+            "This location is within an active service area."
+            if not result.get("reason") == "cross_area_route_not_enabled"
+            else service_area_error(result)
+        )
+    else:
+        response_data["message"] = "Service-area enforcement is disabled."
+    response = jsonify({"success": True, "data": response_data})
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    return response, 200
 
 
 def _provider_attribution(provider: str):
@@ -125,7 +244,7 @@ def health_json():
     Intentionally without module/login guards so infra monitors and CI keep
     polling it regardless of GEO module flag or session state.
     """
-    return jsonify(_health_payload()), 200
+    return jsonify(_health_payload(current_app._get_current_object())), 200
 
 
 @geo_bp.get("/health")
@@ -146,7 +265,7 @@ def health():
     from app.utils.module_toggle_service import ModuleToggleService
 
     config = load_geo_config(current_app)
-    payload = _health_payload()
+    payload = _health_payload(current_app._get_current_object())
     return render_template(
         "geo/health.html",
         status=payload["status"],
@@ -202,6 +321,14 @@ def geocode_search():
     from app.geo.config import load_geo_config
     from app.geo.services import build_geocoding_service
 
+    service_name = str(request.args.get("service") or "transport").strip().lower()
+    if service_name not in {"transport", "accommodation", "events", "tourism"}:
+        return jsonify({
+            "success": False,
+            "error": "Unsupported service type for geographic availability.",
+            "code": "INVALID_SERVICE",
+        }), 400
+
     query = request.args.get("q")
     if not isinstance(query, str) or not query.strip():
         return jsonify({
@@ -242,13 +369,13 @@ def geocode_search():
     cached = _geo_cache_get(key)
     if cached is not None:
         current_app.logger.debug("geo cache hit q=%s", query)
-        return jsonify(cached)
+        return _geocode_json_response(cached, service=service_name)
 
     # Per-request service from the existing env/config surface: no global
     # wiring change, and the existing get_geocoding_service() singleton
     # (provider-less default) stays untouched for its current callers.
-    service = build_geocoding_service(load_geo_config())
-    results = service.geocode(query, limit=limit)
+    geocoding_service = build_geocoding_service(load_geo_config())
+    results = geocoding_service.geocode(query, limit=limit)
 
     items = []
     for result in results:
@@ -291,8 +418,39 @@ def geocode_search():
             items[0]["provider"] if items else "unresolved"),
     }
     _geo_cache_set(key, payload, empty=not payload.get("results"))
-    return jsonify(payload), 200
+    return _geocode_json_response(payload, service=service_name), 200
 
+
+@geo_bp.get("/api/tiles/<int:z>/<int:x>/<int:y>.png")
+@rate_limit("geo_tiles", limit=600, period=60)
+def raster_tile(z, x, y):
+    """Raster basemap tile for the rider map (map availability node).
+
+    DISCOVERY boundary, same as geocode/reverse: anonymous-or-authenticated,
+    no ``geo.view`` (owner-only) and no GEO module hard-gate. A rider who
+    cannot load a map must still be able to search a place, so this endpoint
+    never blocks the picker.
+
+    Why a proxy: OpenStreetMap refuses tile requests that arrive from an app
+    or WebView with "418 Access blocked". Our server identifies itself with a
+    first-party User-Agent and caches each tile in Redis for a week, which is
+    the sanctioned way to consume the volunteer servers. Never a direct
+    client->OSM call.
+
+    Contract:
+        GET /geo/api/tiles/<z>/<x>/<y>.png
+        - 200 image/png + Cache-Control (public, immutable) when a tile
+          exists; X-Pamoja-Tile-Source is "cache" or "upstream".
+        - 404 when the index cannot exist (z out of 0..19, x/y out of range).
+        - 502 when the upstream refused, timed out, or did not answer an
+          image. The client renders its "Map unavailable" fallback; it never
+          receives a grey tile pretending to be a map.
+        - A provider/upstream failure is logged, never raised: a map outage
+          must not become a 500 for the booking screen.
+    """
+    from app.geo.tile_proxy import tile_response
+
+    return tile_response(z, x, y)
 
 @geo_bp.get("/api/reverse")
 @rate_limit("geo_reverse", limit=60, period=60)
@@ -504,8 +662,10 @@ def location_stream(entity_type, public_ref):
             snapshot = None
 
     try:
-        from app.extensions import redis_client
-        pubsub = redis_client.pubsub()
+        cache_client = _geo_redis_client()
+        if cache_client is None:
+            raise RuntimeError("Shared Redis is unavailable")
+        pubsub = cache_client.pubsub()
         pubsub.subscribe(location_channel(entity_type, public_ref))
         get_message = pubsub.get_message
         channel_ok = True
@@ -842,7 +1002,10 @@ def booking_location_stream(booking_reference):
 
     try:
         from app.extensions import redis_client
-        pubsub = redis_client.pubsub()
+        cache_client = redis_client.optional_cache_client
+        if cache_client is None:
+            raise RuntimeError("Shared Redis is unavailable")
+        pubsub = cache_client.pubsub()
         pubsub.subscribe(location_channel("driver", driver_public_ref))
         get_message = pubsub.get_message
         channel_ok = True

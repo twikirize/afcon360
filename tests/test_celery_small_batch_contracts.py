@@ -313,3 +313,44 @@ def test_cleanup_expired_holds_surfaces_errors_as_task_failures(app, monkeypatch
         _get_task_flask_app.cache_clear()
         monkeypatch.setattr("app.create_app", _original_create_app)
 
+def test_media_processing_recovery_uses_the_existing_single_worker():
+    from app.celery_app import celery_app
+    from app.media.tasks import (
+        cleanup_expired_upload_sessions,
+        process_media_task,
+        process_pending_media,
+    )
+
+    assert celery_app.conf.worker_prefetch_multiplier == 1
+    assert process_media_task.name == "app.media.tasks.process_media_task"
+    assert process_pending_media.name == "app.media.tasks.process_pending_media"
+    assert cleanup_expired_upload_sessions.name == (
+        "app.media.tasks.cleanup_expired_upload_sessions"
+    )
+
+    schedule = celery_app.conf.beat_schedule
+    assert schedule["media-process-pending"]["task"] == process_pending_media.name
+    assert schedule["media-cleanup-expired-upload-sessions"]["task"] == (
+        cleanup_expired_upload_sessions.name
+    )
+    assert celery_app.conf.task_routes["app.media.tasks.*"]["queue"] == "bulk"
+
+
+def test_resumable_upload_state_is_database_backed_and_chunks_are_idempotent():
+    from sqlalchemy import UniqueConstraint
+
+    from app.media.models import MediaUploadChunk, MediaUploadSession, Media
+
+    assert "processing_enqueued_at" in Media.__table__.columns
+    assert {"public_id", "expires_at", "uploaded_by", "status"}.issubset(
+        set(MediaUploadSession.__table__.columns.keys())
+    )
+    unique_chunk_constraint = [
+        constraint
+        for constraint in MediaUploadChunk.__table__.constraints
+        if isinstance(constraint, UniqueConstraint)
+        and {column.name for column in constraint.columns}
+        == {"session_id", "chunk_index"}
+    ]
+    assert unique_chunk_constraint, "chunk retries must not create duplicate progress rows"
+

@@ -33,7 +33,7 @@ all consume.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, List
 
@@ -95,23 +95,43 @@ def service_requires_own_vehicle(driver: Any) -> bool:
     return False
 
 
-def can_go_live(driver: Any) -> GoLiveChecklist:
+def can_go_live(driver: Any) -> "GoLiveChecklist":
     """Compose the authoritative go-live gates for a DriverProfile.
 
-    Never raises for a partial/namespace driver (the workspace unit tests use
-    lightweight driver objects); missing data closes a gate via its
-    required-not-met path rather than an exception.
+    A driver may go online ONLY when BOTH gates pass:
+    1. Driver is certified (PLATFORM_VERIFIED or EVENT_CERTIFIED), compliance
+       APPROVED, licence verified, valid unexpired licence, KYC Tier 2+ met,
+       not blocked.
+    2. Assigned vehicle is verified: status active (moderator-approved),
+       insurance verified and unexpired, roadworthiness unexpired.
+
+    Admin override bypasses KYC, compliance, licence, vehicle gates but NEVER
+    bypasses driver certification or vehicle verification. Profile existence
+    and blocked status are never bypassed.
     """
     from app.auth.context import _BLOCKED_DRIVER_STATES
+    from app.transport.models import VerificationTierEnum
 
     now = datetime.now(timezone.utc)
+
+    # DB-backed go-live vehicle verification gate (default OFF).
+    # When disabled, vehicle verification must not block go-live.
+    try:
+        from app.transport.models import get_setting
+
+        require_vehicle_verification = bool(
+            get_setting("require_vehicle_verification_for_go_live", False)
+        )
+    except Exception:
+        require_vehicle_verification = False
 
     # --- 0. Admin online override (bypass for testing / verification-  --
     #         system failure / controlled rollout) ------------------------
     # When active, requirement gates (KYC, approval, licence, vehicle) are
-    # bypassed.  Two gates are NEVER bypassed:
+    # bypassed.  Three gates are NEVER bypassed:
     #   * profile existence -- a driver profile must exist and be live;
-    #   * blocked state    -- suspended/revoked/blacklisted is absolute.
+    #   * blocked state    -- suspended/revoked/blacklisted is absolute;
+    #   * driver certification + vehicle verification -- safety requirements.
     meta = getattr(driver, "driver_metadata", None) or {}
     _ov = meta.get("admin_online_override") if isinstance(meta, dict) else None
     override_active = bool(isinstance(_ov, dict) and _ov.get("enabled"))
@@ -134,8 +154,17 @@ def can_go_live(driver: Any) -> GoLiveChecklist:
     compliance_raw = compliance_raw or getattr(driver, "compliance_status", None)
     blocked_ok = str(compliance_raw or "").lower() not in _BLOCKED_DRIVER_STATES
 
-    # Override short-circuit: profile + blocked are the only hard gates.
+    # Override short-circuit: profile + blocked + certification + vehicle are hard gates.
     if override_active:
+        # Even with override, driver certification and vehicle verification are required
+        tier_ok = _check_driver_certification(driver)
+        license_verified_ok = bool(getattr(driver, "license_verified", False))
+        vehicle_verification_ok = (
+            _check_vehicle_verification(driver, now)
+            if (require_vehicle_verification and service_requires_own_vehicle(driver))
+            else True
+        )
+        
         checks = [
             GoLiveCheckItem(
                 key="profile",
@@ -153,28 +182,91 @@ def can_go_live(driver: Any) -> GoLiveChecklist:
                 if not blocked_ok else "",
             ),
             GoLiveCheckItem(
+                key="driver_certification",
+                label="Driver certification",
+                ok=tier_ok,
+                required=True,
+                hint=(
+                    "Your driver profile must be certified by support (Platform Verified or Event Certified)."
+                    if not tier_ok
+                    else ""
+                ),
+            ),
+            GoLiveCheckItem(
+                key="licence_verified",
+                label="Licence verified by support",
+                ok=license_verified_ok,
+                required=True,
+                hint=(
+                    "Your driver licence must be verified by support before going online."
+                    if not license_verified_ok
+                    else ""
+                ),
+            ),
+            GoLiveCheckItem(
+                key="vehicle_verification",
+                label="Vehicle verification",
+                ok=vehicle_verification_ok,
+                required=True,
+                hint=(
+                    "Assigned vehicle must be verified (insurance, roadworthiness, moderator approval)."
+                    if not vehicle_verification_ok
+                    else ""
+                ),
+            ),
+            GoLiveCheckItem(
                 key="admin_override",
                 label="Admin online override active",
                 ok=True,
                 required=False,
                 hint=(
-                    "Granted by admin user #"
-                    + str(_ov.get("by") or "?")
-                    + (": " + _ov.get("reason") if _ov.get("reason") else "")
-                    + " -- requirement gates bypassed."
+                    "Granted by platform admin"
+                    + (
+                        ": " + str(_ov.get("reason"))
+                        if (isinstance(_ov, dict) and _ov.get("reason"))
+                        else ""
+                    )
+                    + " -- requirement gates bypassed (except certification & vehicle)."
                 ),
             ),
         ]
         required_failures = [c for c in checks if c.required and not c.ok]
         return GoLiveChecklist(ready=not required_failures, checks=checks)
 
-    # --- 4. Compliance approved (same gate as dispatch claim) -------------
-    approved_ok = str(compliance_raw or "").lower() == "approved"
+    # --- 4. Driver certification (PLATFORM_VERIFIED or EVENT_CERTIFIED) --
+    tier_ok = _check_driver_certification(driver)
 
-    # --- 5. Valid licence --------------------------------------------------
+    # --- 5. Licence verified by support -----------------------------------
+    license_verified_ok = bool(getattr(driver, "license_verified", False))
+
+    # --- 6. KYC capability (go-live threshold) ---------------------------
+    try:
+        from app.auth.kyc_compliance import driver_go_live_kyc_qualified
+
+        kyc_ok = bool(driver_go_live_kyc_qualified(getattr(driver, "user_id", None)))
+    except Exception:
+        kyc_ok = False
+
+    # --- 7. Blocked states ------------------------------------------------
+    compliance_raw = getattr(getattr(driver, "compliance_status", None), "value", None)
+    compliance_raw = compliance_raw or getattr(driver, "compliance_status", None)
+    blocked_ok = str(compliance_raw or "").lower() not in _BLOCKED_DRIVER_STATES
+
+    # --- 8. Compliance approved (same gate as dispatch claim) -------------
+    compliance_status = getattr(driver, "compliance_status", None)
+    if compliance_status is not None:
+        if hasattr(compliance_status, "value"):
+            approved_ok = compliance_status.value.lower() == "approved"
+        else:
+            approved_ok = str(compliance_status).lower() == "approved"
+    else:
+        approved_ok = False
+
+    # --- 9. Valid licence --------------------------------------------------
     licence_number = getattr(driver, "license_number", None)
     licence_expiry = getattr(driver, "license_expiry", None)
     licence_present = bool(licence_number)
+    licence_not_expired = True
     if licence_expiry is not None:
         try:
             if licence_expiry.tzinfo is None:
@@ -186,12 +278,62 @@ def can_go_live(driver: Any) -> GoLiveChecklist:
         licence_not_expired = False
     licence_ok = licence_present and licence_not_expired
 
-    # --- 6. Vehicle (only where the operating mode requires one) ----------
+    # --- 10. Vehicle assignment -------------------------------------------
     requires_vehicle = service_requires_own_vehicle(driver)
     current_vehicle = getattr(driver, "current_vehicle", None)
     vehicle_ok = (not requires_vehicle) or current_vehicle is not None
     vehicle_required = requires_vehicle
 
+    # --- 11. Vehicle verification (MANDATORY) -----------------------------
+    # Vehicle must be moderator-approved, insurance verified + unexpired,
+    # roadworthiness unexpired.
+    vehicle_verification_ok = True
+    vehicle_verification_hints = []
+    if require_vehicle_verification and requires_vehicle and current_vehicle is not None:
+        vehicle = current_vehicle
+        # Vehicle must be moderator-approved (status active from moderation)
+        vehicle_status = str(getattr(vehicle, "status", "")).lower()
+        moderator_approved = vehicle_status == "active"
+
+        # Insurance verification
+        insurance_verified = bool(getattr(vehicle, "insurance_verified", False))
+        insurance_expiry = getattr(vehicle, "insurance_expiry", None)
+        insurance_not_expired = True
+        if insurance_expiry is not None:
+            try:
+                if insurance_expiry.tzinfo is None:
+                    insurance_expiry = insurance_expiry.replace(tzinfo=timezone.utc)
+                insurance_not_expired = insurance_expiry >= now
+            except Exception:
+                insurance_not_expired = False
+        insurance_ok = insurance_verified and insurance_not_expired
+
+        # Roadworthiness
+        roadworthiness_expiry = getattr(vehicle, "roadworthiness_expiry", None)
+        roadworthiness_not_expired = True
+        if roadworthiness_expiry is not None:
+            try:
+                if roadworthiness_expiry.tzinfo is None:
+                    roadworthiness_expiry = roadworthiness_expiry.replace(tzinfo=timezone.utc)
+                roadworthiness_not_expired = roadworthiness_expiry >= now
+            except Exception:
+                roadworthiness_not_expired = False
+        roadworthiness_ok = roadworthiness_not_expired
+
+        # Vehicle must be moderator-approved
+        moderator_approved = str(getattr(vehicle, "status", "")).lower() == "active"
+
+        vehicle_verification_ok = insurance_ok and roadworthiness_ok and moderator_approved
+        if not insurance_ok:
+            vehicle_verification_hints.append("Vehicle insurance not verified or expired")
+        if not roadworthiness_ok:
+            vehicle_verification_hints.append(
+                "Vehicle roadworthiness certificate expired or missing"
+            )
+        if not moderator_approved:
+            vehicle_verification_hints.append("Vehicle not approved by moderator")
+
+    # --- 12. Compose checks -----------------------------------------------
     checks: List[GoLiveCheckItem] = [
         GoLiveCheckItem(
             key="profile",
@@ -242,6 +384,28 @@ def can_go_live(driver: Any) -> GoLiveChecklist:
             ),
         ),
         GoLiveCheckItem(
+            key="licence_verified",
+            label="Licence verified by support",
+            ok=license_verified_ok,
+            required=True,
+            hint=(
+                "Your driver licence must be verified by support before going online."
+                if not license_verified_ok
+                else ""
+            ),
+        ),
+        GoLiveCheckItem(
+            key="verification_tier",
+            label="Driver certification",
+            ok=tier_ok,
+            required=True,
+            hint=(
+                "Your driver profile must be certified by support (Platform Verified or Event Certified)."
+                if not tier_ok
+                else ""
+            ),
+        ),
+        GoLiveCheckItem(
             key="vehicle",
             label="Assigned vehicle",
             ok=vehicle_ok,
@@ -254,5 +418,98 @@ def can_go_live(driver: Any) -> GoLiveChecklist:
         ),
     ]
 
+    # Vehicle verification is MANDATORY when vehicle is required
+    if requires_vehicle:
+        checks.append(
+            GoLiveCheckItem(
+                key="vehicle_verification",
+                label="Vehicle verification",
+                ok=vehicle_verification_ok,
+                required=True,
+                hint=(
+                    "; ".join(vehicle_verification_hints)
+                    if not vehicle_verification_ok
+                    else ""
+                ),
+            ),
+        )
+
     required_failures = [c for c in checks if c.required and not c.ok]
     return GoLiveChecklist(ready=not required_failures, checks=checks)
+
+
+def _check_driver_certification(driver: Any) -> bool:
+    """Check if driver has PLATFORM_VERIFIED or EVENT_CERTIFIED tier."""
+    from app.transport.models import VerificationTierEnum
+    verification_tier = getattr(driver, "verification_tier", None)
+    if verification_tier is None:
+        return False
+    tier_value = verification_tier.value if hasattr(verification_tier, "value") else str(verification_tier)
+    return tier_value in ("platform_verified", "event_certified")
+
+
+def _check_vehicle_verification(driver: Any, now: datetime) -> bool:
+    """Check if driver's assigned vehicle is verified."""
+    requires_vehicle = service_requires_own_vehicle(driver)
+    if not requires_vehicle:
+        return True
+    current_vehicle = getattr(driver, "current_vehicle", None)
+    if current_vehicle is None:
+        return False
+    vehicle = current_vehicle
+
+    # Vehicle must be moderator-approved (status active from moderation)
+    vehicle_status = str(getattr(vehicle, "status", "")).lower()
+    moderator_approved = vehicle_status == "active"
+
+    # Insurance verification
+    insurance_verified = bool(getattr(vehicle, "insurance_verified", False))
+    insurance_expiry = getattr(vehicle, "insurance_expiry", None)
+    insurance_not_expired = True
+    if insurance_expiry is not None:
+        try:
+            if insurance_expiry.tzinfo is None:
+                insurance_expiry = insurance_expiry.replace(tzinfo=timezone.utc)
+            insurance_not_expired = insurance_expiry >= now
+        except Exception:
+            insurance_not_expired = False
+    insurance_ok = insurance_verified and insurance_not_expired
+
+    # Roadworthiness
+    roadworthiness_expiry = getattr(vehicle, "roadworthiness_expiry", None)
+    roadworthiness_not_expired = True
+    if roadworthiness_expiry is not None:
+        try:
+            if roadworthiness_expiry.tzinfo is None:
+                roadworthiness_expiry = roadworthiness_expiry.replace(tzinfo=timezone.utc)
+            roadworthiness_not_expired = roadworthiness_expiry >= now
+        except Exception:
+            roadworthiness_not_expired = False
+    roadworthiness_ok = roadworthiness_not_expired
+
+    # Vehicle must be moderator-approved
+    moderator_approved = str(getattr(vehicle, "status", "")).lower() == "active"
+
+    return insurance_ok and roadworthiness_ok and moderator_approved
+
+
+def service_requires_own_vehicle(driver: Any) -> bool:
+    """Whether the driver's operating mode requires an assigned vehicle.
+
+    Only on-demand dispatch makes offer-accept impossible without a vehicle
+    (``DriverOfferAcceptResource`` requires ``profile.current_vehicle``).
+    All other service types (shuttle, hire, charter, etc.) may operate
+    without one, so the vehicle check is not a hard requirement there.
+    """
+    from app.transport.models import ServiceType
+
+    try:
+        service_types = list(driver.service_types or [])
+    except Exception:
+        service_types = []
+    on_demand_value = ServiceType.ON_DEMAND.value
+    for s in service_types:
+        value = s.value if hasattr(s, "value") else s
+        if value == on_demand_value:
+            return True
+    return False

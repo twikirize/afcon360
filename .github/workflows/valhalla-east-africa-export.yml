@@ -1,0 +1,95 @@
+name: Build East Africa Valhalla export
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/geo-valhalla-east-africa-export-20261213
+    paths:
+      - ".github/workflows/valhalla-east-africa-export.yml"
+      - "scripts/geo/build_valhalla_east_africa.sh"
+      - "docs/geo/VALHALLA_EAST_AFRICA_EXPORT.md"
+
+permissions:
+  contents: write
+
+# This build takes a long time. A manual dispatch must not cancel a push run
+# (or vice versa); serialize runs per ref so every requested validation finishes.
+concurrency:
+  group: valhalla-east-africa-export-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build, package and verify East Africa routing tiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install OSM tooling and confirm runner resources
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Keep setup minimal; build script checks for at least 20 GiB free.
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends osmium-tool jq
+          nproc
+          free -h
+          df -h "$GITHUB_WORKSPACE"
+      - name: Build and verify runtime archive
+        id: package
+        shell: bash
+        env:
+          VALHALLA_IMAGE: ghcr.io/valhalla/valhalla-scripted:latest
+        run: |
+          set -Eeuo pipefail
+          bash scripts/geo/build_valhalla_east_africa.sh \
+            "$RUNNER_TEMP/pamoja-valhalla-build" \
+            "$GITHUB_WORKSPACE/dist" \
+            "$VALHALLA_IMAGE"
+
+      - name: Publish compressed tar as a GitHub Release asset
+        if: ${{ success() && fromJSON(steps.package.outputs.archive_bytes) < 1900000000 }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_PATH: ${{ steps.package.outputs.archive_path }}
+        run: |
+          set -Eeuo pipefail
+          tag="valhalla-east-africa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$tag" "$ARCHIVE_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Pamoja East Africa Valhalla — $(basename "$ARCHIVE_PATH")" \
+            --notes "Validated runtime-only Valhalla dataset for Kenya, Uganda and Tanzania. Source PBFs and intermediate build files are excluded. See build_metadata.json and ATTRIBUTION.txt inside the archive. Export only; not deployed to production." \
+            --prerelease
+          release_url=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          {
+            echo
+            echo "### Download"
+            echo
+            echo "Published pre-release: $release_url"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload large archive as a 14-day Actions artifact
+        if: ${{ success() && fromJSON(steps.package.outputs.archive_bytes) >= 1900000000 }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pamoja-valhalla-east-africa-${{ github.run_id }}
+          path: ${{ steps.package.outputs.archive_path }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Report large artifact location
+        if: ${{ success() && fromJSON(steps.package.outputs.archive_bytes) >= 1900000000 }}
+        shell: bash
+        run: |
+          {
+            echo
+            echo "### Download"
+            echo
+            echo "The archive exceeded the 1.9 GB Release-asset threshold. Download the Actions artifact named pamoja-valhalla-east-africa-$GITHUB_RUN_ID (14-day retention)."
+          } >> "$GITHUB_STEP_SUMMARY"

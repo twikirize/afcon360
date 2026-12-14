@@ -27,6 +27,18 @@
     .dd-topbar { grid-area: topbar; height: 64px; background: var(--bg-surface); border-bottom: 1px solid var(--border-light); display: flex; align-items: center; gap: 16px; padding: 0 16px; position: sticky; top: 0; z-index: 50; }
     @media (max-width: 1024px) { .dd-shell { grid-template-columns: 1fr; grid-template-areas: "topbar" "main"; } .dd-pane { position: fixed; top: 0; left: 0; bottom: 0; width: 280px; max-width: 85vw; transform: translateX(-100%); box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1); z-index: 100; } .dd-pane.open { transform: translateX(0); } .dd-hamburger { display: flex; } .dd-driver-code { display: none; } .dd-overlay.visible { display: block; opacity: 1; } }
     @media (max-width: 640px) { .dd-dock { display: flex; } }
+    /* Checklist action buttons */
+    .dd-checklist { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+    .dd-checklist-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px; background: var(--bg-surface); border: 1px solid var(--border-light); border-radius: 8px; }
+    .dd-checklist-item.ok { border-color: var(--green); background: rgba(34, 197, 94, 0.05); }
+    .dd-checklist-item.bad { border-color: var(--amber); background: rgba(245, 158, 11, 0.05); }
+    .dd-checklist-item i { font-size: 1.25rem; margin-top: 2px; flex-shrink: 0; }
+    .dd-checklist-item.ok i { color: var(--green); }
+    .dd-checklist-item.bad i { color: var(--amber); }
+    .dd-check-label { font-weight: 600; color: var(--text); }
+    .dd-check-hint { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
+    .dd-check-action { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 12px; font-size: 0.8rem; font-weight: 600; color: var(--blue); background: rgba(59, 130, 246, 0.1); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 6px; text-decoration: none; transition: all 0.2s; }
+    .dd-check-action:hover { background: var(--blue); color: white; border-color: var(--blue); }
   </style>
 </head>
 <body>
@@ -109,7 +121,38 @@
             {% if go_live and go_live.checks %}
             <ul class="dd-checklist">
               {% for check in go_live.checks %}
-              <li class="dd-checklist-item {% if check.ok %}ok{% else %}bad{% endif %}"><i class="fa-solid fa-{{ 'circle-check' if check.ok else 'circle-xmark' }}"></i><div><div class="dd-check-label">{{ check.label }}</div><div class="dd-check-hint">{{ check.hint }}</div></div></li>
+              <li class="dd-checklist-item {% if check.ok %}ok{% else %}bad{% endif %}">
+                <i class="fa-solid fa-{{ 'circle-check' if check.ok else 'circle-xmark' }}"></i>
+                <div>
+                  <div class="dd-check-label">{{ check.label }}</div>
+                  <div class="dd-check-hint">{{ check.hint }}</div>
+                </div>
+                {% if not check.ok and check.required %}
+                  {% set action_url = none %}
+                  {% set action_label = 'Complete' %}
+                  {% if check.key == 'kyc' %}
+                    {% set action_url = url_for('kyc.upgrade') %}
+                    {% set action_label = 'Verify Identity' %}
+                  {% elif check.key == 'licence' %}
+                    {% set action_url = url_for('transport.drivers_edit', id=driver_profile.id) %}
+                    {% set action_label = 'Add Licence' %}
+                  {% elif check.key == 'vehicle' %}
+                    {% if assigned_vehicle %}
+                      {% set action_url = url_for('transport.vehicles_edit', id=assigned_vehicle.id) %}
+                      {% set action_label = 'Manage Vehicle' %}
+                    {% else %}
+                      {% set action_url = url_for('transport.vehicles_new') %}
+                      {% set action_label = 'Add Vehicle' %}
+                    {% endif %}
+                  {% elif check.key == 'profile' %}
+                    {% set action_url = url_for('transport.drivers_edit', id=driver_profile.id) %}
+                    {% set action_label = 'Complete Profile' %}
+                  {% endif %}
+                  {% if action_url %}
+                    <a href="{{ action_url }}" class="dd-check-action" target="_blank">{{ action_label }}</a>
+                  {% endif %}
+                {% endif %}
+              </li>
               {% endfor %}
             </ul>
             {% endif %}
@@ -189,7 +232,7 @@
           <div class="dd-profile-field"><span class="dd-profile-label">Status</span><span class="dd-profile-value"><span class="dd-badge dd-badge-{{ 'green' if compliance == 'approved' else 'amber' if compliance in ['pending_review', 'under_review'] else 'red' }}">{{ compliance|replace('_',' ')|title }}</span></span></div>
         </div></div>
         <div class="dd-card"><div class="dd-card-header"><h2><i class="fa-solid fa-shield-halved"></i> Go-Live Requirements</h2></div><div class="dd-card-body">
-          {% if go_live and go_live.checks %}<ul class="dd-checklist">{% for check in go_live.checks %}<li class="dd-checklist-item {% if check.ok %}ok{% else %}bad{% endif %}"><i class="fa-solid fa-{{ 'circle-check' if check.ok else 'circle-xmark' }}"></i><div><div class="dd-check-label">{{ check.label }}</div><div class="dd-check-hint">{{ check.hint }}</div></div></li>{% endfor %}</ul>{% else %}<div class="dd-empty"><i class="fa-solid fa-clipboard-check"></i> Requirements loaded separately</div>{% endif %}
+          {% if go_live and go_live.checks %}<ul class="dd-checklist">{% for check in go_live.checks %}<li class="dd-checklist-item {% if check.ok %}ok{% else %}bad{% endif %}"><i class="fa-solid fa-{{ 'circle-check' if check.ok else 'circle-xmark' }}"></i><div><div class="dd-check-label">{{ check.label }}</div><div class="dd-check-hint">{{ check.hint }}</div></div>{% if not check.ok and check.required %}{% set action_url = none %}{% set action_label = 'Complete' %}{% if check.key == 'kyc' %}{% set action_url = url_for('kyc.upgrade') %}{% set action_label = 'Verify Identity' %}{% elif check.key == 'licence' %}{% set action_url = url_for('transport.drivers_edit', id=driver_profile.id) %}{% set action_label = 'Add Licence' %}{% elif check.key == 'vehicle' %}{% if assigned_vehicle %}{% set action_url = url_for('transport.vehicles_edit', id=assigned_vehicle.id) %}{% set action_label = 'Manage Vehicle' %}{% else %}{% set action_url = url_for('transport.vehicles_new') %}{% set action_label = 'Add Vehicle' %}{% endif %}{% elif check.key == 'profile' %}{% set action_url = url_for('transport.drivers_edit', id=driver_profile.id) %}{% set action_label = 'Complete Profile' %}{% endif %}{% if action_url %}<a href="{{ action_url }}" class="dd-check-action" target="_blank">{{ action_label }}</a>{% endif %}{% endif %}</li>{% endfor %}</ul>{% else %}<div class="dd-empty"><i class="fa-solid fa-clipboard-check"></i> Requirements loaded separately</div>{% endif %}
         </div></div>
         <div class="dd-card"><div class="dd-card-header"><h2><i class="fa-solid fa-headset"></i> Support</h2></div><div class="dd-card-body"><a href="{{ url_for('transport.drivers_new') }}" target="_blank" class="dd-btn dd-btn-primary dd-btn-block"><i class="fa-solid fa-life-ring"></i> Help Center</a><a href="tel:+254700000000" class="dd-btn dd-btn-outline dd-btn-block"><i class="fa-solid fa-phone"></i> Call Support</a><a href="https://wa.me/254700000000" target="_blank" class="dd-btn dd-btn-outline dd-btn-block"><i class="fa-brands fa-whatsapp"></i> WhatsApp Support</a><button class="dd-btn dd-btn-outline dd-btn-block" id="ddChatSupportBtn"><i class="fa-solid fa-comment-dots"></i> Live Chat</button></div></div>
         <div class="dd-actions"><button class="dd-btn dd-btn-primary" id="ddEditProfileBtn"><i class="fa-solid fa-user-pen"></i> Edit Profile</button><button class="dd-btn dd-btn-outline" id="ddSettingsBtn"><i class="fa-solid fa-gear"></i> Settings</button><button class="dd-btn dd-btn-ghost" id="ddLogoutBtn2"><i class="fa-solid fa-right-from-bracket"></i> Logout</button></div>

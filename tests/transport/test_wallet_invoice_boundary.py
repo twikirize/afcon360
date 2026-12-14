@@ -675,3 +675,264 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         )
         assert replay["already_processed"] is True
         assert len(calls) == 1
+
+
+def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms(
+    app, test_user, monkeypatch
+):
+    """Settlement must reuse the request-time invoice, not recreate booking terms."""
+    from types import SimpleNamespace
+    from app.transport.services.payment_service import PaymentService
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        ride_request_reference = "ride-request-" + uuid.uuid4().hex
+        booking_reference = "BOOK-" + uuid.uuid4().hex
+        invoice = _create_invoice(
+            payer_id,
+            method="wallet",
+            amount="25.00",
+            reference=ride_request_reference,
+        )
+
+        ride_request = SimpleNamespace(
+            id=7001,
+            public_id=ride_request_reference,
+            request_metadata={"wallet_invoice_id": str(invoice.id)},
+            fare_estimate_amount=Decimal("25.00"),
+            currency_code="USD",
+            payment_method="wallet",
+        )
+        booking = SimpleNamespace(
+            user_id=payer_id,
+            booking_reference=booking_reference,
+            currency="USD",
+            ride_request_id=ride_request.id,
+            ride_request=ride_request,
+            booking_metadata={"wallet_invoice_id": str(invoice.id)},
+        )
+        payment_record = SimpleNamespace(
+            wallet_invoice_id=None,
+            payment_method_details={"created_at_request": True},
+        )
+
+        # The live session is used only to accept the transport-side references;
+        # these SimpleNamespace objects deliberately avoid creating unrelated rows.
+        session = db.session()
+        monkeypatch.setattr(session, "add", lambda _row: None)
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "create_invoice",
+            lambda *args, **kwargs: pytest.fail(
+                "an existing Wallet invoice must never be recreated with booking terms"
+            ),
+        )
+
+        reused = PaymentService._ensure_wallet_invoice_for_booking(
+            booking,
+            payment_record,
+            Decimal("25.00"),
+            "wallet",
+        )
+
+        assert reused.id == invoice.id
+        assert reused.service_reference == ride_request_reference
+        assert reused.amount == Decimal("25.00")
+        assert payment_record.wallet_invoice_id == invoice.id
+        assert booking.booking_metadata["wallet_invoice_id"] == str(invoice.id)
+        assert MarketplaceInvoice.query.filter_by(
+            service_code="transport",
+            service_reference=ride_request_reference,
+        ).count() == 1
+
+
+def test_transport_rejects_wallet_invoice_not_linked_to_originating_ride_request(
+    app, test_user, monkeypatch
+):
+    """A booking must not settle another request's invoice even from copied metadata."""
+    from types import SimpleNamespace
+    from app.transport.services.payment_service import PaymentService
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        invoice_reference = "ride-request-invoice-" + uuid.uuid4().hex
+        wrong_booking_reference = "BOOK-" + uuid.uuid4().hex
+        invoice = _create_invoice(
+            payer_id,
+            method="wallet",
+            amount="25.00",
+            reference=invoice_reference,
+        )
+        ride_request = SimpleNamespace(
+            id=7002,
+            public_id="different-request-" + uuid.uuid4().hex,
+            request_metadata={"wallet_invoice_id": str(invoice.id)},
+            fare_estimate_amount=Decimal("25.00"),
+            currency_code="USD",
+            payment_method="wallet",
+        )
+        booking = SimpleNamespace(
+            user_id=payer_id,
+            booking_reference=wrong_booking_reference,
+            currency="USD",
+            ride_request_id=ride_request.id,
+            ride_request=ride_request,
+            booking_metadata={"wallet_invoice_id": str(invoice.id)},
+        )
+        payment_record = SimpleNamespace(
+            wallet_invoice_id=None,
+            payment_method_details={},
+        )
+        session = db.session()
+        monkeypatch.setattr(session, "add", lambda _row: None)
+
+        with pytest.raises(MarketplaceInvoiceError) as raised:
+            PaymentService._ensure_wallet_invoice_for_booking(
+                booking,
+                payment_record,
+                Decimal("25.00"),
+                "wallet",
+            )
+        assert raised.value.code == "invoice_context_mismatch"
+
+
+@pytest.mark.parametrize("invoice_key", ["booking_reference", "ride_request_public_id"])
+def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
+    app, test_user, monkeypatch, invoice_key
+):
+    """A driver may view only the certificate for their assigned transport trip."""
+    from types import SimpleNamespace
+
+    from app.identity.models.user import User
+    from app.transport.models import (
+        Booking,
+        ComplianceStatus,
+        DriverProfile,
+        RideRequest,
+        VerificationTier,
+    )
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        suffix = uuid.uuid4().hex[:10]
+        reference = (
+            f"BOOK-{suffix}"
+            if invoice_key == "booking_reference"
+            else f"rr-{suffix}"
+        )
+        invoice = _create_invoice(
+            payer_id, method="cash", amount="25.00", reference=reference
+        )
+
+        driver_user = User(
+            username=f"certificate_driver_{suffix}",
+            email=f"certificate_driver_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        driver_user.set_password("TestPass123!")
+        db.session.add(driver_user)
+        db.session.flush()
+        driver = DriverProfile(
+            user_id=driver_user.id,
+            driver_code=f"CERT-{suffix.upper()}",
+            verification_tier=VerificationTier.PLATFORM_VERIFIED,
+            compliance_status=ComplianceStatus.APPROVED,
+            is_active=True,
+        )
+        db.session.add(driver)
+        db.session.commit()
+        driver_user_id = driver_user.id
+        driver_profile_id = driver.id
+        invoice_id = invoice.id
+
+        ride_request = SimpleNamespace(id=70001)
+        booking = SimpleNamespace(assigned_driver_id=driver_profile_id)
+
+        class QueryStub:
+            def __init__(self, resolver):
+                self.resolver = resolver
+                self.filters = {}
+
+            def filter_by(self, **filters):
+                self.filters = filters
+                return self
+
+            def first(self):
+                return self.resolver(self.filters)
+
+        if invoice_key == "booking_reference":
+            booking_query = QueryStub(
+                lambda filters: (
+                    booking
+                    if filters.get("booking_reference") == reference
+                    else None
+                )
+            )
+            ride_request_query = QueryStub(lambda filters: None)
+        else:
+            booking_query = QueryStub(
+                lambda filters: (
+                    booking
+                    if filters.get("ride_request_id") == ride_request.id
+                    else None
+                )
+            )
+            ride_request_query = QueryStub(
+                lambda filters: (
+                    ride_request
+                    if filters.get("public_id") == reference
+                    else None
+                )
+            )
+
+        monkeypatch.setattr(Booking, "query", booking_query)
+        monkeypatch.setattr(RideRequest, "query", ride_request_query)
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_get_transport_escrow_account",
+            staticmethod(lambda currency: SimpleNamespace(id="transport-escrow")),
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_method_details",
+            staticmethod(lambda invoice: {"method": invoice.payment_method}),
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_ledger_trail",
+            staticmethod(lambda invoice: {"entries": []}),
+        )
+
+        certificate = MarketplaceInvoiceService.get_payment_certificate(
+            invoice_id,
+            requesting_user_id=driver_user_id,
+        )
+
+        assert certificate["success"] is True
+        assert certificate["data"]["parties"]["payee"]["user_id"] == driver_user_id
+        assert certificate["data"]["parties"]["payee"]["name"] == driver_user.username
+        assert (
+            MarketplaceInvoiceService._transport_assigned_driver_user_id(invoice)
+            == driver_user_id
+        )
+
+        unrelated_user = User(
+            username=f"unrelated_certificate_{suffix}",
+            email=f"unrelated_certificate_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        unrelated_user.set_password("TestPass123!")
+        db.session.add(unrelated_user)
+        db.session.commit()
+        with pytest.raises(MarketplaceInvoiceError) as denied:
+            MarketplaceInvoiceService.get_payment_certificate(
+                invoice_id,
+                requesting_user_id=unrelated_user.id,
+            )
+        assert denied.value.code == "access_denied"
+

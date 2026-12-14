@@ -229,6 +229,17 @@ class User(UserMixin, ProtectedModel):
         return self.public_id
 
     @property
+    def email_is_verified(self) -> bool:
+        """Canonical email-verification flag.
+
+        The ``email_verified_at`` timestamp is the single source of truth.
+        ``email_verified`` (bool) is a derived field and must not be read
+        directly for email-verification decisions. This property exists so
+        templates and routes do not re-implement the rule.
+        """
+        return self.email_verified_at is not None
+
+    @property
     def display_name(self) -> str:
         """Canonical human-facing name for this user.
 

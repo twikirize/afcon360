@@ -9,13 +9,17 @@ on:
     branches: [main]
     paths:
       - "app/transport/**"
+      - "app/auth/mobile_api.py"
       - "app/wallet/**"
+      - "tests/auth/test_mobile_transport_booking_parity_api.py"
       - "app/geo/**"
       - "static/js/geo/**"
       - "static/js/modules/transport/**"
       - "static/offline.html"
       - "static/transport/sw.js"
       - "scripts/seed_payment_methods.py"
+      - "scripts/probe_booking_modes.py"
+      - "scripts/seed_and_probe.py"
       - "app/tasks/transport_recovery.py"
       - "app/utils/validators.py"
       - "app/utils/module_toggle_service.py"
@@ -26,12 +30,14 @@ on:
       - "app/utils/crypto.py"
       - "app/utils/log_redaction.py"
       - "templates/owner/communication_settings.html"
+      - "templates/owner/geofencing.html"
       - "tests/notifications/test_shared_email_configuration.py"
       - "tests/test_geo_integration.py"
       - "tests/test_module_integration.py"
       - "tests/test_*.py"
       - "tests/transport/**"
       - "app/__init__.py"
+      - "app/core/model_registry.py"
       - "templates/transport/**"
       - "templates/admin/transport_admin_*.html"
       - "tests/test_transport_booking_route_path.py"
@@ -187,7 +193,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-          python -m pip install pytest-timeout==2.4.0
+          python -m pip install pytest-timeout==2.4.0 pyyaml
 
       - name: Confirm one Alembic head
         run: |
@@ -218,11 +224,16 @@ jobs:
         run: >-
           python -m compileall -q
           app/transport
+          app/auth/mobile_api.py
           app/wallet
           app/geo
+          app/core/model_registry.py
           app/backup
           scripts/seed_payment_methods.py
+          scripts/probe_booking_modes.py
+          scripts/seed_and_probe.py
           app/tasks/transport_recovery.py
+          app/tasks/transport_expiry.py
           app/tasks/transport_permission_purge.py
           app/transport/services/offer_service.py
           app/tasks/webhook_processor.py
@@ -233,6 +244,7 @@ jobs:
           app/notifications/services.py
           app/notifications/events/tasks.py
           app/notifications/models.py
+          app/admin/moderator/routes.py
           app/events/tasks.py
           app/celery_app.py
           tests/test_celery_small_batch_contracts.py
@@ -240,6 +252,10 @@ jobs:
           app/utils/validators.py
           tests/test_transport_booking_route_path.py
           tests/test_transport_ride_options.py
+          tests/test_h3_baseline_pg_version_compat.py
+          tests/test_moderator_transport_sqlalchemy_loaders.py
+          tests/transport/test_driver_self_location_api.py
+          tests/transport/test_driver_document_expiry_notifications.py
           tests/test_ui11_booking_flash_copy.py
           tests/test_transport_request_tracker_copy.py
           tests/test_transport_cash_confirmation_semantics.py
@@ -252,6 +268,7 @@ jobs:
           tests/test_geo_realtime.py
           tests/test_geo_foundation.py
           tests/transport/test_driver_console.py
+          tests/transport/test_driver_offer_contract.py
           tests/test_driver_location_csrf_refresh.py
           tests/test_transport_d2_evidence.py
           tests/test_transport_pwa_shell.py
@@ -267,6 +284,8 @@ jobs:
           app/auth/deletion_guard.py
           app/auth/context.py
           app/auth/routes.py
+          app/auth/onboarding_routes.py
+          app/kyc/routes.py
           app/accommodation/routes.py
           app/identity/routes.py
           app/transport/routes.py
@@ -310,13 +329,22 @@ jobs:
               "admin/transport_admin_operations.html",
               "owner/settings.html",
               "owner/communication_settings.html",
+              "owner/geofencing.html",
               "auth/mfa_setup.html",
               "auth/mfa_status.html",
               "auth/verify_phone.html",
               "kyc/upgrade.html",
+              "kyc/verify_national_id.html",
+              "onboarding/driver_step1.html",
+              "onboarding/driver_step2.html",
+              "onboarding/driver_step3.html",
               "auth/verify_options.html",
               "auth/verify_otp.html",
               "transport/admin/dashboard.html",
+              "transport/admin/drivers.html",
+              "transport/admin/driver_detail.html",
+              "transport/admin/vehicles.html",
+              "transport/admin/vehicle_detail.html",
               "base.html",
               "transport/driver/base.html",
               "components/workspace_context_switcher.html",
@@ -345,6 +373,83 @@ jobs:
       - name: Build the disposable test schema from reviewed migrations
         run: python -m flask --app 'app:create_app()' db upgrade
 
+      - name: Verify Alembic autogeneration has no pending schema changes
+        run: python -m flask --app 'app:create_app()' db check
+
+      - name: Verify CHECK constraints against SQLAlchemy model metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
+          printf '%s\\n' "$report"
+          if ! grep -Fq "No CHECK constraint migration required." <<< "$report"; then
+            echo "CHECK-constraint drift remains between PostgreSQL and SQLAlchemy metadata."
+            exit 1
+          fi
+
+      - name: Rehearse all known persistent Alembic starting revisions on disposable PostgreSQL databases
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export PGPASSWORD=postgres
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
+            -c "CREATE DATABASE afcon360_rehearsal_from_prod_test"
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
+            -c "CREATE DATABASE afcon360_rehearsal_from_test_test"
+          psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
+            -c "CREATE DATABASE afcon360_rehearsal_from_local_test"
+
+          verify_revision() {
+            local database="$1"
+            local expected="$2"
+            local actual
+            actual="$(psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres \
+              -d "$database" -Atc \
+              "SELECT version_num FROM alembic_version ORDER BY version_num")"
+            printf '%s: expected=%s actual=%s\\n' "$database" "$expected" "$actual"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "Unexpected Alembic revision in $database"
+              return 1
+            fi
+          }
+
+          rehearse_upgrade() {
+            local database="$1"
+            local starting_revision="$2"
+            local url="postgresql://postgres:postgres@localhost:5432/$database"
+
+            export DATABASE_URL="$url"
+            export TEST_DATABASE_URL="$url"
+
+            echo "Building disposable $database through $starting_revision"
+            python -m flask --app 'app:create_app()' db upgrade "$starting_revision"
+            verify_revision "$database" "$starting_revision"
+
+            echo "Upgrading disposable $database to head"
+            python -m flask --app 'app:create_app()' db upgrade head
+            verify_revision "$database" "20261214010000"
+
+            echo "Checking SQLAlchemy column/index/constraint metadata on $database"
+            python -m flask --app 'app:create_app()' db check
+
+            echo "Checking model-defined CHECK constraints on $database"
+            local constraint_report
+            constraint_report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
+            printf '%s\\n' "$constraint_report"
+            if ! grep -Fq "No CHECK constraint migration required." <<< "$constraint_report"; then
+              echo "CHECK-constraint drift remains after upgrade of $database"
+              return 1
+            fi
+          }
+
+          # Reproduce the exact production, persistent test, and known local
+          # development migration start points. These databases are ephemeral
+          # GitHub Actions service databases only.
+          rehearse_upgrade "afcon360_rehearsal_from_prod_test" "8e362148b8495339"
+          rehearse_upgrade "afcon360_rehearsal_from_test_test" "1796880548"
+          rehearse_upgrade "afcon360_rehearsal_from_local_test" "20261115100000"
+
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
       # not only the downstream request, assignment, and payment lifecycle tests.
 
@@ -358,6 +463,9 @@ jobs:
           node --check static/js/modules/transport/driver_offer_poll.js
           node --check static/js/modules/transport/rider_matching.js
           node --check static/js/modules/transport/rider_status_sync.js
+          node --check static/js/modules/transport/pickup-search.js
+          node --check static/js/modules/transport/dropoff-search.js
+          node --check static/js/modules/transport/road-route-preview.js
           node --check static/js/geo/geo-realtime.js
           node --input-type=module --check < static/js/modules/transport/offer-poller.js
           node tests/test_rider_sync_driver_card.cjs
@@ -377,19 +485,53 @@ jobs:
             echo "Running only the recorded failing tests."
             mapfile -t TARGETS < tests/ci/failed_test_targets.txt
             TARGETS+=(
+              # PR #167: execute the route-bound quote, persistence and
+              # authenticated Driver route tests on both PostgreSQL versions.
+              tests/test_fare_quote_route_snapshot.py
+              tests/test_transport_booking_geocoding.py
+              tests/test_transport_booking_route_path.py
+              tests/test_transport_ride_options.py
+              tests/test_h3_baseline_pg_version_compat.py
+              tests/test_moderator_transport_sqlalchemy_loaders.py
+              tests/test_transport_admin_canonical_overview.py
+              tests/test_url_utils.py
+              tests/transport/test_road_distance_service.py
+              # Rider ratings: ownership, validation, driver aggregate locking,
+              # and the native/web API contract run on PostgreSQL 15 and 18.
+              tests/transport/test_rider_booking_rating.py
+              tests/test_transport_road_route_preview_frontend.py
+              tests/transport/test_ride_request_create.py
+              tests/transport/test_driver_offer_contract.py
+              # Fresh recovery-derived contracts must run in the DB-backed lane.
+              tests/transport/test_driver_self_location_api.py
+              tests/transport/test_driver_document_expiry_notifications.py
+              tests/transport/test_driver_route_service.py
+              tests/auth/test_mobile_transport_booking_parity_api.py
+              tests/auth/test_mobile_driver_core_parity_api.py
+              tests/auth/test_mobile_wallet_api.py
+              tests/transport/test_supply00_override.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py
+              tests/test_notification_type_schema_contract.py
               tests/test_phone_verification.py
+              tests/test_registration_phone_persistence.py
+              tests/test_stage4b5_transport.py
+              tests/test_phase_c1_vehicle_ownership.py::TestDriverVehicleRegistrationAssignment
               tests/test_backup_offsite.py
               tests/test_transport_concurrent_claim.py::TestOfferService::test_sweep_expired_cleans_index
               tests/notifications/test_scheduled_notification_delivery.py
               tests/notifications/test_models.py
+              tests/test_notification_idempotency.py
+              tests/test_resilient_redis_wiring.py
               tests/notifications/test_sms_service_adapter.py
               tests/notifications/test_shared_email_configuration.py
               tests/notifications/test_custom_channel_fallback.py
-              tests/test_transport_concurrent_claim.py::TestOfferService::test_sweep_expired_cleans_index
               tests/transport/test_driver_console.py
               tests/test_transport_frontend_contracts.py
+              tests/test_transport_route_preview.py
+              tests/test_geo_service_areas.py
+              tests/test_geo_service_area_api.py
+              tests/test_transport_matching_distance.py
             )
             if [[ ${#TARGETS[@]} -eq 0 ]]; then
               echo "No failed-test targets are recorded."

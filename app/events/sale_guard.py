@@ -2,17 +2,10 @@
 """
 Admin kill-switch + per-event sale mode for high-demand onsales.
 
-A single feature flag (global or per-event) can take an onsale offline at
-any time without a deploy.  Modes:
-
-    open          - normal sales
-    waitlist_only - redirect demand to the waitlist (Phase 2 UX)
-    paused        - temporary hold (maintenance / incident)
-    closed        - sales disabled
-
-State is stored in Redis (with a DB-config fallback) so it is instant and
-does not require a migration.  The @sale_guard decorator enforces it on the
-reserve/confirm endpoints and returns a standard "high demand" response.
+Redis holds the live global/per-event switch. The event database remains the
+authority for event records, but does not contain this operational override.
+When Redis is unavailable we fail closed rather than accidentally reopening a
+paused event or treating an unverified kill-switch state as "open".
 """
 
 from functools import wraps
@@ -25,15 +18,21 @@ VALID_MODES = frozenset({"open", "waitlist_only", "paused", "closed"})
 
 _GLOBAL_KEY = "events:global_sale_mode"
 _EVENT_KEY = "event:sale_mode:{event_id}"
+_REDIS_UNAVAILABLE = object()
+
+
+def _client():
+    return getattr(redis_client, "optional_cache_client", redis_client)
 
 
 def _read_key(key: str):
-    if redis_client is None:
-        return None
+    client = _client()
+    if client is None:
+        return _REDIS_UNAVAILABLE
     try:
-        value = redis_client.get(key)
+        value = client.get(key)
     except Exception:
-        return None
+        return _REDIS_UNAVAILABLE
     if value is None:
         return None
     if isinstance(value, bytes):
@@ -41,42 +40,56 @@ def _read_key(key: str):
     return value
 
 
-def _write_key(key: str, mode: str) -> None:
-    if redis_client is None:
-        return
+def _write_key(key: str, mode: str) -> bool:
+    client = _client()
+    if client is None:
+        return False
     try:
         if mode == "open":
-            redis_client.delete(key)
+            client.delete(key)
         else:
-            redis_client.setex(key, 86400, mode)
+            client.setex(key, 86400, mode)
+        return True
     except Exception:
-        pass
+        current_app.logger.error(
+            "Could not persist event sale mode; Redis is unavailable"
+        )
+        return False
 
 
 def global_sale_mode() -> str:
     value = _read_key(_GLOBAL_KEY)
     if value in VALID_MODES:
         return value
-    return current_app.config.get("EVENTS_SALE_MODE", "open")
+    if value is _REDIS_UNAVAILABLE:
+        # An explicitly configured emergency policy can be used when present.
+        configured = current_app.config.get("EVENTS_SALE_MODE")
+        return configured if configured in VALID_MODES else "closed"
+    configured = current_app.config.get("EVENTS_SALE_MODE", "open")
+    return configured if configured in VALID_MODES else "closed"
 
 
 def event_sale_mode(event_id: int) -> str:
     value = _read_key(_EVENT_KEY.format(event_id=event_id))
     if value in VALID_MODES:
         return value
+    if value is _REDIS_UNAVAILABLE:
+        return "closed"
     return "open"
 
 
 def set_global_sale_mode(mode: str) -> None:
     if mode not in VALID_MODES:
         raise ValueError("invalid sale mode")
-    _write_key(_GLOBAL_KEY, mode)
+    if not _write_key(_GLOBAL_KEY, mode):
+        raise RuntimeError("Could not save the global event sale mode because Redis is unavailable")
 
 
 def set_event_sale_mode(event_id: int, mode: str) -> None:
     if mode not in VALID_MODES:
         raise ValueError("invalid sale mode")
-    _write_key(_EVENT_KEY.format(event_id=event_id), mode)
+    if not _write_key(_EVENT_KEY.format(event_id=event_id), mode):
+        raise RuntimeError("Could not save the event sale mode because Redis is unavailable")
 
 
 def sale_guard(view):

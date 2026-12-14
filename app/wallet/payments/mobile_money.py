@@ -474,18 +474,50 @@ class MobileMoneyService:
         except Exception as e:
             current_app.logger.error(f"Audit create failed: {e}")
 
+        # Persist the callback reconciliation record before sending a
+        # mobile-money push. A Redis failure must stop initiation before a
+        # customer is prompted to approve a payment we cannot reconcile.
+        try:
+            save_deposit_intent(reference, {
+                'account_id': str(account_id),
+                'user_id': int(user_id),
+                'amount': str(amount),
+                'currency': currency,
+                'source': 'mobile_money',
+                'operator': self.operator,
+                'country': self.country,
+                'phone_number': phone_number,
+                'reference': reference,
+                'provider_request_id': provider_request_id,
+                'provider_reference': None,
+                'audit_transaction_id': audit_transaction_id,
+                'status': 'pending',
+                'initiation_state': 'started',
+            })
+        except Exception as exc:
+            current_app.logger.error(
+                "Mobile-money intent could not be persisted before provider call: %s",
+                type(exc).__name__,
+            )
+            return {
+                'success': False,
+                'status': 'failed',
+                'error': 'Deposit service temporarily unavailable; no payment request was sent.',
+                'audit_transaction_id': audit_transaction_id,
+            }
+
         provider_reference = None
         try:
             if self.operator == 'mtn' and self.country == 'UG':
-                result = self._mtn_uganda_deposit(amount, phone_number, audit_transaction_id)
+                result = self._mtn_uganda_deposit(amount, phone_number, reference)
             elif self.operator == 'airtel' and self.country == 'UG':
-                result = self._airtel_uganda_deposit(amount, phone_number, audit_transaction_id)
+                result = self._airtel_uganda_deposit(amount, phone_number, reference)
             elif self.operator == 'safaricom' and self.country == 'KE':
-                result = self._mpesa_deposit(amount, phone_number, audit_transaction_id)
+                result = self._mpesa_deposit(amount, phone_number, reference)
             elif self.operator == 'mtn' and self.country == 'NG':
-                result = self._mtn_nigeria_deposit(amount, phone_number, audit_transaction_id)
+                result = self._mtn_nigeria_deposit(amount, phone_number, reference)
             elif self.operator == 'airtel' and self.country == 'NG':
-                result = self._airtel_nigeria_deposit(amount, phone_number, audit_transaction_id)
+                result = self._airtel_nigeria_deposit(amount, phone_number, reference)
             else:
                 return {
                     'success': False, 'status': 'failed',
@@ -505,22 +537,31 @@ class MobileMoneyService:
                 'audit_transaction_id': audit_transaction_id
             }
 
-        # Persist pending intent so the confirming webhook credits the right wallet.
-        save_deposit_intent(reference, {
-            'account_id': str(account_id),
-            'user_id': int(user_id),
-            'amount': str(amount),
-            'currency': currency,
-            'source': 'mobile_money',
-            'operator': self.operator,
-            'country': self.country,
-            'phone_number': phone_number,
-            'reference': reference,
-            'provider_request_id': provider_request_id,
-            'provider_reference': provider_reference,
-            'audit_transaction_id': audit_transaction_id,
-            'status': 'pending',
-        })
+        # Enrich the pre-provider intent with provider-specific metadata. The
+        # initial intent already contains everything required to reconcile and
+        # credit the callback, so a transient Redis outage here must not turn a
+        # provider-accepted push into an apparent failed request.
+        try:
+            save_deposit_intent(reference, {
+                'account_id': str(account_id),
+                'user_id': int(user_id),
+                'amount': str(amount),
+                'currency': currency,
+                'source': 'mobile_money',
+                'operator': self.operator,
+                'country': self.country,
+                'phone_number': phone_number,
+                'reference': reference,
+                'provider_request_id': provider_request_id,
+                'provider_reference': provider_reference,
+                'audit_transaction_id': audit_transaction_id,
+                'status': 'pending',
+            })
+        except Exception as exc:
+            current_app.logger.warning(
+                "Mobile-money intent enrichment skipped after provider acceptance: %s",
+                type(exc).__name__,
+            )
 
         return {
             'success': True,
@@ -565,7 +606,9 @@ class MobileMoneyService:
         balance can never be inflated by a push the user never approved.
         """
         from app.wallet.services.deposit_intent import (
-            consume_deposit_intent, mark_deposit_intent_status
+            get_deposit_intent,
+            get_deposit_intent_by_provider_reference,
+            mark_deposit_intent_status,
         )
 
         # Validate Signature
@@ -582,13 +625,28 @@ class MobileMoneyService:
                 or (payload.get('data') or {}).get('tx_ref')
             )
 
-            # Resolve the pending intent created at initiation.
-            intent = consume_deposit_intent(reference) if reference else None
+            # Read, but do not consume, the intent until the wallet credit
+            # is committed. A provider may retry after a transient DB failure;
+            # retaining the intent allows the idempotent ledger request to finish.
+            intent = get_deposit_intent(reference) if reference else None
+            if not intent and reference:
+                intent = get_deposit_intent_by_provider_reference(reference)
             if not intent:
                 current_app.logger.warning(
                     f"Mobile money webhook: no pending intent for reference {reference}"
                 )
                 return {'success': False, 'error': 'Unknown or expired deposit reference'}
+
+            intent_reference = str(intent.get("reference") or reference)
+
+            if intent.get("status") == "completed":
+                return {
+                    "success": True,
+                    "message": "Mobile money deposit already completed",
+                    "reference": intent_reference,
+                    "account_id": str(intent["account_id"]),
+                    "already_processed": True,
+                }
 
             account_id = intent['account_id']
             user_id = intent['user_id']
@@ -604,7 +662,7 @@ class MobileMoneyService:
                     account_id=str(account_id),
                     amount=amount,
                     currency=currency,
-                    client_request_id=intent['reference'],
+                    client_request_id=intent_reference,
                     system_initiated=True,
                     payment_provider=f"{intent['operator']}_{intent['country']}",
                     payment_method=f"{intent['operator']}_mobile_money",
@@ -620,9 +678,11 @@ class MobileMoneyService:
                     }
                 )
 
-                mark_deposit_intent_status(intent['reference'], 'completed')
-
                 if deposit_result.get('status') == 'success':
+                    # Only mark the callback intent complete after the wallet
+                    # ledger confirms the idempotent credit. A failed DB/ledger
+                    # attempt must remain retryable when the provider retries.
+                    mark_deposit_intent_status(intent_reference, 'completed')
                     try:
                         AuditService.financial(
                             transaction_id=intent.get('audit_transaction_id'),
@@ -657,7 +717,7 @@ class MobileMoneyService:
                         'detail': deposit_result,
                     }
             else:
-                mark_deposit_intent_status(intent['reference'], 'failed')
+                mark_deposit_intent_status(intent_reference, 'failed')
                 try:
                     AuditService.financial(
                         transaction_id=intent.get('audit_transaction_id'),
@@ -695,10 +755,13 @@ def handle_mobile_money_webhook(payload: Dict[str, Any],
     """Module entry point for the provider webhook.
 
     The operator/country needed to build the service are stored on the pending
-    deposit intent, so we peek at it to construct the correct gateway before
-    delegating to verify_webhook (which consumes the intent and credits).
+    deposit intent, so we peek it (by our reference or provider callback ID)
+    before delegating to verify_webhook.
     """
-    from app.wallet.services.deposit_intent import get_deposit_intent
+    from app.wallet.services.deposit_intent import (
+        get_deposit_intent,
+        get_deposit_intent_by_provider_reference,
+    )
 
     reference = (
         payload.get('reference')
@@ -707,6 +770,8 @@ def handle_mobile_money_webhook(payload: Dict[str, Any],
         or (payload.get('data') or {}).get('tx_ref')
     )
     intent = get_deposit_intent(reference) if reference else None
+    if not intent and reference:
+        intent = get_deposit_intent_by_provider_reference(reference)
     operator = (intent or {}).get('operator', 'mtn')
     country = (intent or {}).get('country', 'UG')
     service = MobileMoneyService(operator, country)

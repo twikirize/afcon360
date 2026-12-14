@@ -279,7 +279,7 @@ def edit_profile():
         # Email-lock guard & change handling on User model
         new_email = editable_data.get('email')
         if new_email and new_email != current_user.email:
-            if getattr(current_user, 'email_verified_at', None) is not None:
+            if current_user.email_is_verified:
                 flash('Verified email cannot be changed.', 'danger')
                 return redirect(url_for('profile.edit_profile'))
             else:
@@ -354,9 +354,34 @@ def edit_profile():
             current_app.logger.error(f"Profile update error: {e}")
             flash('An error occurred. Please try again.', 'danger')
 
-    completion = profile.get_completion_percentage() if profile else 0
     completion_breakdown = profile.get_completion_breakdown() if profile else {}
-    is_verified = profile and profile.verification_status == 'verified'
+    is_verified = bool(profile and profile.verification_status == 'verified')
+
+    # User is the canonical authority for contact values and verification.
+    # UserProfile keeps legacy mirrors for profile completion and must not
+    # override the current account verification state.
+    user_row = User.query.filter_by(public_id=str(current_user.public_id)).first()
+    user_email = user_row.email if user_row else None
+    user_email_verified = bool(user_row and user_row.email_is_verified)
+    user_phone_verified = bool(
+        user_row
+        and (
+            getattr(user_row, 'phone_verified', False)
+            or getattr(user_row, 'phone_verified_at', None) is not None
+        )
+    )
+
+    if completion_breakdown:
+        if 'email_verified' in completion_breakdown:
+            completion_breakdown['email_verified']['completed'] = user_email_verified
+        if 'phone_verified' in completion_breakdown:
+            completion_breakdown['phone_verified']['completed'] = user_phone_verified
+        completion = sum(
+            item['weight'] for item in completion_breakdown.values()
+            if item.get('completed')
+        )
+    else:
+        completion = 0
 
     kyc_info = {}
     try:
@@ -371,6 +396,9 @@ def edit_profile():
         'is_verified': is_verified,
         'kyc_info': kyc_info,
         'current_user': current_user,
+        'user_email': user_email,
+        'user_email_verified': user_email_verified,
+        'user_phone_verified': user_phone_verified,
     }
 
     if request.args.get('_pane') == '1':
@@ -543,7 +571,7 @@ def account_security():
     # 3. Account protection status
     mfa_active = bool(getattr(user, 'mfa_enabled', False))
     mfa_types = [m.mfa_type for m in getattr(user, 'mfa_secrets', []) or [] if getattr(m, 'is_active', False)]
-    email_verified = bool(getattr(user, 'email_verified', False))
+    email_verified = bool(getattr(user, 'email_is_verified', False))
     phone_verified = bool(getattr(user, 'phone_verified', False))
     has_pin = bool(getattr(user, 'transaction_pin_hash', None))
     is_locked = bool(user.locked_until and user.locked_until > now)
@@ -1009,7 +1037,7 @@ def download_data():
             'created_at': user.created_at.isoformat() if user.created_at else None,
             'last_login': user.last_login.isoformat() if user.last_login else None,
             'is_verified': user.is_verified,
-            'email_verified': user.email_verified,
+            'email_verified': user.email_is_verified,
             'phone_verified': user.phone_verified,
             'kyc_level': user.kyc_level,
             'failed_logins': user.failed_logins,
@@ -1055,61 +1083,9 @@ def download_data():
 @profile_bp.route("/account/danger/delete", methods=["POST"])
 @login_required
 def delete_account():
-    """Permanently delete account (requires owner approval for verified users)."""
-    from app.identity.models.user import User
-    from app.audit.comprehensive_audit import AuditService, AuditSeverity
-    from app.extensions import db
-    
-    confirm = request.form.get('confirm_delete')
-    if confirm != 'DELETE MY ACCOUNT':
-        flash('Please type "DELETE MY ACCOUNT" exactly to confirm.', 'danger')
-        return redirect(url_for('profile.account_danger'))
-    
-    user = User.query.filter_by(public_id=str(current_user.public_id)).first()
-    if not user:
-        flash('User not found.', 'danger')
-        return redirect(url_for('profile.account_danger'))
-    
-    # Prevent owner from deleting themselves
-    if user.is_app_owner():
-        flash('Owner account cannot be deleted.', 'danger')
-        return redirect(url_for('profile.account_danger'))
-    
-    # For verified users, mark for deletion instead of immediate delete
-    if user.is_verified or user.kyc_level > 0:
-        user.is_deleted = True
-        user.deleted_at = datetime.now(timezone.utc)
-        user.email = f'deleted_{user.public_id}@deleted.local'
-        user.username = f'deleted_{user.public_id}'
-        user.phone = None
-        db.session.commit()
-        
-        AuditService.security(
-            event_type='account_deletion_requested',
-            severity=AuditSeverity.WARNING,
-            description=f'Verified user {user.public_id} requested account deletion (soft delete)',
-            user_id=user.id,
-            ip_address=request.remote_addr,
-        )
-        
-        logout_user()
-        flash('Account deletion requested. Your data has been anonymized and scheduled for permanent removal.', 'info')
-    else:
-        # Unverified users can be hard deleted
-        user_id = user.id
-        public_id = user.public_id
-        db.session.delete(user)
-        db.session.commit()
-        
-        AuditService.security(
-            event_type='account_deleted',
-            severity=AuditSeverity.WARNING,
-            description=f'Unverified user {public_id} deleted their account',
-            user_id=user_id,
-            ip_address=request.remote_addr,
-        )
-        
-        logout_user()
-        flash('Your account has been permanently deleted.', 'info')
-    
-    return redirect(url_for('auth.login'))
+    """Retire the legacy bypass; closure now runs through the canonical flow."""
+    flash(
+        'Review the account-closure notice and confirm the request on the account-closure page.',
+        'info',
+    )
+    return redirect(url_for('mobile_apps_delete_account'))

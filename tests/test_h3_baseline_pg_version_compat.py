@@ -7,6 +7,7 @@ import pytest
 MIGRATION_PATH = (
     Path(__file__).resolve().parents[1]
     / "migrations"
+    / "_preserved_h3a_chain_20261104"
     / "versions"
     / "h3a20261020_static_baseline.py"
 )

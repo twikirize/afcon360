@@ -166,6 +166,23 @@
       {% endfor %}
     </div>
 
+    <!-- Vehicles settings -->
+    <div class="card setting-section {{ 'active' if active_section == 'vehicles' }}" id="section-vehicles">
+      <div class="card-header"><span class="card-title">Vehicle Settings</span></div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-name">Vehicle Verification Required for Go-Live</div>
+          <div class="setting-desc">When enabled, drivers cannot go online until their assigned vehicle is insurance-verified and roadworthy. This is the same database setting used by the transport admin and moderator go-live controls.</div>
+        </div>
+        <div class="setting-control">
+          <label class="toggle">
+            <input type="checkbox" {{ 'checked' if vehicle_verification_required }} onchange="saveSetting('require_vehicle_verification_for_go_live', this.checked)" />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+
     <!-- Integrations -->
     <div class="card setting-section {{ 'active' if active_section == 'integrations' }}" id="section-integrations">
       <div class="card-header"><span class="card-title">Integration Settings</span></div>

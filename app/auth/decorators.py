@@ -954,16 +954,19 @@ def transport_permission_required(*permissions: str, role_filter: Optional[str] 
 
 def requires_email_verified(f):
     """
-    If current_user.email_verified_at is None: flash warning + redirect to auth.verify_options.
+    If current_user's email is not verified: flash warning + redirect to auth.verify_options.
+    Uses EmailVerificationService.is_verified() - single source of truth.
     """
     @wraps(f)
     def decorated_function(*args, **kwargs):
+        from app.auth.email_verification_service import EmailVerificationService
+        
         user = _get_current_user() if "_get_current_user" in globals() else current_user
         if not user or not user.is_authenticated:
             flash("Please log in to continue.", "warning")
             return redirect(url_for("auth.login", next=request.url))
         
-        if getattr(user, "email_verified_at", None) is None:
+        if not EmailVerificationService.is_verified(user):
             flash("Please verify your email address to access this feature.", "warning")
             return redirect(url_for("auth.verify_options"))
         return f(*args, **kwargs)

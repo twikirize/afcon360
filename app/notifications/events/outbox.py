@@ -77,6 +77,9 @@ class OutboxRelay:
         query = (
             OutboxEvent.query
             .filter(
+                # ``job.*`` rows are executed by the durable-job poller; the
+                # event bus must never publish them to Redis-only consumers.
+                ~OutboxEvent.event_type.like("job.%"),
                 OutboxEvent.status.in_(
                     [OutboxStatus.PENDING.value, OutboxStatus.FAILED.value]
                 ),

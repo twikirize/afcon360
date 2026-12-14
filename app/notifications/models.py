@@ -71,6 +71,23 @@ class NotificationType(str, enum.Enum):
     # Transport
     BOOKING_UPDATE = "booking_update"
     DRIVER_ASSIGNED = "driver_assigned"
+    DRIVER_APPROVED = "driver_approved"
+    DRIVER_REJECTED = "driver_rejected"
+    DRIVER_CLARIFICATION_REQUESTED = "driver_clarification_requested"
+    DRIVER_SUSPENDED = "driver_suspended"
+    DRIVER_REINSTATED = "driver_reinstated"
+    DRIVER_CERTIFICATION_CHANGED = "driver_certification_changed"
+    DRIVER_LICENSE_VERIFIED = "driver_license_verified"
+    DRIVER_LICENSE_UNVERIFIED = "driver_license_unverified"
+    DRIVER_LICENSE_EXPIRING = "driver_license_expiring"
+    DRIVER_LICENSE_EXPIRED = "driver_license_expired"
+    DRIVER_ELIGIBLE = "driver_eligible"
+    DRIVER_NOT_ELIGIBLE = "driver_not_eligible"
+    VEHICLE_APPROVED = "vehicle_approved"
+    VEHICLE_REJECTED = "vehicle_rejected"
+    VEHICLE_SUSPENDED = "vehicle_suspended"
+    VEHICLE_CLARIFICATION_REQUESTED = "vehicle_clarification_requested"
+    VEHICLE_DOCUMENT_EXPIRING = "vehicle_document_expiring"
 
     # Events
     EVENT_REGISTERED = "event_registered"
@@ -214,6 +231,7 @@ class Notification(BaseModel):
         Index('idx_notifications_user_module', 'user_id', 'module', 'is_read'),
         # For GROUP BY unread counts by module: (user_id, is_read, module)
         Index('idx_notifications_user_read_module', 'user_id', 'is_read', 'module'),
+        Index('uq_notifications_idempotency_key', 'idempotency_key', unique=True),
         CheckConstraint(
             _notification_status_check(),
             name='ck_notifications_status',
@@ -253,6 +271,8 @@ class Notification(BaseModel):
     attempts = Column(BigInteger, default=0)
     last_error = Column(Text, nullable=True)
     external_id = Column(String(128), nullable=True, index=True)
+    # SHA-256 digest of the logical delivery key; NULL preserves legacy notifications.
+    idempotency_key = Column(String(64), nullable=True)
     parent_id = Column(BigInteger, db.ForeignKey('notifications.id'), nullable=True)
     is_read = Column(Boolean, default=False)
     read_at = Column(DateTime(timezone=True), nullable=True)

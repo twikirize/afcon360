@@ -262,3 +262,80 @@ class TestClientTsPassthrough:
         ):
             recorded = self._recorded(app, live_driver, monkeypatch, payload)
             assert "client_ts" not in recorded
+
+
+class TestNearbyDriverVehicleClass:
+    def test_nearby_driver_uses_current_assigned_vehicle_class(
+        self, app, live_driver
+    ):
+        """A driver's profile declaration must not override the assigned car."""
+        from app.transport.models import DriverVehicleHistory
+
+        vehicle = Vehicle(
+            owner_type="driver",
+            owner_id=live_driver.id,
+            license_plate=f"NEAR-{uuid.uuid4().hex[:8].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2024,
+            vehicle_type="sedan",
+            vehicle_class=VehicleClass.LUXURY,
+            passenger_capacity=4,
+            status="active",
+            is_available=True,
+        )
+        db.session.add(vehicle)
+        db.session.flush()
+        db.session.add(
+            DriverVehicleHistory(
+                driver_id=live_driver.id,
+                vehicle_id=vehicle.id,
+                assignment_reason="shift_start",
+            )
+        )
+        live_driver.vehicle_classes = ["comfort"]
+        live_driver.last_location = {
+            "latitude": -1.2833,
+            "longitude": 36.8167,
+            "accuracy": 5.0,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        live_driver.location_updated_at = datetime.now(timezone.utc)
+        db.session.commit()
+        db.session.expire(live_driver, ["driving_history"])
+
+        nearby = TrackingService.get_nearby_drivers(
+            {"latitude": -1.2833, "longitude": 36.8167},
+            radius_km=5,
+        )
+        result = next(
+            (item for item in nearby if item["driver_id"] == live_driver.id),
+            None,
+        )
+        assert result is not None
+        assert result["vehicle_class"] == VehicleClass.LUXURY.value
+
+    def test_unassigned_nearby_driver_has_no_declared_class_fallback(
+        self, app, live_driver
+    ):
+        """No active vehicle means no actual class can be claimed for the map."""
+        live_driver.vehicle_classes = ["comfort"]
+        live_driver.last_location = {
+            "latitude": -1.2833,
+            "longitude": 36.8167,
+            "accuracy": 5.0,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        live_driver.location_updated_at = datetime.now(timezone.utc)
+        db.session.commit()
+
+        nearby = TrackingService.get_nearby_drivers(
+            {"latitude": -1.2833, "longitude": 36.8167},
+            radius_km=5,
+        )
+        result = next(
+            (item for item in nearby if item["driver_id"] == live_driver.id),
+            None,
+        )
+        assert result is not None
+        assert result["vehicle_class"] is None

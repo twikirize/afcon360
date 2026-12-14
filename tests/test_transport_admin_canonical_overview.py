@@ -305,6 +305,31 @@ class TestDriverWorkspaceSeparation:
 
 
 # ---------------------------------------------------------------------------
+# E. Vehicle-verification toggle redirect safety
+# ---------------------------------------------------------------------------
+
+class TestVehicleVerificationToggleRedirect:
+    def test_external_referrer_is_ignored(self, app, client, monkeypatch):
+        """The toggle must never send admins to a user-supplied external URL."""
+        with app.app_context():
+            public_id = _make_user("toggle_redirect", ["admin"])
+        _platform_login(client, public_id, "admin")
+
+        import app.transport.models as transport_models
+        monkeypatch.setattr(transport_models, "init_transport_settings", lambda: None)
+        monkeypatch.setattr(transport_models, "get_setting", lambda *args, **kwargs: False)
+        monkeypatch.setattr(transport_models, "update_setting", lambda *args, **kwargs: True)
+
+        response = client.post(
+            "/admin/transport-admin/settings/vehicle-verification",
+            headers={"Referer": "https://attacker.example/redirect"},
+        )
+        assert response.status_code == 302, response.get_data(as_text=True)
+        from urllib.parse import urlsplit
+        assert urlsplit(response.headers["Location"]).path == "/admin/transport-admin/settings"
+
+
+# ---------------------------------------------------------------------------
 # D. Overview data source — DashboardService only
 # ---------------------------------------------------------------------------
 

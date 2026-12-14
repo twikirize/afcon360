@@ -240,6 +240,9 @@ def _synthetic_driver(driver_id, average_rating, acceptance_rate):
         'driver_id': driver_id,
         'vehicle_id': driver_id * 10,
         'vehicle_classes': ['comfort'],
+        'vehicle_class': 'comfort',
+        'passenger_capacity': 4,
+        'driver_passenger_capacity': 4,
         'average_rating': average_rating,
         'acceptance_rate': acceptance_rate,
         'service_types': ['on_demand'],
@@ -287,6 +290,21 @@ class TestMatchingHarmonisation:
             ranked = MatchingService._rank_drivers_for_booking([high, low], booking)
             assert [d['driver_id'] for d in ranked] == [2001, 2002]
             assert ranked[0]['match_score'] > ranked[1]['match_score']
+        _delete(app, (Booking, bk_id))
+
+    def test_ranker_uses_assigned_vehicle_class_not_profile_declaration(self, app):
+        """Dispatch admits the assigned vehicle class, not the legacy profile."""
+        pax_id = _create_user(app, 'paxClass')
+        bk_id, _ = _create_booking(app, pax_id, 'rankClass')
+        with app.app_context():
+            booking = db.session.get(Booking, bk_id)
+            driver = _synthetic_driver(
+                driver_id=3001, average_rating=4.0, acceptance_rate=100
+            )
+            driver['vehicle_classes'] = ['economy']
+            driver['vehicle_class'] = 'comfort'
+            ranked = MatchingService._rank_drivers_for_booking([driver], booking)
+            assert [d['driver_id'] for d in ranked] == [3001]
         _delete(app, (Booking, bk_id))
 
 

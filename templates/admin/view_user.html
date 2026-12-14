@@ -411,8 +411,8 @@
             </form>
             {% endif %}
 
-            <a href="{{ url_for('admin.update_user_by_username', username=user.username) }}" class="btn btn-edit"><i class="bi bi-pencil-square"></i> Edit Profile</a>
-            <a href="{{ url_for('admin.update_profile_by_username', username=user.username) }}" class="btn btn-info">
+            <a href="{{ url_for('admin.update_user', user_id=user.public_id) }}" class="btn btn-edit"><i class="bi bi-pencil-square"></i> Edit Profile</a>
+            <a href="{{ url_for('admin.update_profile', user_id=user.public_id) }}" class="btn btn-info">
             <i class="bi bi-person-badge"></i> Edit Profile</a>
 
             <a href="{{ url_for('admin.manage_users') }}" class="btn btn-back"><i class="bi bi-arrow-left"></i> Back to Users</a>

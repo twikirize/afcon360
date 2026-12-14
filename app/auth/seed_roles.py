@@ -150,7 +150,7 @@ GLOBAL_PERMISSION_DEFS: List[PermDef] = [
     PermDef("transport.manage", "Manage drivers, vehicles, routes",
             ["owner", "super_admin", "admin", "transport_admin"]),
     PermDef("transport.settings", "Configure transport module settings",
-            ["owner", "super_admin"]),
+            ["owner", "super_admin", "admin", "transport_admin", "moderator"]),
 
     # Independent operators (global roles)
     PermDef("transport.drive", "Drive as independent driver",

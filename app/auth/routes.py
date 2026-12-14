@@ -453,7 +453,10 @@ def register():
                 password=password,
                 email=email,
                 security_question=security_question,
-                security_answer=security_answer
+                security_answer=security_answer,
+                phone=phone,
+                ip_address=request.remote_addr,
+                user_agent=request.headers.get("User-Agent", ""),
             )
         except ValueError as exc:
             db.session.rollback()
@@ -658,6 +661,7 @@ def verify_email_code():
     notification no longer hits a 405). POST validates the submitted code.
     """
     from app.auth.email import verify_email_code as verify_code, send_verification_email
+    from app.auth.email_verification_service import EmailVerificationService
     from app.identity.models.user import User
 
     if request.method == "GET":
@@ -667,7 +671,7 @@ def verify_email_code():
         # If user was redirected from login due to unverified email,
         # automatically send a new verification email
         if session.get("requires_email_verification"):
-            if user and user.email and not getattr(user, "email_verified", False):
+            if user and user.email and not EmailVerificationService.is_verified(user):
                 send_verification_email(user)
                 flash("A new verification code has been sent to your email.", "info")
             session.pop("requires_email_verification", None)
@@ -686,7 +690,12 @@ def verify_email_code():
     if success:
         flash(message, "success")
         # Update session if needed
-        session['email_verified'] = True
+        session["email_verified"] = True
+        # When email verification was initiated from the phone onboarding
+        # gate, resume that step now that the account email is verified.
+        phone_resume = session.pop("post_email_verification_redirect", None)
+        if phone_resume:
+            return redirect(phone_resume)
     else:
         flash(message, "danger")
 
@@ -706,10 +715,15 @@ def verify_phone():
     """
     from app.auth.phone_verification import PhoneVerificationService
     from app.auth.config_model import AuthConfiguration
+    from app.auth.email_verification_service import EmailVerificationService
     from app.profile.models import get_profile_by_user
 
     profile = get_profile_by_user(current_user.public_id)
-    phone_number = getattr(profile, 'phone_number', '') if profile else ''
+    phone_number = (
+        (getattr(profile, "phone_number", "") if profile else "")
+        or getattr(current_user, "phone", "")
+        or ""
+    )
     user_email = getattr(current_user, 'email', '') or ''
 
     if request.method == "GET":
@@ -724,16 +738,13 @@ def verify_phone():
             "auth/verify_phone.html",
             phone_number=phone_number,
             email=user_email,
-            email_verified=bool(
-                getattr(current_user, "email_verified", False)
-                or getattr(current_user, "is_verified", False)
-            ),
+            email_verified=EmailVerificationService.is_verified(current_user),
+            phone_verified=bool(getattr(current_user, "phone_verified", False)),
+            phone_code_sent=bool(session.get("phone_verification_code_sent")),
             phone_verification_transport=phone_verification_transport,
         )
 
     code = request.form.get("code", "").strip()
-    full_name = request.form.get("full_name", "").strip()
-
     if not code or len(code) != 6 or not code.isdigit():
         flash("Please enter a valid 6-digit code.", "danger")
         return redirect(request.referrer or url_for("index"))
@@ -749,10 +760,6 @@ def verify_phone():
     )
 
     if success:
-        # Save full name to canonical profile (shared with KYC)
-        if full_name and profile:
-            profile.full_name = full_name
-            db.session.commit()
         if AuthConfiguration._sms_delivery_enabled():
             flash("Phone number verified successfully!", "success")
         else:
@@ -761,7 +768,8 @@ def verify_phone():
                 "This interim step does not independently confirm access to the phone handset.",
                 "success",
             )
-        session['phone_verified'] = True
+        session["phone_verified"] = True
+        session.pop("phone_verification_code_sent", None)
         return redirect(url_for("profile.account_overview"))
     else:
         flash(f"Invalid or expired verification code: {message}", "danger")
@@ -774,11 +782,12 @@ def verify_phone():
 def resend_verification():
     """Resend a verification email to the current user."""
     from app.auth.email import send_verification_email
+    from app.auth.email_verification_service import EmailVerificationService
 
     if not current_user.is_authenticated:
         return redirect(url_for("auth.login"))
 
-    if getattr(current_user, "is_verified", False):
+    if EmailVerificationService.is_verified(current_user):
         flash("Your email is already verified.", "info")
         return redirect(request.referrer or url_for("profile.account_overview"))
 
@@ -788,10 +797,15 @@ def resend_verification():
 
     if send_verification_email(current_user):
         flash("Verification email resent. Please check your inbox.", "success")
+        phone_verify_path = url_for("auth.verify_phone")
+        if request.referrer and phone_verify_path in request.referrer:
+            session["post_email_verification_redirect"] = phone_verify_path
+        else:
+            session.pop("post_email_verification_redirect", None)
     else:
         flash("Unable to resend verification email at this time. Please contact support.", "danger")
 
-    return redirect(request.referrer or url_for("profile.account_overview"))
+    return redirect(url_for("auth.verify_email_code"))
 
 @auth_bp.route("/deactivate-account", endpoint="deactivate_account")
 @login_required
@@ -809,8 +823,7 @@ def deactivate_account():
 @auth_bp.route("/delete-account", endpoint="delete_account")
 @login_required
 def delete_account():
-    flash("Account deletion is currently unavailable. Please contact support.", "warning")
-    return redirect(request.referrer or url_for("profile.account_overview"))
+    return redirect(url_for("mobile_apps_delete_account"))
 
 @auth_bp.route("/send-phone-verification", methods=["POST"], endpoint="send_phone_verification")
 @login_required
@@ -827,11 +840,14 @@ def send_phone_verification():
 
     if not phone_number:
         profile = get_profile_by_user(current_user.public_id)
-        if profile and profile.phone_number:
-            phone_number = profile.phone_number
-        else:
+        phone_number = (
+            (getattr(profile, "phone_number", "") if profile else "")
+            or getattr(current_user, "phone", "")
+            or ""
+        )
+        if not phone_number:
             flash("Please provide a phone number.", "danger")
-            return redirect(request.referrer or url_for("auth.verify_phone"))
+            return redirect(url_for("auth.verify_phone"))
 
     user_email = getattr(current_user, 'email', '') or ''
     if not user_email:
@@ -839,6 +855,9 @@ def send_phone_verification():
         return redirect(request.referrer or url_for("auth.verify_phone"))
 
     profile = get_profile_by_user(current_user.public_id)
+    # A failed resend must not leave the previous successful-send UI state
+    # visible as though a fresh code had just been delivered.
+    session.pop("phone_verification_code_sent", None)
     result = PhoneVerificationService.request_code(
         user=current_user,
         profile=profile,
@@ -846,6 +865,7 @@ def send_phone_verification():
     )
 
     if result.get('success'):
+        session["phone_verification_code_sent"] = True
         if result.get('transport') == 'sms':
             flash(f"Verification code sent by SMS to {phone_number}.", "success")
         else:
@@ -874,6 +894,10 @@ def is_safe_url(target):
 def login():
     from app.auth.services import authenticate_user, AuthResult, start_server_session
     from app.extensions import redis_client
+    # Shared IP throttle is best-effort during Redis outage; per-account
+    # lockout remains authoritative in PostgreSQL. Use the fast client so a
+    # missing broker/cache cannot stall a login request for 30 seconds.
+    login_rate_client = getattr(redis_client, "optional_cache_client", redis_client)
 
     if request.method == "POST":
         # Do not carry a successful second-factor marker between login attempts.
@@ -900,9 +924,9 @@ def login():
         # Check IP-based rate limit
         ip_key = f"login_ip:{ip}"
         try:
-            ip_attempts = redis_client.get(ip_key)
+            ip_attempts = login_rate_client.get(ip_key) if login_rate_client is not None else None
             if ip_attempts and int(ip_attempts) >= 3:
-                ttl = redis_client.ttl(ip_key)
+                ttl = login_rate_client.ttl(ip_key)
                 minutes = max(1, ttl // 60 + 1)
                 current_app.logger.warning(f"IP rate limit exceeded: {ip} ({ip_attempts} attempts)")
                 flash(f"Too many attempts from this IP. Try again in {minutes} minute(s).", "danger")
@@ -1306,7 +1330,9 @@ def login():
         # Increment IP-based attempt counter
         try:
             ip_key = f"login_ip:{ip}"
-            pipe = redis_client.pipeline()
+            if login_rate_client is None:
+                raise RuntimeError("Shared Redis unavailable for IP throttling")
+            pipe = login_rate_client.pipeline()
             pipe.incr(ip_key)
             pipe.expire(ip_key, 900)  # 15 minutes
             pipe.execute()
@@ -1316,7 +1342,7 @@ def login():
         # Get current IP attempts after increment
         ip_attempts = 0
         try:
-            val = redis_client.get(f"login_ip:{ip}")
+            val = login_rate_client.get(f"login_ip:{ip}") if login_rate_client is not None else None
             if val:
                 ip_attempts = int(val)
         except Exception:
@@ -2027,14 +2053,12 @@ def get_active_channels(user) -> List[Dict[str, Any]]:
     phone step delivers its code to the user's already-verified email address.
     """
     from app.auth.config_model import AuthConfiguration
+    from app.auth.email_verification_service import EmailVerificationService
 
     cfg = AuthConfiguration.get_config()
     otp_channels = cfg.otp_channels or {}
     sms_delivery_enabled = AuthConfiguration._sms_delivery_enabled()
-    email_verified = bool(
-        getattr(user, "email_verified", False)
-        or getattr(user, "is_verified", False)
-    )
+    email_verified = EmailVerificationService.is_verified(user)
 
     channels = []
 

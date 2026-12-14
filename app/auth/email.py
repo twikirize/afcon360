@@ -92,6 +92,7 @@ def verify_email_code(user_id: int, code: str) -> Tuple[bool, str]:
         Tuple[bool, str]: (success, message)
     """
     from flask import current_app
+    from app.auth.email_verification_service import EmailVerificationService
 
     code = (code or "").strip()
     if not code.isdigit() or len(code) != 6:
@@ -115,14 +116,15 @@ def verify_email_code(user_id: int, code: str) -> Tuple[bool, str]:
         if not success:
             return False, message
 
-        user.email_verified = True
-        user.is_verified = True
-        if hasattr(user, "email_verified_at") and not getattr(user, "email_verified_at", None):
-            user.email_verified_at = datetime.now(timezone.utc)
+        # Use the single source of truth service
+        changed = EmailVerificationService.mark_verified(user)
 
-        db.session.commit()
-
-        return True, "Email verified successfully"
+        if changed:
+            db.session.commit()
+            return True, "Email verified successfully"
+        else:
+            # Already verified - idempotent success
+            return True, "Email is already verified"
 
     except Exception as e:
         db.session.rollback()

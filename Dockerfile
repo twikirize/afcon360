@@ -30,6 +30,11 @@ RUN chmod +x /docker-entrypoint.sh
 # Copy app code and set ownership
 COPY --chown=appuser:appuser . /app/
 
+# Precompile bytecode so cold container starts do not have to compile every
+# module on the throttled runtime. PYTHONDONTWRITEBYTECODE only prevents new
+# writes; existing .pyc files are still read.
+RUN python -m compileall -q app
+
 # Create dirs while still root, then give to appuser
 RUN mkdir -p /app/logs /app/uploads /app/backups /app/static \
     && chown -R appuser:appuser /app

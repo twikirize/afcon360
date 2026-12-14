@@ -58,7 +58,10 @@ def user_or_ip():
 limiter = Limiter(
     key_func=user_or_ip,
     default_limits=["2000 per day", "500 per hour"],
-    storage_options={"socket_connect_timeout": 30},
+    storage_options={
+        "socket_connect_timeout": 0.5,
+        "socket_timeout": 0.5,
+    },
     strategy="fixed-window",
 )
 
@@ -72,12 +75,14 @@ cache = Cache(config={
 class LazyRedis:
     def __init__(self):
         self._client = None
+        self._cache_client = None
         self._url = None
 
     def configure(self, redis_url: str):
         """Configure Redis URL after app config is loaded"""
         self._url = redis_url
         self._client = None  # Reset client to force reconnection with new URL
+        self._cache_client = None
 
     @property
     def client(self):
@@ -100,6 +105,21 @@ class LazyRedis:
             except Exception as e:
                 raise RuntimeError(f"Failed to connect to Redis at {self._url}: {e}")
         return self._client
+
+    @property
+    def optional_cache_client(self):
+        """Best-effort Redis cache client with short timeouts and no startup ping."""
+        if not self._url:
+            return None
+        if self._cache_client is None:
+            self._cache_client = redis.Redis.from_url(
+                self._url,
+                decode_responses=False,
+                socket_connect_timeout=0.35,
+                socket_timeout=0.35,
+                socket_keepalive=True,
+            )
+        return self._cache_client
 
     def __getattr__(self, name):
         return getattr(self.client, name)

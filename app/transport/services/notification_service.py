@@ -315,7 +315,13 @@ class NotificationService:
         if booking.assigned_driver_id:
             driver = db.session.get(DriverProfile, booking.assigned_driver_id)
             if driver and driver.user:
-                template_data['driver_name'] = driver.user.name or 'Driver'
+                # User has no `name` attribute; use the verified legal name
+                # when available, then the canonical display name.
+                template_data['driver_name'] = (
+                    getattr(driver.user, 'legal_name', None)
+                    or getattr(driver.user, 'display_name', None)
+                    or 'Driver'
+                )
 
         # Add extra data
         template_data.update(extra_data)

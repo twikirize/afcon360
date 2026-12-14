@@ -1,0 +1,45 @@
+name: Driver PWA passenger-route contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/driver-passenger-route-ui.yml"
+      - "static/js/modules/transport/driver-passenger-route.js"
+      - "static/js/modules/transport/driver-pickup-route.js"
+      - "templates/transport/driver/driver_dashboard.html"
+      - "tests/test_driver_passenger_route_contract.cjs"
+  push:
+    branches:
+      - "feat/road-distance-web-clients-closure-20261129"
+    paths:
+      - ".github/workflows/driver-passenger-route-ui.yml"
+      - "static/js/modules/transport/driver-passenger-route.js"
+      - "static/js/modules/transport/driver-pickup-route.js"
+      - "templates/transport/driver/driver_dashboard.html"
+      - "tests/test_driver_passenger_route_contract.cjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  passenger-route-contract:
+    name: Driver PWA passenger-route contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check passenger and pickup route script syntax
+        run: |
+          node --check static/js/modules/transport/driver-passenger-route.js
+          node --check static/js/modules/transport/driver-pickup-route.js
+
+      - name: Verify route identity, assigned API and failure contract
+        run: node tests/test_driver_passenger_route_contract.cjs

@@ -99,11 +99,28 @@ if __name__ == "__main__":
     # ALLOW_LAN_DEBUG=1 — Werkzeug debugger exposes RCE on LAN.
     host = os.getenv('FLASK_HOST', '').strip()
     if not host:
-        if debug_mode and os.getenv('ALLOW_LAN_DEBUG', '').strip().lower() not in ('1', 'true', 'yes'):
-            host = '127.0.0.1'
+        if ssl_enabled:
+            host = '0.0.0.0'
+        elif os.getenv('ALLOW_LAN_DEBUG', '').strip().lower() in ('1', 'true', 'yes'):
+            host = '0.0.0.0'
         else:
-            host = '0.0.0.0' if ssl_enabled else '127.0.0.1'
+            host = '127.0.0.1'
     port = int(os.getenv('FLASK_PORT', '5000'))
+
+    # Dynamic public base URL for local dev: when PUBLIC_BASE_URL is not
+    # explicitly configured, derive it from the current LAN IPv4 + scheme +
+    # port so generated links (QR codes, emails) follow the laptop's changing
+    # hotspot/LAN IP instead of a stale hard-coded value. This mirrors how
+    # certs/devca SANs track the same IPs. Production sets PUBLIC_BASE_URL via
+    # .env.prod / reverse proxy, so it is unaffected by this dev-only path.
+    _current_public_base = (app.config.get('PUBLIC_BASE_URL') or '').strip()
+    _lan_ips = detect_lan_ipv4s()
+    from app.utils.url import is_placeholder_public_base
+    if is_placeholder_public_base(_current_public_base, _lan_ips):
+        _scheme = 'https' if ssl_enabled else 'http'
+        if _lan_ips:
+            app.config['PUBLIC_BASE_URL'] = f"{_scheme}://{_lan_ips[0]}:{port}"
+            logger.info(f"PUBLIC_BASE_URL (dynamic): {app.config['PUBLIC_BASE_URL']}")
 
     if ssl_enabled and host in ('127.0.0.1', 'localhost', '::1'):
         logger.warning(

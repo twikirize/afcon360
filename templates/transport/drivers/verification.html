@@ -25,7 +25,7 @@
 <div class="page-header">
   <div class="page-header-left">
     <h1 class="page-title">Driver Verification</h1>
-    <p class="page-subtitle">{{ driver.driver_code }} · {{ driver.user.name if driver.user else 'Driver' }}</p>
+    <p class="page-subtitle">{{ driver.driver_code }} · {{ driver.user.display_name if driver.user else 'Driver' }}</p>
   </div>
   <div class="page-actions">
     <a href="{{ safe_url('transport.drivers_show', id=driver.id) }}" class="btn btn-secondary btn-sm">

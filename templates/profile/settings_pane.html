@@ -21,8 +21,8 @@
           <span>@{{ user.username or '—' }}</span>
         </div>
       </div>
-      <div class="status-card {{ 'ok' if user.email_verified else 'warn' }}">
-        <i class="fas {{ 'fa-check-circle' if user.email_verified else 'fa-exclamation-triangle' }}"></i>
+      <div class="status-card {{ 'ok' if user.email_is_verified else 'warn' }}">
+        <i class="fas {{ 'fa-check-circle' if user.email_is_verified else 'fa-exclamation-triangle' }}"></i>
         <div>
           <strong>Email</strong>
           <span>{{ user.email or '—' }}</span>

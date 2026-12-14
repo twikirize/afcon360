@@ -37,6 +37,7 @@ def register_api_resources(api):
         DriverDetailResource,
         DriverVerificationResource,
         DriverLocationResource,
+        DriverMeLocationResource,
         DriverCsrfTokenResource,
         DriverHistoryResource,
         DriverOfferListResource,
@@ -44,6 +45,8 @@ def register_api_resources(api):
         DriverOfferDeclineResource,
         DriverTripResource,
         DriverTripReferenceResource,
+        DriverTripRouteResource,
+        DriverTripPickupRouteResource,
         DriverTripPaymentResource,
         DriverStatusResource,
         DriverVehicleSwitchResource,
@@ -73,6 +76,7 @@ def register_api_resources(api):
         BookingAssignmentResource,
         BookingPaymentResource,
         RiderWalletSettlementResource,
+        RiderBookingRatingResource,
         BookingRouteResource,
     )
     from .incident_routes import (
@@ -104,6 +108,7 @@ def register_api_resources(api):
     )
     from .fare_routes import FareConfigResource, FareEstimateResource
     from .ride_options_routes import RideOptionsResource
+    from .route_preview_routes import RoutePreviewResource
     # BOOKING-LIFECYCLE-REQUEST-CREATE (Stage 3B, Phase 2A): request-first
     # hailing and public-reference tracking until acceptance conversion.
     from .ride_request_routes import (
@@ -121,6 +126,8 @@ def register_api_resources(api):
     safe_add_resource(DriverVerificationResource, "/drivers/<int:driver_id>/verification",
                      endpoint="driver_verification")
     safe_add_resource(DriverLocationResource, "/drivers/<int:driver_id>/location", endpoint="driver_location")
+    # Driver self-service: publish location without exposing an internal id.
+    safe_add_resource(DriverMeLocationResource, "/drivers/me/location", endpoint="driver_me_location")
     # CSRF token refresh for long-lived authenticated pages (token expiry recovery)
     safe_add_resource(DriverCsrfTokenResource, "/csrf-token", endpoint="transport_csrf_token")
     safe_add_resource(DriverHistoryResource, "/drivers/<int:driver_id>/history", endpoint="driver_history")
@@ -136,6 +143,16 @@ def register_api_resources(api):
     safe_add_resource(DriverTripReferenceResource,
                      "/drivers/me/trips/<string:booking_reference>/status",
                      endpoint="driver_me_trip_status_ref")
+    safe_add_resource(
+        DriverTripRouteResource,
+        "/drivers/me/trips/<string:booking_reference>/route",
+        endpoint="driver_me_trip_route",
+    )
+    safe_add_resource(
+        DriverTripPickupRouteResource,
+        "/drivers/me/trips/<string:booking_reference>/pickup-route",
+        endpoint="driver_me_trip_pickup_route",
+    )
     safe_add_resource(
         DriverTripPaymentResource,
         "/drivers/me/trips/<string:booking_reference>/payment/confirm-cash",
@@ -154,7 +171,7 @@ def register_api_resources(api):
     # audited; blocked states remain absolute)
     safe_add_resource(
         DriverAdminOnlineOverrideResource,
-        "/drivers/<int:driver_id>/admin-online-override",
+        "/drivers/<string:driver_code>/admin-online-override",
         endpoint="driver_admin_online_override",
     )
 
@@ -188,6 +205,12 @@ def register_api_resources(api):
         "/rides/<string:booking_reference>/payment/settle-wallet",
         endpoint="rider_wallet_settlement",
     )
+    # Rider rating of the assigned driver (web ride page + User app share it).
+    safe_add_resource(
+        RiderBookingRatingResource,
+        "/rides/<string:booking_reference>/rating",
+        endpoint="rider_booking_rating",
+    )
     safe_add_resource(BookingRouteResource, "/bookings/<int:booking_id>/route", endpoint="booking_route")
 
     # Fare estimation (fare node: canonical engine, pre-submit preview)
@@ -196,6 +219,10 @@ def register_api_resources(api):
     # Ride options (hailing node: per-class availability priced by the
     # canonical engine; anonymous-allowed, booking stays gated)
     safe_add_resource(RideOptionsResource, "/ride-options", endpoint="ride_options")
+    # RIDER-ROAD-ROUTE-PREVIEW-01: informational planned driving route.
+    safe_add_resource(
+        RoutePreviewResource, "/route-preview", endpoint="route_preview"
+    )
 
     # BOOKING-LIFECYCLE-REQUEST-CREATE (Stage 3B, Phase 2A): pre-Booking
     # ride-request creation (authenticated + commitment-gated).

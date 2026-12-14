@@ -543,3 +543,87 @@ def test_twin_flag(app, client, db_session):
         data={"reason": "needs review", "priority": "high"},
     )
     assert resp.status_code == 302
+
+def test_twin_vehicle_clarification_uses_nullable_fields_without_invalid_status(
+    app, client, db_session
+):
+    """The clarification state must not exceed Vehicle.status VARCHAR(20)."""
+    from app.identity.models.user import User
+    from app.transport.models import Vehicle
+
+    vid = _vehicle(db_session, status="pending").id
+    moderator_public_id = _moderator_public_id(app, db_session)
+    moderator = User.query.filter_by(public_id=moderator_public_id).one()
+    authed = _mod_client(client, moderator_public_id)
+
+    resp = _twin(
+        authed,
+        "vehicle",
+        vid,
+        "request_clarification",
+        data={"reason": "Upload current insurance evidence"},
+    )
+    assert resp.status_code == 302
+
+    db_session.expire_all()
+    vehicle = db_session.get(Vehicle, vid)
+    assert vehicle.status == "pending"
+    assert vehicle.clarification_reason == "Upload current insurance evidence"
+    assert vehicle.clarification_requested_at is not None
+    assert vehicle.clarification_requested_by == moderator.id
+
+    rejected = _twin(
+        authed,
+        "vehicle",
+        vid,
+        "reject",
+        data={"reason": "Insurance evidence was not supplied"},
+    )
+    assert rejected.status_code == 302
+    db_session.expire_all()
+    vehicle = db_session.get(Vehicle, vid)
+    assert vehicle.status == "rejected"
+    assert vehicle.clarification_reason is None
+    assert vehicle.clarification_requested_at is None
+    assert vehicle.clarification_requested_by is None
+
+
+
+def test_driver_verification_page_receives_selected_driver_context(
+    app, client, db_session
+):
+    """The verification template must receive a live DriverProfile, not only its id."""
+    from app.identity.models.roles_permission import Role
+    from app.identity.models.user import User, UserRole
+
+    profile = _driver(db_session)
+    admin_uid = uuid.uuid4().hex[:8]
+    admin = User(
+        username=f"admin_verify_{admin_uid}",
+        email=f"admin_verify_{admin_uid}@example.com",
+        is_verified=True,
+        is_active=True,
+    )
+    admin.set_password("TestPass123!")
+    db_session.add(admin)
+    db_session.flush()
+
+    admin_role = Role.query.filter_by(name="admin").first()
+    if admin_role is None:
+        admin_role = Role(name="admin", scope="global")
+        db_session.add(admin_role)
+        db_session.flush()
+    db_session.add(UserRole(user_id=admin.id, role_id=admin_role.id))
+    db_session.commit()
+
+    authed = _mod_client(client, admin.public_id)
+    response = authed.get(
+        f"/transport/drivers/{profile.id}/verification",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Driver Verification" in html
+    assert profile.driver_code in html
+

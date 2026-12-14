@@ -87,7 +87,9 @@ def make_celery(app=None):
             "app.tasks.backup_tasks",
             "app.events.tasks",
             "app.tasks.transport_recovery",
+            "app.tasks.transport_expiry",
             "app.tasks.transport_permission_purge",
+            "app.tasks.account_closure",
             # add future task modules here
         ],
     )
@@ -97,6 +99,14 @@ def make_celery(app=None):
 
     # Beat schedule - periodic tasks
     celery.conf.beat_schedule = {
+        "media-process-pending": {
+            "task": "app.media.tasks.process_pending_media",
+            "schedule": 120.0,
+        },
+        "media-cleanup-expired-upload-sessions": {
+            "task": "app.media.tasks.cleanup_expired_upload_sessions",
+            "schedule": 3600.0,
+        },
         "process-webhook-events": {
             "task": "wallet.process_webhook_events",
             "schedule": 60.0,  # every 60 seconds
@@ -168,6 +178,18 @@ def make_celery(app=None):
             "schedule": 86400.0,  # once per day
         },
 
+        # --- Transport driver / vehicle document expiry notices (daily) ---
+        "transport-document-expiry-sweep": {
+            "task": "transport.document_expiry_sweep",
+            "schedule": 86400.0,
+        },
+
+        # --- Account closure finalization (hourly) ---
+        "account-finalize-due-closures": {
+            "task": "account.finalize_due_closures",
+            "schedule": 3600.0,  # every hour
+        },
+
         # --- Events onsale: auto-release expired ticket holds ---
         "release-expired-ticket-holds": {
             "task": "events.release_expired_ticket_holds",
@@ -199,6 +221,13 @@ def make_celery(app=None):
         "transport-stall-recovery": {
             "task": "transport.stall_recovery",
             "schedule": 120.0,  # every 2 minutes
+        },
+        # Trip timeout recovery: IN_PROGRESS/PICKUP_ARRIVED/DRIVER_EN_ROUTE
+        # that exceed intelligent timeouts (estimated_duration * multiplier + buffer,
+        # capped at hard max). Cancels via canonical release path.
+        "transport-trip-timeout-recovery": {
+            "task": "transport.trip_timeout_recovery",
+            "schedule": 300.0,  # every 5 minutes
         },
         # Scheduled-route execution (TH-3-D3): resolve due ScheduledRoutes
         # (next_departure passed, departure not yet claimed) into the canonical
@@ -247,6 +276,15 @@ def make_celery(app=None):
         # startup instead of failing immediately (e.g. Redis not up yet
         # when a container restarts) ---
         broker_connection_retry_on_startup=True,
+        # Publishers must fail quickly; PostgreSQL keeps the job durable.
+        broker_connection_timeout=0.75,
+        broker_transport_options={
+            "socket_connect_timeout": 0.75,
+            # Longer than Redis BRPOP polling so the single worker stays stable.
+            "socket_timeout": 3.0,
+            "retry_on_timeout": False,
+        },
+        task_publish_retry=False,
 
         # --- sane prod defaults ---
         task_track_started=True,
@@ -277,6 +315,8 @@ def make_celery(app=None):
             "notifications.*":  {"queue": "bulk"},
             "accommodation.*":  {"queue": "bulk"},
             "media.*":          {"queue": "bulk"},
+            # Shared-task inferred names use the fully-qualified module path.
+            "app.media.tasks.*": {"queue": "bulk"},
             "backup.*":         {"queue": "bulk"},
             # Catch-all so a new module is never silently on the wrong queue.
             "*":                {"queue": "default"},
@@ -324,4 +364,15 @@ def make_celery(app=None):
 
 # Module-level instance for CLI usage:
 #   celery -A app.celery_app worker
-celery_app = make_celery()
+try:
+    from app import create_app as _create_app
+
+    _flask_app = _create_app()
+    celery_app = make_celery(_flask_app)
+except Exception as _exc:  # noqa: BLE001 - CLI import must not hard-fail
+    import logging as _logging
+
+    _logging.getLogger(__name__).warning(
+        "Could not initialize Celery with the Flask app: %s", _exc
+    )
+    celery_app = make_celery()

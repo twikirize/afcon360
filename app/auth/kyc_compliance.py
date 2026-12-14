@@ -456,12 +456,18 @@ def _aggregate_kyc_scope(user_id: int) -> Dict[str, bool]:
         it = (record.id_type or "").lower()
 
         is_national_id = it == "national_id" or rt.endswith("national_id")
+        # Provider/NIRA-verified national IDs are proven by ID number, not by an
+        # uploaded file, so an approved NIRA record carries no document_url. An
+        # approved national-ID record with a verified ID number is therefore
+        # still valid evidence for the national_id scope.
+        is_nira = rt.startswith("nira")
+        provider_verified_id = bool(getattr(record, "id_number", None) and getattr(record, "verified_at", None))
         is_address_doc = (
             it in ("address_proof", "proof_of_address")
             or rt in ("address_verification", "proof_of_address_verification")
         )
 
-        if is_national_id and has_doc:
+        if is_national_id and (has_doc or is_nira or provider_verified_id):
             scope["national_id"] = True
         if bool(record.selfie_url):
             scope["biometric"] = True

@@ -285,15 +285,20 @@ class Config:
         "pool_size":        int(os.getenv("DB_POOL_SIZE",     "10")),
         "max_overflow":     int(os.getenv("DB_MAX_OVERFLOW",  "15")),
         "pool_timeout":     int(os.getenv("DB_POOL_TIMEOUT",  "30")),
-        "pool_recycle":     int(os.getenv("DB_POOL_RECYCLE",  "1800")),
+        "pool_recycle":     int(os.getenv("DB_POOL_RECYCLE",  "300")),  # 5 min recycle (was 1800)
         "pool_pre_ping":    True,
         "connect_args": {
             "options": (
                 "-c timezone=UTC "
                 "-c lock_timeout=5000 "
                 "-c statement_timeout=60000 "
-                "-c idle_in_transaction_session_timeout=60000"
-            )
+                "-c idle_in_transaction_session_timeout=30000"  # 30s (was 60000)
+            ),
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+            "application_name": "afcon360_app",
         }
     }
 
@@ -319,6 +324,11 @@ class Config:
     PERMANENT_SESSION_LIFETIME = timedelta(hours=12)
     #SESSION_USE_SIGNER       = True
     SESSION_COOKIE_HTTPONLY  = True
+    SESSION_COOKIE_NAME      = os.getenv("SESSION_COOKIE_NAME", "session")
+    # Blank means a host-only cookie. Set a leading-dot domain only when the
+    # same login must be shared across a host and its subdomains.
+    SESSION_COOKIE_DOMAIN    = os.getenv("SESSION_COOKIE_DOMAIN") or None
+    SESSION_COOKIE_PATH      = os.getenv("SESSION_COOKIE_PATH", "/")
     SESSION_COOKIE_SAMESITE  = os.getenv("SESSION_COOKIE_SAMESITE", "Strict")
     SESSION_COOKIE_SECURE    = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true"
     SESSION_SERIALIZER       = "json"
@@ -336,7 +346,14 @@ class Config:
     RATELIMIT_DEFAULT       = os.getenv("RATELIMIT_DEFAULT", "2000 per day;500 per hour")
     RATELIMIT_ENABLED       = True
     RATELIMIT_HEADERS_ENABLED = True
+    # A Redis outage must not turn every request into a 500. Flask-Limiter's
+    # in-memory fallback keeps enforcement per worker at the same limits.
+    RATELIMIT_IN_MEMORY_FALLBACK_ENABLED = True
     RATELIMIT_SWALLOW_ERRORS  = False
+
+    # ---- Durable background jobs (Redis/Celery outage fallback) ------------
+    DURABLE_JOB_POLL_ENABLED = True
+    DURABLE_JOB_POLL_INTERVAL = float(os.getenv("DURABLE_JOB_POLL_INTERVAL", "10"))
 
     # ---- Module toggles (kill switches) ------------------------------------
     # NOTE: Dashboard is the live source of truth.
@@ -731,6 +748,7 @@ class TestingConfig(Config):
     SESSION_REDIS_URL = None
     SESSION_COOKIE_SECURE = False
     RATELIMIT_ENABLED = False
+    DURABLE_JOB_POLL_ENABLED = False
 
     SECURITY_PASSWORD_SALT = "test-salt-only-not-for-production"
 

@@ -95,7 +95,7 @@
     <div class="acc-card-body">
       <div style="margin-bottom:1rem;padding:1rem;background:var(--surface-2);border-radius:var(--radius-sm);border:1px solid var(--surface-3);">
         <strong>Current email:</strong> {{ user.email }}
-        {% if user.email_verified %}
+        {% if user.email_is_verified %}
         <span class="pill-ok" style="margin-left:.5rem;font-size:.75rem;"><i class="fas fa-check-circle"></i> Verified</span>
         {% else %}
         <span class="pill-warn" style="margin-left:.5rem;font-size:.75rem;"><i class="fas fa-exclamation-triangle"></i> Not verified</span>
@@ -109,13 +109,13 @@
 
         <div class="form-group">
           <label for="email">New Email Address</label>
-          <input type="email" id="email" name="email" class="form-control" required placeholder="new@email.com" {% if user.email_verified_at %}disabled{% endif %}>
-          {% if user.email_verified_at %}
+          <input type="email" id="email" name="email" class="form-control" required placeholder="new@email.com" {% if user.email_is_verified %}disabled{% endif %}>
+          {% if user.email_is_verified %}
           <small style="color:var(--ink-3);">Verified email cannot be changed</small>
           {% endif %}
         </div>
 
-        <button type="submit" class="btn-primary" {% if user.email_verified_at %}disabled{% endif %}>
+        <button type="submit" class="btn-primary" {% if user.email_is_verified %}disabled{% endif %}>
           <i class="fas fa-paper-plane"></i> Update Email
         </button>
       </form>

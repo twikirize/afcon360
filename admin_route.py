@@ -1,4 +1,4 @@
-from flask import render_template, redirect, url_for, current_app, flash
+from flask import render_template, redirect, url_for, current_app, flash, request
 from flask_login import login_required, current_user
 
 from app.admin import admin_bp
@@ -18,6 +18,14 @@ def _user_is_super_admin() -> bool:
 @admin_bp.before_request
 @login_required
 def require_super_admin():
+    # The owner geofencing page has its own stricter Owner/Super Admin guard.
+    # Let that route-level guard decide authorization so an authenticated
+    # ordinary user receives 403 instead of this parent hook's generic
+    # redirect to the public homepage. Keep this hook's login_required wrapper
+    # in place, so anonymous requests still go through the normal login flow.
+    if request.endpoint == "admin.owner.geofencing":
+        return None
+
     if not (_user_is_super_admin() or _user_is_owner()):
         flash("Unauthorized access.", "danger")
         return redirect(url_for("index"))

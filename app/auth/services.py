@@ -251,7 +251,8 @@ def register_user(
         security_question: Optional[str] = None,
         security_answer: Optional[str] = None,
         ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
+        phone: Optional[str] = None
 ) -> User:
     """
     Register a new user with email verification or security question.
@@ -324,7 +325,8 @@ def register_user(
         recovery_code = secrets.token_urlsafe(16)
 
     public_id = str(uuid.uuid4())
-    user = User(public_id=public_id, username=username, email=email)
+    phone = (phone or "").strip() or None
+    user = User(public_id=public_id, username=username, email=email, phone=phone)
     user.set_password(password)
     if not email and security_answer:
         user.set_security_answer(security_answer)
@@ -368,6 +370,7 @@ def register_user(
             user=user,
             full_name=full_name or username,
             email=email,
+            phone_number=phone,
             profile_completed=False
         ))
 
@@ -421,6 +424,15 @@ def register_user(
                 "is_active": user.is_active
             }
         )
+
+        # Flag returning identity for compliance review
+        try:
+            from app.auth.account_deletion_service import flag_returning_identity
+            flag_returning_identity(user)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Returning-identity flag check failed for new registration"
+            )
     except Exception as e:
         db.session.rollback()
         ForensicAuditService.log_completion(
@@ -548,15 +560,13 @@ def verify_email(token: str) -> bool:
         if expected_nonce and data.get("nonce") != expected_nonce:
             return False
 
-    # Already verified
-    if getattr(user, "is_verified", False) and getattr(user, "email_verified_at", None):
+    from app.auth.email_verification_service import EmailVerificationService
+
+    # Already verified (canonical timestamp is the source of truth)
+    if EmailVerificationService.is_verified(user):
         return False
 
-    user.is_verified = True
-    if hasattr(user, "email_verified"):
-        user.email_verified = True
-    if hasattr(user, "email_verified_at"):
-        user.email_verified_at = datetime.now(timezone.utc)
+    EmailVerificationService.mark_verified(user, commit=False)
     if hasattr(user, "email_verify_nonce"):
         user.email_verify_nonce = None
 
@@ -622,6 +632,11 @@ def confirm_password_reset(token: str, new_password: str) -> bool:
     user.set_password(new_password)
     if hasattr(user, "password_reset_at"):
         user.password_reset_at = datetime.now(timezone.utc)
+
+    # Successful password recovery proves account ownership. Clear the failed
+    # login lockout so the user can sign in with the newly established password.
+    user.failed_logins = 0
+    user.locked_until = None
 
     # Revoke all sessions on password change
     revoke_all_sessions_for_user(user.public_id)
@@ -1087,13 +1102,19 @@ def verify_user(user_id: str, verified: bool = True, actor_id: Optional[str] = N
 
     Emits: user.verified
     """
+    from app.auth.email_verification_service import EmailVerificationService
+    
     user = User.query.filter_by(public_id=user_id).first()
     if not user:
         return False
 
-    user.is_verified = verified
-    if verified and hasattr(user, "email_verified_at") and not user.email_verified_at:
-        user.email_verified_at = datetime.now(timezone.utc)
+    if verified:
+        changed = EmailVerificationService.mark_verified(user)
+        if not changed:
+            return False  # Already verified
+    else:
+        # Unverify - use the service to clear
+        EmailVerificationService.mark_unverified(user)
 
     _emit("user.verified", {
         "user_id": user.public_id,

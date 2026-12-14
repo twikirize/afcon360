@@ -85,12 +85,13 @@ import secrets
 
 def rate_limit(key, limit=10, window=60):
     """Redis-backed rate limiter safe for multi-worker deployments."""
-    if not redis_client:
-        # Fail open if Redis is unavailable - log and allow
+    cache_client = getattr(redis_client, "optional_cache_client", redis_client)
+    if cache_client is None:
+        # Fail open if Redis is unavailable - log and allow.
         logger.warning(f"Rate limiter Redis unavailable, allowing request for key: {key}")
         return True
     try:
-        pipe = redis_client.pipeline()
+        pipe = cache_client.pipeline()
         cache_key = f"rate_limit:{key}"
         pipe.incr(cache_key)
         pipe.expire(cache_key, window)

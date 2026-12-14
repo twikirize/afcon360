@@ -122,7 +122,7 @@
                 <span class="kyc-tier-pill">Tier 2 Required</span>
               </p>
 
-              {% if individual_immutable %}
+              {% if individual_immutable and not needs_selfie %}
               <div class="kyc-alert-info" style="align-items: flex-start;">
                 <i class="bi bi-patch-check-fill me-2" style="color: #166534;"></i>
                 <div>
@@ -131,6 +131,64 @@
                   <a href="{{ url_for('kyc.status') }}" class="btn btn-outline-success btn-sm">View verification status</a>
                 </div>
               </div>
+              {% elif individual_immutable and needs_selfie %}
+              {# Selfie-only upload form when identity is verified but biometric is missing #}
+              <div class="kyc-alert-info" style="align-items: flex-start;">
+                <i class="bi bi-person-circle me-2" style="color: #1d4ed8;"></i>
+                <div>
+                  <strong>Identity verified — selfie required for Tier 2</strong>
+                  <p class="mb-2">Your identity document has been approved. To complete Tier 2 verification, please provide a live selfie (biometric check).</p>
+                </div>
+              </div>
+
+              <form method="POST" action="{{ url_for('kyc.upload') }}" id="individualForm" class="kyc-form-pure" enctype="multipart/form-data">
+                <input type="hidden" name="kyc_type" value="individual">
+                <input type="hidden" name="id_type" value="selfie">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                <div class="kyc-field-group">
+                  <label class="kyc-label">Selfie Capture <span class="kyc-req">*</span></label>
+                  <span class="kyc-help">Use the live camera to take your selfie. Your face, shoulders, and upper chest must be clearly visible. This links your identity to your verification.</span>
+
+                  <div class="sc-wrap">
+                    <div id="selfie-capture" class="sc-anchor"></div>
+                    <input type="hidden" name="selfie_data_url" id="selfie_data_url" value="">
+                    <input type="hidden" name="selfie_captured" id="selfie_captured" value="0">
+                    <input type="hidden" name="selfie_pair_nonce" id="selfie_pair_nonce" value="">
+                    <input type="file" class="sc-hidden-input" id="selfie_file" name="selfie_file"
+                           accept="image/*" capture="user" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;">
+                  </div>
+                  <noscript>
+                    <input type="file" class="kyc-input-file mt-2" id="selfie_file_noscript" name="selfie_file" accept="image/*" capture="user">
+                    <span class="kyc-help">JavaScript is required for live camera capture. You can still upload a selfie photo file.</span>
+                  </noscript>
+
+                  <div class="kyc-phone-pair mt-3" id="kyc-phone-pair">
+                    <button type="button" class="kyc-phone-pair-toggle" id="kyc-phone-pair-btn">
+                      <i class="bi bi-phone me-1"></i> No camera? Use your phone to take the selfie
+                    </button>
+                    <div id="kyc-phone-pair-panel" class="kyc-phone-pair-panel" style="display:none;">
+                      <p class="kyc-help">A timed, single-use link will appear. Scan the QR code with your phone's camera, take the selfie there, and it will be sent to this computer automatically.</p>
+                      <div id="kyc-phone-pair-status" class="kyc-phone-pair-status"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="kyc-field-group">
+                  <button type="button" class="kyc-toggle-link" data-toggle-target="selfieUrlOption">Have a selfie URL instead?</button>
+                  <div id="selfieUrlOption" class="kyc-collapsible-area" style="display:none;">
+                    <input type="url" class="kyc-input mt-2" id="selfie_url" name="selfie_url"
+                            placeholder="https://storage.example.com/selfies/user-123.jpg">
+                  </div>
+                </div>
+
+                <div class="kyc-submit-wrap d-flex flex-column gap-2">
+                  <button type="submit" class="kyc-submit-btn" id="kycSubmitBtn">
+                    <i class="bi bi-cloud-upload me-1"></i> Submit Selfie for Review
+                  </button>
+                  <small class="kyc-draft-status text-muted" id="kycDraftStatus"></small>
+                </div>
+              </form>
               {% else %}
 
               {% if canonical_id_type and not identity_verified %}
@@ -1184,6 +1242,32 @@
       }
       idTypeSel.addEventListener('change', syncSelfieRequirement);
       syncSelfieRequirement();
+    }
+
+    // Handle selfie-only selection: when "selfie" is chosen, hide id_number and
+    // document_file fields, and adjust required attributes.
+    var idNumField = document.getElementById('id_number');
+    var docFileField = document.getElementById('kyc_doc_file');
+    var docUrlField = document.getElementById('document_url');
+    var idNumLabel = idNumField ? idNumField.closest('.kyc-field-group') : null;
+    var docFileLabel = docFileField ? docFileField.closest('.kyc-field-group') : null;
+    var docUrlLabel = docUrlField ? docUrlField.closest('.kyc-field-group') : null;
+    function syncSelfieOnlyMode() {
+      var isSelfieOnly = (idTypeSel.value || '').toLowerCase() === 'selfie';
+      if (idNumLabel) idNumLabel.style.display = isSelfieOnly ? 'none' : '';
+      if (docFileLabel) docFileLabel.style.display = isSelfieOnly ? 'none' : '';
+      if (docUrlLabel) docUrlLabel.style.display = isSelfieOnly ? 'none' : '';
+      if (idNumField) idNumField.required = !isSelfieOnly;
+      if (docFileField) docFileField.required = !isSelfieOnly;
+      // Ensure selfie fields are visible and required when selfie-only
+      var selfieCapture = document.getElementById('selfie-capture');
+      var selfieFile = document.getElementById('selfie_file');
+      if (selfieCapture) selfieCapture.style.display = isSelfieOnly ? '' : '';
+      if (selfieFile) selfieFile.required = isSelfieOnly;
+    }
+    if (idTypeSel) {
+      idTypeSel.addEventListener('change', syncSelfieOnlyMode);
+      syncSelfieOnlyMode();
     }
 
     // ── Client-only draft: restore/save via IndexedDB (device-bound) ────

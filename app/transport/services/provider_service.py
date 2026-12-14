@@ -14,7 +14,7 @@ import uuid
 import logging
 from functools import wraps
 from flask import current_app, request
-from sqlalchemy import or_, and_, func, case
+from sqlalchemy import or_, and_, func, case, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, load_only
 
@@ -23,7 +23,8 @@ from app.admin.models import ContentFlag
 from app.transport.models import (
     DriverProfile, OrganisationTransportProfile, Vehicle, ScheduledRoute,
     VerificationTier, ComplianceStatus, TransportSetting, Booking, BookingStatus,
-    Rating, organisation_drivers, VehicleClass, ProviderType, ServiceType
+    Rating, organisation_drivers, VehicleClass, ProviderType, ServiceType,
+    DriverVehicleHistory,
 )
 from app.identity.models.user import User
 from app.utils.enums import VerificationTier as CentralVerificationTier
@@ -77,7 +78,11 @@ def _redis_lock(key: str, ttl: int = 10):
     acquired = False
     try:
         from app.extensions import redis_client
-        acquired = bool(redis_client.set(key, "1", nx=True, ex=ttl))
+        lock_client = getattr(redis_client, "optional_cache_client", redis_client)
+        acquired = bool(
+            lock_client is not None
+            and lock_client.set(key, "1", nx=True, ex=ttl)
+        )
     except Exception:
         acquired = False
     try:
@@ -86,7 +91,9 @@ def _redis_lock(key: str, ttl: int = 10):
         if acquired:
             try:
                 from app.extensions import redis_client
-                redis_client.delete(key)
+                lock_client = getattr(redis_client, "optional_cache_client", redis_client)
+                if lock_client is not None:
+                    lock_client.delete(key)
             except Exception:
                 pass
 
@@ -123,63 +130,83 @@ class ProviderService:
     # ===========================================================================
 
     def get_user_identity(self, user_id: int) -> Dict[str, Any]:
-        """
-        Get verified user identity from central identity service
+        """Read transport eligibility facts from the canonical account, profile and KYC authorities.
+
+        There is no app.identity.services.identity_service module in this
+        repository. Never fabricate verified identity data when an adapter is
+        missing: driver onboarding must use persisted account state.
         """
         try:
-            # Use identity service as single source of truth
-            from app.identity.services.identity_service import IdentityService
+            from datetime import date
+            from app.profile.services.canonical_identity import get_canonical_identity
 
-            identity = IdentityService.get_verified_identity(user_id)
-            if not identity:
+            user = db.session.get(User, user_id)
+            if not user or getattr(user, "is_deleted", False):
                 raise NotFoundError(
                     message="User identity not found",
                     resource_type="user",
                     resource_id=user_id,
-                    code="IDENTITY_NOT_FOUND"
+                    code="IDENTITY_NOT_FOUND",
                 )
 
+            canonical = get_canonical_identity(user)
+            dob = getattr(canonical, "date_of_birth", None)
+            if isinstance(dob, str):
+                try:
+                    dob = date.fromisoformat(dob)
+                except ValueError:
+                    dob = None
+            age = None
+            if dob is not None and hasattr(dob, "year"):
+                today = datetime.now(timezone.utc).date()
+                age = today.year - dob.year - (
+                    (today.month, today.day) < (dob.month, dob.day)
+                )
+
+            decisions = getattr(canonical, "kyc_decisions", {}) or {}
+            kyc_status = decisions.get("verification_status", "pending")
+            kyc_tier = int(getattr(canonical, "kyc_tier", 0) or 0)
+            raw_profile_status = getattr(canonical, "verification_status", "pending")
+            profile_status = str(
+                getattr(raw_profile_status, "value", raw_profile_status) or "pending"
+            ).lower()
+
             return {
-                'user_id': user_id,
-                'identity_verified': identity.get('identity_verified', False),
-                'email_verified': identity.get('email_verified', False),
-                'phone_verified': identity.get('phone_verified', False),
-                'kyc_status': identity.get('kyc_status', 'pending'),
-                'age': identity.get('age'),
-                'has_criminal_record': identity.get('has_criminal_record', False),
-                'account_status': identity.get('account_status', 'active'),
-                'profile': {
-                    'name': identity.get('name'),
-                    'email': identity.get('email'),
-                    'phone': identity.get('phone'),
-                    'birth_year': identity.get('birth_year')
-                }
+                "user_id": user_id,
+                # A separately verified canonical profile or verified Tier-2
+                # KYC satisfies the identity check. Profile completion alone
+                # does not; the Tier-2 Go-Live capability is still enforced
+                # independently by can_go_live().
+                "identity_verified": profile_status == "verified" or kyc_tier >= 2,
+                "email_verified": bool(getattr(user, "email_verified", False) or getattr(user, "is_verified", False)),
+                "phone_verified": bool(getattr(user, "phone_verified", False)),
+                "kyc_status": kyc_status,
+                "age": age,
+                # No authoritative criminal-screening provider exists in this
+                # repository. None means UNKNOWN and is handled fail-closed if
+                # the screening feature is enabled.
+                "has_criminal_record": None,
+                "account_status": (
+                    "active"
+                    if bool(getattr(user, "is_active", False))
+                    and not bool(getattr(user, "is_deleted", False))
+                    else "inactive"
+                ),
+                "profile": {
+                    "name": getattr(canonical, "full_name", None),
+                    "email": getattr(canonical, "email", None) or user.email,
+                    "phone": getattr(canonical, "phone", None) or user.phone,
+                    "birth_year": getattr(dob, "year", None),
+                },
             }
 
-        except ImportError:
-            # Fallback for development - mock identity service
-            logger.warning("IdentityService not found, using mock data")
-            return {
-                'user_id': user_id,
-                'identity_verified': True,
-                'email_verified': True,
-                'phone_verified': True,
-                'kyc_status': 'verified',
-                'age': 25,
-                'has_criminal_record': False,
-                'account_status': 'active',
-                'profile': {
-                    'name': f'Test User {user_id}',
-                    'email': f'user{user_id}@example.com',
-                    'phone': f'+1234567890{user_id}',
-                    'birth_year': 1995
-                }
-            }
+        except NotFoundError:
+            raise
         except Exception as e:
-            logger.error(f"Error getting user identity: {e}", exc_info=True)
+            logger.error("Error reading canonical user identity for user_id=%s: %s", user_id, e, exc_info=True)
             raise ServiceUnavailableError(
-                message="Identity service unavailable",
-                code="IDENTITY_SERVICE_UNAVAILABLE"
+                message="Canonical identity data is unavailable",
+                code="IDENTITY_SERVICE_UNAVAILABLE",
             )
 
     def validate_driver_eligibility(self, user_id: int) -> Dict[str, Any]:
@@ -213,22 +240,39 @@ class ProviderService:
                 code="PHONE_NOT_VERIFIED"
             )
 
-        # Check age requirement
-        min_driver_age = SettingsService.get_setting('min_driver_age', 21)
-        if identity.get('age') and identity['age'] < min_driver_age:
+        # Age is a driver safety/eligibility requirement. Missing DOB must
+        # not bypass it; collect the missing fact in the canonical profile.
+        min_driver_age = int(SettingsService.get_setting('min_driver_age', 21))
+        age = identity.get("age")
+        if age is None:
+            raise ValidationError(
+                message="Date of birth is required to confirm driver age eligibility",
+                details={"age": None, "minimum_age": min_driver_age},
+                code="AGE_NOT_AVAILABLE",
+            )
+        if age < min_driver_age:
             raise ValidationError(
                 message=f"Must be at least {min_driver_age} years old",
-                details={'age': identity['age'], 'minimum_age': min_driver_age},
-                code="AGE_REQUIREMENT_NOT_MET"
+                details={"age": age, "minimum_age": min_driver_age},
+                code="AGE_REQUIREMENT_NOT_MET",
             )
 
-        # Check criminal record
-        if SettingsService.is_feature_enabled('check_criminal_record') and identity.get('has_criminal_record'):
-            raise ValidationError(
-                message="Cannot register due to criminal record",
-                details={'has_criminal_record': True},
-                code="CRIMINAL_RECORD_FOUND"
-            )
+        # Criminal screening must never assume a clean result. No screening
+        # provider is currently integrated, so an enabled check with no
+        # authoritative result fails closed rather than defaulting to False.
+        if SettingsService.is_feature_enabled('check_criminal_record'):
+            criminal_result = identity.get('has_criminal_record')
+            if criminal_result is None:
+                raise ServiceUnavailableError(
+                    message="Criminal-record screening is enabled but no authoritative screening result is available.",
+                    code="CRIMINAL_SCREENING_UNAVAILABLE",
+                )
+            if criminal_result:
+                raise ValidationError(
+                    message="Cannot register due to criminal record",
+                    details={'has_criminal_record': True},
+                    code="CRIMINAL_RECORD_FOUND"
+                )
 
         # Check account status
         if identity.get('account_status') != 'active':
@@ -590,8 +634,8 @@ class ProviderService:
 
     def list_drivers(self, page: int = 1, per_page: int = 25,
                      status: Optional[str] = None,
-                     online: Optional[str] = None) -> Dict[str, Any]:
-        """List drivers with pagination"""
+                     online: Optional[str] = None):
+        """List drivers with pagination - returns Flask-SQLAlchemy Pagination object"""
         try:
             query = DriverProfile.query.filter_by(is_deleted=False)
 
@@ -602,56 +646,28 @@ class ProviderService:
                 is_online = online.lower() in ('true', '1', 'yes')
                 query = query.filter_by(is_online=is_online)
 
-            paginated = query.order_by(
+            return query.order_by(
                 DriverProfile.created_at.desc()
             ).paginate(page=page, per_page=per_page, error_out=False)
-
-            return {
-                'items': [d.to_dict() for d in paginated.items],
-                'total': paginated.total,
-                'page': page,
-                'per_page': per_page,
-                'pages': paginated.pages
-            }
-        except Exception as e:
-            logger.error(f"Error listing drivers: {e}", exc_info=True)
-            return {
-                'items': [],
-                'total': 0,
-                'page': page,
-                'per_page': per_page,
-                'pages': 0
-            }
+        except Exception:
+            logger.exception("Error listing drivers")
+            raise
 
     def list_vehicles(self, page: int = 1, per_page: int = 25,
-                      status: Optional[str] = None) -> Dict[str, Any]:
-        """List vehicles with pagination"""
+                      status: Optional[str] = None):
+        """List vehicles with pagination - returns Flask-SQLAlchemy Pagination object"""
         try:
             query = Vehicle.query.filter_by(is_deleted=False)
 
             if status:
                 query = query.filter_by(status=status)
 
-            paginated = query.order_by(
+            return query.order_by(
                 Vehicle.created_at.desc()
             ).paginate(page=page, per_page=per_page, error_out=False)
-
-            return {
-                'items': [v.to_dict() for v in paginated.items],
-                'total': paginated.total,
-                'page': page,
-                'per_page': per_page,
-                'pages': paginated.pages
-            }
-        except Exception as e:
-            logger.error(f"Error listing vehicles: {e}", exc_info=True)
-            return {
-                'items': [],
-                'total': 0,
-                'page': page,
-                'per_page': per_page,
-                'pages': 0
-            }
+        except Exception:
+            logger.exception("Error listing vehicles")
+            raise
 
     # ===========================================================================
     # DRIVER REGISTRATION
@@ -763,7 +779,7 @@ class ProviderService:
                     verification_tier=VerificationTier.BASIC_VERIFIED if auto_approve else VerificationTier.PENDING,
                     compliance_status=ComplianceStatus.APPROVED if auto_approve else ComplianceStatus.PENDING_REVIEW,
                     languages_spoken=sanitized_data.get('languages_spoken', ['en']),
-                    vehicle_classes=sanitized_data.get('vehicle_classes', [VehicleClass.COMFORT.value]),
+                    vehicle_classes=sanitized_data.get('vehicle_classes', []),
                     service_types=sanitized_data.get('service_types', [ServiceType.ON_DEMAND.value]),
                     operational_zones=sanitized_data.get('operational_zones', ['general']),
                     preferred_zones=sanitized_data.get('preferred_zones', []),
@@ -913,6 +929,22 @@ class ProviderService:
                     'details': validation_errors,
                 }
 
+            # Check for duplicate license plate before attempting insert
+            license_plate = sanitized_data.get('license_plate', '').upper().strip()
+            if license_plate:
+                existing_vehicle = Vehicle.query.filter(
+                    Vehicle.license_plate == license_plate,
+                    Vehicle.is_deleted.is_(False)
+                ).first()
+                if existing_vehicle:
+                    return {
+                        'success': False,
+                        'details': {
+                            'license_plate': 'A vehicle with this license plate is already registered'
+                        },
+                        'code': 'DUPLICATE_LICENSE_PLATE'
+                    }
+
             # Generate identifiers
             qr_hash = self._generate_vehicle_qr_code(owner_type, owner_id, sanitized_data)
             verification_code = secrets.token_hex(3).upper()
@@ -934,7 +966,7 @@ class ProviderService:
                 qr_code_hash=qr_hash,
                 verification_code=verification_code,
                 is_trackable=SettingsService.is_feature_enabled('enable_live_tracking'),
-                status='active',
+                status='pending',  # newly registered vehicles are pending verification
                 is_available=True,
                 metadata={
                     'registered_internal': True,
@@ -1015,7 +1047,29 @@ class ProviderService:
                     code="VEHICLE_REGISTRATION_FAILED"
                 )
 
-            # Commit transaction
+            # Vehicle ownership and active driver assignment are separate
+            # concepts. A driver-owned vehicle must converge through the
+            # canonical assignment history service so DriverProfile.current_vehicle
+            # and supply eligibility can resolve it immediately.
+            if owner_type == "driver":
+                vehicle = db.session.get(Vehicle, result["vehicle_id"])
+                if vehicle is None:
+                    raise ServiceUnavailableError(
+                        message="Registered vehicle could not be reloaded for assignment",
+                        code="VEHICLE_ASSIGNMENT_UNAVAILABLE",
+                    )
+                from app.transport.models import assign_driver_to_vehicle
+
+                assign_driver_to_vehicle(
+                    driver,
+                    vehicle,
+                    reason="driver_vehicle_registration",
+                    authorized_by=driver.user,
+                    notes="Initial driver self-registration",
+                )
+
+            # The canonical assignment helper commits its history row and the
+            # pending vehicle resource in the same SQLAlchemy session.
             db.session.commit()
 
             # Cache the vehicle
@@ -1435,9 +1489,25 @@ class ProviderService:
             driver.is_available = projected_available
             updates['is_available'] = driver.is_available
 
+        # Check if this is an override-driven online transition before commit
+        meta = dict(driver.driver_metadata or {})
+        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
+        override_active = bool(isinstance(override, dict) and override.get("enabled"))
+        went_online_via_override = (
+            is_online is True and
+            override_active and
+            not driver.is_online  # was offline, now going online
+        )
+        override_reason = override.get("reason") if override_active else None
+        override_admin_id = override.get("by") if override_active else None
+
         db.session.commit()
         self._invalidate_driver_caches(driver_id)
         self._invalidate_available_drivers_cache()
+
+        # Send notifications if driver went online via admin override
+        if went_online_via_override:
+            self._notify_override_online(driver, override_reason, override_admin_id)
 
         return {
             'success': True,
@@ -1446,8 +1516,113 @@ class ProviderService:
                 'driver_id': driver_id,
                 'updates': updates,
                 'go_live': checklist.to_dict() if checklist else None,
-            },
+            }
         }
+
+    def _notify_override_online(self, driver, override_reason: str, override_admin_id: int):
+        """Send notification when driver goes online via admin override."""
+        try:
+            from app.notifications.services import NotificationService
+            from app.notifications.models import NotificationType, NotificationChannel
+            
+            # Notify the driver
+            NotificationService.send(
+                user_id=driver.user_id,
+                notification_type=NotificationType.SYSTEM_ALERT,
+                title="Admin Override Active - You Are Online",
+                message=(
+                    "You are now online via an admin override. "
+                    "This bypasses normal KYC, vehicle, and license checks. "
+                    f"Reason: {override_reason or 'Not specified'}"
+                ),
+                data={
+                    "override_reason": override_reason,
+                    "override_admin_id": override_admin_id,
+                    "driver_id": driver.id,
+                },
+                channels=[NotificationChannel.IN_APP, NotificationChannel.PUSH],
+                priority="high",
+                module="transport",
+                link="/transport/driver-dashboard",
+            )
+            
+            # Also notify the admin who enabled the override
+            if override_admin_id:
+                NotificationService.send(
+                    user_id=override_admin_id,
+                    notification_type=NotificationType.ADMIN_NOTIFICATION,
+                    title="Driver Online via Your Override",
+                    message=(
+                        f"Driver {driver.driver_code} (ID: {driver.id}) is now online "
+                        f"via the override you enabled. Reason: {override_reason or 'Not specified'}"
+                    ),
+                    data={
+                        "driver_id": driver.id,
+                        "driver_code": driver.driver_code,
+                        "override_reason": override_reason,
+                    },
+                    channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
+                    priority="normal",
+                    module="transport",
+                    link=f"/transport/admin/drivers/{driver.driver_code}/detail",
+                )
+        except Exception as e:
+            # Log but don't fail the status update if notification fails
+            logger.warning(f"Failed to send override online notification: {e}")
+
+    def _notify_override_enabled(self, driver, reason: str, admin_id: int):
+        """Send notification when admin enables override for a driver."""
+        try:
+            from app.notifications.services import NotificationService
+            from app.notifications.models import NotificationType, NotificationChannel
+            
+            # Notify the driver that an override has been enabled for them
+            NotificationService.send(
+                user_id=driver.user_id,
+                notification_type=NotificationType.SYSTEM_ALERT,
+                title="Admin Override Enabled on Your Account",
+                message=(
+                    "An admin has enabled an online override for your driver account. "
+                    "You can now go online even if you don't meet all normal requirements. "
+                    f"Reason: {reason or 'Not specified'}"
+                ),
+                data={
+                    "override_reason": reason,
+                    "override_admin_id": admin_id,
+                    "driver_id": driver.id,
+                },
+                channels=[NotificationChannel.IN_APP, NotificationChannel.PUSH, NotificationChannel.EMAIL],
+                priority="high",
+                module="transport",
+                link="/transport/driver-dashboard",
+            )
+            
+            # Also notify the admin who enabled the override
+            from app.identity.models.user import User
+            admin_user = db.session.get(User, admin_id)
+            if admin_user:
+                NotificationService.send(
+                    user_id=admin_id,
+                    notification_type=NotificationType.ADMIN_NOTIFICATION,
+                    title="Admin Override Enabled",
+                    message=(
+                        f"You have enabled an admin online override for driver "
+                        f"{driver.driver_code} (ID: {driver.id}). "
+                        f"Reason: {reason or 'Not specified'}"
+                    ),
+                    data={
+                        "driver_id": driver.id,
+                        "driver_code": driver.driver_code,
+                        "override_reason": reason,
+                    },
+                    channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
+                    priority="normal",
+                    module="transport",
+                    link=f"/transport/admin/drivers/{driver.driver_code}/detail",
+                )
+        except Exception as e:
+            # Log but don't fail the status update if notification fails
+            logger.warning(f"Failed to send override enabled notification: {e}")
 
     @monitor_endpoint("driver_admin_online_override")
     @rate_limit("driver_status_update", limit=60, period=60)
@@ -1551,6 +1726,10 @@ class ProviderService:
         db.session.commit()
         self._invalidate_driver_caches(driver_id)
         self._invalidate_available_drivers_cache()
+
+        # Send notifications when override is enabled
+        if enabled:
+            self._notify_override_enabled(driver, reason, actor_user_id)
 
         return {
             "success": True,
@@ -1700,7 +1879,14 @@ class ProviderService:
     @rate_limit("vehicle_status_update", limit=60, period=60)
     @require_permission('vehicle:update_status')
     def update_vehicle_status(self, vehicle_id: int, status: str) -> Dict[str, Any]:
-        """Update vehicle moderation status (approve / reject / suspend)."""
+        """Update vehicle moderation status (approve / reject / suspend).
+        
+        Setting status to 'active' requires:
+        - insurance_verified = True
+        - insurance_expiry not expired
+        - roadworthiness_expiry not expired
+        """
+        from datetime import datetime, timezone
         try:
             vehicle = db.session.get(Vehicle, vehicle_id)
             if not vehicle:
@@ -1711,7 +1897,7 @@ class ProviderService:
                 )
 
             action = status.lower().strip()
-            valid_statuses = ('active', 'pending', 'suspended', 'rejected',
+            valid_statuses = ('active', 'pending', 'clarification_requested', 'suspended', 'rejected',
                               'maintenance', 'retired')
             if action not in valid_statuses:
                 # Map common moderation strings to valid vehicle statuses
@@ -1726,6 +1912,53 @@ class ProviderService:
                         field="status",
                     )
                 action = mapped
+
+            # Setting to 'active' requires verification checks
+            if action == 'active':
+                now = datetime.now(timezone.utc)
+                
+                # Insurance must be verified and not expired
+                if not bool(getattr(vehicle, "insurance_verified", False)):
+                    raise ValidationError(
+                        message="Vehicle insurance must be verified before approval",
+                        field="insurance_verified",
+                    )
+                insurance_expiry = getattr(vehicle, "insurance_expiry", None)
+                if insurance_expiry is not None:
+                    try:
+                        if insurance_expiry.tzinfo is None:
+                            insurance_expiry = insurance_expiry.replace(tzinfo=timezone.utc)
+                        if insurance_expiry < now:
+                            raise ValidationError(
+                                message="Vehicle insurance has expired",
+                                field="insurance_expiry",
+                            )
+                    except ValidationError:
+                        raise
+                    except Exception:
+                        raise ValidationError(
+                            message="Invalid insurance expiry date",
+                            field="insurance_expiry",
+                        )
+                
+                # Roadworthiness must not be expired
+                roadworthiness_expiry = getattr(vehicle, "roadworthiness_expiry", None)
+                if roadworthiness_expiry is not None:
+                    try:
+                        if roadworthiness_expiry.tzinfo is None:
+                            roadworthiness_expiry = roadworthiness_expiry.replace(tzinfo=timezone.utc)
+                        if roadworthiness_expiry < now:
+                            raise ValidationError(
+                                message="Vehicle roadworthiness certificate has expired",
+                                field="roadworthiness_expiry",
+                            )
+                    except ValidationError:
+                        raise
+                    except Exception:
+                        raise ValidationError(
+                            message="Invalid roadworthiness expiry date",
+                            field="roadworthiness_expiry",
+                        )
 
             vehicle.status = action
             db.session.commit()
@@ -1810,8 +2043,41 @@ class ProviderService:
                 )
 
             if vehicle_class:
+                # Class-specific selection is determined by the actual
+                # currently assigned vehicle class, never by the legacy
+                # DriverProfile.vehicle_classes declaration. Require exactly
+                # one active assignment so an ambiguous driver cannot enter
+                # or duplicate supply.
+                class_value = str(
+                    getattr(vehicle_class, "value", vehicle_class)
+                ).strip().lower()
+                try:
+                    class_enum = VehicleClass(class_value)
+                except ValueError:
+                    return []
+
+                single_active_assignment = (
+                    select(DriverVehicleHistory.driver_id)
+                    .where(
+                        DriverVehicleHistory.ended_at.is_(None),
+                        DriverVehicleHistory.is_deleted.is_(False),
+                    )
+                    .group_by(DriverVehicleHistory.driver_id)
+                    .having(func.count(DriverVehicleHistory.id) == 1)
+                )
+                assigned_class_matches = (
+                    select(DriverVehicleHistory.driver_id)
+                    .join(Vehicle, Vehicle.id == DriverVehicleHistory.vehicle_id)
+                    .where(
+                        DriverVehicleHistory.ended_at.is_(None),
+                        DriverVehicleHistory.is_deleted.is_(False),
+                        Vehicle.is_deleted.is_(False),
+                        Vehicle.vehicle_class == class_enum,
+                    )
+                )
                 query = query.filter(
-                    DriverProfile.vehicle_classes.contains([vehicle_class])
+                    DriverProfile.id.in_(single_active_assignment),
+                    DriverProfile.id.in_(assigned_class_matches),
                 )
 
             drivers = query.limit(limit).all()

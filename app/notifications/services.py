@@ -8,6 +8,7 @@ Connects to all domain models for contextual notification delivery.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from typing import Dict, Any, Optional, List, Union, TYPE_CHECKING
@@ -16,6 +17,7 @@ from decimal import Decimal
 from flask import current_app, render_template
 from flask_login import current_user
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from app.extensions import db, mail
 from app.notifications.models import (
     Notification, NotificationType, NotificationChannel,
@@ -56,6 +58,56 @@ def _module_value(module) -> str:
     if isinstance(module, NotificationModule):
         return module.value
     return str(module)
+
+
+def _notification_idempotency_digest(key, user_id, email=None, phone=None):
+    """Return a stable, recipient-scoped digest for a logical notification."""
+    if key is None:
+        return None
+    logical_key = str(key).strip()
+    if not logical_key:
+        return None
+
+    if user_id is not None:
+        recipient = f"user:{int(user_id)}"
+    elif email:
+        recipient = f"email:{str(email).strip().casefold()}"
+    elif phone:
+        recipient = f"phone:{str(phone).strip()}"
+    else:
+        recipient = "recipient:none"
+
+    material = chr(0).join(("notification-v1", recipient, logical_key))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _legacy_notification_external_id(key):
+    """Match notification rows written by the pre-digest #228 implementation."""
+    value = str(key)
+    if len(value) <= 128:
+        return value
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _filter_notification_recipient(query, user_id, email=None, phone=None):
+    """Restrict a legacy-key lookup to the same recipient identity."""
+    if user_id is not None:
+        return query.filter(Notification.user_id == int(user_id))
+    if email:
+        return query.filter(
+            Notification.user_id.is_(None),
+            func.lower(Notification.email) == str(email).strip().casefold(),
+        )
+    if phone:
+        return query.filter(
+            Notification.user_id.is_(None),
+            Notification.phone == str(phone).strip(),
+        )
+    return query.filter(
+        Notification.user_id.is_(None),
+        Notification.email.is_(None),
+        Notification.phone.is_(None),
+    )
 
 
 class NotificationService:
@@ -295,6 +347,7 @@ class NotificationService:
         force_external: bool = False,
         module: Union[str, 'NotificationModule'] = None,
         existing_notification: Notification = None,
+        idempotency_key: str = None,
     ) -> Optional[Notification]:
         """
         Send a notification to a user across configured channels.
@@ -322,6 +375,10 @@ class NotificationService:
             existing_notification: Optional scheduled notification row to
                 deliver in place. When supplied, no duplicate Notification row
                 is created; its lifecycle status is updated by this delivery.
+            idempotency_key: Stable key for retried async deliveries. It is
+                stored as a recipient-scoped digest in the unique
+                ``Notification.idempotency_key`` column. The legacy
+                ``external_id`` remains available for provider correlation.
 
         Returns:
             Notification record or None on failure
@@ -355,10 +412,16 @@ class NotificationService:
                 )
                 return None
 
-            # Update a scheduled row in place when the task is delivering
-            # an existing Notification. This avoids creating a second inbox
-            # record and leaves the original scheduled row's lifecycle state
-            # authoritative for the scheduler.
+            idempotency_digest = _notification_idempotency_digest(
+                idempotency_key,
+                user_id,
+                recipient_email,
+                recipient_phone,
+            )
+            idempotent_retry = False
+
+            # Scheduled notifications already have an authoritative row and
+            # must continue to update that row in place.
             if existing_notification is not None:
                 if existing_notification.user_id != user_id:
                     raise ValueError(
@@ -382,50 +445,173 @@ class NotificationService:
                 notification.scheduled_for = None
                 notification.link = link
             else:
-                # Gracefully handle channel strings (enum or future custom channels).
-                # Store enum value for DB; delivery loop uses original string via HANDLERS[channel_str].
-                _primary = NotificationChannel.IN_APP
-                if len(channels) == 1:
-                    try:
-                        _primary = NotificationChannel(channels[0])
-                    except ValueError:
-                        # Future custom channel (e.g. 'mailgun_email') - fallback to EMAIL for DB
-                        _primary = NotificationChannel.EMAIL
-
-                notification = Notification(
-                    user_id=user_id,
-                    email=recipient_email,
-                    phone=recipient_phone,
-                    type=notification_type,
-                    module=cls._resolve_module(module, notification_type),
-                    channel=_primary,
-                    context=data or context or {},
-                    subject=title,
-                    body=message,
-                    priority=priority,
-                    status=NotificationStatus.PENDING,
-                    scheduled_for=None,
-                    attempts=0,
-                    external_id=str(uuid.uuid4()),
-                    link=link,
-                    is_read=False,
+                # Keep the historical external_id for provider correlation and
+                # SMTP Message-ID compatibility. The new column is the
+                # database uniqueness authority.
+                legacy_external_id = (
+                    _legacy_notification_external_id(idempotency_key)
+                    if idempotency_digest
+                    else str(uuid.uuid4())
                 )
 
-            db.session.add(notification)
-            db.session.flush()
+                notification = None
+                if idempotency_digest:
+                    notification = (
+                        Notification.query
+                        .filter_by(idempotency_key=idempotency_digest)
+                        .with_for_update()
+                        .first()
+                    )
+
+                    if notification is None:
+                        # Adopt records written by #228 before the dedicated
+                        # column existed. Match the same recipient and only
+                        # rows that have not already been claimed by a digest.
+                        legacy_query = Notification.query.filter(
+                            Notification.external_id == legacy_external_id,
+                            Notification.idempotency_key.is_(None),
+                        )
+                        legacy_query = _filter_notification_recipient(
+                            legacy_query,
+                            user_id,
+                            recipient_email,
+                            recipient_phone,
+                        )
+                        legacy_notification = (
+                            legacy_query.order_by(Notification.id.asc())
+                            .with_for_update()
+                            .first()
+                        )
+                        if legacy_notification is not None:
+                            try:
+                                with db.session.begin_nested():
+                                    legacy_notification.idempotency_key = idempotency_digest
+                                    db.session.flush()
+                                notification = legacy_notification
+                            except IntegrityError:
+                                notification = (
+                                    Notification.query
+                                    .filter_by(idempotency_key=idempotency_digest)
+                                    .with_for_update()
+                                    .first()
+                                )
+                                if notification is None:
+                                    raise
+                    idempotent_retry = notification is not None
+
+                if notification is None:
+                    # Create only one row per recipient-scoped digest. The
+                    # unique index arbitrates concurrent first deliveries.
+                    _primary = NotificationChannel.IN_APP
+                    if len(channels) == 1:
+                        try:
+                            _primary = NotificationChannel(channels[0])
+                        except ValueError:
+                            _primary = NotificationChannel.EMAIL
+
+                    candidate = Notification(
+                        user_id=user_id,
+                        email=recipient_email,
+                        phone=recipient_phone,
+                        type=notification_type,
+                        module=cls._resolve_module(module, notification_type),
+                        channel=_primary,
+                        context=data or context or {},
+                        subject=title,
+                        body=message,
+                        priority=priority,
+                        status=NotificationStatus.PENDING,
+                        scheduled_for=None,
+                        attempts=0,
+                        external_id=legacy_external_id,
+                        idempotency_key=idempotency_digest,
+                        link=link,
+                        is_read=False,
+                    )
+                    if idempotency_digest:
+                        try:
+                            with db.session.begin_nested():
+                                db.session.add(candidate)
+                                db.session.flush()
+                            notification = candidate
+                        except IntegrityError:
+                            notification = (
+                                Notification.query
+                                .filter_by(idempotency_key=idempotency_digest)
+                                .with_for_update()
+                                .first()
+                            )
+                            if notification is None:
+                                raise
+                            idempotent_retry = True
+                    else:
+                        db.session.add(candidate)
+                        db.session.flush()
+                        notification = candidate
+                elif idempotency_digest:
+                    idempotent_retry = True
+
+            successful_channels = set()
+            if idempotent_retry:
+                successful_channels = {
+                    row[0]
+                    for row in db.session.query(NotificationLog.channel)
+                    .filter(
+                        NotificationLog.notification_id == notification.id,
+                        NotificationLog.status == "success",
+                    )
+                    .all()
+                }
+
+                # A delivered row is complete. A READ row may have been read
+                # while one external channel was still pending, so only treat
+                # it as complete when every requested logical channel has a
+                # recorded success (OCI email may be satisfied by SMTP fallback).
+                all_requested_channels_succeeded = all(
+                    any(
+                        completed_channel in successful_channels
+                        for completed_channel in (
+                            [channel_name, "email"]
+                            if channel_name == "oci_email"
+                            else [channel_name]
+                        )
+                    )
+                    for channel_name in channels
+                )
+                if notification.status == NotificationStatus.DELIVERED or (
+                    notification.status == NotificationStatus.READ
+                    and all_requested_channels_succeeded
+                ):
+                    db.session.commit()
+                    return notification
 
             # Deliver via each channel
             results = []
             all_success = True
 
             for channel_str in channels:
-                # Convert to enum for DB constraints (OCI_EMAIL is now valid)
+                # Convert to enum for DB constraints (OCI_EMAIL is now valid).
                 try:
                     channel = NotificationChannel(channel_str)
                 except ValueError:
-                    # Future custom channels (e.g. 'mailgun_email')
+                    # Future custom channels (e.g. 'mailgun_email').
                     channel = NotificationChannel.IN_APP
-                
+
+                fallback_channels = ['email'] if channel_str == 'oci_email' else []
+                channels_to_try = [channel_str] + fallback_channels
+                if idempotent_retry and any(
+                    channel_name in successful_channels
+                    for channel_name in channels_to_try
+                ):
+                    # A prior attempt confirmed this logical channel,
+                    # including an OCI -> SMTP fallback.
+                    results.append({
+                        'channel': channel_str,
+                        'success': True,
+                        'skipped': True,
+                    })
+                    continue
+
                 handler = cls.HANDLERS.get(channel_str)  # Use string key for custom channels
 
                 if not handler:
@@ -447,16 +633,9 @@ class NotificationService:
                     all_success = False
                     continue
 
-                # Deliver with fallback: if oci_email fails, try Gmail SMTP
+                # Deliver with fallback: if oci_email fails, try Gmail SMTP.
                 delivered = False
-                fallback_channels = []
-                
-                # If oci_email fails, fall back to Gmail SMTP (EMAIL channel)
-                if channel_str == 'oci_email':
-                    fallback_channels = ['email']
-                
-                channels_to_try = [channel_str] + fallback_channels
-                
+
                 for try_channel in channels_to_try:
                     # Registry keys are strings; custom channels need not be enum values.
                     try_handler = cls.HANDLERS.get(try_channel)
@@ -477,7 +656,8 @@ class NotificationService:
                                 'response_code': result.get('response_code'),
                             })
                             cls._log_delivery(notification.id, try_channel, 'success', result)
-                            
+                            successful_channels.add(try_channel)
+
                             if try_channel != channel_str:
                                 logger.warning(
                                     f"Fallback used: {channel_str} failed, delivered via {try_channel} "
@@ -515,8 +695,11 @@ class NotificationService:
                     })
                     all_success = False
 
-            # Update notification status
-            if all_success:
+            # Update notification status without demoting a row the user read.
+            if notification.is_read:
+                notification.status = NotificationStatus.READ
+                notification.last_attempt_at = datetime.now(timezone.utc)
+            elif all_success:
                 notification.mark_delivered()
             elif NotificationChannel.IN_APP in channels:
                 notification.mark_sent()
@@ -1531,7 +1714,7 @@ class NotificationService:
         )
 
     @classmethod
-    def notify_kyc_submitted(cls, user_id: int, kyc_record=None):
+    def notify_kyc_submitted(cls, user_id: int, kyc_record=None, idempotency_key: str = None):
         cls.send(
             user_id=user_id,
             notification_type=NotificationType.VERIFICATION_EMAIL,
@@ -1541,6 +1724,7 @@ class NotificationService:
             channels=['email', 'in_app'],
             link="/profile/kyc",
             priority='normal',
+            idempotency_key=idempotency_key,
         )
         # Surface the incoming submission to the review team — owner, super_admin,
         # admin, compliance_officer and auditor — so it shows up in their dashboard
@@ -1561,6 +1745,9 @@ class NotificationService:
                 },
                 link="/admin/compliance/kyc-queue",
                 domain='kyc',
+                idempotency_key=(
+                    f"{idempotency_key}:admin" if idempotency_key else None
+                ),
             )
         except Exception as e:
             logger.error(f"KYC submission admin alert failed: {e}")
@@ -1593,7 +1780,7 @@ class NotificationService:
         )
 
     @classmethod
-    def notify_kyc_approved(cls, user_id: int, kyc_record=None):
+    def notify_kyc_approved(cls, user_id: int, kyc_record=None, idempotency_key: str = None):
         cls.send(
             user_id=user_id,
             notification_type=NotificationType.VERIFICATION_EMAIL,
@@ -1603,6 +1790,7 @@ class NotificationService:
             channels=['email', 'in_app', 'push'],
             link="/profile/kyc",
             priority='high',
+            idempotency_key=idempotency_key,
         )
         cls._notify_admins(
             notification_type=NotificationType.KYC_APPROVED if hasattr(NotificationType, 'KYC_APPROVED') else NotificationType.VERIFICATION_EMAIL,
@@ -1611,6 +1799,9 @@ class NotificationService:
             data={'user_id': user_id},
             link="/admin/users",
             domain='kyc',
+            idempotency_key=(
+                f"{idempotency_key}:admin" if idempotency_key else None
+            ),
         )
 
     @classmethod
@@ -2433,6 +2624,7 @@ class NotificationService:
         channels=None,
         priority='high',
         module=None,
+        idempotency_key: str = None,
     ) -> int:
         """
         Send an operational notification to every active user holding any of
@@ -2477,6 +2669,9 @@ class NotificationService:
                     link=link,
                     priority=priority,
                     module=module,
+                    idempotency_key=(
+                        f"{idempotency_key}:u{user.id}" if idempotency_key else None
+                    ),
                 )
                 count += 1
             except Exception as e:
@@ -2495,6 +2690,7 @@ class NotificationService:
         domain: str = None,
         extra_roles=None,
         module=None,
+        idempotency_key: str = None,
     ):
         """
         Notify platform administrators of a system event.
@@ -2518,6 +2714,7 @@ class NotificationService:
             channels=channels,
             priority='high',
             module=module or domain,
+            idempotency_key=idempotency_key,
         )
 
 

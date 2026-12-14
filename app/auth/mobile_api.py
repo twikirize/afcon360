@@ -21,7 +21,6 @@ from app.auth.mobile_tokens import (
     _resolve_record,
     _token_key,
     issue_mobile_tokens,
-    load_mobile_bearer_context,
     mark_mobile_session_revoked,
     pop_mobile_mfa_challenge,
     require_mobile_context,
@@ -33,6 +32,7 @@ logger = logging.getLogger(__name__)
 mobile_api_bp = Blueprint("mobile_api", __name__, url_prefix="/api/mobile/v1")
 
 
+# --- Helpers & Auth Guard ---
 def _error(code: str, message: str, status: int):
     return jsonify({"success": False, "code": code, "message": message}), status
 
@@ -60,11 +60,13 @@ def _validate_mobile_client(value: str) -> str:
 
 
 def _verify_login_eligibility(user, client: str):
+    from app.auth.email_verification_service import EmailVerificationService
+    
     if not getattr(user, "is_active", True) or getattr(user, "is_deleted", False):
         return _error("account_inactive", "This AFCON360 account is not active.", 403)
 
     if current_app.config.get("REQUIRE_EMAIL_VERIFICATION", False):
-        if not bool(getattr(user, "email_verified", False) or getattr(user, "is_verified", False)):
+        if not EmailVerificationService.is_verified(user):
             return _error("email_verification_required", "Verify your email address before signing in to the mobile app.", 403)
 
     if client == "driver":
@@ -255,6 +257,8 @@ def _bearer_required(expected_client: str | None = None):
     return decorate
 
 
+
+# --- Authentication & Account Session ---
 @mobile_api_bp.post("/auth/login")
 @limiter.limit("5 per minute", key_func=get_remote_address)
 def mobile_login():
@@ -803,7 +807,7 @@ def mobile_logout():
 @mobile_api_bp.post("/auth/account-deletion")
 @_bearer_required()
 def mobile_account_deletion():
-    """In-app account deletion backed by the shared account-closure service."""
+    """In-app account closure backed by the shared account-closure service."""
     data = request.get_json(silent=True) or {}
     user = g._afcon360_mobile_auth_context["user"]
     try:
@@ -811,6 +815,7 @@ def mobile_account_deletion():
             AccountDeletionError,
             request_account_deletion,
         )
+        acknowledgements = data.get("acknowledgements")
         result = request_account_deletion(
             user=user,
             password=data.get("password"),
@@ -818,15 +823,17 @@ def mobile_account_deletion():
             mfa_code=str(data.get("mfa_code") or "").strip(),
             ip_address=request.remote_addr,
             user_agent=request.headers.get("User-Agent"),
+            acknowledgements=acknowledgements,
+            surface="mobile",
         )
     except AccountDeletionError as exc:
         return _error(exc.code, exc.message, exc.status_code)
     except Exception:
         db.session.rollback()
-        logger.exception("Native account deletion service failed unexpectedly")
+        logger.exception("Native account closure service failed unexpectedly")
         return _error(
             "account_deletion_failed",
-            "AFCON360 could not complete the account deletion request. Please contact support.",
+            "AFCON360 could not complete the account closure request. Please contact support.",
             503,
         )
     return jsonify({"success": True, "data": result}), 200
@@ -838,6 +845,7 @@ def mobile_me():
     context = g._afcon360_mobile_auth_context
     user = context["user"]
     from app.auth.context import get_available_contexts
+    from app.auth.email_verification_service import EmailVerificationService
     contexts = []
     try:
         for item in get_available_contexts(user):
@@ -857,7 +865,7 @@ def mobile_me():
             "username": user.username,
             "display_name": getattr(user, "display_name", None),
             "email": user.email,
-            "email_verified": bool(getattr(user, "email_verified", False) or getattr(user, "is_verified", False)),
+            "email_verified": EmailVerificationService.is_verified(user),
             "mfa_enabled": bool(getattr(user, "mfa_enabled", False)),
             "client": context["record"].get("client"),
             "contexts": contexts,
@@ -865,9 +873,10 @@ def mobile_me():
     }), 200
 
 
+
+# --- Rider Transport & Activity ---
 @mobile_api_bp.post("/transport/ride-options")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_ride_options():
     """Use the canonical quote-only Transport resource; no matching is started."""
     from app.transport.api.ride_options_routes import RideOptionsResource
@@ -908,6 +917,7 @@ def mobile_user_activity():
     """Return one chronological rider feed for request-first and Booking-first trips."""
     from app.transport.models import Booking, RideRequest, SearchCycle
     from app.transport.services.ride_request_service import serialize_request
+    from app.transport.services.booking_service import rider_trip_row
 
     user = g._afcon360_mobile_auth_context["user"]
     items = []
@@ -941,9 +951,30 @@ def mobile_user_activity():
                 is_deleted=False,
             ).first()
             if booking is not None:
+                # Once converted the trip IS the Booking — the same record the
+                # web ride page serves for that reference. Route the app to the
+                # booking detail (kind="booking") instead of the request
+                # tracker, and label the row with the My Trips fields.
+                row = rider_trip_row(booking)
+                row_reference = str(row.get("booking_reference") or "").strip()
+                if row_reference:
+                    item["kind"] = "booking"
+                    item["booking_reference"] = row_reference
                 item["booking_status"] = str(
                     getattr(booking.status, "value", booking.status)
                 )
+                item["pickup_location"] = row["pickup_location"]
+                item["dropoff_location"] = row["dropoff_location"]
+                item["pickup_time"] = row["pickup_time"]
+                item["service_type"] = str(
+                    getattr(booking.service_type, "value", booking.service_type) or ""
+                )
+                if row["final_price"] is not None:
+                    # A priced booking supersedes the pre-match fare estimate.
+                    item["fare_estimate"] = {
+                        "amount": row["final_price"],
+                        "currency": row["currency"],
+                    }
                 driver = booking.driver
                 driver_user = getattr(driver, "user", None) if driver else None
                 item["driver"] = ({
@@ -962,6 +993,7 @@ def mobile_user_activity():
                         getattr(booking.payment_status, "value", booking.payment_status)
                     ),
                 }
+                item["rated"] = getattr(booking, "rating", None) is not None
         items.append(item)
 
     # Booking-first rides (scheduled pickups and non-on-demand services such
@@ -994,6 +1026,7 @@ def mobile_user_activity():
             getattr(booking, "pickup_mode", None)
             or (metadata.get("booking_mode") if isinstance(metadata, dict) else None)
         )
+        row = rider_trip_row(booking)
         items.append({
             # Preserve the existing Activity screen identifier contract while
             # keeping the type explicit for status-screen resource routing.
@@ -1011,10 +1044,15 @@ def mobile_user_activity():
             "service_type": str(
                 getattr(booking.service_type, "value", booking.service_type) or ""
             ),
+            # My Trips row parity: route and pickup time alongside the reference.
+            "pickup_location": row["pickup_location"],
+            "dropoff_location": row["dropoff_location"],
+            "pickup_time": row["pickup_time"],
             "fare_estimate": {
                 "amount": float(amount) if amount is not None else None,
                 "currency": str(currency) if currency is not None else None,
             },
+            "rated": getattr(booking, "rating", None) is not None,
         })
 
     # Each source is queried newest-first; merge and sort on the server so
@@ -1065,6 +1103,13 @@ def mobile_create_transport_booking():
         return _error(
             "booking_details_incomplete",
             "A valid service type and booking mode are required.",
+            400,
+        )
+    if (not data.get("fare_quote_token")
+            or data.get("confirmed_fare_amount") is None):
+        return _error(
+            "fare_quote_required",
+            "Request current road-route fare options and confirm the fare before booking.",
             400,
         )
     if booking_mode == "scheduled" and not data.get("pickup_time"):
@@ -1179,7 +1224,8 @@ def mobile_create_transport_booking():
     try:
         result = get_booking_service().create_booking(user.id, booking_data)
     except ValidationError as exc:
-        return _error("booking_rejected", exc.message, 400)
+        code = exc.code or "booking_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error(
             "booking_unavailable",
@@ -1304,7 +1350,8 @@ def mobile_create_ride_request():
     except IdempotencyConflictError as exc:
         return _error("idempotency_conflict", exc.message, 409)
     except ValidationError as exc:
-        return _error("ride_request_rejected", exc.message, 400)
+        code = exc.code or "ride_request_rejected"
+        return _error(code, exc.message, 409 if code == "NO_SUPPLY" else 400)
     except ServiceUnavailableError:
         return _error("ride_request_unavailable", "Ride request service is temporarily unavailable.", 503)
     except Exception:
@@ -1354,6 +1401,16 @@ def mobile_settle_wallet(booking_reference):
     return RiderWalletSettlementResource().post(booking_reference)
 
 
+@mobile_api_bp.post("/transport/rides/<string:booking_reference>/rating")
+@_bearer_required("user")
+def mobile_rate_ride_driver(booking_reference):
+    """Rate the assigned driver (same canonical resource as the web page)."""
+    from app.transport.api.booking_routes import RiderBookingRatingResource
+    return RiderBookingRatingResource().post(booking_reference)
+
+
+
+# --- Driver Operations, Fleet, Trips & Earnings ---
 def _current_driver():
     from app.transport.api.driver_routes import _current_driver_profile
     return _current_driver_profile()
@@ -2423,6 +2480,34 @@ def mobile_driver_active_trip():
     }), 200
 
 
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/route")
+@_bearer_required("driver")
+def mobile_driver_trip_route(booking_reference):
+    """Return only the accepted passenger route for this assigned driver."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_passenger_route_response
+    payload, response_status = _driver_passenger_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
+@mobile_api_bp.get("/driver/trips/<string:booking_reference>/pickup-route")
+@_bearer_required("driver")
+def mobile_driver_trip_pickup_route(booking_reference):
+    """Return the separate road route/ETA from Driver's fresh location to pickup."""
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    from app.transport.api.driver_routes import _driver_pickup_route_response
+    payload, response_status = _driver_pickup_route_response(
+        profile, booking_reference
+    )
+    return jsonify(payload), response_status
+
+
 @mobile_api_bp.get("/driver/trips")
 @_bearer_required("driver")
 def mobile_driver_trips():
@@ -2583,13 +2668,14 @@ def mobile_driver_cash_receipt(booking_reference):
 # Native Events and Tickets APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Events & Tickets ---
 def _native_events_user():
     return g._afcon360_mobile_auth_context["user"]
 
 
 @mobile_api_bp.get("/events")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_events_list():
     from app.events.native_event_service import NativeEventService
     try:
@@ -2644,7 +2730,6 @@ def mobile_event_registration(registration_reference):
 
 @mobile_api_bp.get("/events/<string:event_public_id>")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_event_detail(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
     try:
@@ -2686,13 +2771,14 @@ def mobile_event_register_free_ticket(event_public_id):
 # Native Accommodation APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Accommodation & Stays ---
 def _native_accommodation_user():
     return g._afcon360_mobile_auth_context["user"]
 
 
 @mobile_api_bp.get("/accommodation/properties")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_accommodation_properties():
     from app.accommodation.services.native_booking_service import NativeAccommodationService
     try:
@@ -2712,7 +2798,6 @@ def mobile_accommodation_properties():
 
 @mobile_api_bp.get("/accommodation/properties/<string:property_public_id>")
 @limiter.limit("30 per minute", key_func=get_remote_address)
-@_bearer_required("user")
 def mobile_accommodation_property(property_public_id):
     from app.accommodation.services.native_booking_service import (
         NativeAccommodationError,
@@ -2867,6 +2952,8 @@ def mobile_accommodation_cancel_booking(booking_reference):
 # Native Wallet APIs
 # ---------------------------------------------------------------------------
 
+
+# --- Digital Wallet, Deposits & Withdrawals ---
 def _native_wallet_user():
     return g._afcon360_mobile_auth_context["user"]
 
@@ -3068,7 +3155,9 @@ def mobile_wallet_pin_set():
 
     current = _native_wallet_user()
     try:
-        user = db.session.query(User).filter_by(id=current.id).with_for_update().one_or_none()
+        # Use with_for_update(of=User) to avoid "FOR UPDATE cannot be applied to the nullable side of an outer join"
+        # because User model has lazy="joined" relationships (default_org, roles, verifications)
+        user = db.session.query(User).filter_by(id=current.id).with_for_update(of=User).one_or_none()
         if user is None or not getattr(user, "is_active", False) or getattr(user, "is_deleted", False):
             return _error("account_unavailable", "This AFCON360 account is not available.", 403)
 
@@ -3366,8 +3455,17 @@ def mobile_wallet_deposit_start():
     # Prevent concurrent native retries from creating multiple hosted checkouts.
     lock_key = f"wallet:native-deposit:init:{reference}"
     lock_token = secrets.token_urlsafe(24)
+    # Native checkout deduplication is shared state, not a process-local lock.
+    # Use the short-timeout client and fail closed before any provider request.
+    lock_client = getattr(redis_client, "optional_cache_client", redis_client)
+    if lock_client is None:
+        return _error(
+            "deposit_service_unavailable",
+            "AFCON360 could not securely start a deposit. Please try again.",
+            503,
+        )
     try:
-        if not redis_client or not redis_client.set(lock_key, lock_token, ex=60, nx=True):
+        if not lock_client.set(lock_key, lock_token, ex=60, nx=True):
             return _error("deposit_request_in_progress", "This deposit request is already being prepared. Please check its status.", 409)
     except Exception:
         logger.exception("Native wallet deposit idempotency lock unavailable")
@@ -3400,12 +3498,10 @@ def mobile_wallet_deposit_start():
             redirect_url=redirect_url,
             idempotency_key=reference,
         )
-        intent = get_deposit_intent(reference)
-        if not intent:
-            logger.error("Flutterwave native reference %s lost its pre-created deposit intent", reference)
-            return _error("deposit_state_unavailable", "AFCON360 could not verify the pending payment record. Contact support before retrying.", 503)
-
-        authorization_url = (intent or {}).get("authorization_url") or result.get("authorization_url")
+        # The reconciliation record was persisted before contacting the
+        # provider. Do not require another Redis read after a provider may have
+        # accepted the payment; the service result contains the checkout URL.
+        authorization_url = result.get("authorization_url")
         if not result.get("success") or result.get("status") != "pending" or not authorization_url:
             # The provider request may have reached Flutterwave even if the client
             # saw a timeout or malformed response. Keep the intent pending so a
@@ -3444,7 +3540,7 @@ def mobile_wallet_deposit_start():
         # Compare-and-delete so an expired lock acquired by a later request is
         # never deleted by this request.
         try:
-            redis_client.eval(
+            lock_client.eval(
                 "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
                 1,
                 lock_key,

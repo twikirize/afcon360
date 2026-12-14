@@ -208,11 +208,14 @@ class DriverListResource(Resource):
         except (ValueError, TypeError):
             return {"success": False, "error": "max_luggage_capacity must be a valid integer"}, 400
 
-        # Validate vehicle classes
-        vehicle_classes = data.get("vehicle_classes", ["comfort"])
+        # Validate vehicle classes. The driver profile must not declare an
+        # assigned vehicle category; the currently assigned Vehicle is the only
+        # authority. Empty is valid; legacy non-empty values remain accepted
+        # for compatibility.
+        vehicle_classes = data.get("vehicle_classes", [])
         valid_vehicle_classes = {"economy", "comfort", "premium", "luxury", "van", "bus"}
-        if not isinstance(vehicle_classes, list) or not vehicle_classes:
-            return {"success": False, "error": "vehicle_classes must be a non-empty list"}, 400
+        if not isinstance(vehicle_classes, list):
+            return {"success": False, "error": "vehicle_classes must be a list"}, 400
         for vc in vehicle_classes:
             if vc.lower() not in valid_vehicle_classes:
                 return {"success": False, "error": f"Invalid vehicle class: {vc}. Valid: {sorted(valid_vehicle_classes)}"}, 400
@@ -574,6 +577,26 @@ class DriverLocationResource(Resource):
             return {"success": False, "error": "Failed to update location"}, 500
 
 
+class DriverMeLocationResource(Resource):
+    """POST /api/transport/drivers/me/location for the authenticated driver.
+
+    Resolves the DriverProfile from the current login and reuses the canonical
+    location validation, online-state guard and TrackingService persistence.
+    The caller never supplies or receives an internal DriverProfile id.
+    """
+
+    @login_required
+    def post(self):
+        driver = DriverProfile.query.filter_by(
+            user_id=current_user.id,
+            is_deleted=False,
+        ).first_or_404()
+        return DriverLocationResource.post(self, driver.id)
+
+    def get(self):
+        return {"success": False, "error": "method not allowed"}, 405
+
+
 class DriverCsrfTokenResource(Resource):
     """GET /api/transport/csrf-token
 
@@ -666,6 +689,88 @@ def _current_driver_profile():
             "error": "authenticated user has no driver profile",
         }, 403
     return profile, None, None
+
+
+def _driver_passenger_route_response(profile, booking_reference):
+    """Shared PWA-session and native-bearer response for the assigned route."""
+    from app.transport.services.driver_route_service import DriverRouteService
+    from app.utils.exceptions import ServiceUnavailableError
+
+    try:
+        route = DriverRouteService.get_assigned_passenger_route(
+            profile.id, booking_reference
+        )
+    except ServiceUnavailableError:
+        logger.warning(
+            "Assigned passenger route unavailable for booking %s",
+            booking_reference,
+            exc_info=True,
+        )
+        return {
+            "success": False,
+            "error": "The accepted passenger route is temporarily unavailable.",
+            "code": "ROUTE_SNAPSHOT_UNAVAILABLE",
+        }, 503
+
+    if route is None:
+        return {
+            "success": False,
+            "error": "No active assigned trip route was found.",
+            "code": "DRIVER_TRIP_ROUTE_NOT_FOUND",
+        }, 404
+    return {"success": True, "data": route}, 200
+
+
+class DriverTripRouteResource(Resource):
+    """GET /api/transport/drivers/me/trips/<booking_reference>/route."""
+
+    @login_required
+    def get(self, booking_reference):
+        profile, error, status = _current_driver_profile()
+        if error:
+            return error, status
+        return _driver_passenger_route_response(profile, booking_reference)
+
+
+def _driver_pickup_route_response(profile, booking_reference):
+    """Shared PWA-session and native-bearer response for Driver-to-pickup ETA."""
+    from app.transport.services.driver_route_service import DriverRouteService
+    from app.utils.exceptions import ServiceUnavailableError
+
+    try:
+        route = DriverRouteService.get_driver_to_pickup_route(
+            profile.id, booking_reference
+        )
+    except ServiceUnavailableError:
+        logger.warning(
+            "Driver-to-pickup route unavailable for booking %s",
+            booking_reference,
+            exc_info=True,
+        )
+        return {
+            "success": False,
+            "error": "A fresh Driver-to-pickup road route is temporarily unavailable.",
+            "code": "PICKUP_ROUTE_UNAVAILABLE",
+        }, 503
+
+    if route is None:
+        return {
+            "success": False,
+            "error": "No active assigned trip route was found.",
+            "code": "DRIVER_TRIP_ROUTE_NOT_FOUND",
+        }, 404
+    return {"success": True, "data": route}, 200
+
+
+class DriverTripPickupRouteResource(Resource):
+    """GET /api/transport/drivers/me/trips/<booking_reference>/pickup-route."""
+
+    @login_required
+    def get(self, booking_reference):
+        profile, error, status = _current_driver_profile()
+        if error:
+            return error, status
+        return _driver_pickup_route_response(profile, booking_reference)
 
 
 class DriverOfferListResource(Resource):
@@ -1598,6 +1703,52 @@ class DriverStatusResource(Resource):
             )
             return {"success": False, "error": str(e)}, 500
 
+    @login_required
+    def get(self, driver_id):
+        """GET /api/transport/drivers/<int:driver_id>/status
+
+        Returns the driver's go-live eligibility checklist including
+        admin override status. Allows the driver (or admin) to see
+        whether they can go live, and if not, why not.
+        """
+        from app.transport.services.go_live_service import can_go_live
+
+        driver = DriverProfile.query.filter_by(
+            id=driver_id, is_deleted=False
+        ).first()
+        if driver is None:
+            return {"success": False, "error": "driver not found"}, 404
+
+        is_admin = has_global_role(current_user, "admin", "super_admin", "owner")
+        if driver.user_id != current_user.id and not is_admin:
+            return {
+                "success": False,
+                "error": "not allowed to view this driver's status",
+            }, 403
+
+        checklist = can_go_live(driver)
+        
+        # Include override details if active
+        meta = dict(driver.driver_metadata or {})
+        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
+        override_active = bool(isinstance(override, dict) and override.get("enabled"))
+        
+        return {
+            "success": True,
+            "data": {
+                "driver_id": driver_id,
+                "is_online": driver.is_online,
+                "is_available": driver.is_available,
+                "go_live": checklist.to_dict(),
+                "admin_override": {
+                    "active": override_active,
+                    "reason": override.get("reason") if override_active else None,
+                    "by": override.get("by") if override_active else None,
+                    "at": override.get("at") if override_active else None,
+                } if override_active else None,
+            }
+        }, 200
+
 
 class DriverVehicleSwitchResource(Resource):
     """POST /api/transport/drivers/<int:driver_id>/vehicles/switch
@@ -1750,18 +1901,16 @@ class DriverVehicleSwitchResource(Resource):
 # ===========================================================================
 
 class DriverAdminOnlineOverrideResource(Resource):
-    """POST /api/transport/drivers/<int:driver_id>/admin-online-override
+    """POST /api/transport/drivers/<string:driver_code>/admin-online-override.
 
-    Authorized-admin control: grant or revoke the per-driver online
-    override.  Owner / super_admin / admin / transport_admin only.
-    Blocked drivers cannot
-    be override-enabled.  All go-live requirement gates (KYC, compliance
-    approval, licence, vehicle) are bypassed while the override is active.
+    The public driver code is resolved to the internal profile ID inside
+    this resource. Internal database IDs are not part of the API contract.
     """
 
     @transport_admin_required
-    def post(self, driver_id):
+    def post(self, driver_code):
         from app.auth.helpers import has_global_role
+        from app.transport.models import DriverProfile
         from app.transport.services.provider_service import get_provider_service
         from app.utils.exceptions import (
             NotFoundError as _NotFound,
@@ -1770,6 +1919,13 @@ class DriverAdminOnlineOverrideResource(Resource):
 
         if not has_global_role(current_user, "owner", "super_admin", "admin", "transport_admin"):
             return {"success": False, "error": "not authorized"}, 403
+
+        driver = DriverProfile.query.filter_by(
+            driver_code=driver_code,
+            is_deleted=False,
+        ).first()
+        if driver is None:
+            return {"success": False, "error": "driver not found"}, 404
 
         data = request.get_json(silent=True) or {}
         raw_enabled = data.get("enabled")
@@ -1786,12 +1942,24 @@ class DriverAdminOnlineOverrideResource(Resource):
 
         try:
             result = get_provider_service().set_admin_online_override(
-                driver_id=driver_id,
+                driver_id=driver.id,
                 enabled=enabled,
                 actor_user_id=current_user.id,
                 reason=reason,
             )
-            return result, 200
+            response = dict(result) if isinstance(result, dict) else {"result": result}
+            for private_key in ("driver_id", "user_id", "admin_user_id", "admin_online_override_by"):
+                response.pop(private_key, None)
+
+            data_payload = response.get("data")
+            if isinstance(data_payload, dict):
+                data_payload = dict(data_payload)
+                for private_key in ("driver_id", "user_id", "admin_user_id", "admin_online_override_by"):
+                    data_payload.pop(private_key, None)
+                response["data"] = data_payload
+
+            response["driver_code"] = driver_code
+            return response, 200
         except _NotFound:
             return {"success": False, "error": "driver not found"}, 404
         except _Validation as e:
@@ -1799,7 +1967,7 @@ class DriverAdminOnlineOverrideResource(Resource):
         except Exception as e:
             db.session.rollback()
             logger.error(
-                f"admin override error for driver {driver_id}: {e}",
+                f"admin override error for driver {driver_code}: {e}",
                 exc_info=True,
             )
             return {"success": False, "error": "could not set override"}, 500

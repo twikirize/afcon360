@@ -16,21 +16,33 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def deliver_kyc_submitted(user_id, kyc_record_id):
+def deliver_kyc_submitted(user_id, kyc_record_id, idempotency_key=None):
     """Notify the submitter and the review team that a KYC submission arrived."""
     from app.extensions import db
     from app.kyc.models import KycRecord
     from app.notifications.services import NotificationService
 
     record = db.session.get(KycRecord, kyc_record_id) if kyc_record_id else None
-    NotificationService.notify_kyc_submitted(user_id=user_id, kyc_record=record)
+    NotificationService.notify_kyc_submitted(
+        user_id=user_id,
+        kyc_record=record,
+        idempotency_key=(
+            idempotency_key or f"kyc-submitted:{kyc_record_id}"
+        ),
+    )
 
 
-def deliver_kyc_approved(user_id, kyc_record_id):
+def deliver_kyc_approved(user_id, kyc_record_id, idempotency_key=None):
     """Notify the submitter and the review team that a KYC submission passed."""
     from app.extensions import db
     from app.kyc.models import KycRecord
     from app.notifications.services import NotificationService
 
     record = db.session.get(KycRecord, kyc_record_id) if kyc_record_id else None
-    NotificationService.notify_kyc_approved(user_id=user_id, kyc_record=record)
+    NotificationService.notify_kyc_approved(
+        user_id=user_id,
+        kyc_record=record,
+        idempotency_key=(
+            idempotency_key or f"kyc-approved:{kyc_record_id}"
+        ),
+    )

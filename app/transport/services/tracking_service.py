@@ -111,11 +111,15 @@ class TrackingService:
             # Store in Redis (resilient to Redis unavailability)
             redis_key = f"{TrackingService.REDIS_PREFIX}:{entity_type}:{entity_id}"
             try:
-                redis_client.setex(
-                    redis_key,
-                    TrackingService.LOCATION_TTL_SECONDS,
-                    json.dumps(location_update)
+                cache_client = getattr(
+                    redis_client, "optional_cache_client", redis_client
                 )
+                if cache_client is not None:
+                    cache_client.setex(
+                        redis_key,
+                        TrackingService.LOCATION_TTL_SECONDS,
+                        json.dumps(location_update)
+                    )
             except Exception as redis_error:
                 current_app.logger.warning(f"Redis unavailable during location update: {redis_error}")
 
@@ -169,7 +173,8 @@ class TrackingService:
                 # public_ref resolved above for the history append; reuse it.
                 if public_ref is not None:
                     publish_location_event(
-                        redis_client, entity_type, public_ref,
+                        getattr(redis_client, "optional_cache_client", redis_client),
+                        entity_type, public_ref,
                         build_location_event(entity_type, public_ref,
                                              location_update))
             except Exception as publish_error:
@@ -215,7 +220,14 @@ class TrackingService:
             # fallback when Redis is unavailable, mirroring update_location)
             redis_key = f"{TrackingService.REDIS_PREFIX}:{entity_type}:{entity_id}"
             try:
-                location_json = redis_client.get(redis_key)
+                cache_client = getattr(
+                    redis_client, "optional_cache_client", redis_client
+                )
+                location_json = (
+                    cache_client.get(redis_key)
+                    if cache_client is not None
+                    else None
+                )
             except Exception as redis_error:
                 current_app.logger.warning(
                     f"Redis unavailable during location read: {redis_error}")
@@ -496,12 +508,17 @@ class TrackingService:
                 if distance is None or distance > radius_km:
                     continue
 
+                current_vehicle = driver.current_vehicle
                 driver_data = {
                     'driver_id': driver.id,
                     'driver_code': driver.driver_code,
                     'distance_km': distance,
                     'location': driver.last_location,
-                    'vehicle_class': driver.vehicle_classes[0] if driver.vehicle_classes else 'comfort',
+                    'vehicle_class': (
+                        current_vehicle.vehicle_class.value
+                        if current_vehicle and current_vehicle.vehicle_class
+                        else None
+                    ),
                     'rating': float(driver.average_rating) if driver.average_rating else 0.0
                 }
                 nearby_drivers.append(driver_data)

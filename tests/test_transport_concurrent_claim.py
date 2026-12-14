@@ -198,8 +198,17 @@ def _create_driver(app, label="drv"):
             compliance_status=ComplianceStatus.APPROVED,
             is_active=True, is_online=True, is_available=True,
             max_passenger_capacity=4, vehicle_classes=["comfort"],
+            service_types=["on_demand"],
         )
         db.session.add(dp)
+        db.session.flush()
+        # Normal offer acceptance now re-runs the canonical matchability
+        # gate, which requires a fresh canonical Driver location.
+        from app.transport.services.tracking_service import TrackingService
+        TrackingService.update_location(
+            "driver", dp.id,
+            {"latitude": 0.3476, "longitude": 32.5825},
+        )
         db.session.commit()
         return user_id, dp.id
 
@@ -214,6 +223,14 @@ def _create_vehicle(app, driver_id, label="v"):
             passenger_capacity=4, status="active", is_available=True,
         )
         db.session.add(v)
+        db.session.flush()
+        db.session.add(DriverVehicleHistory(
+            driver_id=driver_id,
+            vehicle_id=v.id,
+            assignment_reason="test_assignment_claim",
+            started_at=datetime.now(timezone.utc),
+            ended_at=None,
+        ))
         db.session.commit()
         return v.id
 
@@ -272,6 +289,15 @@ def _delete(app, *ids_and_types):
             authorize_deletion(db.session, actor="test-helper-cleanup")
 
         for model, oid in ids_and_types:
+            if model is DriverProfile:
+                DriverVehicleHistory.query.filter_by(driver_id=oid).delete(
+                    synchronize_session=False
+                )
+            elif model is Vehicle:
+                DriverVehicleHistory.query.filter_by(vehicle_id=oid).delete(
+                    synchronize_session=False
+                )
+        for model, oid in ids_and_types:
             obj = db.session.get(model, oid)
             if obj:
                 db.session.delete(obj)
@@ -279,6 +305,80 @@ def _delete(app, *ids_and_types):
 
 
 # =====================================================================
+
+
+# =====================================================================
+# Assignment source invariant: claim must match the current vehicle row
+# =====================================================================
+
+def test_claim_rejects_vehicle_without_active_driver_assignment(app):
+    passenger = _create_user(app, "unassigned_pax")
+    _driver_user, driver_id = _create_driver(app, "unassigned_driver")
+    assigned_vehicle_id = _create_vehicle(app, driver_id, "assigned")
+    with app.app_context():
+        unassigned = Vehicle(
+            owner_type="driver",
+            owner_id=driver_id,
+            license_plate=f"UG-NOASSIGN-{uuid.uuid4().hex[:6].upper()}",
+            make="Toyota",
+            model="Corolla",
+            year=2022,
+            vehicle_type="sedan",
+            vehicle_class=VehicleClass.COMFORT,
+            passenger_capacity=4,
+            status="active",
+            is_available=True,
+        )
+        db.session.add(unassigned)
+        db.session.commit()
+        unassigned_vehicle_id = unassigned.id
+    booking_id, booking_ref = _create_booking(app, passenger, "unassigned")
+
+    try:
+        with app.app_context():
+            with pytest.raises(DispatchClaimError) as caught:
+                AssignmentService.claim(booking_ref, driver_id, unassigned_vehicle_id)
+            assert caught.value.kind == "vehicle_unavailable"
+            assert _bk_field(app, booking_id, "status") == BookingStatus.CONFIRMED
+    finally:
+        _delete(
+            app,
+            (Booking, booking_id),
+            (DriverProfile, driver_id),
+            (Vehicle, assigned_vehicle_id),
+            (Vehicle, unassigned_vehicle_id),
+        )
+
+
+def test_claim_rejects_driver_that_went_offline_after_offer(app):
+    passenger = _create_user(app, "offline_claim_pax")
+    driver_user, driver_id = _create_driver(app, "offline_claim")
+    vehicle_id = _create_vehicle(app, driver_id, "offline_claim")
+    booking_id, booking_ref = _create_booking(app, passenger, "offline_claim")
+
+    try:
+        with app.app_context():
+            driver = db.session.get(DriverProfile, driver_id)
+            driver.is_online = False
+            db.session.commit()
+            with pytest.raises(DispatchClaimError) as caught:
+                AssignmentService.claim(booking_ref, driver_id, vehicle_id)
+            assert caught.value.kind == "driver_unavailable"
+            booking = db.session.get(Booking, booking_id)
+            assert booking.status == BookingStatus.CONFIRMED
+            assert booking.assigned_driver_id is None
+            assert booking.assigned_vehicle_id is None
+    finally:
+        _delete(
+            app,
+            (Booking, booking_id),
+            (DriverProfile, driver_id),
+            (Vehicle, vehicle_id),
+        )
+        from app.identity.models.user import User
+        _delete(app, (User, driver_user), (User, passenger))
+
+
 # T1: Two drivers race for one CONFIRMED booking
 # =====================================================================
 
@@ -740,14 +840,19 @@ def _make_matchable_driver(app, label="mch"):
             'updated_at': datetime.now(timezone.utc).isoformat(),
         }
         driver.location_updated_at = datetime.now(timezone.utc)
-        history = DriverVehicleHistory(
+        # _create_vehicle already creates the unique active assignment.
+        # Reuse that canonical row instead of inserting a duplicate history
+        # record for the same driver/vehicle pair.
+        history = DriverVehicleHistory.query.filter_by(
             driver_id=driver_id,
             vehicle_id=veh_id,
-            assignment_reason="test_dispatch",
-            started_at=datetime.now(timezone.utc),
             ended_at=None,
-        )
-        db.session.add(history)
+            is_deleted=False,
+        ).one_or_none()
+        if history is None:
+            raise AssertionError(
+                "The matchable-driver fixture must have one active vehicle assignment."
+            )
         db.session.commit()
         hist_id = history.id
     return user_id, driver_id, veh_id, hist_id

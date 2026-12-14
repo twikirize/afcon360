@@ -134,11 +134,50 @@ def _sqla_after_cursor_execute(conn, cursor, statement, parameters, context, exe
 
 
 def _sqla_handle_error(exception_context):
+    """
+    Handle SQLAlchemy errors with automatic PostgreSQL connection recovery.
+    
+    When PostgreSQL closes the connection unexpectedly (e.g., server restart,
+    idle timeout, network partition), SQLAlchemy raises an OperationalError.
+    This handler attempts to invalidate the stale connection so the pool
+    creates a fresh one on the next checkout.
+    """
     if not has_request_context():
         return
     if hasattr(g, 'query_start') and g.query_start:
-        # Pop only the matching entry (LIFO) - don't clear entire stack
         g.query_start.pop()
+    
+    # Attempt connection recovery for PostgreSQL OperationalErrors
+    from sqlalchemy.exc import OperationalError, DisconnectionError
+    from sqlalchemy import event
+    from app.extensions import db
+    
+    exc = exception_context.original_exception
+    if exc is None:
+        exc = exception_context.chained_exception
+    
+    if isinstance(exc, (OperationalError, DisconnectionError)):
+        # Common PostgreSQL error codes for connection loss
+        error_msg = str(exc).lower()
+        if any(code in error_msg for code in [
+            'server closed the connection',
+            'connection lost',
+            'connection reset',
+            'connection refused',
+            'connection timed out',
+            'ssl connection has been closed',
+            'terminating connection',
+            'could not receive data from server',
+            'could not send data to server',
+            'lost connection',
+        ]):
+            # Invalidate all connections in the pool so new ones are created
+            try:
+                engine = db.engine
+                if engine and hasattr(engine, 'pool'):
+                    engine.pool.invalidate()
+            except Exception:
+                pass  # Best effort - don't mask original error
 
 
 def configure_logging():
@@ -312,7 +351,9 @@ def publish_csp_strict_changed():
     """Notify all workers to re-read the flag. Silent no-op, never raises."""
     try:
         from app.extensions import redis_client
-        redis_client.publish(CSP_STRICT_CHANNEL, "CSP_STRICT_ENFORCE")
+        client = getattr(redis_client, "optional_cache_client", redis_client)
+        if client is not None:
+            client.publish(CSP_STRICT_CHANNEL, "CSP_STRICT_ENFORCE")
     except Exception:
         pass
 
@@ -327,7 +368,10 @@ def _subscribe_csp_strict_changes(app):
         if os.getenv("DISABLE_REDIS", "false").lower() in ("1", "true", "yes"):
             return
         from app.extensions import redis_client
-        pubsub = redis_client.pubsub()
+        client = getattr(redis_client, "optional_cache_client", redis_client)
+        if client is None:
+            return
+        pubsub = client.pubsub()
         pubsub.subscribe(CSP_STRICT_CHANNEL)
 
         def _listen():
@@ -346,31 +390,6 @@ def _subscribe_csp_strict_changes(app):
         thread.start()
     except Exception:
         pass
-
-
-def require_redis(url: str, purpose: str, existing_client=None):
-    """
-    Ensure Redis is available before starting the app.
-    Never raises RuntimeError – always falls back to None and logs error.
-    """
-    if existing_client:
-        try:
-            existing_client.ping()
-            return existing_client
-        except Exception:
-            pass
-
-    if not REDIS_AVAILABLE:
-        logging.warning(f"Redis not available for {purpose} - using fallback")
-        return None
-
-    try:
-        client = redis.Redis.from_url(url, decode_responses=False, socket_connect_timeout=1, socket_timeout=1)
-        client.ping()
-        return client
-    except Exception as e:
-        logging.error(f"Redis not available for {purpose}. Error: {e}")
-        return None
 
 
 def _socketio_async_mode() -> str:
@@ -433,13 +452,30 @@ def _redis_queue_allowed(async_mode=None) -> bool:
 
 
 def _database_name_for_display(uri):
-    """Return only the database name; never expose credentials or host details."""
+    """Return database name + host; never expose credentials."""
     if not uri:
         return "not configured"
     try:
-        return make_url(uri).database or "not specified"
+        parsed = make_url(uri)
+        db = parsed.database or "not specified"
+        host = parsed.host or "not specified"
+        return f"{db} @ {host}"
     except Exception:
         return "unparseable connection URL"
+
+
+def _get_actual_database_name(app):
+    """Query PostgreSQL for the actual connected database name."""
+    try:
+        with app.app_context():
+            from app.extensions import db
+            from sqlalchemy import text
+            result = db.session.execute(text('SELECT current_database()')).scalar()
+            if result:
+                return result
+    except Exception:
+        pass
+    return None
 
 
 def _resolve_startup_binding(app):
@@ -454,11 +490,12 @@ def _resolve_startup_binding(app):
 
     host = os.getenv("FLASK_HOST", "").strip()
     if not host:
-        allow_lan_debug = os.getenv("ALLOW_LAN_DEBUG", "").strip().lower() in ("1", "true", "yes")
-        if debug and not allow_lan_debug:
-            host = "127.0.0.1"
+        if ssl_enabled:
+            host = "0.0.0.0"
+        elif os.getenv("ALLOW_LAN_DEBUG", "").strip().lower() in ("1", "true", "yes"):
+            host = "0.0.0.0"
         else:
-            host = "0.0.0.0" if ssl_enabled else "127.0.0.1"
+            host = "127.0.0.1"
 
     try:
         port = int(os.getenv("FLASK_PORT", "5000"))
@@ -509,7 +546,14 @@ def _log_startup_configuration(app, project_root, redis_url, redis_ready):
     startup_log.info(f"  FLASK_ENV:     {flask_env}")
     startup_log.info(f"  Configuration: {env_file_label}")
     startup_log.info("Resolved configuration")
-    startup_log.info(f"  Database:      {_database_name_for_display(app.config.get('SQLALCHEMY_DATABASE_URI'))}")
+    db_uri = app.config.get('SQLALCHEMY_DATABASE_URI')
+    db_display = _database_name_for_display(db_uri)
+    db_source = "DATABASE_URL" if os.getenv("DATABASE_URL") else "DB_HOST/DB_NAME components"
+    actual_db = _get_actual_database_name(app)
+    if actual_db and actual_db != db_display.split(' @ ')[0]:
+        startup_log.info(f"  Database:      {db_display}  (via {db_source} in {env_file_label}) | Connected to: {actual_db}")
+    else:
+        startup_log.info(f"  Database:      {db_display}  (via {db_source} in {env_file_label})")
     startup_log.info(f"  Redis:         {redis_label}")
     startup_log.info(f"  Debug:         {debug}")
     startup_log.info(f"  Host:          {host}")
@@ -522,7 +566,7 @@ def create_app(config_object=None) -> Flask:
     Application factory pattern.
     """
     start_time = time.time()
-    if config_object is None and os.getenv('FLASK_ENV') == 'testing':
+    if config_object is None and os.getenv('APP_ENV') == 'testing':
         from app.config import TestingConfig
         config_object = TestingConfig
 
@@ -606,6 +650,28 @@ def create_app(config_object=None) -> Flask:
     # held only in memory and are never written to logs or application config.
     register_environment_secrets()
     register_secret_mapping(app.config)
+
+    # Trust reverse-proxy headers only when explicitly enabled. Without this,
+    # an app behind TLS termination sees "http" and request.remote_addr is the
+    # proxy container IP (which collapses per-client logic and rate limits).
+    if os.getenv("PROXY_FIX_ENABLED", "false").strip().lower() in (
+        "true", "1", "yes", "on",
+    ):
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        def _proxy_hops(name, default):
+            try:
+                return max(0, int(os.getenv(name, str(default))))
+            except (TypeError, ValueError):
+                return default
+
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=_proxy_hops("PROXY_FIX_X_FOR", 1),
+            x_proto=_proxy_hops("PROXY_FIX_X_PROTO", 1),
+            x_host=_proxy_hops("PROXY_FIX_X_HOST", 1),
+            x_port=_proxy_hops("PROXY_FIX_X_PORT", 0),
+        )
 
     # -------------------------------------------------------------------------
     # ENCRYPTION KEY GUARD — fail closed in Docker/production before any
@@ -694,37 +760,42 @@ def create_app(config_object=None) -> Flask:
 
     from app.extensions import limiter, cache, redis_client
 
-    # Prove the shared Redis endpoint is reachable before using it for any
-    # production state. Docker/prod must never silently fall back to
-    # process-local rate limits, filesystem sessions, or SimpleCache.
-    _redis_available_for_cache = False
+    # Prove the shared Redis endpoint is reachable before using it for
+    # production state. A deployed process must not fail to boot merely
+    # because Redis is temporarily down: the resilient cache, session
+    # interface, and Flask-Limiter in-memory fallback below keep serving.
+    redis_startup_ok = False
     redis_runtime_client = None
     if REDIS_AVAILABLE:
         try:
             redis_client.configure(redis_url)
-            redis_runtime_client = redis_client.client  # creates client and pings
-            redis_runtime_client.ping()
+            # Short-timeout client: no startup ping, no 5s block per request.
+            redis_runtime_client = redis_client.optional_cache_client
+            if redis_runtime_client is not None:
+                try:
+                    redis_runtime_client.ping()
+                    redis_startup_ok = True
+                except Exception as exc:
+                    logger.warning(
+                        "Shared Redis is unreachable at startup; resilient "
+                        "cache/session fallbacks are active: %s",
+                        exc,
+                    )
             cache.config.update({
-                "CACHE_TYPE": "RedisCache",
+                "CACHE_TYPE": "app.utils.resilient_cache.FallbackRedisCache",
                 "CACHE_REDIS_URL": redis_url,
-                "CACHE_DEFAULT_TIMEOUT": 300
+                "CACHE_DEFAULT_TIMEOUT": 300,
             })
-            _redis_available_for_cache = True
         except Exception as exc:
-            if deployed_runtime:
-                raise RuntimeError(
-                    "Required shared Redis is unavailable; refusing to start "
-                    "a deployed AFCON360 worker with local-state fallbacks."
-                ) from exc
-            cache.config.update({"CACHE_TYPE": "SimpleCache"})
             logger.warning(
-                "Redis cache configuration failed in local development; using SimpleCache"
+                "Redis cache configuration failed; using process-local cache: %s",
+                exc,
             )
+            cache.config.update({"CACHE_TYPE": "SimpleCache"})
     else:
-        if deployed_runtime:
-            raise RuntimeError(
-                "The Redis Python client is required for a deployed AFCON360 process."
-            )
+        logger.warning(
+            "Redis Python client unavailable; cache and sessions use local fallbacks"
+        )
         cache.config.update({"CACHE_TYPE": "SimpleCache"})
 
     # Deployment mode, not Flask DEBUG, determines whether local process
@@ -736,19 +807,12 @@ def create_app(config_object=None) -> Flask:
     )
     limiter.storage_uri = app.config["RATELIMIT_STORAGE_URI"]
 
-    # Reuse the connection already proven above for server-side sessions.
+    # Reuse the short-timeout client configured above for server-side sessions.
     redis_session_client = redis_runtime_client
-    if not redis_session_client:
-        redis_session_client = require_redis(redis_url, "sessions")
 
-    if deployed_runtime and not redis_session_client:
-        raise RuntimeError(
-            "Required Redis session storage is unavailable; refusing to start "
-            "a deployed AFCON360 worker with filesystem-session fallback."
-        )
     if deployed_runtime and not FLASK_SESSION_AVAILABLE:
         raise RuntimeError(
-            "Flask-Session is required for deployed AFCON360 server-side Redis sessions."
+            "Flask-Session is required for deployed AFCON360 server-side sessions."
         )
 
     # Configuration is fully resolved at this point; report it before the
@@ -797,22 +861,61 @@ def create_app(config_object=None) -> Flask:
         if not observability_enabled:
             logger.info("ℹ️ Observability disabled via OBSERVABILITY_ENABLED flag")
 
-    if REDIS_AVAILABLE and redis_session_client and FLASK_SESSION_AVAILABLE:
+    if redis_session_client and FLASK_SESSION_AVAILABLE:
+        from app.utils.resilient_sessions import ResilientRedisSessionInterface
+
         app.config["SESSION_TYPE"] = "redis"
         app.config["SESSION_REDIS"] = redis_session_client
-        Session(app)
+        app.session_interface = ResilientRedisSessionInterface(
+            app,
+            client=redis_session_client,
+            key_prefix=app.config.get("SESSION_KEY_PREFIX", "session:"),
+            use_signer=app.config.get("SESSION_USE_SIGNER", False),
+            permanent=app.config.get("SESSION_PERMANENT", True),
+            sid_length=app.config.get("SESSION_ID_LENGTH", 32),
+            serialization_format=app.config.get(
+                "SESSION_SERIALIZATION_FORMAT", "msgpack"
+            ),
+            cache_dir=app.config.get("SESSION_FILE_DIR"),
+        )
     elif FLASK_SESSION_AVAILABLE:
         app.config["SESSION_TYPE"] = "filesystem"
         Session(app)
-        logging.warning("Using filesystem sessions - Redis not available")
+        logging.warning(
+            "Using filesystem sessions - Redis client is not available"
+        )
 
-    if _redis_available_for_cache:
-        cache.init_app(app, config={"CACHE_TYPE": "RedisCache", "CACHE_REDIS_URL": redis_url})
-    else:
-        cache.init_app(app, config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(
+        app,
+        config={
+            "CACHE_TYPE": "app.utils.resilient_cache.FallbackRedisCache",
+            "CACHE_REDIS_URL": redis_url,
+            "CACHE_DEFAULT_TIMEOUT": 300,
+        },
+    )
 
     # Initialize limiter with app
     limiter.init_app(app)
+
+    # Deployed runtimes keep rate limiting available when Redis is unavailable.
+    # This must run after init_app because init_app constructs the storage and
+    # strategy from RATELIMIT_STORAGE_URI, replacing anything set earlier.
+    if not _is_dev:
+        try:
+            from app.utils.resilient_rate_limiter import install_fallback_storage
+
+            install_fallback_storage(
+                limiter,
+                redis_url,
+                "memory://",
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
+            )
+            logger.info("Rate limiter initialized with Redis fallback to in-memory")
+        except Exception as exc:
+            logger.warning(
+                "Rate limiter fallback storage failed; using direct Redis: %s", exc
+            )
 
     # Rate-limit exemptions for high-frequency authenticated endpoints
     # These are the app's heartbeat — already authenticated, must not be throttled
@@ -1217,7 +1320,10 @@ def create_app(config_object=None) -> Flask:
         # emit blocks for several seconds retrying, and the production
         # console handler can recursively log those retries. Without a
         # message queue Flask-SocketIO still works in single-process mode.
-        socketio_message_queue = app.config.get('REDIS_URL') if redis_session_client else None
+        socketio_client_manager = None
+        socketio_message_queue = (
+            app.config.get('REDIS_URL') if redis_startup_ok else None
+        )
         if not socketio_message_queue:
             logger.warning(
                 "🔌 Socket.IO Redis message queue unavailable; "
@@ -1231,8 +1337,11 @@ def create_app(config_object=None) -> Flask:
                 "process; cross-worker emit fan-out is tracked separately.",
                 _socketio_async_mode(),
             )
-            socketio_message_queue = None
-        socketio.init_app(app, message_queue=socketio_message_queue)
+        else:
+            from app.utils.resilient_socketio import ResilientRedisManager
+
+            socketio_client_manager = ResilientRedisManager(socketio_message_queue)
+        socketio.init_app(app, client_manager=socketio_client_manager)
     else:
         logger.info("🔌 Socket.IO disabled for this process; skipping init_app and Redis message queue")
 
@@ -1760,6 +1869,8 @@ def create_app(config_object=None) -> Flask:
         app.register_blueprint(event_favorites_api_bp)
 
     if auth_kyc_bp:
+        app.register_blueprint(auth_kyc_bp)
+
         def _auth_kyc_upload_alias():
             return redirect(url_for('auth_kyc.overview'))
 
@@ -1937,6 +2048,48 @@ def create_app(config_object=None) -> Flask:
         app.logger.info("✅ CSP status routes registered")
     except Exception as e:
         app.logger.error(f"❌ Failed to register CSP routes: {e}")
+
+    # Health check endpoints (for mobile app auto-configuration)
+    try:
+        from app.api.health import health_bp
+        app.register_blueprint(health_bp)
+        app.logger.info("✅ Health check endpoints registered")
+    except Exception as e:
+        app.logger.error(f"❌ Failed to register health check endpoints: {e}")
+
+    # Redis health check endpoints (circuit breaker status, fallback status)
+    try:
+        from app.utils.redis_health import redis_health_bp
+        app.register_blueprint(redis_health_bp)
+        app.logger.info("✅ Redis health check endpoints registered")
+    except Exception as e:
+        app.logger.error(f"❌ Failed to register Redis health endpoints: {e}")
+
+    # DEVELOPMENT-ONLY — DO NOT SHIP IN PRODUCTION: mobile LAN/USB server discovery.
+    # Require an explicit local/test environment AND the shared deployed-runtime
+    # guard. Unknown environments (including staging) remain disabled.
+    discovery_app_env = str(
+        app.config.get("APP_ENV") or os.getenv("APP_ENV", "")
+    ).strip().lower()
+    discovery_flask_env = str(
+        app.config.get("FLASK_ENV") or os.getenv("FLASK_ENV", "")
+    ).strip().lower()
+    development_discovery_allowed = (
+        discovery_app_env in {"local", "development", "testing", "phone-preview"}
+        or (
+            not discovery_app_env
+            and discovery_flask_env in {"development", "testing"}
+        )
+    )
+    if development_discovery_allowed and not deployed_runtime:
+        try:
+            from app.api.discovery import discovery_bp
+            app.register_blueprint(discovery_bp)
+            app.logger.info("✅ Development-only discovery endpoints registered")
+        except Exception as e:
+            app.logger.error(f"❌ Failed to register development-only discovery endpoints: {e}")
+    else:
+        app.logger.info("⏭ Development-only discovery endpoints skipped in deployed runtime")
 
     # JSON PIN API
     try:
@@ -2856,15 +3009,32 @@ def create_app(config_object=None) -> Flask:
         """Public account-deletion resource required by mobile store policies.
 
         GET explains the process and links to sign-in. POST requires an
-        authenticated owner, recent password proof, and MFA where enrolled.
+        authenticated owner, recent password proof, MFA where enrolled, and
+        acknowledgement of every closure notice.
         """
         from flask_login import current_user, logout_user
         from flask import flash, session
+
+        from app.auth.account_deletion_service import (
+            REQUIRED_ACKNOWLEDGEMENTS,
+            _grace_days,
+        )
+
+        def _render_form(status_code=200, error=None):
+            return render_template(
+                'mobile_apps/delete-account.html',
+                acknowledgements=REQUIRED_ACKNOWLEDGEMENTS,
+                grace_days=_grace_days(),
+            ), status_code
 
         if request.method == 'POST' and not current_user.is_authenticated:
             return redirect(url_for('auth.login', next=request.url))
 
         if request.method == 'POST':
+            acknowledgements = {
+                key: request.form.get(key) == 'on'
+                for key in REQUIRED_ACKNOWLEDGEMENTS
+            }
             try:
                 from app.auth.account_deletion_service import (
                     AccountDeletionError,
@@ -2877,22 +3047,57 @@ def create_app(config_object=None) -> Flask:
                     mfa_code=(request.form.get('mfa_code') or '').strip(),
                     ip_address=request.remote_addr,
                     user_agent=request.headers.get('User-Agent'),
+                    acknowledgements=acknowledgements,
+                    surface='web',
                 )
             except AccountDeletionError as exc:
                 flash(exc.message, 'danger')
-                return render_template('mobile_apps/delete-account.html'), exc.status_code
+                return _render_form(exc.status_code)
             except Exception:
                 db.session.rollback()
                 current_app.logger.exception("Website account deletion service failed")
                 flash("AFCON360 could not complete the request. Please try again or contact support.", "danger")
-                return render_template('mobile_apps/delete-account.html'), 503
+                return _render_form(503)
 
             logout_user()
             session.clear()
-            flash(result.get("message") or "Your account deletion request was completed.", "success")
-            return redirect(url_for('mobile_apps_delete_account'))
+            return render_template(
+                'mobile_apps/delete-account-scheduled.html',
+                result=result,
+            )
 
-        return render_template('mobile_apps/delete-account.html')
+        return _render_form()
+
+    @app.route(
+        '/delete-account/cancel/<token>',
+        methods=['GET', 'POST'],
+        endpoint='account_closure_cancel',
+    )
+    def account_closure_cancel(token):
+        """Cancel a pending closure from the signed grace-period link."""
+        from flask import flash
+
+        from app.auth.account_deletion_service import (
+            AccountDeletionError,
+            cancel_account_closure,
+        )
+
+        if request.method == 'POST':
+            try:
+                result = cancel_account_closure(token)
+            except AccountDeletionError as exc:
+                return render_template(
+                    'mobile_apps/delete-account-cancel.html',
+                    token=token,
+                    error=exc.message,
+                ), exc.status_code
+            flash(result.get('message') or 'Your account closure was cancelled.', 'success')
+            return redirect(url_for('auth.login'))
+
+        return render_template(
+            'mobile_apps/delete-account-cancel.html',
+            token=token,
+        )
 
     @app.route('/api/csrf-token', methods=['GET'])
     @csrf.exempt
@@ -3091,15 +3296,6 @@ def create_app(config_object=None) -> Flask:
     except Exception as e:
         app.logger.error(f"❌ Failed to register module API blueprint: {e}")
 
-    try:
-        from app.api.health import health_bp
-        app.register_blueprint(health_bp)
-        app.logger.info("✅ Health API blueprint registered")
-    except ImportError:
-        app.logger.warning("Health API blueprint not found – skipping")
-    except Exception as e:
-        app.logger.error(f"❌ Failed to register health API blueprint: {e}")
-
     # ------------------------------------------------------------------
     # Module reload middleware for instant toggle effect
     # ------------------------------------------------------------------
@@ -3210,6 +3406,15 @@ def create_app(config_object=None) -> Flask:
     @app.route('/favicon.ico')
     def favicon():
         return redirect(url_for('static', filename='favicon.svg'))
+
+    # Durable Redis/Celery outage fallback: one bounded poller thread per
+    # process executes notification jobs stored in the existing outbox table.
+    try:
+        from app.utils.durable_jobs import start_durable_job_poller
+
+        start_durable_job_poller(app)
+    except Exception as exc:
+        logger.warning("Durable job poller not started: %s", exc)
 
     # Celery CLI tasks bind lazily through the shared worker context helper.
 

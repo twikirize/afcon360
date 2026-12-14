@@ -30,7 +30,7 @@ def dashboard():
     # Get users needing assistance (unverified for more than 3 days)
     three_days_ago = datetime.now(timezone.utc) - timedelta(days=3)
     unverified_users = User.query.filter(
-        User.is_verified == False,
+        User.email_verified_at.is_(None),
         User.created_at <= three_days_ago
     ).order_by(User.created_at.desc()).limit(10).all()
 

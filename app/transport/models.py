@@ -264,7 +264,9 @@ class DriverProfile(TransportBase, AuditMixin):
 
     # Capabilities and preferences
     languages_spoken = db.Column(JSONB, default=lambda: ['en'], nullable=False)
-    vehicle_classes = db.Column(JSONB, default=lambda: ['comfort'], nullable=False)
+    # Deprecated: the assigned Vehicle is the sole authority for the driver's
+    # vehicle class. Retained for compatibility; new profiles default to [].
+    vehicle_classes = db.Column(JSONB, default=lambda: [], nullable=False)
     service_types = db.Column(JSONB, default=lambda: ['on_demand'], nullable=False)
 
     operational_zones = db.Column(JSONB, default=lambda: [], nullable=False)
@@ -680,9 +682,14 @@ class Vehicle(TransportBase):
     maintenance_status = db.Column(db.String(20), default='ok')
 
     # Status
-    status = db.Column(db.String(20), default='active', nullable=False)
+    status = db.Column(db.String(20), default='pending', nullable=False)
     is_available = db.Column(db.Boolean, default=True, nullable=False, index=True)
     is_reserved = db.Column(db.Boolean, default=False, nullable=False)
+
+    # Clarification / resubmission tracking
+    clarification_reason = db.Column(db.Text, nullable=True)
+    clarification_requested_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    clarification_requested_by = db.Column(db.BigInteger, db.ForeignKey('users.id'), nullable=True)
 
     # Current assignment
     current_booking_id = db.Column(db.BigInteger) #Removed the foreign key db.ForeignKey("transport_bookings.id"))
@@ -1782,10 +1789,14 @@ class Rating(TransportBase):
 
     @property
     def requires_safety_review(self):
-        """Check if rating requires safety review"""
+        """Check if rating requires safety review
+
+        aspect ratings are optional, so safety_rating may be NULL: a missing
+        score must not raise (None <= 2) and must not silently demand review.
+        """
         return (
                 self.safety_concern_reported or
-                self.safety_rating <= 2 or
+                (self.safety_rating is not None and self.safety_rating <= 2) or
                 not self.felt_safe
         )
 
@@ -2461,6 +2472,18 @@ def init_transport_settings():
             'data_type': 'boolean',
             'default_value': True,
             'requires_permission': 'provider:verify'
+        },
+        {
+            'key': 'require_vehicle_verification_for_go_live',
+            'value': False,  # OFF until vehicle registration requirements are finalised
+            'name': 'Vehicle Verification for Go-Live',
+            'description': 'Require the assigned vehicle to be insurance-verified and roadworthy before a driver can go online',
+            'category': 'provider',
+            'subcategory': 'verification',
+            'data_type': 'boolean',
+            'default_value': False,
+            'is_public': False,
+            'requires_permission': 'transport.settings'
         },
         {
             'key': 'auto_approve_providers',

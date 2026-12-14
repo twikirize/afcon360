@@ -315,7 +315,7 @@
                   <input type="checkbox" name="user_ids" value="{{ user.public_id }}" class="user-checkbox">
                 </td>
                 <td class="user-col-id"><span class="mono" style="font-size:11px">{{ user.public_id }}</span></td>
-                <td><a href="{{ url_for('admin.view_user_by_username', username=user.username) }}">{{ user.username or '-' }}</a></td>
+                <td>{% if user.username %}<a href="{{ url_for('admin.view_user_by_username', username=user.username) }}">{{ user.username }}</a>{% else %}<a href="{{ url_for('admin.view_user', user_id=user.public_id) }}">-</a>{% endif %}</td>
                 <td>{{ user.email or '-' }}</td>
                 <td class="role-cell">
                   {% set roles_list = user_roles_map.get(user.public_id, []) %}

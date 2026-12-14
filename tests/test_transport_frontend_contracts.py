@@ -86,6 +86,13 @@ def test_rider_progress_includes_no_show_and_dispute_states():
     assert "No-show" in sync
     assert "Disputed — under review" in sync
 
+
+def test_completed_trip_hides_the_live_driver_tracking_card():
+    sync = _read("static/js/modules/transport/rider_status_sync.js")
+    assert "status === 'completed' ? 'Trip Completed'" in sync
+    assert "if (serverCard) serverCard.style.display = 'none';" in sync
+    assert "if (serverCard) serverCard.style.display = '';" in sync
+
 def test_driver_dashboard_map_uses_shared_geo_renderer_without_duplicate_publisher():
     template = _read("templates/transport/driver/driver_dashboard.html")
     route = _read("app/transport/routes.py")

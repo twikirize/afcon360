@@ -22,7 +22,8 @@
       <div class="grid-2">
         <div class="form-group">
           <label class="form-label">License Plate <span class="req">*</span></label>
-          <input name="license_plate" class="form-control" required placeholder="e.g. UAX 123A" />
+          <input name="license_plate" id="license_plate" class="form-control" required placeholder="e.g. UAX 123A" autocomplete="off" />
+          <div id="license_plate_status" class="form-feedback" style="display:none; margin-top:4px;"></div>
         </div>
         <div class="form-group">
           <label class="form-label">Registration Number</label>
@@ -128,9 +129,96 @@
 
   <div class="page-actions">
     <a href="{{ safe_url('transport.vehicle_dashboard') }}" class="btn btn-secondary">Cancel</a>
-    <button type="submit" class="btn btn-primary">
+    <button type="submit" id="submit_vehicle" class="btn btn-primary">
       <i class="fa-solid fa-plus"></i> Submit Vehicle
     </button>
   </div>
 </form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+    const plateInput = document.getElementById('license_plate');
+    const statusDiv = document.getElementById('license_plate_status');
+    const submitBtn = document.getElementById('submit_vehicle');
+
+    if (!plateInput || !statusDiv) return;
+
+    let debounceTimer = null;
+    let lastCheckedPlate = '';
+
+    function showStatus(available, message) {
+        statusDiv.style.display = 'block';
+        statusDiv.className = 'form-feedback ' + (available ? 'text-success' : 'text-danger');
+        statusDiv.textContent = message;
+
+        if (!available) {
+            plateInput.classList.add('is-invalid');
+            plateInput.classList.remove('is-valid');
+            if (submitBtn) submitBtn.disabled = true;
+        } else {
+            plateInput.classList.remove('is-invalid');
+            plateInput.classList.add('is-valid');
+            if (submitBtn) submitBtn.disabled = false;
+        }
+    }
+
+    function checkPlate() {
+        const plate = plateInput.value.trim().toUpperCase();
+
+        if (plate.length < 3) {
+            statusDiv.style.display = 'none';
+            plateInput.classList.remove('is-invalid', 'is-valid');
+            if (submitBtn) submitBtn.disabled = false;
+            return;
+        }
+
+        if (plate === lastCheckedPlate) return;
+
+        statusDiv.style.display = 'block';
+        statusDiv.className = 'form-feedback text-muted';
+        statusDiv.textContent = 'Checking...';
+
+        fetch(`/transport/api/vehicle/check-plate?license_plate=${encodeURIComponent(plate)}`)
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    lastCheckedPlate = plate;
+                    showStatus(data.available, data.message);
+                } else {
+                    showStatus(true, 'Could not verify - proceeding anyway');
+                }
+            })
+            .catch(() => {
+                showStatus(true, 'Could not verify - proceeding anyway');
+            });
+    }
+
+    // Check on blur (when user leaves the field)
+    plateInput.addEventListener('blur', checkPlate);
+
+    // Also check after user stops typing for 500ms
+    plateInput.addEventListener('input', function() {
+        clearTimeout(debounceTimer);
+        plateInput.classList.remove('is-valid', 'is-invalid');
+        statusDiv.style.display = 'none';
+        if (submitBtn) submitBtn.disabled = false;
+
+        debounceTimer = setTimeout(checkPlate, 500);
+    });
+
+    // Prevent form submit if plate is known to be taken
+    const form = plateInput.closest('form');
+    if (form) {
+        form.addEventListener('submit', function(e) {
+            if (plateInput.classList.contains('is-invalid')) {
+                e.preventDefault();
+                alert('This license plate is already registered. Please use a different one.');
+                plateInput.focus();
+            }
+        });
+    }
+})();
+</script>
 {% endblock %}
