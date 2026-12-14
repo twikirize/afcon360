@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "space.pamoja.afcon360.driver.preview"
-USERNAME = os.environ.get("AFCON360_DRIVER_E2E_USERNAME", "native_e2e_driver")
+USERNAME = os.environ.get("AFCON360_DRIVER_E2E_USERNAME", "native-driver-e2e")
 PASSWORD = os.environ.get("AFCON360_DRIVER_E2E_PASSWORD", "DriverE2ePassword2026")
 DRIVER_CODE = "E2E-DRV01"
 EVIDENCE = Path(os.environ.get("AFCON360_DRIVER_E2E_EVIDENCE_DIR", "driver-e2e-evidence"))
