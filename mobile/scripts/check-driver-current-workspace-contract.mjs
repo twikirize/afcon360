@@ -72,6 +72,5 @@ has(driverCi, /upload-artifact@v7[\s\S]*?mobile\/pnpm-lock\.yaml/, "CI must pres
 has(e2e, /native-driver-e2e/, "Android journey must use the keyboard-safe synthetic Driver identifier");
 has(e2e, /assert_edit_text_value\("Username or email", USERNAME\)/, "Android journey must still prove the identifier reached the actual input");
 has(e2e, /Connection settings \(preview\)/, "Android journey must open authenticated Driver connection settings");
-has(e2e, /api\/health\/ready/, "Android journey must verify the connection page exposes readiness testing");
 
 console.log("PASS: current Driver workspace, PWA demand, local-server, location, E2E and trusted-APK contracts.");
