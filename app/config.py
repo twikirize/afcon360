@@ -324,6 +324,11 @@ class Config:
     PERMANENT_SESSION_LIFETIME = timedelta(hours=12)
     #SESSION_USE_SIGNER       = True
     SESSION_COOKIE_HTTPONLY  = True
+    SESSION_COOKIE_NAME      = os.getenv("SESSION_COOKIE_NAME", "session")
+    # Blank means a host-only cookie. Set a leading-dot domain only when the
+    # same login must be shared across a host and its subdomains.
+    SESSION_COOKIE_DOMAIN    = os.getenv("SESSION_COOKIE_DOMAIN") or None
+    SESSION_COOKIE_PATH      = os.getenv("SESSION_COOKIE_PATH", "/")
     SESSION_COOKIE_SAMESITE  = os.getenv("SESSION_COOKIE_SAMESITE", "Strict")
     SESSION_COOKIE_SECURE    = os.getenv("SESSION_COOKIE_SECURE", "true").lower() == "true"
     SESSION_SERIALIZER       = "json"
