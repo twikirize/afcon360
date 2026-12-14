@@ -70,6 +70,8 @@ has(apkWorkflow, /mobile\/apps\/driver\/app\/\*\*/, "Driver screen changes must 
 has(apkWorkflow, /mobile\/apps\/driver\/src\/\*\*/, "Driver service/component changes must trigger a fresh trusted APK build");
 const driverCi = read("../.github/workflows/mobile-driver-ci.yml");
 has(driverCi, /upload-artifact@v7[\s\S]*?mobile\/pnpm-lock\.yaml/, "CI must preserve the resolved workspace lockfile for a reproducible release install");
+has(driverCi, /Verify isolated Driver local development-client identity[\s\S]*?afcon360-driver-preview-dev[\s\S]*?driver-development/, "CI must validate the isolated Driver Metro development-client identity and channel");
+has(driverCi, /http:\/\/127\.0\.0\.1:5000/, "CI must validate the Driver development client USB loopback API origin");
 
 has(notifications, /new Map\(\(response\.data\.items \?\? \[\]\)\.map\(item => \[item\.notification_ref, item\]\)\)/, "Notification retries must not render the same stable notification reference twice");
 
