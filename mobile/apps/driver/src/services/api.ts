@@ -37,6 +37,9 @@ const store: SecureTokenStore = {
 export const authClient = new MobileAuthClient({
   client: "driver",
   store,
+  // Keep the Expo manifest origin as the deterministic cold-start default;
+  // a SecureStore preview selection still takes precedence.
+  baseUrl: DEFAULT_API_BASE_URL,
   deviceName: "AFCON360 Driver",
   getBaseUrl: async () => (await SecureStore.getItemAsync(API_BASE_URL_KEY)) ?? undefined,
   allowPrivateHttp: SERVER_SELECTION_ENABLED
@@ -70,8 +73,13 @@ export function normalizePreviewApiBaseUrl(value: string): string {
     throw new Error("Enter only the server origin. Do not include a username, password, path, query or fragment.");
   }
   if (parsed.protocol === "http:") {
-    if (!isPrivateIpv4(parsed.hostname) || parsed.port !== "5000") {
-      throw new Error("For laptop staging, use a private Wi-Fi IPv4 address with port 5000, for example http://192.168.60.214:5000.");
+    // USB development uses adb reverse: phone loopback is forwarded to the
+    // laptop's 127.0.0.1:5000. This remains preview-only and port-bound.
+    const isUsbLoopback =
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") &&
+      parsed.port === "5000";
+    if (!isUsbLoopback && (!isPrivateIpv4(parsed.hostname) || parsed.port !== "5000")) {
+      throw new Error("For laptop Wi-Fi/hotspot staging, use a private IPv4 address on port 5000. For USB debugging, use http://127.0.0.1:5000 after the ADB reverse tunnel is active.");
     }
   } else if (parsed.protocol !== "https:") {
     throw new Error("Use HTTPS for public servers.");
