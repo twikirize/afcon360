@@ -223,10 +223,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! -f pnpm-lock.yaml ]]; then
+          if [[ -s pnpm-lock.yaml ]]; then
+            pnpm install --frozen-lockfile
+          else
             echo "::warning::The Driver canonical currently has no committed mobile/pnpm-lock.yaml. CI will resolve from the manifests for this run; a committed reproducible lockfile remains a release-readiness requirement."
+            pnpm install --no-frozen-lockfile
           fi
-          pnpm install --no-frozen-lockfile
 
       - name: Upload the resolved Driver workspace lockfile for review
         if: success() && hashFiles('mobile/pnpm-lock.yaml') != ''
@@ -360,7 +362,15 @@ jobs:
 
       - name: Install workspace dependencies
         working-directory: mobile
-        run: pnpm install --no-frozen-lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s pnpm-lock.yaml ]]; then
+            pnpm install --frozen-lockfile
+          else
+            echo "::warning::No committed Driver workspace lockfile is available for shared compatibility; resolving from manifests for this run."
+            pnpm install --no-frozen-lockfile
+          fi
 
       - name: Save Driver pnpm package cache after shared compatibility install
         if: success() && steps.shared-driver-pnpm-cache.outputs.cache-hit != 'true'
@@ -443,7 +453,15 @@ jobs:
             afcon360-driver-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       - name: Install the tested Driver workspace before EAS config resolution
         working-directory: mobile
-        run: pnpm install --no-frozen-lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s pnpm-lock.yaml ]]; then
+            pnpm install --frozen-lockfile
+          else
+            echo "::warning::No committed Driver workspace lockfile is available for OTA config resolution; resolving from manifests for this run."
+            pnpm install --no-frozen-lockfile
+          fi
 
       - name: Save Driver pnpm package cache
         if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
