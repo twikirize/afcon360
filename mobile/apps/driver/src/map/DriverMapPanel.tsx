@@ -44,6 +44,14 @@ type GeocodeResponse = {
 };
 
 type Point = { latitude: number; longitude: number };
+type DemandFilter = "all" | "high" | "medium" | "low";
+
+const DEMAND_FILTERS: Array<{ value: DemandFilter; label: string; hint: string }> = [
+  { value: "all", label: "All", hint: "All demand zones" },
+  { value: "high", label: "High", hint: "10+ requests" },
+  { value: "medium", label: "Medium", hint: "6–9 requests" },
+  { value: "low", label: "Low", hint: "3–5 requests" }
+];
 
 function safeScriptJson(value: unknown) {
   return JSON.stringify(value)
@@ -116,12 +124,14 @@ function buildMapHtml(
     const point = cell.center;
     if (!point || !Number.isFinite(point.latitude) || !Number.isFinite(point.longitude)) return;
     const count = Number(cell.request_count) || 0;
+    if (!Number.isInteger(count) || count < 3) return;
+    const tone = count >= 10 ? "#dc2626" : count >= 6 ? "#ea580c" : "#d97706";
     const marker = L.circleMarker([point.latitude, point.longitude], {
       radius:Math.min(18, 7 + count),
-      color:"#9a4b00",
+      color:tone,
       weight:1,
-      fillColor:"#f3a63b",
-      fillOpacity:0.65
+      fillColor:tone,
+      fillOpacity:Math.min(0.36, 0.16 + (count / 40))
     }).addTo(map);
     addTextPopup(marker, count + " recent ride requests in this demand area");
   });
@@ -141,6 +151,7 @@ function buildMapHtml(
 export function DriverMapPanel() {
   const [config, setConfig] = useState<MapConfig | null>(null);
   const [cells, setCells] = useState<DemandCell[]>([]);
+  const [demandFilter, setDemandFilter] = useState<DemandFilter>("all");
   const [demandState, setDemandState] = useState("loading");
   const [mapError, setMapError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -222,9 +233,17 @@ export function DriverMapPanel() {
     }
   };
 
+  const filteredCells = useMemo(() => cells.filter(cell => {
+    const count = Number(cell.request_count);
+    if (demandFilter === "high") return count >= 10;
+    if (demandFilter === "medium") return count >= 6 && count <= 9;
+    if (demandFilter === "low") return count >= 3 && count <= 5;
+    return count >= 3;
+  }), [cells, demandFilter]);
+
   const html = useMemo(
-    () => config ? buildMapHtml(config, driverPoint, selectedPlace, cells) : undefined,
-    [config, driverPoint, selectedPlace, cells]
+    () => config ? buildMapHtml(config, driverPoint, selectedPlace, filteredCells) : undefined,
+    [config, driverPoint, selectedPlace, filteredCells]
   );
 
   return (
@@ -237,6 +256,39 @@ export function DriverMapPanel() {
             : demandState === "unavailable" ? "Demand unavailable"
             : "No recent demand"}
         </StatusPill>
+      </View>
+      <View style={{ gap:7 }}>
+        <Text style={{ color:palette.ink, fontSize:11, fontWeight:"800" }}>Recent demand intensity</Text>
+        <View style={{ flexDirection:"row", flexWrap:"wrap", gap:6 }}>
+          {DEMAND_FILTERS.map(option => {
+            const selected = demandFilter === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                accessibilityRole="button"
+                accessibilityLabel={option.hint}
+                accessibilityState={{ selected }}
+                onPress={() => setDemandFilter(option.value)}
+                style={{
+                  minWidth:66,
+                  paddingHorizontal:11,
+                  paddingVertical:9,
+                  borderRadius:10,
+                  borderWidth:1,
+                  borderColor:selected ? palette.green : palette.border,
+                  backgroundColor:selected ? palette.green : "#F5F8F5"
+                }}
+              >
+                <Text style={{ color:selected ? "#FFFFFF" : palette.ink, fontSize:11, fontWeight:"800", textAlign:"center" }}>
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={{ color:palette.muted, fontSize:10 }}>
+          Showing {filteredCells.length} of {cells.length} nearby zones · {DEMAND_FILTERS.find(item => item.value === demandFilter)?.hint} · last 24 hours
+        </Text>
       </View>
       <View style={{ flexDirection:"row", gap:8 }}>
         <TextInput
