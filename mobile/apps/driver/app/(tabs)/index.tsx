@@ -16,6 +16,7 @@ import { MobileAuthError } from "@afcon360/mobile-core";
 import { authClient } from "../../src/services/api";
 import { DriverMapPanel } from "../../src/map/DriverMapPanel";
 import { requestForegroundDriverLocation } from "../../src/location/permissions";
+import { useDriverLocationStatus } from "../../src/location/DriverLocationStatusContext";
 
 type DriverProfile = {
   driver_code: string;
@@ -95,6 +96,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
 
 export default function DriverHome() {
   const router = useRouter();
+  const { status: locationStatus } = useDriverLocationStatus();
   const [profile, setProfile] = useState<DriverProfile | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [activeTrip, setActiveTrip] = useState<ActiveTrip | null>(null);
@@ -421,6 +423,26 @@ export default function DriverHome() {
       </Panel>
 
       <DriverMapPanel />
+
+      <Panel>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <SectionTitle>Location sharing</SectionTitle>
+          <StatusPill tone={locationStatus.state === "published" ? "green" : locationStatus.state === "offline" || locationStatus.state === "paused" ? "neutral" : "gold"}>
+            {locationStatus.state === "published" ? "Updated" : locationStatus.state.replace(/_/g, " ")}
+          </StatusPill>
+        </View>
+        <Text style={{ color: palette.muted, fontSize: 12, lineHeight: 18 }}>
+          {locationStatus.message}
+        </Text>
+        {locationStatus.updatedAt ? (
+          <Text style={{ color: palette.muted, fontSize: 10 }}>
+            Last accepted GPS observation: {new Date(locationStatus.updatedAt).toLocaleTimeString()}
+          </Text>
+        ) : null}
+        <Text style={{ color: palette.muted, fontSize: 10, lineHeight: 15 }}>
+          Location is permission-gated and shared only while the app is in the foreground. AFCON360 Transport remains authoritative for location freshness and dispatch eligibility.
+        </Text>
+      </Panel>
 
       <Panel>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>

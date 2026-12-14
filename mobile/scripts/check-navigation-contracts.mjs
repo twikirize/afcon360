@@ -17,6 +17,13 @@ const approved = [
   ["apps/user/app/(tabs)/wallet.tsx", "Linking.openURL(checkout.toString())", 'label="Open Flutterwave checkout"'],
 ];
 
+// Internal development-client handoffs are not public website/browser exits.
+// Their destination must be a locally validated Metro origin and the dedicated
+// Driver development-client scheme; these remain preview/developer-only.
+const internalDevelopmentHandoffs = [
+  ["apps/driver/app/server-settings.tsx", "Linking.openURL(deepLink)", "expo-development-client"],
+];
+
 const nativeInternalRoutes = [
   ["apps/user/app/(tabs)/explore.tsx", 'router.push("/(tabs)/events" as never)'],
   ["apps/user/app/(tabs)/_layout.tsx", 'name="events" options={{ href: null }}'],
@@ -54,6 +61,14 @@ for (const [relative, snippet, visibleLabel] of approved) {
   if (!source.includes(snippet)) throw new Error(`Approved external navigation changed or disappeared: ${relative}\nExpected: ${snippet}`);
   if (!source.includes(visibleLabel)) throw new Error(`External browser handoff must be visibly labelled as a website action: ${relative}\nExpected: ${visibleLabel}`);
 }
+for (const [relative, snippet, requiredGuard] of internalDevelopmentHandoffs) {
+  const key = path.join(root, relative);
+  expected.set(key, (expected.get(key) ?? 0) + 1);
+  const source = fs.readFileSync(key, "utf8");
+  if (!source.includes(snippet) || !source.includes(requiredGuard)) {
+    throw new Error(`Internal development-client handoff is missing its expected deep-link guard: ${relative}`);
+  }
+}
 
 const violations = [];
 let actualTotal = 0;
@@ -66,10 +81,10 @@ for (const file of walk(path.join(root, "apps"))) {
   if (source.includes("/apps/delete-account")) violations.push(`${path.relative(root, file)}: account deletion must stay in the native app`);
 }
 
-if (actualTotal !== approved.length) violations.push(`Total browser/URL-opening calls: ${actualTotal}; approved ${approved.length}`);
+if (actualTotal !== approved.length + internalDevelopmentHandoffs.length) violations.push(`Total browser/URL-opening calls: ${actualTotal}; approved website ${approved.length} + internal development-client ${internalDevelopmentHandoffs.length}`);
 if (violations.length) {
   console.error("Native navigation contract FAILED:");
   for (const violation of violations) console.error(" - " + violation);
   process.exit(1);
 }
-console.log(`Native navigation contract passed: ${approved.length} explicitly labelled website handoffs; password recovery and account deletion remain native.`);
+console.log(`Native navigation contract passed: ${approved.length} visibly labelled website handoffs and ${internalDevelopmentHandoffs.length} guarded internal development-client handoff(s); password recovery and account deletion remain native.`);

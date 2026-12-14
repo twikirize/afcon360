@@ -1,7 +1,11 @@
 import type { ExpoConfig } from "expo/config";
 
 const isPreview = process.env.AFCON360_PREVIEW_BUILD === "true";
-const appId = "space.pamoja.afcon360.driver" + (isPreview ? ".preview" : "");
+const isDevelopmentClient = process.env.AFCON360_DEVELOPMENT_CLIENT === "true";
+if (isDevelopmentClient && !isPreview) {
+  throw new Error("AFCON360 Driver development-client builds must use the internal preview identity.");
+}
+const appId = "space.pamoja.afcon360.driver" + (isPreview ? ".preview" : "") + (isDevelopmentClient ? ".dev" : "");
 // EAS project IDs are public identifiers, not credentials. Keep the Driver
 // project linked even when the optional GitHub repository variable is absent.
 const easProjectId = (
@@ -9,11 +13,12 @@ const easProjectId = (
   process.env.EAS_PROJECT_ID ??
   "4196f859-ddbd-47b1-82e6-8bc441ede17b"
 ).trim();
-const updateChannel = isPreview ? "driver-preview" : "driver-production";
+const updateChannel = isDevelopmentClient ? "driver-development" : isPreview ? "driver-preview" : "driver-production";
 const updatesEnabled = Boolean(easProjectId);
 
 const plugins: NonNullable<ExpoConfig["plugins"]> = [
   "expo-router",
+  "./plugins/withReactNativeGradlePluginPortal",
   "expo-secure-store",
   "expo-dev-client",
   "expo-updates"
@@ -37,9 +42,9 @@ plugins.push([
 // update configuration require one fresh APK; later JS-only changes use OTA.
 
 const config: ExpoConfig = {
-  name: isPreview ? "AFCON360 Driver Preview" : "AFCON360 Driver",
+  name: isDevelopmentClient ? "AFCON360 Driver Developer" : isPreview ? "AFCON360 Driver Preview" : "AFCON360 Driver",
   slug: "afcon360-driver",
-  scheme: isPreview ? "afcon360-driver-preview" : "afcon360-driver",
+  scheme: isDevelopmentClient ? "afcon360-driver-preview-dev" : isPreview ? "afcon360-driver-preview" : "afcon360-driver",
   version: "1.0.0",
   // Native fingerprints keep JavaScript-only changes compatible with the
   // installed binary, while forcing a new runtime when native dependencies
@@ -80,8 +85,11 @@ const config: ExpoConfig = {
   },
   plugins,
   extra: {
-    apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? "https://www.pamoja.space",
+    apiBaseUrl: isDevelopmentClient
+      ? (process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || "http://127.0.0.1:5000")
+      : (process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || "https://www.pamoja.space"),
     allowServerSelection: isPreview,
+    isDevelopmentClient,
     ...(easProjectId ? { eas: { projectId: easProjectId } } : {})
   }
 };

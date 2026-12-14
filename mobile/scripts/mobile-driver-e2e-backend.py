@@ -41,10 +41,10 @@ REQUEST_LOG = Path(os.environ.get(
     "AFCON360_DRIVER_E2E_REQUEST_LOG",
     str(EVIDENCE / "backend-requests.tsv"),
 ))
-DRIVER_USERNAME = os.environ.get("AFCON360_DRIVER_E2E_USERNAME", "native_e2e_driver")
+DRIVER_USERNAME = os.environ.get("AFCON360_DRIVER_E2E_USERNAME", "native-driver-e2e")
 DRIVER_EMAIL = os.environ.get("AFCON360_DRIVER_E2E_EMAIL", "native-driver-e2e@afcon360.test")
 DRIVER_PASSWORD = os.environ.get("AFCON360_DRIVER_E2E_PASSWORD", "DriverE2ePassword2026")
-NON_DRIVER_USERNAME = os.environ.get("AFCON360_NON_DRIVER_E2E_USERNAME", "native_e2e_customer")
+NON_DRIVER_USERNAME = os.environ.get("AFCON360_NON_DRIVER_E2E_USERNAME", "native-customer-e2e")
 NON_DRIVER_EMAIL = os.environ.get("AFCON360_NON_DRIVER_E2E_EMAIL", "native-customer-e2e@afcon360.test")
 NON_DRIVER_PASSWORD = os.environ.get("AFCON360_NON_DRIVER_E2E_PASSWORD", "CustomerE2ePassword2026")
 DRIVER_CODE = "E2E-DRV01"

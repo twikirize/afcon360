@@ -6,7 +6,20 @@
   "build": {
     "development": {
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "channel": "driver-development",
+      "environment": "development",
+      "autoIncrement": true,
+      "credentialsSource": "remote",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "AFCON360_PREVIEW_BUILD": "true",
+        "AFCON360_RELEASE_BUILD": "false",
+        "AFCON360_DEVELOPMENT_CLIENT": "true",
+        "EXPO_PUBLIC_API_BASE_URL": "http://127.0.0.1:5000"
+      }
     },
     "preview": {
       "distribution": "internal",

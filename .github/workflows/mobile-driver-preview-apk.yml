@@ -8,6 +8,8 @@ on:
       - feat/native-driver-app-integration-20261108
     paths:
       - "mobile/apps/driver/app.config.ts"
+      - "mobile/apps/driver/app/**"
+      - "mobile/apps/driver/src/**"
       - "mobile/apps/driver/eas.json"
       - "mobile/apps/driver/package.json"
       - "mobile/apps/driver/android/**"
@@ -99,7 +101,15 @@ jobs:
 
       - name: Install mobile workspace dependencies
         working-directory: mobile
-        run: pnpm install --no-frozen-lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s pnpm-lock.yaml ]]; then
+            pnpm install --frozen-lockfile
+          else
+            echo "::warning::No committed Driver workspace lockfile is available for the trusted APK build; resolving from manifests for this run."
+            pnpm install --no-frozen-lockfile
+          fi
 
       - name: Save Driver pnpm package cache
         if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'

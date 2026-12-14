@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "space.pamoja.afcon360.driver.preview"
-USERNAME = os.environ.get("AFCON360_DRIVER_E2E_USERNAME", "native_e2e_driver")
+USERNAME = os.environ.get("AFCON360_DRIVER_E2E_USERNAME", "native-driver-e2e")
 PASSWORD = os.environ.get("AFCON360_DRIVER_E2E_PASSWORD", "DriverE2ePassword2026")
 DRIVER_CODE = "E2E-DRV01"
 EVIDENCE = Path(os.environ.get("AFCON360_DRIVER_E2E_EVIDENCE_DIR", "driver-e2e-evidence"))
@@ -402,8 +402,30 @@ def main() -> None:
     tap_text("Back to Driver account")
     scroll_to_top(label="Driver account after incident review")
     wait_for_text("Your AFCON360 identity.", label="Driver account before process restart")
+
+    # Prove that the preview-only connection page is still reachable after
+    # authentication and that it tests readiness before changing API origin.
+    scroll_until_text("Connection settings (preview)", label="Driver local connection settings")
+    tap_text("Connection settings (preview)")
+    wait_for_text(
+        "Choose your AFCON360 server.",
+        "Public Pamoja",
+        "Enter another preview server",
+        timeout=30,
+        label="Driver API connection settings",
+    )
+    # The connection page is scrollable; the final readiness-test control is
+    # below the initial viewport. Assert it separately after revealing it.
+    scroll_until_text(
+        "Test and save server",
+        label="Driver connection readiness-test control",
+    )
+    save_screen("11-connection-settings")
+    tap_text("Back")
+    scroll_to_top(label="Driver account after connection review")
+    wait_for_text("Your AFCON360 identity.", label="Driver account before process restart")
     scroll_until_text("Sign out", label="authenticated Driver account sign-out control")
-    save_screen("11-account")
+    save_screen("12-account")
 
 
 
