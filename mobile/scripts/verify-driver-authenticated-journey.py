@@ -410,7 +410,7 @@ def main() -> None:
     wait_for_text(
         "Choose your AFCON360 server.",
         "Public Pamoja",
-        "Another trusted server",
+        "Enter another preview server",
         "Test and save server",
         timeout=30,
         label="Driver API connection settings",
