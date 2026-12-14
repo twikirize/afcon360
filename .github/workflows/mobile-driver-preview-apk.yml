@@ -101,7 +101,15 @@ jobs:
 
       - name: Install mobile workspace dependencies
         working-directory: mobile
-        run: pnpm install --no-frozen-lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s pnpm-lock.yaml ]]; then
+            pnpm install --frozen-lockfile
+          else
+            echo "::warning::No committed Driver workspace lockfile is available for the trusted APK build; resolving from manifests for this run."
+            pnpm install --no-frozen-lockfile
+          fi
 
       - name: Save Driver pnpm package cache
         if: success() && steps.driver-pnpm-cache.outputs.cache-hit != 'true'
