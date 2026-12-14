@@ -982,10 +982,10 @@ jobs:
       EXPO_PUBLIC_API_BASE_URL: "http://127.0.0.1:5000"
       AFCON360_PREVIEW_BUILD: "true"
       AFCON360_DRIVER_EAS_PROJECT_ID: ${{ vars.AFCON360_DRIVER_EAS_PROJECT_ID }}
-      AFCON360_DRIVER_E2E_USERNAME: native_e2e_driver
+      AFCON360_DRIVER_E2E_USERNAME: native-driver-e2e
       AFCON360_DRIVER_E2E_EMAIL: native-driver-e2e@afcon360.test
       AFCON360_DRIVER_E2E_PASSWORD: DriverE2ePassword2026
-      AFCON360_NON_DRIVER_E2E_USERNAME: native_e2e_customer
+      AFCON360_NON_DRIVER_E2E_USERNAME: native-customer-e2e
       AFCON360_NON_DRIVER_E2E_EMAIL: native-customer-e2e@afcon360.test
       AFCON360_NON_DRIVER_E2E_PASSWORD: CustomerE2ePassword2026
       AFCON360_DRIVER_E2E_EVIDENCE_DIR: driver-e2e-evidence
