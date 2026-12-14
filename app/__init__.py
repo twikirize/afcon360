@@ -897,6 +897,26 @@ def create_app(config_object=None) -> Flask:
     # Initialize limiter with app
     limiter.init_app(app)
 
+    # Deployed runtimes keep rate limiting available when Redis is unavailable.
+    # This must run after init_app because init_app constructs the storage and
+    # strategy from RATELIMIT_STORAGE_URI, replacing anything set earlier.
+    if not _is_dev:
+        try:
+            from app.utils.resilient_rate_limiter import install_fallback_storage
+
+            install_fallback_storage(
+                limiter,
+                redis_url,
+                "memory://",
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
+            )
+            logger.info("Rate limiter initialized with Redis fallback to in-memory")
+        except Exception as exc:
+            logger.warning(
+                "Rate limiter fallback storage failed; using direct Redis: %s", exc
+            )
+
     # Rate-limit exemptions for high-frequency authenticated endpoints
     # These are the app's heartbeat — already authenticated, must not be throttled
     limiter.exempt(app.view_functions.get('transport_api.driver_location'))
