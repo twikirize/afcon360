@@ -5,6 +5,7 @@ These tests use a fake S3-compatible client and never contact OCI.
 
 import hashlib
 import io
+import os
 
 import pytest
 
@@ -210,8 +211,9 @@ def test_offsite_backup_download_verifies_and_writes_new_file(
     assert result["sha256"] == checksum
     assert result["size"] == len(payload)
     assert destination.read_bytes() == payload
-    assert destination.stat().st_mode & 0o777 == 0o600
-    assert partial_modes and set(partial_modes) == {0o600}
+    if os.name == "posix":
+        assert destination.stat().st_mode & 0o777 == 0o600
+        assert partial_modes and set(partial_modes) == {0o600}
     assert len(client_calls) == 1
     assert client_calls[0][1]["config"].signature_version == "s3v4"
     assert client_calls[0][1]["config"].s3 == {"addressing_style": "path"}

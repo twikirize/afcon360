@@ -1,0 +1,97 @@
+"""Rider map library provenance and serving.
+
+The rider WebView must load Leaflet from our own origin, not a third-party CDN.
+The WebView document is injected with baseUrl = the selected API origin, so a
+CDN dependency made the map fail invisibly: when the CDN was unreachable, or a
+network rewrote the bytes so SRI rejected them, window.L never existed, no tile
+request was ever sent, and the UI reported the same sentence it uses for a tile
+outage.
+
+Proves:
+  1. the vendored files exist;
+  2. they match the digests the app used to pin (released 1.9.4 bytes, not a fork);
+  3. the GEO blueprint serves them under /geo/static/;
+  4. the mobile map page and its URL module reference no external CDN.
+"""
+
+import base64
+import hashlib
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LEAFLET_DIR = REPO_ROOT / "app" / "geo" / "static" / "vendor" / "leaflet" / "1.9.4"
+MAP_PAGE = (
+    REPO_ROOT / "mobile" / "apps" / "user" / "src" / "components" / "maps"
+    / "MapProvider.tsx"
+)
+MAP_URLS = (
+    REPO_ROOT / "mobile" / "apps" / "user" / "src" / "services" / "mapTiles.ts"
+)
+
+VENDOR_JS_ROUTE = "/geo/static/vendor/leaflet/1.9.4/leaflet.js"
+VENDOR_CSS_ROUTE = "/geo/static/vendor/leaflet/1.9.4/leaflet.css"
+
+# Must stay identical to REQUIRED in mobile/scripts/vendor-leaflet.mjs, which is
+# in turn the SRI the app used to pin: one chain of custody from the CDN release
+# bytes to the device.
+PINNED_DIGESTS = {
+    "leaflet.css": "p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=",
+    "leaflet.js": "20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=",
+}
+
+EXTERNAL_CDNS = ("unpkg.com", "cdn.jsdelivr.net", "cdnjs.cloudflare.com")
+
+
+def _digest(path: Path) -> str:
+    return base64.b64encode(hashlib.sha256(path.read_bytes()).digest()).decode("ascii")
+
+
+def test_vendored_leaflet_files_exist():
+    missing = sorted(
+        name for name in PINNED_DIGESTS if not (LEAFLET_DIR / name).is_file()
+    )
+    assert not missing, (
+        "Leaflet is not vendored (missing %s). Run "
+        "'node mobile/scripts/vendor-leaflet.mjs' and commit app/geo/static/."
+        % ", ".join(missing)
+    )
+
+
+def test_vendored_leaflet_matches_pinned_release_bytes():
+    for name, expected in PINNED_DIGESTS.items():
+        path = LEAFLET_DIR / name
+        if not path.is_file():
+            continue  # reported by test_vendored_leaflet_files_exist
+        assert _digest(path) == expected, (
+            "%s does not match the pinned Leaflet 1.9.4 release bytes" % name
+        )
+
+
+def test_geo_blueprint_serves_vendored_leaflet(app, admin_client):
+    from tests.test_geo_integration import preserved_module_flags, set_geo
+
+    with preserved_module_flags(app):
+        set_geo(app, True)
+        for route in (VENDOR_JS_ROUTE, VENDOR_CSS_ROUTE):
+            response = admin_client.get(route)
+            assert response.status_code == 200, (
+                "%s is not served (%s); the GEO blueprint static_folder or its "
+                "url_prefix changed" % (route, response.status_code)
+            )
+        js = admin_client.get(VENDOR_JS_ROUTE).data
+        assert len(js) > 10000, "vendored leaflet.js looks truncated"
+
+
+def test_rider_map_references_no_external_cdn():
+    page = MAP_PAGE.read_text(encoding="utf-8")
+    urls = MAP_URLS.read_text(encoding="utf-8")
+
+    for cdn in EXTERNAL_CDNS:
+        assert cdn not in page, "map page still loads a subresource from %s" % cdn
+        assert cdn not in urls, "map URL module still points at %s" % cdn
+    # Same-origin library and same-origin tiles, declared in exactly one place.
+    assert "/geo/static/vendor/leaflet/" in urls
+    assert "/geo/api/tiles/" in urls
+    # SRI is a CDN-era hazard: same-origin bytes need no integrity attribute,
+    # and integrity plus a TLS-inspecting network drops the script silently.
+    assert "integrity=" not in page

@@ -785,7 +785,6 @@ const styles = StyleSheet.create({
   errorText: { color: "#9A3A2F", fontSize: 13, lineHeight: 19 },
   panelHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   noteText: { color: palette.muted, fontSize: 11, lineHeight: 16 },
-
   progressRow: { flexDirection: "row", alignItems: "flex-start" },
   progressStep: { flex: 1, flexDirection: "row", alignItems: "flex-start" },
   progressStepLast: { flex: 0 },

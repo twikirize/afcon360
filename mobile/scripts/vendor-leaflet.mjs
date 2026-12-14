@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+/**
+ * Vendor the Leaflet 1.9.4 dist build into the GEO blueprint's static folder so
+ * the rider map WebView loads its library from the SAME origin as its tiles.
+ *
+ * Why: buildMapHtml() used to fetch Leaflet from unpkg.com. That made the map
+ * depend on a third-party CDN being reachable at the exact moment a rider
+ * opened the picker, and on SRI byte-matching that a TLS-inspecting network
+ * breaks silently (integrity rejects the script -> window.L is undefined -> no
+ * tile request is ever sent). The WebView cached the subresource, so the
+ * dependency stayed invisible until a cache clear or a fresh install turned it
+ * into an unrecoverable "Map unavailable" indistinguishable from a tile outage.
+ *
+ * The digests below are the SRI sha256 values the app used to pin, so a
+ * successful run proves the vendored bytes are the released 1.9.4 build.
+ *
+ *   node scripts/vendor-leaflet.mjs          fetch + verify + write
+ *   node scripts/vendor-leaflet.mjs --check  verify only; exit 1 on drift
+ */
+
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const VERSION = "1.9.4";
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(SCRIPT_DIR, "..", "..");
+const DEST_DIR = join(REPO_ROOT, "app", "geo", "static", "vendor", "leaflet", VERSION);
+
+const REQUIRED = {
+  "leaflet.css": "p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=",
+  "leaflet.js": "20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=",
+};
+
+// leaflet.css references these for default markers and the layers control. The
+// rider map uses L.divIcon pins and no layers control, so they are fetched
+// best-effort: a miss is a console 404, never a broken map.
+const OPTIONAL_IMAGES = [
+  "images/marker-icon.png",
+  "images/marker-icon-2x.png",
+  "images/marker-shadow.png",
+  "images/layers.png",
+  "images/layers-2x.png",
+];
+
+// jsdelivr first: it is the CSP-allowlisted CDN this repository already proves
+// in tests/test_geo_map_renderer.py. Either source must yield the pinned digest.
+const SOURCES = [
+  `https://cdn.jsdelivr.net/npm/leaflet@${VERSION}/dist/`,
+  `https://unpkg.com/leaflet@${VERSION}/dist/`,
+];
+
+function sha256Base64(bytes) {
+  return createHash("sha256").update(bytes).digest("base64");
+}
+
+async function download(url) {
+  const response = await fetch(url, {
+    headers: { "User-Agent": "pamoja-vendor-leaflet/1" },
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function fetchPinned(name, expectedDigest) {
+  const failures = [];
+  for (const base of SOURCES) {
+    const url = base + name;
+    try {
+      const bytes = await download(url);
+      const actual = sha256Base64(bytes);
+      if (actual !== expectedDigest) {
+        failures.push(`${url}: digest ${actual} != pinned ${expectedDigest}`);
+        continue;
+      }
+      console.log(`  ok   ${name}  (${bytes.length} bytes, digest verified)`);
+      return bytes;
+    } catch (error) {
+      failures.push(`${url}: ${error.message}`);
+    }
+  }
+  throw new Error(
+    `Refusing to vendor ${name}; no source produced the pinned bytes.\n  - ` + failures.join("\n  - ")
+  );
+}
+
+async function fetchOptional(relative) {
+  for (const base of SOURCES) {
+    try {
+      const bytes = await download(base + relative);
+      console.log(`  ok   ${relative}  (${bytes.length} bytes)`);
+      return bytes;
+    } catch {
+      // try the next mirror
+    }
+  }
+  console.warn(`  skip ${relative}  (unreachable; unused by the rider map)`);
+  return null;
+}
+
+async function write(relative, bytes) {
+  const target = join(DEST_DIR, relative);
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, bytes);
+}
+
+async function check() {
+  const problems = [];
+  for (const [name, expected] of Object.entries(REQUIRED)) {
+    const path = join(DEST_DIR, name);
+    try {
+      const bytes = await readFile(path);
+      const actual = sha256Base64(bytes);
+      if (actual !== expected) {
+        problems.push(`${name}: digest ${actual} != pinned ${expected}`);
+      } else {
+        console.log(`  ok   ${name}  (${bytes.length} bytes)`);
+      }
+    } catch {
+      problems.push(`${name}: missing. Run: node scripts/vendor-leaflet.mjs`);
+    }
+  }
+  if (problems.length) {
+    console.error(`Leaflet vendor check FAILED:\n  - ${problems.join("\n  - ")}`);
+    process.exit(1);
+  }
+  console.log(`Leaflet ${VERSION} vendored and verified at app/geo/static/vendor/leaflet/${VERSION}/`);
+}
+
+async function main() {
+  if (process.argv.includes("--check")) return check();
+  console.log(`Vendoring Leaflet ${VERSION} into app/geo/static/vendor/leaflet/${VERSION}/`);
+  for (const [name, expected] of Object.entries(REQUIRED)) {
+    await write(name, await fetchPinned(name, expected));
+  }
+  for (const relative of OPTIONAL_IMAGES) {
+    const bytes = await fetchOptional(relative);
+    if (bytes) await write(relative, bytes);
+  }
+  console.log("Done. Commit the vendored files: the app and tests read them from /geo/static/.");
+}
+
+main().catch(error => {
+  console.error(error.message);
+  process.exit(1);
+});
