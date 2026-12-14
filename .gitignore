@@ -402,3 +402,18 @@ add_moderator_otp.py
 test_selfie.jpg
 test_selfie_real.jpg
 .qoder/
+
+# ---------------------------------------------------------------------------
+# Server-only production/deploy state (never commit)
+# Kept local to each server; the repo must remain laptop-safe.
+# ---------------------------------------------------------------------------
+/docker-compose.prod.yml
+/docker-compose.prod.yml.bak-*
+/docker-compose.valhalla.yml.local
+/docker-compose.valhalla.yml.bak-*
+/Configure
+/valhalla_data/
+/valhalla.json
+/migrations/h3b_candidate/
+.pgpass-container
+*.bak-*
