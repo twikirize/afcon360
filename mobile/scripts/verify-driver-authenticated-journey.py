@@ -411,9 +411,14 @@ def main() -> None:
         "Choose your AFCON360 server.",
         "Public Pamoja",
         "Enter another preview server",
-        "Test and save server",
         timeout=30,
         label="Driver API connection settings",
+    )
+    # The connection page is scrollable; the final readiness-test control is
+    # below the initial viewport. Assert it separately after revealing it.
+    scroll_until_text(
+        "Test and save server",
+        label="Driver connection readiness-test control",
     )
     save_screen("11-connection-settings")
     tap_text("Back")
