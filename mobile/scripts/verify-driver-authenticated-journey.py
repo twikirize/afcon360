@@ -402,8 +402,25 @@ def main() -> None:
     tap_text("Back to Driver account")
     scroll_to_top(label="Driver account after incident review")
     wait_for_text("Your AFCON360 identity.", label="Driver account before process restart")
+
+    # Prove that the preview-only connection page is still reachable after
+    # authentication and that it tests readiness before changing API origin.
+    scroll_until_text("Connection settings (preview)", label="Driver local connection settings")
+    tap_text("Connection settings (preview)")
+    wait_for_text(
+        "Choose your AFCON360 server.",
+        "Public Pamoja",
+        "Another trusted server",
+        "Test and save server",
+        timeout=30,
+        label="Driver API connection settings",
+    )
+    save_screen("11-connection-settings")
+    tap_text("Back")
+    scroll_to_top(label="Driver account after connection review")
+    wait_for_text("Your AFCON360 identity.", label="Driver account before process restart")
     scroll_until_text("Sign out", label="authenticated Driver account sign-out control")
-    save_screen("11-account")
+    save_screen("12-account")
 
 
 
