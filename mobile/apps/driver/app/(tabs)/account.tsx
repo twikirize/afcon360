@@ -14,7 +14,7 @@ import {
   palette
 } from "@afcon360/mobile-ui";
 import { useAuth } from "../../src/auth/AuthProvider";
-import { authClient } from "../../src/services/api";
+import { authClient, SERVER_SELECTION_ENABLED } from "../../src/services/api";
 
 type ReadinessCheck = {
   key: string;
@@ -371,9 +371,8 @@ export default function DriverAccount() {
             {Updates.isEnabled ? "Update service enabled" : "Setup required"}
           </StatusPill>
         </View>
-        <StatusPill tone="green">DRIVER OTA CHECK: NOV-14-2026-A</StatusPill>
         <Text style={{ color: palette.muted, fontSize: 12, lineHeight: 18 }}>
-          Preview verification marker. Once this label appears on the installed Driver preview app, the screen update has arrived without reinstalling the APK. Native Android components still require a new APK.
+          Compatible JavaScript updates can arrive through the Driver preview update channel. Changes to native Android components, permissions or build configuration require a new APK.
         </Text>
         {updateMessage ? (
           <Text accessibilityRole="status" style={{ color: palette.ink, fontSize: 12, lineHeight: 18 }}>
@@ -396,6 +395,12 @@ export default function DriverAccount() {
 
       <Panel>
         <SectionTitle>Account and help</SectionTitle>
+        {SERVER_SELECTION_ENABLED ? (
+          <ActionButton
+            label="Connection settings (preview)"
+            onPress={() => router.push("/server-settings" as never)}
+          />
+        ) : null}
         <ActionButton
           label="Transport notifications"
           onPress={() => router.push("/notifications")}
@@ -420,7 +425,7 @@ export default function DriverAccount() {
           onPress={() => share("https://www.pamoja.space/apps", "AFCON360 Driver — official app information and downloads.")}
         />
         <ActionButton
-          label="Privacy notice (working draft)"
+          label="Privacy notice"
           onPress={() => { void WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy"); }}
         />
         <ActionButton label="Delete AFCON360 account" onPress={() => router.push("/delete-account")} />
