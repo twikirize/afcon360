@@ -133,8 +133,14 @@ export function DriverLocationPublisher({ active }: { active: boolean }) {
         );
         if (!mounted || AppState.currentState !== "active" || !online) {
           stopWatcher();
-        } else if (!lastPublishedAt) {
-          status("waiting_for_fix", "Location permission is ready. Waiting for a fresh GPS fix.");
+        } else {
+          status(
+            "waiting_for_fix",
+            lastPublishedAt
+              ? "Your last location was accepted. Waiting for the next fresh GPS fix."
+              : "Location permission is ready. Waiting for a fresh GPS fix.",
+            lastPublishedAt || null
+          );
         }
       } catch {
         stopWatcher();
