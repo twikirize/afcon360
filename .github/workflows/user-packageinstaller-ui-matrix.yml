@@ -8,6 +8,8 @@ on:
     paths:
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
       - "mobile/scripts/verify-user-packageinstaller-ui.py"
+      - "mobile/scripts/packageinstaller-harness/**"
+      - "mobile/scripts/packageinstaller-harness/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches:
@@ -15,6 +17,7 @@ on:
     paths:
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
       - "mobile/scripts/verify-user-packageinstaller-ui.py"
+      - "mobile/scripts/packageinstaller-harness/**"
   workflow_dispatch:
 
 concurrency:
@@ -77,6 +80,42 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Enable User Gradle task build cache
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle"
+          touch "$HOME/.gradle/gradle.properties"
+          grep -Fxq 'org.gradle.caching=true' "$HOME/.gradle/gradle.properties" || echo 'org.gradle.caching=true' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Restore User Gradle dependency and task cache
+        id: user-packageinstaller-gradle-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: afcon360-user-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/user/package.json', 'mobile/apps/user/app.config.ts', 'mobile/apps/user/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
+          restore-keys: |
+            afcon360-user-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-
+
+      - name: Resolve User Android SDK path
+        id: user-packageinstaller-sdk-location
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore User Android SDK and NDK cache
+        id: user-packageinstaller-sdk-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/platform-tools
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/platforms/android-37.0
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/build-tools/37.0.0
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/ndk/27.1.12297006
+          key: afcon360-user-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
+
       - name: Install Android SDK and build tools
         shell: bash
         run: |
@@ -95,6 +134,18 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
 
+      - name: Save User Android SDK and NDK cache
+        if: success() && steps.user-packageinstaller-sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: |
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/platform-tools
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/platforms/android-37.0
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/build-tools/37.0.0
+            ${{ steps.user-packageinstaller-sdk-location.outputs.root }}/ndk/27.1.12297006
+          key: afcon360-user-android-sdk-v1-${{ runner.os }}-${{ runner.arch }}-api37-buildtools37-ndk27.1.12297006
+
       - name: Verify historical APK package and version after SDK setup
         shell: bash
         run: |
@@ -103,9 +154,32 @@ jobs:
           printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.afcon360.user'"
           printf '%s\n' "$BADGING" | grep -F "versionName='1.0.0'"
 
+      - name: Resolve User pnpm store path
+        id: user-pnpm-store
+        working-directory: mobile
+        shell: bash
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      
+      - name: Restore User workspace package cache
+        id: user-pnpm-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-pnpm-store.outputs.path }}
+          key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+          restore-keys: |
+            afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
+      
       - name: Install locked User workspace dependencies
         working-directory: mobile
         run: pnpm install --frozen-lockfile
+      - name: Save User workspace package cache
+        if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ steps.user-pnpm-store.outputs.path }}
+          key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
+        
 
       - name: Generate isolated preview Android project
         working-directory: mobile
@@ -146,27 +220,27 @@ jobs:
           fs.writeFileSync(path, source);
           NODE
 
-      - name: Build current-source preview APK 1.0.2
+      - name: Build current-source preview APK 1.0.3
         working-directory: mobile/apps/user/android
         env:
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
           EXPO_PUBLIC_API_BASE_URL: "http://127.0.0.1:5000"
-        run: ./gradlew --no-daemon --stacktrace assembleRelease
+        run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
-      - name: Verify and stage current-source 1.0.2 APK
+      - name: Verify and stage current-source 1.0.3 APK
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find mobile/apps/user/android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
           test -s "$APK"
-          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.2.apk
-          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.2.apk)"
+          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.3.apk
+          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.3.apk)"
           printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.afcon360.user.preview'"
           printf '%s\n' "$BADGING" | grep -F "versionCode='1'"
-          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.2'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.3'"
 
-      - name: Change only generated Gradle metadata for synthetic 1.0.3 upgrade fixture
+      - name: Change only generated Gradle metadata for synthetic 1.0.4 upgrade fixture
         working-directory: mobile
         shell: bash
         run: |
@@ -189,40 +263,104 @@ jobs:
           }
           if (end < 0) throw new Error("Could not parse Android defaultConfig block");
           let block = source.slice(start, end);
-          if (!/versionCode\s+1\b/.test(block)) throw new Error("Expected versionCode 1 in generated 1.0.2 fixture");
-          if (!/versionName\s+["']1\.0\.2["']/.test(block)) throw new Error("Expected versionName 1.0.2 in generated Gradle config");
+          if (!/versionCode\s+1\b/.test(block)) throw new Error("Expected versionCode 1 in generated 1.0.3 fixture");
+          if (!/versionName\s+["']1\.0\.3["']/.test(block)) throw new Error("Expected versionName 1.0.3 in generated Gradle config");
           block = block.replace(/versionCode\s+1\b/, "versionCode 2");
-          block = block.replace(/versionName\s+["']1\.0\.2["']/, 'versionName "1.0.3"');
+          block = block.replace(/versionName\s+["']1\.0\.3["']/, 'versionName "1.0.4"');
           source = source.slice(0, start) + block + source.slice(end);
           fs.writeFileSync(path, source);
           NODE
 
-      - name: Build synthetic 1.0.3 upgrade APK from the same source and signing identity
+      - name: Build synthetic 1.0.4 upgrade APK from the same source and signing identity
         working-directory: mobile/apps/user/android
         env:
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
           EXPO_PUBLIC_API_BASE_URL: "http://127.0.0.1:5000"
-        run: ./gradlew --no-daemon --stacktrace clean assembleRelease
+        run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
+      - name: Save User Gradle dependency and task cache
+        if: success() && steps.user-packageinstaller-gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: afcon360-user-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('mobile/apps/user/package.json', 'mobile/apps/user/app.config.ts', 'mobile/apps/user/plugins/**', 'mobile/packages/**/package.json', 'mobile/packages/**/android/**', 'mobile/packages/**/*.gradle', 'mobile/packages/**/*.kt', 'mobile/packages/**/*.java', 'mobile/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc') }}
+
+      - name: Build app-owned PackageInstaller content-provider harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ANDROID_JAR="$SDK/platforms/android-37.0/android.jar"
+          BUILD_TOOLS="$SDK/build-tools/37.0.0"
+          SOURCE="mobile/scripts/packageinstaller-harness"
+          BUILD="$RUNNER_TEMP/packageinstaller-harness"
+          UNSIGNED="$BUILD/harness-unsigned.apk"
+          KEYSTORE="$RUNNER_TEMP/packageinstaller-harness.jks"
+          FIXTURE="packageinstaller-apks/AFCON360-PackageInstaller-Harness.apk"
+          mkdir -p "$BUILD/classes" "$BUILD/dex" packageinstaller-apks
+          test -s "$ANDROID_JAR"
+          test -x "$BUILD_TOOLS/aapt"
+          test -x "$BUILD_TOOLS/d8"
+          test -x "$BUILD_TOOLS/apksigner"
+
+          "$BUILD_TOOLS/aapt" package \
+            -f \
+            -M "$SOURCE/AndroidManifest.xml" \
+            -I "$ANDROID_JAR" \
+            -F "$UNSIGNED"
+
+          mapfile -t JAVA_SOURCES < <(find "$SOURCE" -type f -name '*.java' -print | sort)
+          test "${#JAVA_SOURCES[@]}" -eq 2
+          javac -source 8 -target 8 -classpath "$ANDROID_JAR" \
+            -d "$BUILD/classes" "${JAVA_SOURCES[@]}"
+          mapfile -t CLASS_FILES < <(find "$BUILD/classes" -type f -name '*.class' -print | sort)
+          test "${#CLASS_FILES[@]}" -ge 2
+          "$BUILD_TOOLS/d8" --min-api 23 --lib "$ANDROID_JAR" \
+            --output "$BUILD/dex" "${CLASS_FILES[@]}"
+          test -s "$BUILD/dex/classes.dex"
+          zip -q -j "$UNSIGNED" "$BUILD/dex/classes.dex"
+
+          keytool -genkeypair -noprompt \
+            -keystore "$KEYSTORE" \
+            -storepass changeit \
+            -keypass changeit \
+            -alias packageinstaller-harness \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=AFCON360 CI PackageInstaller Harness"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias packageinstaller-harness \
+            --ks-pass pass:changeit \
+            --key-pass pass:changeit \
+            --out "$FIXTURE" "$UNSIGNED"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$FIXTURE"
+          BADGING="$("$BUILD_TOOLS/aapt" dump badging "$FIXTURE")"
+          printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.ci.packageinstallerharness'"
+          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.0'"
+          echo "Built and verified the isolated, debuggable PackageInstaller URI-provider harness."
+          
       - name: Verify version, package and matching signatures
         shell: bash
         run: |
           set -euo pipefail
           APK="$(find mobile/apps/user/android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
           test -s "$APK"
-          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.3.apk
-          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.3.apk)"
+          cp "$APK" packageinstaller-apks/AFCON360-User-1.0.4.apk
+          BADGING="$(aapt dump badging packageinstaller-apks/AFCON360-User-1.0.4.apk)"
           printf '%s\n' "$BADGING" | grep -F "package: name='space.pamoja.afcon360.user.preview'"
           printf '%s\n' "$BADGING" | grep -F "versionCode='2'"
-          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.3'"
-          apksigner verify --print-certs packageinstaller-apks/AFCON360-User-1.0.2.apk > packageinstaller-apks/signer-1.0.2.txt
+          printf '%s\n' "$BADGING" | grep -F "versionName='1.0.4'"
           apksigner verify --print-certs packageinstaller-apks/AFCON360-User-1.0.3.apk > packageinstaller-apks/signer-1.0.3.txt
-          CERT1="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.2.txt | head -n 1)"
-          CERT2="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.3.txt | head -n 1)"
+          apksigner verify --print-certs packageinstaller-apks/AFCON360-User-1.0.4.apk > packageinstaller-apks/signer-1.0.4.txt
+          CERT1="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.3.txt | head -n 1)"
+          CERT2="$(sed -n 's/Signer #1 certificate SHA-256 digest: //p' packageinstaller-apks/signer-1.0.4.txt | head -n 1)"
           test -n "$CERT1" && test "$CERT1" = "$CERT2"
-          echo "Verified same signer for 1.0.2 -> 1.0.3: $CERT1"
-          (cd packageinstaller-apks && sha256sum *.apk > SHA256SUMS.txt)
+          echo "Verified same signer for 1.0.3 -> 1.0.4: $CERT1"
+          (cd packageinstaller-apks && sha256sum -- ./*.apk > SHA256SUMS.txt)
 
       - name: Upload verified PackageInstaller fixtures
         uses: actions/upload-artifact@v7
@@ -244,22 +382,27 @@ jobs:
         include:
           - android-label: "13 / API 33"
             api-level: "33"
+            expected-api: "33"
             system-image-api-level: "33"
             target: google_apis
           - android-label: "14 / API 34"
             api-level: "34"
+            expected-api: "34"
             system-image-api-level: "34"
             target: google_apis
           - android-label: "15 / API 35"
             api-level: "35"
+            expected-api: "35"
             system-image-api-level: "35"
             target: google_apis
           - android-label: "16 / API 36"
             api-level: "36"
+            expected-api: "36"
             system-image-api-level: "36"
             target: google_apis
           - android-label: "17 / API 37"
-            api-level: "37"
+            api-level: "37.0"
+            expected-api: "37"
             system-image-api-level: "37.0"
             target: default
 
@@ -279,9 +422,62 @@ jobs:
           set -euo pipefail
           (cd packageinstaller-apks && sha256sum -c SHA256SUMS.txt)
 
+      - name: Resolve selected User emulator image path
+        id: user-packageinstaller-image-location
+        if: matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0'
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared User API 36/37 emulator system image
+        id: user-packageinstaller-image-cache
+        if: matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-packageinstaller-image-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target }}/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target }}-x86_64
+
+      - name: Install selected User API 36/37 emulator image
+        if: matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort | tail -n 1)"
+          test -n "$SDKMANAGER"
+          IMAGE="system-images;android-${{ matrix.system-image-api-level }};${{ matrix.target }};x86_64"
+          "$SDKMANAGER" --install "$IMAGE"
+          "$SDKMANAGER" --list_installed | grep -F "$IMAGE"
+
+      - name: Save User API 36/37 emulator image
+        if: (matrix.system-image-api-level == '36' || matrix.system-image-api-level == '37.0') && success() && steps.user-packageinstaller-image-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ steps.user-packageinstaller-image-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target }}/x86_64
+          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target }}-x86_64
+
+      - name: Enable KVM hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner does not expose /dev/kvm; PackageInstaller UI validation cannot run."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+
       - name: Run real Android PackageInstaller UI test
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
+          disable-linux-hw-accel: false
           api-level: ${{ matrix.api-level }}
           system-image-api-level: ${{ matrix.system-image-api-level }}
           target: ${{ matrix.target }}
@@ -293,17 +489,18 @@ jobs:
           emulator-boot-timeout: 900
           script: >-
             python mobile/scripts/verify-user-packageinstaller-ui.py
-            --expected-api ${{ matrix.api-level }}
+            --expected-api ${{ matrix.expected-api }}
             --old-apk packageinstaller-apks/AFCON360-User-1.0.0.apk
-            --current-apk packageinstaller-apks/AFCON360-User-1.0.2.apk
-            --upgrade-apk packageinstaller-apks/AFCON360-User-1.0.3.apk
+            --current-apk packageinstaller-apks/AFCON360-User-1.0.3.apk
+            --upgrade-apk packageinstaller-apks/AFCON360-User-1.0.4.apk
+            --installer-harness-apk packageinstaller-apks/AFCON360-PackageInstaller-Harness.apk
             --evidence-dir packageinstaller-ui-evidence
 
       - name: Upload PackageInstaller evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: afcon360-user-packageinstaller-ui-${{ matrix.android-label }}
+          name: afcon360-user-packageinstaller-ui-api-${{ matrix.expected-api }}
           path: packageinstaller-ui-evidence/
           if-no-files-found: warn
           retention-days: 30
