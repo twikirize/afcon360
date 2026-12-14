@@ -300,6 +300,38 @@ jobs:
           process.stdout.write("PASS: Driver Android/iOS IDs, dedicated EAS project, driver-preview OTA channel and runtime are isolated.\n");
           NODE
 
+      - name: Verify isolated Driver local development-client identity
+        working-directory: mobile
+        env:
+          AFCON360_PREVIEW_BUILD: "true"
+          AFCON360_DEVELOPMENT_CLIENT: "true"
+          EXPO_PUBLIC_API_BASE_URL: "http://127.0.0.1:5000"
+        run: |
+          set -euo pipefail
+          pnpm --filter @afcon360/driver-app exec expo config --json > "$RUNNER_TEMP/driver-development-expo-config.json"
+          node - "$RUNNER_TEMP/driver-development-expo-config.json" <<'NODE'
+          const fs = require("node:fs");
+          const config = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const expectedPackage = "space.pamoja.afcon360.driver.preview.dev";
+          const expectedProject = "4196f859-ddbd-47b1-82e6-8bc441ede17b";
+          const errors = [];
+          if (config.android?.package !== expectedPackage) errors.push("Android package is not the isolated Driver development ID");
+          if (config.ios?.bundleIdentifier !== expectedPackage) errors.push("iOS bundle ID is not the isolated Driver development ID");
+          if (config.scheme !== "afcon360-driver-preview-dev") errors.push("Driver development-client URL scheme is incorrect");
+          if (config.extra?.isDevelopmentClient !== true) errors.push("Development-client feature flag is missing");
+          if (config.extra?.allowServerSelection !== true) errors.push("Preview server selection is not enabled for the dev client");
+          if (config.extra?.apiBaseUrl !== "http://127.0.0.1:5000") errors.push("Development client is not wired to the USB loopback API origin");
+          if (config.extra?.eas?.projectId !== expectedProject) errors.push("Driver development client is linked to the wrong EAS project");
+          if (!String(config.updates?.url || "").endsWith("/" + expectedProject)) errors.push("Driver development update URL is incorrect");
+          if (config.updates?.requestHeaders?.["expo-channel-name"] !== "driver-development") errors.push("Driver development update channel is incorrect");
+          if (!config.runtimeVersion) errors.push("Driver development runtime policy is missing");
+          if (errors.length) {
+            for (const error of errors) process.stderr.write("FAIL " + error + "\n");
+            process.exit(1);
+          }
+          process.stdout.write("PASS: isolated Driver development identity, Metro scheme, loopback API and driver-development update channel.\n");
+          NODE
+
       - name: Export Driver Android JavaScript bundle
         working-directory: mobile
         run: pnpm --filter @afcon360/driver-app exec expo export --platform android --output-dir "$RUNNER_TEMP/driver-android-export"
