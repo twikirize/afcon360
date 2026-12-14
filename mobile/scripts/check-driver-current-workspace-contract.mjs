@@ -52,7 +52,7 @@ has(eas, /"driver-development"/, "EAS development profile must use the isolated 
 has(account, /SERVER_SELECTION_ENABLED/, "Account must gate connection settings to internal preview builds");
 has(account, /Connection settings \(preview\)/, "Driver account must link to connection settings");
 assert.ok(!account.includes("DRIVER OTA CHECK: NOV-14-2026-A"), "Stale dated OTA marker must be removed");
-assert.ok(!account.includes("Privacy notice (working draft)"), "Outdated draft privacy label must be removed");
+has(account, /Privacy notice \(draft — legal approval pending\)/, "Privacy notice must remain clearly labelled as a legal-review draft");
 
 // Location remains foreground-only, while failures become visible and retry with bounded backoff.
 has(publisher, /Location\.watchPositionAsync/, "Driver must use a foreground location watcher");
