@@ -425,7 +425,7 @@ export default function DriverAccount() {
           onPress={() => share("https://www.pamoja.space/apps", "AFCON360 Driver — official app information and downloads.")}
         />
         <ActionButton
-          label="Privacy notice"
+          label="Privacy notice (draft — legal approval pending)"
           onPress={() => { void WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy"); }}
         />
         <ActionButton label="Delete AFCON360 account" onPress={() => router.push("/delete-account")} />
