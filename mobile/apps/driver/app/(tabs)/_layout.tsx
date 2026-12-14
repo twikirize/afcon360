@@ -4,6 +4,7 @@ import { Text, View, ActivityIndicator } from "react-native";
 import { palette } from "@afcon360/mobile-ui";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { DriverLocationPublisher } from "../../src/location/DriverLocationPublisher";
+import { DriverLocationStatusProvider } from "../../src/location/DriverLocationStatusContext";
 
 const symbols: Record<string, string> = {
   index: "⌂",
@@ -27,7 +28,7 @@ export default function DriverTabs() {
   if (!user) return <Redirect href="/login" />;
 
   return (
-    <>
+    <DriverLocationStatusProvider>
     <DriverLocationPublisher active={Boolean(user)} />
     <Tabs
       screenOptions={({ route }) => ({
@@ -57,6 +58,6 @@ export default function DriverTabs() {
       <Tabs.Screen name="vehicles" options={{ title: "Vehicles" }} />
       <Tabs.Screen name="account" options={{ title: "Account" }} />
     </Tabs>
-    </>
+    </DriverLocationStatusProvider>
   );
 }
