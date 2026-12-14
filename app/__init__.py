@@ -651,6 +651,28 @@ def create_app(config_object=None) -> Flask:
     register_environment_secrets()
     register_secret_mapping(app.config)
 
+    # Trust reverse-proxy headers only when explicitly enabled. Without this,
+    # an app behind TLS termination sees "http" and request.remote_addr is the
+    # proxy container IP (which collapses per-client logic and rate limits).
+    if os.getenv("PROXY_FIX_ENABLED", "false").strip().lower() in (
+        "true", "1", "yes", "on",
+    ):
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        def _proxy_hops(name, default):
+            try:
+                return max(0, int(os.getenv(name, str(default))))
+            except (TypeError, ValueError):
+                return default
+
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=_proxy_hops("PROXY_FIX_X_FOR", 1),
+            x_proto=_proxy_hops("PROXY_FIX_X_PROTO", 1),
+            x_host=_proxy_hops("PROXY_FIX_X_HOST", 1),
+            x_port=_proxy_hops("PROXY_FIX_X_PORT", 0),
+        )
+
     # -------------------------------------------------------------------------
     # ENCRYPTION KEY GUARD — fail closed in Docker/production before any
     # encryption happens. Only local development may receive an ephemeral key.
