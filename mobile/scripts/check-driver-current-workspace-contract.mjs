@@ -65,9 +65,13 @@ has(home, /Location sharing/, "Driver Home must display location publishing stat
 // The trusted artifact workflow must run when JavaScript/screens change, not just native config.
 has(apkWorkflow, /mobile\/apps\/driver\/app\/\*\*/, "Driver screen changes must trigger a fresh trusted APK build");
 has(apkWorkflow, /mobile\/apps\/driver\/src\/\*\*/, "Driver service/component changes must trigger a fresh trusted APK build");
+const driverCi = read("../.github/workflows/mobile-driver-ci.yml");
+has(driverCi, /upload-artifact@v7[\s\S]*?mobile\/pnpm-lock\.yaml/, "CI must preserve the resolved workspace lockfile for a reproducible release install");
 
 // The authenticated journey uses a simple synthetic identifier and remains strict.
 has(e2e, /native-driver-e2e/, "Android journey must use the keyboard-safe synthetic Driver identifier");
 has(e2e, /assert_edit_text_value\("Username or email", USERNAME\)/, "Android journey must still prove the identifier reached the actual input");
+has(e2e, /Connection settings \(preview\)/, "Android journey must open authenticated Driver connection settings");
+has(e2e, /api\/health\/ready/, "Android journey must verify the connection page exposes readiness testing");
 
 console.log("PASS: current Driver workspace, PWA demand, local-server, location, E2E and trusted-APK contracts.");
