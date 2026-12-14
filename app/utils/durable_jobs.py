@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import socket
 import threading
 import time
@@ -46,7 +47,7 @@ _poller_started = False
 
 
 def _worker_id() -> str:
-    return f"{socket.gethostname()}:{socket.getpid()}"
+    return f"{socket.gethostname()}:{os.getpid()}"
 
 
 def _utcnow() -> datetime:
