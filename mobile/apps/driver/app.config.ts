@@ -18,6 +18,7 @@ const updatesEnabled = Boolean(easProjectId);
 
 const plugins: NonNullable<ExpoConfig["plugins"]> = [
   "expo-router",
+  "./plugins/withReactNativeGradlePluginPortal",
   "expo-secure-store",
   "expo-dev-client",
   "expo-updates"
