@@ -29,6 +29,8 @@ has(map, /value: "low"[\s\S]*?3–5 requests/, "Low demand filter must be 3–5 
 has(map, /count >= 10/, "High demand threshold must match the PWA");
 has(map, /count >= 6 && count <= 9/, "Medium demand threshold must match the PWA");
 has(map, /count >= 3 && count <= 5/, "Low demand threshold must match the PWA");
+has(map, /L\.circle\(\[point\.latitude, point\.longitude\][\s\S]*?radius:420/, "Native demand cells must use the PWA 420-metre geographic radius");
+has(map, /Booking requests in last 24 hours:/, "Native demand-zone tooltip must match the PWA request-count meaning");
 has(map, /accessibilityState=\{\{ selected \}\}/, "Demand filter choices must expose selected state accessibly");
 
 // Local API switching is preview-only, origin-only and checked before credentials change.
