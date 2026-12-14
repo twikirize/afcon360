@@ -52,7 +52,7 @@ Assigned vehicle identity/class comes from the current assignment projection. Dr
 
 ## Location safety
 
-The native publisher remains foreground-only. It confirms online state using `/driver/me`, requests foreground permission, and publishes through `/driver/location`. Server validation, TrackingService persistence, ownership and freshness are authoritative. A GPS or network failure must not stop the rest of the Driver workspace; the app should expose a truthful degraded/retry state and should never replay stale coordinates.
+The native publisher remains foreground-only. It confirms online state using `/driver/me`, requests foreground permission, and publishes through `/driver/location`. The authenticated write contract currently validates and passes only `latitude`, `longitude`, `accuracy`, `speed`, `heading` and `client_ts` to TrackingService, and returns HTTP 204 after success. The current endpoint does not implement the PWA JavaScript extra `observation_id` or `idempotency_key`; the native client must not send or rely on those fields until the backend contract is extended and tested. Server validation, ownership, online-state guard, timestamp handling and TrackingService persistence remain authoritative. A GPS or network failure must not stop the rest of the Driver workspace; the app should expose a truthful degraded/retry state and should never replay stale coordinates.
 
 ## Local development connection
 
