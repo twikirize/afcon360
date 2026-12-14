@@ -8,6 +8,7 @@ const connection = read("apps/driver/app/server-settings.tsx");
 const config = read("apps/driver/app.config.ts");
 const eas = read("apps/driver/eas.json");
 const account = read("apps/driver/app/(tabs)/account.tsx");
+const notifications = read("apps/driver/app/notifications.tsx");
 const publisher = read("apps/driver/src/location/DriverLocationPublisher.tsx");
 const locationContext = read("apps/driver/src/location/DriverLocationStatusContext.tsx");
 const tabs = read("apps/driver/app/(tabs)/_layout.tsx");
@@ -67,6 +68,8 @@ has(apkWorkflow, /mobile\/apps\/driver\/app\/\*\*/, "Driver screen changes must 
 has(apkWorkflow, /mobile\/apps\/driver\/src\/\*\*/, "Driver service/component changes must trigger a fresh trusted APK build");
 const driverCi = read("../.github/workflows/mobile-driver-ci.yml");
 has(driverCi, /upload-artifact@v7[\s\S]*?mobile\/pnpm-lock\.yaml/, "CI must preserve the resolved workspace lockfile for a reproducible release install");
+
+has(notifications, /new Map\(\(response\.data\.items \?\? \[\]\)\.map\(item => \[item\.notification_ref, item\]\)\)/, "Notification retries must not render the same stable notification reference twice");
 
 // The authenticated journey uses a simple synthetic identifier and remains strict.
 has(e2e, /native-driver-e2e/, "Android journey must use the keyboard-safe synthetic Driver identifier");
