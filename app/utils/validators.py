@@ -658,8 +658,8 @@ class TransportValidators:
                 return False
 
             # Validate format
-            lat_str = str(latitude)
-            lng_str = str(longitude)
+            lat_str = format(latitude, "f").rstrip("0").rstrip(".")
+            lng_str = format(longitude, "f").rstrip("0").rstrip(".")
 
             if not re.match(TransportValidators.COORDINATE_REGEX, lat_str):
                 return False
