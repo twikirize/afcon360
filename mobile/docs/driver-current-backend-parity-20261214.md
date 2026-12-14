@@ -1,7 +1,7 @@
 # Driver native app — current backend and PWA parity record
 
 **Audit date:** 2026-12-14  
-**Backend source:** `main`  
+**Backend source:** `main` at `3d53265f5b98ccc03d4307ab404b28c1c94c0595` (post-#230)  
 **Native source baseline:** `feat/native-driver-app-integration-20261108` at `07ea8f2384a1983bf771f2275f13d635778e06f4`  
 **Purpose:** Record the current server-owned Driver contracts and the native implementation obligations. This is a client-only parity record; it does not authorize backend edits, migrations or deployments.
 
@@ -22,6 +22,7 @@
 | #217 | Mount passenger and pickup route panels on Trips | Show the passenger route separately from the Driver-to-pickup route and ETA. |
 | #220 | Driver-native CI, authenticated journey and preview OTA isolation | Keep the dedicated Driver identity, branch gates and trusted APK process. |
 | #229 | Resilient realtime fallback on Trips | Keep HTTP refresh/polling available when realtime is degraded. |
+| #230 | Boot-safe Redis degradation and idempotent notification retries | Treat transient service degradation honestly and deduplicate inbox presentation by stable notification reference. |
 
 ## Current server contracts the native app consumes
 
