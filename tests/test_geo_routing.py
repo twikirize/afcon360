@@ -114,6 +114,20 @@ class _FakeValhallaHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+        elif self.mode == "no_units" and self.path == "/route":
+            response_data = {
+                "trip": {
+                    key: value
+                    for key, value in FAKE_TRIP["trip"].items()
+                    if key != "units"
+                }
+            }
+            payload = json.dumps(response_data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
         elif self.mode == "slow":
             import time
             time.sleep(2.0)
@@ -191,6 +205,17 @@ def test_successful_zero_length_route_is_not_an_unresolved_miss(fake_valhalla):
     assert result.distance_m == 0.0
     assert result.duration_s == 0.0
     assert result.geometry
+
+
+def test_missing_units_defaults_to_kilometres(fake_valhalla):
+    base_url, handler = fake_valhalla
+    handler.mode = "no_units"
+    try:
+        result = _router(base_url).route(KAMPALA, ENTEBBE)
+    finally:
+        handler.mode = "ok"
+    assert result.resolved is True
+    assert result.distance_m == pytest.approx(ROAD_LENGTH_KM * 1000.0)
 
 
 def test_road_distance_is_not_straight_line(fake_valhalla):
