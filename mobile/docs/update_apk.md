@@ -238,9 +238,11 @@ It is persistent: once the update is downloaded and applied, it works offline.
 | New permission | No | Yes |
 | `app.config.ts` change | No | Yes |
 | `eas.json` change | No | Yes |
-| `package.json` or lockfile change | No | Yes |
+| `package.json` dependency/build fields or lockfile change | No | Yes |
 | Native plugin or native code | No | Yes |
 | Backend/API only | No app update needed | No |
+
+Adding or editing an npm `scripts` entry in `package.json` is metadata-only, so it remains EAS-update compatible. A dependency, `engines`, `packageManager` or workspace change still requires a new APK.
 
 ### 4.3 How code reaches EAS — two harmonised publishers
 
