@@ -1,5 +1,5 @@
 import React from "react";
-import { ImageBackground, Pressable, StyleSheet, Text, View } from "react-native";
+import { ImageBackground, Pressable, StyleSheet, StatusBar, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -63,7 +63,10 @@ export function WorkspaceHeaderBand({
     </LinearGradient>
   );
 
-  return WORKSPACE_HERO_IMAGE_URI ? (
+  return (
+    <>
+      <StatusBar barStyle="light-content" />
+      {WORKSPACE_HERO_IMAGE_URI ? (
     <ImageBackground
       source={{ uri: WORKSPACE_HERO_IMAGE_URI }}
       style={[styles.band, { backgroundColor: FOREST_DEEP }]}
@@ -73,6 +76,8 @@ export function WorkspaceHeaderBand({
     </ImageBackground>
   ) : (
     <View style={[styles.band, { backgroundColor: FOREST_DEEP }]}>{content}</View>
+      )}
+    </>
   );
 }
 
