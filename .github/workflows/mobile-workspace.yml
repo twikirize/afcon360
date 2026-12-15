@@ -73,7 +73,7 @@ permissions:
 
 env:
   AFCON360_USER_EAS_PROJECT_ID: ${{ vars.AFCON360_USER_EAS_PROJECT_ID }}
-  AFCON360_USER_E2E_APK_RECIPE_VERSION: "v6"
+  AFCON360_USER_E2E_APK_RECIPE_VERSION: "v7"
   AFCON360_USER_DEV_APK_RECIPE_VERSION: "v13"
 
 jobs:
@@ -208,7 +208,7 @@ jobs:
           if native:
               decision = "NATIVE INPUT CHANGE: compare the Expo native fingerprint; rebuild the APK only when the fingerprint changes."
           elif ota:
-              decision = "OTA-COMPATIBLE CHANGE: no APK build; export/type-check the bundle and publish preview OTA only on the permanent User branch or by explicit manual dispatch."
+              decision = "OTA-COMPATIBLE CHANGE: test the bundle on a lane-scoped E2E OTA channel and reuse the cached APK when its native fingerprint and channel match; rebuild only for a cache miss, native fingerprint change, or explicit override."
           elif e2e_harness:
               decision = "TEST-HARNESS CHANGE: reuse the cached APK and rerun the authenticated journey."
           else:
@@ -280,6 +280,8 @@ jobs:
 
       - name: Check approved website handoffs and native account deletion
         run: pnpm navigation:check
+      - name: Verify OTA-only changes reuse native-compatible APKs
+        run: node scripts/check-user-ota-delivery-policy.mjs
       - name: Verify Android journey expectations match the current rider screen
         run: node scripts/check-user-journey-ui-contracts.mjs
       - name: Verify native GEO road-route and service-area presentation
@@ -743,6 +745,7 @@ jobs:
       ${{
         needs.user-prebuild-tests.result == 'success' &&
         github.ref_name != 'feat/user-offline-first-foundation-20261117' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
         (
           needs.classify-user-changes.outputs.native == 'true' ||
           needs.classify-user-changes.outputs.ota == 'true' ||
@@ -855,6 +858,30 @@ jobs:
           key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
         
 
+      - name: Resolve isolated User E2E update channel
+        id: user-e2e-channel
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || {
+              echo "::error::A valid pull request number is required for the isolated E2E update channel."
+              exit 1
+            }
+            LANE="pr-$PR_NUMBER"
+          else
+            REF_HASH="$(printf '%s' "$REF_NAME" | sha256sum | cut -c1-10)"
+            LANE="ref-$REF_HASH"
+          fi
+          CHANNEL="afcon360-user-e2e-$LANE"
+          echo "AFCON360_USER_E2E_UPDATE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "This run uses isolated EAS channel: $CHANNEL"
+
       - name: Prepare User APK cache directory
         run: mkdir -p mobile-e2e-cache
       - name: Calculate Expo native fingerprint and APK cache key
@@ -864,6 +891,7 @@ jobs:
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
           EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
+          AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
         shell: bash
         run: |
           set -euo pipefail
@@ -874,7 +902,7 @@ jobs:
           # The APK supplies the native runtime; the current JavaScript bundle is
           # published to the isolated E2E OTA channel below. Reuse is safe only when
           # the native fingerprint and this build recipe match.
-          KEY="afcon360-user-e2e-apk-recipe-${AFCON360_USER_E2E_APK_RECIPE_VERSION}-native-$FINGERPRINT"
+          KEY="afcon360-user-e2e-apk-recipe-${AFCON360_USER_E2E_APK_RECIPE_VERSION}-channel-${AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"
           echo "fingerprint=$FINGERPRINT" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
           echo "Native Android fingerprint: $FINGERPRINT"
@@ -893,8 +921,8 @@ jobs:
           USER_APK_CACHE_MATCHED_KEY: ${{ steps.user-apk-cache.outputs.cache-matched-key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
-          # PRs must embed the exact candidate JS bundle in a disposable APK; do not rely on an EAS update for CI validation.
-          FORCE_USER_APK_REBUILD: ${{ github.event_name == 'pull_request' || inputs.force_apk_rebuild == true }}
+          # Only an explicit operator override can bypass the native-fingerprint cache decision.
+          FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true }}
         run: |
           set -euo pipefail
           echo "reusable=false" >> "$GITHUB_OUTPUT"
@@ -914,6 +942,12 @@ jobs:
           EXPECTED_SHA="$(sed -n 's/^apk_sha256=//p' "$INFO" | head -n 1)"
           ACTUAL_SHA="$(sha256sum "$APK" | awk '{print $1}')"
           test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$ACTUAL_SHA" || exit 0
+
+          CACHED_E2E_CHANNEL="$(sed -n 's/^e2e_update_channel=//p' "$INFO" | head -n 1)"
+          if [ "$CACHED_E2E_CHANNEL" != "$AFCON360_USER_E2E_UPDATE_CHANNEL" ]; then
+            echo "Cached APK belongs to a different E2E channel; a matching binary is required."
+            exit 0
+          fi
 
           CACHED_FINGERPRINT="$(sed -n 's/^native_fingerprint=//p' "$INFO" | head -n 1)"
           if [ -n "$CACHED_FINGERPRINT" ]; then
@@ -1217,6 +1251,7 @@ jobs:
         env:
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
+          USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
         run: |
           set -euo pipefail
           APK="$(find mobile/apps/user/android/app/build/outputs/apk/release -name '*.apk' -type f | head -n 1)"
@@ -1240,6 +1275,7 @@ jobs:
           api_origin=http://127.0.0.1:5000
           source_commit=$GITHUB_SHA
           cache_key=$USER_APK_CACHE_KEY
+          e2e_update_channel=$USER_E2E_UPDATE_CHANNEL
           native_fingerprint=$USER_APK_NATIVE_FINGERPRINT
           apk_sha256=$APK_SHA256
           EOF
@@ -1269,13 +1305,14 @@ jobs:
           cat mobile-e2e-evidence/user-e2e-build-info.txt
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
-        # Pull requests build the current JS into a disposable APK; EAS channel publication is not part of PR validation.
-        if: needs.classify-user-changes.outputs.ota == 'true' && github.event_name != 'pull_request'
+        # This updates only a PR/branch-scoped test channel, never user-facing Preview or Production.
+        if: needs.classify-user-changes.outputs.ota == 'true'
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
+          AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
           EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
           EXPO_NO_TELEMETRY: "1"
         shell: bash
@@ -1285,7 +1322,11 @@ jobs:
             echo "::error::EXPO_TOKEN is required to test OTA-compatible changes on the isolated E2E channel."
             exit 1
           }
-          CHANNEL="afcon360-user-e2e"
+          CHANNEL="$AFCON360_USER_E2E_UPDATE_CHANNEL"
+          [[ "$CHANNEL" == afcon360-user-e2e-* ]] || {
+            echo "::error::Refusing to publish outside an isolated AFCON360 E2E channel."
+            exit 1
+          }
           # Keep this branch/channel separate from the user-facing preview channel.
           if ! npx --yes eas-cli@latest channel:view "$CHANNEL" --json >/dev/null 2>&1; then
             npx --yes eas-cli@latest channel:create "$CHANNEL" --non-interactive
@@ -1389,8 +1430,21 @@ jobs:
 
   user-android-version-compatibility:
     name: User authenticated journey — ${{ matrix.android-label }}
-    needs: user-authenticated-journey
-    if: ${{ needs.user-authenticated-journey.result == 'success' && needs.user-authenticated-journey.outputs.apk_ready == 'true' && needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' && github.ref_name != 'fix/user-release-engineering-20261115' && github.ref_name != 'reconcile/user-local-files-20261121' }}
+    needs: [user-authenticated-journey, classify-user-changes]
+    if: >-
+      ${{
+        needs.user-authenticated-journey.result == 'success' &&
+        needs.user-authenticated-journey.outputs.apk_ready == 'true' &&
+        (
+          needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' ||
+          (
+            needs.classify-user-changes.outputs.ota == 'true' &&
+            (matrix.android-label == 'android-10' || matrix.android-label == 'android-15')
+          )
+        ) &&
+        github.ref_name != 'fix/user-release-engineering-20261115' &&
+        github.ref_name != 'reconcile/user-local-files-20261121'
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
