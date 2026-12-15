@@ -16,6 +16,16 @@ const appConfig = fs.readFileSync(
   "utf8"
 );
 
+const channelEnvLine = "AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}";
+
+function stepContains(stepName, expected) {
+  const start = workflow.indexOf("- name: " + stepName);
+  if (start < 0) return false;
+  const next = workflow.indexOf("\n      - name:", start + 1);
+  const block = workflow.slice(start, next < 0 ? workflow.length : next);
+  return block.includes(expected);
+}
+
 const checks = [
   [
     workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ inputs.force_apk_rebuild == true }}") &&
@@ -45,6 +55,11 @@ const checks = [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
       appConfig.includes("? e2eUpdateChannel"),
     "The E2E APK must embed the lane-specific EAS update channel."
+  ],
+  [
+    stepContains("Generate a fresh User APK pointing only to the disposable local API", channelEnvLine) &&
+      stepContains("Build isolated User release APK", channelEnvLine),
+    "Both Expo prebuild and Gradle bundling must embed the same PR-scoped E2E update channel."
   ],
   [
     workflow.includes("android-label: android-10") &&
