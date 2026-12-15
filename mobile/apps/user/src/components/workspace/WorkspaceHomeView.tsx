@@ -21,7 +21,6 @@ import { formatTripAmount, formatTripDateTime } from "../ride/utils";
 const INK = "#0F2A1D";
 const MUTED = "#58695F";
 const BG = "#F1F5F1";
-const FOREST = "#0F4D32";
 const FOREST_DEEP = "#0B3A27";
 const GOLD = "#F2B21A";
 
