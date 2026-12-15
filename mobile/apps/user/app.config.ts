@@ -32,8 +32,16 @@ if (
 ) {
   throw new Error("AFCON360 preview builds may use only preview or user-development update channels.");
 }
+const e2eUpdateChannel =
+  process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim() || "afcon360-user-e2e";
+if (
+  isE2EBuild &&
+  !/^afcon360-user-e2e(?:-(?:pr-[0-9]+|ref-[a-f0-9]{10}))?$/.test(e2eUpdateChannel)
+) {
+  throw new Error("AFCON360 E2E builds require a lane-scoped isolated update channel.");
+}
 const updateChannel = isE2EBuild
-  ? "afcon360-user-e2e"
+  ? e2eUpdateChannel
   : isPreview
   ? previewUpdateChannel
   : "production";
