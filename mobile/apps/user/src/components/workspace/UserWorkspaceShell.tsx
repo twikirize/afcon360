@@ -10,6 +10,8 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { Slot, usePathname, useRouter } from "expo-router";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAuth } from "../../auth/AuthProvider";
+import { WorkspaceHeaderBand } from "./WorkspaceHeaderBand";
 
 type WorkspaceItem = {
   label: string;
@@ -157,6 +159,9 @@ export function UserWorkspaceShell() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { user } = useAuth();
+  const avatarInitial = (user?.display_name || user?.username || "P").trim().charAt(0).toUpperCase() || "P";
+  const isHomeRoute = routeMatches(pathname, "/(workspace)");
   const wideLayout = width >= 820;
 
   const activeLabel = useMemo(() => {
@@ -184,6 +189,15 @@ export function UserWorkspaceShell() {
             onBack={returnToApp}
           />
         </SafeAreaView>
+      ) : isHomeRoute ? (
+        <WorkspaceHeaderBand
+          topInset={insets.top}
+          title={activeLabel}
+          tabLabel="Trips"
+          avatarInitial={avatarInitial}
+          onOpenMenu={() => setDrawerOpen(true)}
+          onOpenAccount={() => navigate("/(workspace)/account")}
+        />
       ) : (
         <View style={[styles.mobileToolbar, { paddingTop: insets.top + 10 }]}>
           <Pressable
