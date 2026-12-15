@@ -1437,10 +1437,7 @@ jobs:
         needs.user-authenticated-journey.outputs.apk_ready == 'true' &&
         (
           needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' ||
-          (
-            needs.classify-user-changes.outputs.ota == 'true' &&
-            (matrix.android-label == 'android-10' || matrix.android-label == 'android-15')
-          )
+          needs.classify-user-changes.outputs.ota == 'true'
         ) &&
         github.ref_name != 'fix/user-release-engineering-20261115' &&
         github.ref_name != 'reconcile/user-local-files-20261121'
