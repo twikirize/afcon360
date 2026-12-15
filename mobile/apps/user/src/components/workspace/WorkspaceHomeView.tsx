@@ -116,6 +116,28 @@ export function WorkspaceHomeView() {
   }, [router]);
 
   const firstName = user?.display_name?.trim() || user?.username || "";
+  const nextRide = activityItems
+    .filter((item) => {
+      if (!item.pickup_time) return false;
+      const pickupAt = Date.parse(item.pickup_time);
+      const status = String(item.booking_status ?? item.status ?? "").toLowerCase();
+      return Number.isFinite(pickupAt) &&
+        pickupAt >= Date.now() &&
+        !["completed", "cancelled", "no_show", "disputed"].includes(status);
+    })
+    .sort((left, right) =>
+      Date.parse(left.pickup_time || "") - Date.parse(right.pickup_time || "")
+    )[0] ?? null;
+
+  const openRide = useCallback((item: ActivityItem) => {
+    router.push({
+      pathname: "/(service)/ride-status/[reference]",
+      params: {
+        reference: item.booking_reference || item.request_id,
+        kind: item.kind || "request",
+      },
+    } as never);
+  }, [router]);
 
   return (
     <ScrollView
@@ -173,18 +195,23 @@ export function WorkspaceHomeView() {
         <View style={styles.hillFront} />
         <View style={styles.sceneBody}>
           <View style={styles.eyebrow}>
-            <Text style={styles.eyebrowText}>YOUR PAMOJA JOURNEY</Text>
+            <Text style={styles.eyebrowText}>{nextRide ? "NEXT UP" : "YOUR PAMOJA JOURNEY"}</Text>
           </View>
-          <Text style={styles.sceneTitle}>Make room for what’s next.</Text>
+          <Text style={styles.sceneTitle}>
+            {nextRide ? "Your next ride is scheduled." : "Make room for what’s next."}
+          </Text>
           <Text style={styles.sceneBodyText}>
-            Check your plans, explore new places and prepare for your next move.
+            {nextRide
+              ? [nextRide.pickup_location, nextRide.dropoff_location].filter(Boolean).join(" → ") ||
+                "Your upcoming ride details are ready."
+              : "Check your plans, explore new places and prepare for your next move."}
           </Text>
           <Pressable
             accessibilityRole="button"
-            onPress={openExplore}
+            onPress={() => nextRide ? openRide(nextRide) : openExplore()}
             style={styles.goldButton}
           >
-            <Text style={styles.goldButtonText}>Plan a trip</Text>
+            <Text style={styles.goldButtonText}>{nextRide ? "View ride" : "Plan a trip"}</Text>
             <Ionicons name="arrow-forward" size={15} color={INK} />
           </Pressable>
         </View>
