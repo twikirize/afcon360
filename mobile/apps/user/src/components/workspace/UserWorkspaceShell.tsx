@@ -185,7 +185,7 @@ export function UserWorkspaceShell() {
           />
         </SafeAreaView>
       ) : (
-        <View style={styles.mobileToolbar}>
+        <View style={[styles.mobileToolbar, { paddingTop: insets.top + 10 }]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Open workspace navigation"
