@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -9,12 +10,13 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../auth/AuthProvider";
+import { authClient } from "../../services/api";
 import { userOfflineRepository } from "../../offline/repositories";
 import { homeDesign, radii, spacing } from "../../theme/tokens";
 import { WalletCard, AdventureFeed, HomeSectionHeader } from "../home";
-import { BookingsCard } from "../home/BookingsCard";
+import { formatTripAmount, formatTripDateTime } from "../ride/utils";
 
 const INK = "#0F2A1D";
 const MUTED = "#58695F";
@@ -22,6 +24,22 @@ const BG = "#F1F5F1";
 const FOREST = "#0F4D32";
 const FOREST_DEEP = "#0B3A27";
 const GOLD = "#F2B21A";
+
+type ActivityItem = {
+  request_id: string;
+  booking_reference: string;
+  kind?: "request" | "booking";
+  status: string;
+  converted?: boolean;
+  booking_status?: string;
+  service_type?: string;
+  created_at?: string;
+  pickup_location?: string | null;
+  dropoff_location?: string | null;
+  pickup_time?: string | null;
+  rated?: boolean;
+  fare_estimate?: { amount?: number | null; currency?: string | null };
+};
 
 export function WorkspaceHomeView() {
   const router = useRouter();
@@ -34,7 +52,42 @@ export function WorkspaceHomeView() {
   } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
+  const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
+  const [activityLoading, setActivityLoading] = useState(true);
+  const [activityError, setActivityError] = useState<string | null>(null);
   const requestInFlight = useRef(false);
+
+  const loadActivity = useCallback(async () => {
+    if (!user) {
+      setActivityItems([]);
+      setActivityError(null);
+      setActivityLoading(false);
+      return;
+    }
+
+    setActivityLoading(true);
+    try {
+      const response = await authClient.request<{
+        success: boolean;
+        data: { items: ActivityItem[] };
+      }>("/api/mobile/v1/activity");
+      setActivityItems(response.data.items ?? []);
+      setActivityError(null);
+    } catch (error) {
+      setActivityError(
+        error instanceof Error ? error.message : "Recent activity could not be loaded."
+      );
+    } finally {
+      setActivityLoading(false);
+    }
+  }, [user]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadActivity();
+      return undefined;
+    }, [loadActivity])
+  );
 
   const onRefresh = useCallback(async () => {
     if (requestInFlight.current) return;
@@ -46,13 +99,14 @@ export function WorkspaceHomeView() {
         const cachedEntry = await userOfflineRepository.readHomeFeed(user.public_id);
         if (cachedEntry) setCachedFeedAt(cachedEntry.storedAt);
       }
+      await loadActivity();
     } catch {
       // Keep the dashboard usable when the offline cache cannot be read.
     } finally {
       setRefreshing(false);
       requestInFlight.current = false;
     }
-  }, [user?.public_id]);
+  }, [loadActivity, user?.public_id]);
 
   const openExplore = useCallback(() => {
     router.push("/(tabs)/explore" as never);
@@ -124,14 +178,14 @@ export function WorkspaceHomeView() {
           </View>
           <Text style={styles.sceneTitle}>Make room for what’s next.</Text>
           <Text style={styles.sceneBodyText}>
-            Check your bookings, explore new places and plan your next move.
+            Check your plans, explore new places and prepare for your next move.
           </Text>
           <Pressable
             accessibilityRole="button"
             onPress={openExplore}
             style={styles.goldButton}
           >
-            <Text style={styles.goldButtonText}>Explore Pamoja</Text>
+            <Text style={styles.goldButtonText}>Plan a trip</Text>
             <Ionicons name="arrow-forward" size={15} color={INK} />
           </Pressable>
         </View>
@@ -146,7 +200,68 @@ export function WorkspaceHomeView() {
           onActionPress={openActivity}
           style={styles.sectionHeader}
         />
-        <BookingsCard />
+        <View style={styles.timeline}>
+          {activityLoading ? <ActivityIndicator color={homeDesign.primaryGreen} /> : null}
+          {activityError ? (
+            <Text style={styles.activityMessage}>
+              Recent activity is unavailable: {activityError}
+            </Text>
+          ) : null}
+          {!activityLoading && !activityError && activityItems.length === 0 ? (
+            <Text style={styles.activityMessage}>
+              Your recent ride requests and confirmed transport bookings will appear here.
+            </Text>
+          ) : null}
+          {activityItems.slice(0, 4).map((item, index) => {
+            const reference = item.booking_reference || item.request_id;
+            const route = [item.pickup_location, item.dropoff_location]
+              .filter((value): value is string => Boolean(value))
+              .join(" → ");
+            const title = item.kind === "booking" || item.converted
+              ? "Ride booking"
+              : "Ride request";
+            const amount = item.fare_estimate?.amount;
+            const amountLabel = amount != null
+              ? `${formatTripAmount(amount)} ${item.fare_estimate?.currency ?? ""}`.trim()
+              : "Fare pending";
+            const occurredAt = item.pickup_time || item.created_at;
+            const status = String(item.booking_status ?? item.status ?? "unknown")
+              .replace(/_/g, " ")
+              .replace(/\b\w/g, character => character.toUpperCase());
+
+            return (
+              <Pressable
+                key={(item.kind || "request") + ":" + item.request_id}
+                accessibilityRole="button"
+                accessibilityLabel={`${title}, ${status}`}
+                onPress={() => router.push({
+                  pathname: "/(service)/ride-status/[reference]",
+                  params: { reference, kind: item.kind || "request" },
+                } as never)}
+                style={[styles.event, index === 0 && styles.eventFirst]}
+              >
+                <View style={styles.node}>
+                  <Ionicons
+                    name={item.kind === "booking" || item.converted ? "checkmark-outline" : "car-outline"}
+                    size={14}
+                    color="#FFFFFF"
+                  />
+                </View>
+                <View style={styles.eventText}>
+                  <View style={styles.eventHeading}>
+                    <Text style={styles.eventTitle}>{title}</Text>
+                    <Text style={styles.eventStatus}>{status}</Text>
+                  </View>
+                  {route ? <Text style={styles.eventDetail}>{route}</Text> : null}
+                  <Text style={styles.eventMeta}>
+                    {formatTripDateTime(occurredAt)} · {amountLabel}
+                    {item.rated ? " · Rated" : ""}
+                  </Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
 
       <View style={styles.sectionBlock}>
@@ -240,4 +355,50 @@ const styles = StyleSheet.create({
   retryText: { color: homeDesign.primaryGreen, fontSize: 12, fontWeight: "900" },
   sectionBlock: { marginTop: 4 },
   sectionHeader: { marginTop: 14 },
+  timeline: { paddingHorizontal: 16, gap: 10, marginBottom: 8 },
+  event: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#DCE5DD",
+  },
+  eventFirst: { borderColor: "#EBD58E", backgroundColor: "#FFFBEA" },
+  node: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: FOREST_DEEP,
+  },
+  eventText: { flex: 1, minWidth: 0, gap: 4 },
+  eventHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  eventTitle: { color: INK, fontSize: 13, fontWeight: "800", flexShrink: 1 },
+  eventStatus: {
+    color: FOREST_DEEP,
+    backgroundColor: "#E8F4EC",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    overflow: "hidden",
+    borderRadius: 999,
+    fontSize: 10,
+    fontWeight: "800",
+    textTransform: "capitalize",
+  },
+  eventDetail: { color: MUTED, fontSize: 12, lineHeight: 17 },
+  eventMeta: { color: MUTED, fontSize: 10, lineHeight: 15 },
+  activityMessage: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#DCE5DD",
+    color: MUTED,
+    fontSize: 12,
+    lineHeight: 18,
+    padding: 14,
+  },
 });
