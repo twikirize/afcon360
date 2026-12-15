@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { homeDesign } from '../../theme/tokens';
 
-export const WalletCard = () => {
+export const WalletCard = ({ fontFamily }: { fontFamily?: string }) => {
   const router = useRouter();
 
   return (
@@ -29,8 +29,8 @@ export const WalletCard = () => {
             <Ionicons name="wallet" size={22} color="#09381B" />
           </View>
           <View style={styles.textWrap}>
-            <Text style={styles.title}>Your Pamoja Wallet</Text>
-            <Text style={styles.subtitle}>Pay, book and enjoy more</Text>
+            <Text style={[styles.title, fontFamily ? { fontFamily } : undefined]}>Your Pamoja Wallet</Text>
+            <Text style={[styles.subtitle, fontFamily ? { fontFamily } : undefined]}>Pay, book and enjoy more</Text>
           </View>
         </View>
         <TouchableOpacity
@@ -40,7 +40,7 @@ export const WalletCard = () => {
           accessibilityLabel="Top up your wallet"
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
-          <Text style={styles.topUpText}>Top Up</Text>
+          <Text style={[styles.topUpText, fontFamily ? { fontFamily } : undefined]}>Top Up</Text>
           <Ionicons name="arrow-forward" size={14} color="#09381B" />
         </TouchableOpacity>
       </TouchableOpacity>

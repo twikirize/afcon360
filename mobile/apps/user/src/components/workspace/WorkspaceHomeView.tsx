@@ -17,6 +17,8 @@ import { userOfflineRepository } from "../../offline/repositories";
 import { homeDesign, radii, spacing } from "../../theme/tokens";
 import { WalletCard, AdventureFeed, HomeSectionHeader } from "../home";
 import { formatTripAmount, formatTripDateTime } from "../ride/utils";
+import { WorkspaceLandscapeIllustration } from "./WorkspaceLandscapeIllustration";
+import { useWorkspaceTypography } from "./WorkspaceTypography";
 
 const INK = "#0F2A1D";
 const MUTED = "#58695F";
@@ -42,6 +44,7 @@ type ActivityItem = {
 
 export function WorkspaceHomeView() {
   const router = useRouter();
+  const fontsLoaded = useWorkspaceTypography();
   const {
     user,
     isOffline,
@@ -153,20 +156,20 @@ export function WorkspaceHomeView() {
       }
       showsVerticalScrollIndicator={false}
     >
-      <Text style={styles.greet}>
+      <Text style={[styles.greet, fontsLoaded ? styles.dmSans : undefined]}>
         {firstName ? `Welcome back, ${firstName}` : "Welcome back"}
       </Text>
-      <Text style={styles.sub}>Your journeys, plans and discoveries in one place.</Text>
+      <Text style={[styles.sub, fontsLoaded ? styles.dmSans : undefined]}>Your journeys, plans and discoveries in one place.</Text>
 
       {(isOffline || offlineStorageError) ? (
         <View style={styles.offlineBanner}>
           <View style={styles.offlineHeading}>
             <Ionicons name="cloud-offline-outline" size={17} color={homeDesign.primaryGreen} />
-            <Text style={styles.offlineTitle}>
+            <Text style={[styles.offlineTitle, fontsLoaded ? styles.dmSans : undefined]}>
               {isOffline ? "Offline mode" : "Offline cache unavailable"}
             </Text>
           </View>
-          <Text style={styles.offlineText}>
+          <Text style={[styles.offlineText, fontsLoaded ? styles.dmSans : undefined]}>
             {cachedFeedAt
               ? "Saved highlights from " + new Date(cachedFeedAt).toLocaleString()
               : lastVerifiedAt
@@ -179,28 +182,27 @@ export function WorkspaceHomeView() {
             onPress={() => void retryRestoreSession()}
             style={styles.retryButton}
           >
-            <Text style={styles.retryText}>Retry connection</Text>
+            <Text style={[styles.retryText, fontsLoaded ? styles.dmSans : undefined]}>Retry connection</Text>
           </Pressable>
         </View>
       ) : null}
 
       <View style={styles.scene}>
+        <WorkspaceLandscapeIllustration />
         <LinearGradient
-          colors={[FOREST_DEEP, "#2F6F8F", "#F0B96A", "#F6D9A8"]}
-          locations={[0, 0.55, 0.86, 1]}
+          colors={["rgba(4, 28, 18, 0.76)", "rgba(4, 28, 18, 0.12)"]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
           style={StyleSheet.absoluteFill}
         />
-        <View style={styles.sun} />
-        <View style={styles.hillBack} />
-        <View style={styles.hillFront} />
         <View style={styles.sceneBody}>
           <View style={styles.eyebrow}>
-            <Text style={styles.eyebrowText}>{nextRide ? "NEXT UP" : "YOUR PAMOJA JOURNEY"}</Text>
+            <Text style={[styles.eyebrowText, fontsLoaded ? styles.dmSans : undefined]}>{nextRide ? "NEXT UP" : "YOUR PAMOJA JOURNEY"}</Text>
           </View>
-          <Text style={styles.sceneTitle}>
+          <Text style={[styles.sceneTitle, fontsLoaded ? styles.fraunces : undefined]}>
             {nextRide ? "Your next ride is scheduled." : "Make room for what’s next."}
           </Text>
-          <Text style={styles.sceneBodyText}>
+          <Text style={[styles.sceneBodyText, fontsLoaded ? styles.dmSans : undefined]}>
             {nextRide
               ? [nextRide.pickup_location, nextRide.dropoff_location].filter(Boolean).join(" → ") ||
                 "Your upcoming ride details are ready."
@@ -211,30 +213,32 @@ export function WorkspaceHomeView() {
             onPress={() => nextRide ? openRide(nextRide) : openExplore()}
             style={styles.goldButton}
           >
-            <Text style={styles.goldButtonText}>{nextRide ? "View ride" : "Plan a trip"}</Text>
+            <Text style={[styles.goldButtonText, fontsLoaded ? styles.dmSans : undefined]}>{nextRide ? "View ride" : "Plan a trip"}</Text>
             <Ionicons name="arrow-forward" size={15} color={INK} />
           </Pressable>
         </View>
       </View>
 
-      <WalletCard />
+      <WalletCard fontFamily={fontsLoaded ? "DMSans" : undefined} />
 
       <View style={styles.sectionBlock}>
         <HomeSectionHeader
           title="Latest"
           actionLabel="View activity"
           onActionPress={openActivity}
+          titleFontFamily={fontsLoaded ? "Fraunces" : undefined}
+          actionFontFamily={fontsLoaded ? "DMSans" : undefined}
           style={styles.sectionHeader}
         />
         <View style={styles.timeline}>
           {activityLoading ? <ActivityIndicator color={homeDesign.primaryGreen} /> : null}
           {activityError ? (
-            <Text style={styles.activityMessage}>
+            <Text style={[styles.activityMessage, fontsLoaded ? styles.dmSans : undefined]}>
               Recent activity is unavailable: {activityError}
             </Text>
           ) : null}
           {!activityLoading && !activityError && activityItems.length === 0 ? (
-            <Text style={styles.activityMessage}>
+            <Text style={[styles.activityMessage, fontsLoaded ? styles.dmSans : undefined]}>
               Your recent ride requests and confirmed transport bookings will appear here.
             </Text>
           ) : null}
@@ -275,11 +279,11 @@ export function WorkspaceHomeView() {
                 </View>
                 <View style={styles.eventText}>
                   <View style={styles.eventHeading}>
-                    <Text style={styles.eventTitle}>{title}</Text>
-                    <Text style={styles.eventStatus}>{status}</Text>
+                    <Text style={[styles.eventTitle, fontsLoaded ? styles.dmSans : undefined]}>{title}</Text>
+                    <Text style={[styles.eventStatus, fontsLoaded ? styles.dmSans : undefined]}>{status}</Text>
                   </View>
-                  {route ? <Text style={styles.eventDetail}>{route}</Text> : null}
-                  <Text style={styles.eventMeta}>
+                  {route ? <Text style={[styles.eventDetail, fontsLoaded ? styles.dmSans : undefined]}>{route}</Text> : null}
+                  <Text style={[styles.eventMeta, fontsLoaded ? styles.dmSans : undefined]}>
                     {formatTripDateTime(occurredAt)} · {amountLabel}
                     {item.rated ? " · Rated" : ""}
                   </Text>
@@ -295,9 +299,11 @@ export function WorkspaceHomeView() {
           title="Worth a look this month"
           actionLabel="Explore all"
           onActionPress={openExplore}
+          titleFontFamily={fontsLoaded ? "Fraunces" : undefined}
+          actionFontFamily={fontsLoaded ? "DMSans" : undefined}
           style={styles.sectionHeader}
         />
-        <AdventureFeed />
+        <AdventureFeed fontFamily={fontsLoaded ? "DMSans" : undefined} />
       </View>
     </ScrollView>
   );
@@ -316,34 +322,9 @@ const styles = StyleSheet.create({
     marginHorizontal: 14,
     backgroundColor: FOREST_DEEP,
   },
-  sun: {
-    position: "absolute",
-    right: 40,
-    top: 36,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: "#FFE3A0",
-  },
-  hillBack: {
-    position: "absolute",
-    left: -40,
-    right: -40,
-    bottom: 38,
-    height: 74,
-    borderRadius: 120,
-    backgroundColor: "rgba(30,90,59,0.85)",
-  },
-  hillFront: {
-    position: "absolute",
-    left: -60,
-    right: -60,
-    bottom: -42,
-    height: 82,
-    borderRadius: 120,
-    backgroundColor: FOREST_DEEP,
-  },
-  sceneBody: { padding: 16, minHeight: 190, justifyContent: "flex-end" },
+  sceneBody: { padding: 16, minHeight: 190, justifyContent: "flex-end", zIndex: 2 },
+  dmSans: { fontFamily: "DMSans" },
+  fraunces: { fontFamily: "Fraunces" },
   eyebrow: {
     alignSelf: "flex-start",
     backgroundColor: "rgba(255,255,255,0.18)",

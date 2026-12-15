@@ -8,11 +8,13 @@ interface HomeSectionHeaderProps {
   actionLabel: string;
   onActionPress: () => void;
   style?: StyleProp<ViewStyle>;
+  titleFontFamily?: string;
+  actionFontFamily?: string;
 }
 
-export const HomeSectionHeader = ({ title, actionLabel, onActionPress, style }: HomeSectionHeaderProps) => (
+export const HomeSectionHeader = ({ title, actionLabel, onActionPress, style, titleFontFamily, actionFontFamily }: HomeSectionHeaderProps) => (
   <View style={[styles.container, style]}>
-    <Text style={styles.title}>{title}</Text>
+    <Text style={[styles.title, titleFontFamily ? { fontFamily: titleFontFamily } : undefined]}>{title}</Text>
     <TouchableOpacity
       style={styles.action}
       onPress={onActionPress}
@@ -20,7 +22,7 @@ export const HomeSectionHeader = ({ title, actionLabel, onActionPress, style }: 
       accessibilityLabel={actionLabel}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
     >
-      <Text style={styles.actionText}>{actionLabel}</Text>
+      <Text style={[styles.actionText, actionFontFamily ? { fontFamily: actionFontFamily } : undefined]}>{actionLabel}</Text>
       <Ionicons name="arrow-forward" size={16} color={homeDesign.primaryGreenDark} />
     </TouchableOpacity>
   </View>

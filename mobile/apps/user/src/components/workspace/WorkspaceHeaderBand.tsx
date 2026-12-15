@@ -1,16 +1,20 @@
 import React from "react";
-import { ImageBackground, Pressable, StyleSheet, StatusBar, Text, View } from "react-native";
+import {
+  ImageBackground,
+  Pressable,
+  StyleSheet,
+  StatusBar,
+  Text,
+  View,
+} from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { useWorkspaceTypography } from "./WorkspaceTypography";
 
-/**
- * Optional remote image behind the workspace Home header.
- * Leave empty to use the forest-green fallback.
- */
-export const WORKSPACE_HERO_IMAGE_URI = "";
+const WORKSPACE_HERO_IMAGE_URI =
+  "https://images.unsplash.com/photo-1516426122078-c23e76319801?q=80&w=400&auto=format&fit=crop";
 
 const FOREST_DEEP = "#0B3A27";
-const FOREST = "#14633F";
 const GOLD = "#F2B21A";
 
 type Props = {
@@ -19,6 +23,7 @@ type Props = {
   tabLabel: string;
   avatarInitial: string;
   onOpenMenu: () => void;
+  onReturnToApp: () => void;
   onOpenAccount: () => void;
 };
 
@@ -28,62 +33,84 @@ export function WorkspaceHeaderBand({
   tabLabel,
   avatarInitial,
   onOpenMenu,
+  onReturnToApp,
   onOpenAccount,
 }: Props) {
-  const content = (
-    <LinearGradient
-      colors={["rgba(11,58,39,0.82)", "rgba(20,99,63,0.90)"]}
-      style={[styles.overlay, { paddingTop: topInset + 6 }]}
-    >
-      <View style={styles.topRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open workspace navigation"
-          onPress={onOpenMenu}
-          style={styles.iconButton}
-        >
-          <Ionicons name="menu-outline" size={22} color="#FFFFFF" />
-        </Pressable>
-        <Text style={styles.title} numberOfLines={1}>{title}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open your account"
-          onPress={onOpenAccount}
-          style={styles.avatar}
-        >
-          <Text style={styles.avatarText}>{avatarInitial}</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.tabRow}>
-        <View style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
-          <Text style={styles.tabText}>{tabLabel}</Text>
-        </View>
-      </View>
-    </LinearGradient>
-  );
+  const fontsLoaded = useWorkspaceTypography();
 
   return (
     <>
       <StatusBar barStyle="light-content" />
-      {WORKSPACE_HERO_IMAGE_URI ? (
-    <ImageBackground
-      source={{ uri: WORKSPACE_HERO_IMAGE_URI }}
-      style={[styles.band, { backgroundColor: FOREST_DEEP }]}
-      imageStyle={styles.image}
-    >
-      {content}
-    </ImageBackground>
-  ) : (
-    <View style={[styles.band, { backgroundColor: FOREST_DEEP }]}>{content}</View>
-      )}
+      <ImageBackground
+        source={{ uri: WORKSPACE_HERO_IMAGE_URI }}
+        style={[styles.band, { backgroundColor: FOREST_DEEP }]}
+        imageStyle={styles.image}
+        resizeMode="cover"
+      >
+        <LinearGradient
+          colors={["rgba(4, 32, 21, 0.78)", "rgba(11, 75, 47, 0.53)"]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={[styles.overlay, { paddingTop: topInset + 6 }]}
+        >
+          <View style={styles.topRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open workspace navigation"
+              onPress={onOpenMenu}
+              style={styles.iconButton}
+            >
+              <Ionicons name="menu-outline" size={22} color="#FFFFFF" />
+            </Pressable>
+
+            <Text
+              style={[styles.title, fontsLoaded ? styles.fraunces : undefined]}
+              numberOfLines={1}
+            >
+              {title}
+            </Text>
+
+            <View style={styles.actions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Return to regular app Home"
+                onPress={onReturnToApp}
+                style={styles.backButton}
+              >
+                <Ionicons name="home-outline" size={17} color="#FFFFFF" />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open your account"
+                onPress={onOpenAccount}
+                style={styles.avatar}
+              >
+                <Text style={[styles.avatarText, fontsLoaded ? styles.dmSans : undefined]}>
+                  {avatarInitial}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.tabRow}>
+            <View style={styles.tab} accessibilityRole="tab" accessibilityState={{ selected: true }}>
+              <Text
+                style={[styles.tabText, fontsLoaded ? styles.dmSans : undefined]}
+                numberOfLines={1}
+              >
+                {tabLabel}
+              </Text>
+            </View>
+          </View>
+        </LinearGradient>
+      </ImageBackground>
     </>
   );
 }
 
 const styles = StyleSheet.create({
   band: { overflow: "hidden" },
-  image: { resizeMode: "cover" },
+  image: { opacity: 0.86 },
   overlay: { paddingHorizontal: 14, paddingBottom: 0 },
   topRow: {
     flexDirection: "row",
@@ -103,9 +130,18 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: "center",
     color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "800",
-    marginHorizontal: 10,
+    fontSize: 18,
+    fontWeight: "600",
+    marginHorizontal: 8,
+  },
+  actions: { flexDirection: "row", alignItems: "center", gap: 7 },
+  backButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   avatar: {
     width: 40,
@@ -123,8 +159,11 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,
-    minWidth: 150,
+    minWidth: 120,
+    maxWidth: "92%",
     alignItems: "center",
   },
   tabText: { color: FOREST_DEEP, fontSize: 13, fontWeight: "700" },
+  fraunces: { fontFamily: "Fraunces" },
+  dmSans: { fontFamily: "DMSans" },
 });

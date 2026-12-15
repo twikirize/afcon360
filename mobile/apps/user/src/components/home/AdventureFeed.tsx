@@ -53,9 +53,10 @@ const FEED: AdventureItem[] = [
 
 interface AdventureFeedProps {
   onNavigate?: (route: string) => void;
+  fontFamily?: string;
 }
 
-export const AdventureFeed = ({ onNavigate }: AdventureFeedProps) => {
+export const AdventureFeed = ({ onNavigate, fontFamily }: AdventureFeedProps) => {
   const router = useRouter();
 
   const open = (route: string) => {
@@ -78,20 +79,20 @@ export const AdventureFeed = ({ onNavigate }: AdventureFeedProps) => {
           <View style={styles.content}>
             <View style={styles.topRow}>
               <View style={[styles.badge, { backgroundColor: item.badgeColor }]}>
-                <Text style={styles.badgeText}>{item.badge}</Text>
+                <Text style={[styles.badgeText, fontFamily ? { fontFamily } : undefined]}>{item.badge}</Text>
               </View>
               <Ionicons name="heart-outline" size={16} color="#D1D5DB" />
             </View>
-            <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
+            <Text style={[styles.title, fontFamily ? { fontFamily } : undefined]} numberOfLines={1}>{item.title}</Text>
             <View style={styles.bottomRow}>
               <View>
                 <View style={styles.detailRow}>
                   <Ionicons name="star" size={10} color="#F7C815" />
-                  <Text style={styles.detailText}>{item.rating}</Text>
+                  <Text style={[styles.detailText, fontFamily ? { fontFamily } : undefined]}>{item.rating}</Text>
                 </View>
                 <View style={[styles.detailRow, styles.detailRowSpacing]}>
                   <Ionicons name="location" size={10} color="#D97706" />
-                  <Text style={styles.detailText}>{item.location}</Text>
+                  <Text style={[styles.detailText, fontFamily ? { fontFamily } : undefined]}>{item.location}</Text>
                 </View>
               </View>
               <TouchableOpacity
@@ -101,7 +102,7 @@ export const AdventureFeed = ({ onNavigate }: AdventureFeedProps) => {
                 accessibilityLabel={item.actionLabel + ' ' + item.title}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <Text style={styles.actionText}>{item.actionLabel}</Text>
+                <Text style={[styles.actionText, fontFamily ? { fontFamily } : undefined]}>{item.actionLabel}</Text>
               </TouchableOpacity>
             </View>
           </View>
