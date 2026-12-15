@@ -47,9 +47,10 @@ const checks = [
     "The E2E APK must embed the lane-specific EAS update channel."
   ],
   [
-    workflow.includes("matrix.android-label == 'android-10'") &&
-      workflow.includes("matrix.android-label == 'android-15'") &&
-      workflow.includes("needs.classify-user-changes.outputs.ota == 'true'"),
+    workflow.includes("android-label: android-10") &&
+      workflow.includes("android-label: android-15") &&
+      workflow.includes("needs.classify-user-changes.outputs.ota == 'true'") &&
+      workflow.includes("needs.user-authenticated-journey.outputs.apk_rebuilt == 'true'"),
     "OTA-only updates must still run the Android 10 and Android 15 compatibility journeys."
   ],
   [
