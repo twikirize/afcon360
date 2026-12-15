@@ -1193,6 +1193,7 @@ jobs:
         env:
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
+          AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
           EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
         run: pnpm --filter "@afcon360/user-app" exec expo prebuild --platform android --no-install --clean
       - name: Configure ephemeral release signing
@@ -1232,6 +1233,7 @@ jobs:
           # so the embedded manifest retains preview-only server selection.
           AFCON360_PREVIEW_BUILD: "true"
           AFCON360_E2E_BUILD: "true"
+          AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
           EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
         run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
