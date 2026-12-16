@@ -389,13 +389,14 @@ console.log(
 const workspaceVisualSources = {
   shell: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/UserWorkspaceShell.tsx"), "utf8"),
   header: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceHeaderBand.tsx"), "utf8"),
+  headerConfig: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/workspaceHeaderConfig.ts"), "utf8"),
   typography: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceTypography.tsx"), "utf8"),
   illustration: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceLandscapeIllustration.tsx"), "utf8"),
 };
 const workspaceVisualChecks = [
   [workspaceVisualSources.shell.includes('tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}'), "Every mobile workspace route must derive its yellow tab from the active drawer item."],
   [!workspaceVisualSources.shell.includes("isHomeRoute"), "The forest workspace header must not be restricted to Home."],
-  [workspaceVisualSources.header.includes("WORKSPACE_HERO_IMAGE_URI"), "The workspace header must use a real hero image URL."],
+  [workspaceVisualSources.header.includes("WORKSPACE_HEADER_IMAGE_URI") && workspaceVisualSources.headerConfig.includes("https://images.unsplash.com/") && workspaceVisualSources.headerConfig.includes("w=1600"), "The workspace header must use the centralized high-resolution HTTPS hero image URL."],
   [workspaceVisualSources.typography.includes("Fraunces") && workspaceVisualSources.typography.includes("DMSans"), "Fraunces and DM Sans must be bundled and loaded."],
   [workspaceVisualSources.illustration.includes('from "react-native-svg"'), "The Home landscape must use native SVG artwork."],
 ];
