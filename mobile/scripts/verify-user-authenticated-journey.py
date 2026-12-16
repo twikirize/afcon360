@@ -1585,9 +1585,11 @@ def main() -> None:
             )
             wide_viewport_applied = False
             try:
+                # Mark before either mutation so a partially-applied viewport
+                # change is still restored if the second command fails.
+                wide_viewport_applied = True
                 run_adb("shell", "wm", "size", "2400x1600")
                 run_adb("shell", "wm", "density", "240")
-                wide_viewport_applied = True
                 time.sleep(2)
                 wait_for_text(
                     "Trips",
@@ -1599,8 +1601,10 @@ def main() -> None:
                 mark_stage("workspace_wide_layout")
             finally:
                 if wide_viewport_applied:
-                    run_adb("shell", "wm", "size", "reset")
-                    run_adb("shell", "wm", "density", "reset")
+                    try:
+                        run_adb("shell", "wm", "size", "reset")
+                    finally:
+                        run_adb("shell", "wm", "density", "reset")
         finally:
             run_workspace_fixture_command("cleanup-workspace-next-ride")
 
