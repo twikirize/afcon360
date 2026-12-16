@@ -1,65 +1,87 @@
-> **CURRENT POLICY — 11 December 2026**
-> This repository currently has 3 protected branches: `main`, `feat/native-user-app-integration-20261108`, and `feat/native-driver-app-integration-20261108`.
-> Direct commits, force-pushes, and deletions to protected branches are forbidden. Changes must enter them through a pull request unless the explicit rules for that target say otherwise.
+> **CURRENT POLICY — 15 December 2026 (VERIFIED)**
+> This repository (`afcon360-user-dev`) has **2 local working branches** for native apps:
+> - `feat/native-user-app-integration-20261108` — User app integration (PRs #238, #239, #240)
+> - `feat/native-driver-app-integration-20261108` — Driver app integration (parity + docs merged)
+> - `main` exists ONLY as remote tracking (`origin/main`). **Never check out `main` locally** — it belongs to `afcon360_app` (website/backend).
+> Direct commits, force-pushes, and deletions to protected branches are forbidden. Changes must enter through PR.
 > All branch names, PR numbers, CI gates, and local-state descriptions below remain task-specific historical context; verify current repository policy before acting.
 
 ---
 # AFCON360 React Native User App — Branch Constitution for Agents
 
-**Effective:** 2026-11-23  
-**Authority:** This document governs all agent work in the User app repository.  
+**Effective:** 2026-12-15 (updated with verified state)
+**Authority:** This document governs all agent work in the User app repository.
 **Repository:** `C:\Users\OBED\Desktop\afcon360-user-dev` (only)
 **Consolidated:** 2026-11-27 — merged with the copy that was held in `C:\Users\OBED\Desktop\afcon360_app`, which contributed §8. This is now the single copy; that checkout no longer carries its own.
 **Precedence:** where §3.2 and §8 name different commit targets, §8 governs, because it is the only flow that GitHub branch protection on the canonical branch permits.
 
 ---
 
-## 1. Protected Branch Structure
+## 1. Protected Branch Structure (Verified)
 
 | Role | Branch | Purpose |
 |------|--------|---------|
-| **Protected Baseline** | `main` | Website/backend integration destination. Force-pushes, deletions, and direct commits are blocked; native app files require the branch-boundary status check. |
-| **Protected Baseline** | `feat/native-user-app-integration-20261108` | Native User integration destination. Force-pushes and deletions are blocked; changes enter through a PR. |
-| **Protected Baseline** | `feat/native-driver-app-integration-20261108` | Native Driver integration destination. Force-pushes and deletions are blocked; changes enter through a PR. |
-| **Task Working Branch** | `reconcile/user-local-files-20261121` | Historical retained branch for the reconciliation task. It is not the universal branch for every repository task. |
-| **Historical Consolidation Route** | PR #128 | Historical PR from `reconcile/user-local-files-20261121` to `feat/native-user-app-integration-20261108`. PR #128 and its status are dated and must be verified rather than assumed current. |
+| **Protected Baseline — User** | `feat/native-user-app-integration-20261108` | Native User integration destination. Force-pushes and deletions blocked; changes enter through PR. **This is the canonical branch for User app work.** |
+| **Protected Baseline — Driver** | `feat/native-driver-app-integration-20261108` | Native Driver integration destination. Force-pushes and deletions blocked; changes enter through PR. **This is the canonical branch for Driver app work.** |
+| **Protected Baseline — Website/Backend** | `main` | Website/backend integration destination. **EXISTS ONLY AS REMOTE TRACKING BRANCH (`origin/main`)** in this checkout. Never check out locally. Managed in `afcon360_app`. |
+| **Task Working Branch** | `reconcile/user-local-files-20261121` | Historical retained branch for the reconciliation task. Not universal. |
+| **Historical Consolidation Route** | PR #128 | Historical PR from `reconcile/user-local-files-20261121` to `feat/native-user-app-integration-20261108`. Dated — verify before assuming current. |
 
 Use an explicitly authorized task or `work/<feature-slug>-YYYYMMDD` branch for new work. Do not create or push branches outside the current task's scope.
 
 ---
 
-## 2. Why This Structure Exists
+## 2. Repository Branch Mapping (VERIFIED — Critical)
 
-| Problem | Solution |
-|---------|----------|
-| Multiple competing branches (`feat/native-mobile-apps-20261104`, `feat/native-user-app-integration-20261108`, `feat/user-offline-first-foundation-20261117`, etc.) caused confusion about integration targets | Each protected baseline now has an explicit role: `main`, Native User, or Native Driver |
-| Work was fragmented across branches, hard to track | Use a single explicitly authorized task branch for the duration of one task |
-| No clear merge gate | PR review and the required checks for the selected protected target are mandatory |
-| Agents worked in wrong repo (`afcon360_app` instead of `afcon360-user-dev`) | This constitution locks workspace to `C:\Users\OBED\Desktop\afcon360-user-dev` |
+| Checkout | Local Working Branches | Remote Tracking Only | Purpose |
+|----------|------------------------|---------------------|---------|
+| **`afcon360-user-dev`** (this repo) | `feat/native-user-app-integration-20261108`<br>`feat/native-driver-app-integration-20261108` | `origin/main`<br>`origin/feat/*`<br>`origin/fix/*`<br>`origin/work/*` | **Native apps only**. User and Driver work live here. `main` is NOT a local branch here. |
+| **`afcon360_app`** (separate checkout) | `main` | `origin/feat/native-user-app-integration-20261108`<br>`origin/feat/native-driver-app-integration-20261108` | **Website/backend only**. Native app branches exist ONLY as remote tracking. |
+
+**MANDATORY RULE**: Before ANY git operation, verify you are in the correct checkout:
+```bash
+pwd  # MUST be C:\Users\OBED\Desktop\afcon360-user-dev
+git branch --show-current  # MUST be feat/native-user-app-integration-20261108 OR feat/native-driver-app-integration-20261108
+```
+If `git branch --show-current` returns `main` in this checkout — **STOP**. You are on the wrong branch.
 
 ---
 
-## 3. Agent Rules — Mandatory
+## 3. Verified Current State (15 December 2026)
 
-### 3.1 Workspace
-```
-ALWAYS work in: C:\Users\OBED\Desktop\afcon360-user-dev
-NEVER enter:    C:\Users\OBED\Desktop\afcon360_app (or any other directory)
-```
+| Branch | Local Status | Contains |
+|--------|--------------|----------|
+| `feat/native-user-app-integration-20261108` | ✅ Local working branch | User app merges: PR #238 (OTA classifier fix), #239 (scratch cleanup), #240 (artifacts) |
+| `feat/native-driver-app-integration-20261108` | ✅ Local working branch | Driver parity + docs: `work/driver-current-parity-20261214`, driver E2E contract, test DB contract |
+| `main` | ❌ **No local branch** — only `origin/main` | Website/backend (managed in `afcon360_app`) |
 
-### 3.2 Protected Branch Rules
+**All work branches deleted after merge**: `work/driver-current-parity-20261214`, `docs/driver-authenticated-e2e-contract-20261214`, `docs/isolated-test-db-provisioning-contract-20261214` — removed locally.
+
+---
+
+## 4. Agent Rules — Mandatory
+
+### 4.1 Workspace Verification (RUN FIRST)
+```bash
+# ALWAYS run these two commands before ANY git operation:
+pwd
+git branch --show-current
+```
+- **Must be in**: `C:\Users\OBED\Desktop\afcon360-user-dev`
+- **Must be on**: `feat/native-user-app-integration-20261108` (User) OR `feat/native-driver-app-integration-20261108` (Driver)
+- **NEVER** on `main` in this checkout
+
+### 4.2 Protected Branch Rules
 | Action | Rule |
 |--------|------|
-| **Current branch** | Use the branch explicitly assigned to the task. For this User reconciliation task, use `reconcile/user-local-files-20261121`; otherwise use a scoped `work/<feature-slug>-YYYYMMDD` branch. |
-| **Commits** | Commit only to the current task branch. Never commit directly to a protected branch. |
+| **Current branch** | Use the branch explicitly assigned: User → `feat/native-user-app-integration-20261108`; Driver → `feat/native-driver-app-integration-20261108` |
+| **Commits** | Commit only to the current task branch (`work/<feature-slug>-YYYYMMDD`). Never commit directly to a protected branch. |
 | **Push** | Push only to `origin` for the current task branch. Never force-push or delete a protected branch. |
-| **PR target** | Target the baseline that owns the change: `feat/native-user-app-integration-20261108` for Native User work, `feat/native-driver-app-integration-20261108` for Native Driver work, or `main` for website/backend work. |
-| **Direct commits to protected branches** | **FORBIDDEN** — `main`, `feat/native-user-app-integration-20261108`, and `feat/native-driver-app-integration-20261108` are protected. |
-| **Merge to protected branches** | Only through a PR after that target's required checks and human review pass. |
+| **PR target** | User work → `feat/native-user-app-integration-20261108`; Driver work → `feat/native-driver-app-integration-20261108`; Website/backend → `main` (in `afcon360_app`) |
+| **Direct commits to protected** | **FORBIDDEN** — all three baselines are protected. |
+| **Merge to protected** | Only through PR after required checks and human review pass. |
 
-The 3 protected branches have distinct purposes and must not be used interchangeably. Do not assume PR #128 is the PR for a new task, and do not push another branch's changes into a protected branch outside the PR workflow.
-
-### 3.3 Required CI Checks (must pass before PR merge)
+### 4.3 Required CI Checks (must pass before PR merge)
 | Check Job | Purpose |
 |-----------|---------|
 | Classify User changes — OTA or native rebuild | Change classification gate |
@@ -72,8 +94,8 @@ The 3 protected branches have distinct purposes and must not be used interchange
 
 **Do not require** Android version matrix jobs (android-8.0, 9, 11, 12, 14, 15) — currently failing due to uninstall dialog differences.
 
-### 3.4 Local Changes — Preserve
-The working branch has **uncommitted changes** that are part of the development environment:
+### 4.4 Local Changes — Preserve
+The working branch has uncommitted changes that are part of the development environment:
 - **6 modified tracked files** (Metro auto-start, dependency updates, dev menu, etc.)
 - **11 untracked files** (Metro scripts, connection screen, launchers, runtime state)
 
@@ -82,7 +104,7 @@ The working branch has **uncommitted changes** that are part of the development 
 - Delete or rename Metro/launcher scripts
 - Commit them indiscriminately without review
 
-### 3.5 Metro Development Environment
+### 4.5 Metro Development Environment
 The local workspace runs a **live Metro + Flask + ADB reverse tunnel** stack:
 - `metro_status.json` → `"status": "running", "port": 8081`
 - `metro_trigger.json` → start trigger
@@ -93,30 +115,31 @@ The local workspace runs a **live Metro + Flask + ADB reverse tunnel** stack:
 
 ---
 
-## 4. Current State (2026-11-23 — dated snapshot, not current state)
-
-| Item | Status |
-|------|--------|
-| Local HEAD | `5f094a56` (aligned with `origin/reconcile/user-local-files-20261121`) |
-| PR #128 | Open, draft, **MERGEABLE** — Android journey test in progress |
-| Required checks | 7/7 passing (android-17); Android matrix partially failing |
-| Backup | `C:\Users\OBED\Desktop\afcon360-user-dev-backup-20261123-140555` |
-
----
-
 ## 5. Agent Workflow — Standard Loop
 
 ```
-1. cd to the checkout and run git status
-2. Confirm the current task branch; use reconcile/user-local-files-20261121 only for that reconciliation task
-3. Do authorized work on the explicitly assigned task branch
-4. git add <specific files>       # Never 'git add .' blindly
-5. git commit -m "type(scope): message"
-6. git push origin <task-branch>
-7. Open a PR targeting the branch that owns the change
-8. Verify that target's required checks pass
-9. Merge only when the PR checks and human review are complete
+1. cd C:\Users\OBED\Desktop\afcon360-user-dev
+2. pwd && git branch --show-current    # VERIFY correct checkout + branch
+3. DECLARE TARGET BASELINE: Explicitly state which protected branch this work targets:
+   - User work → `feat/native-user-app-integration-20261108`
+   - Driver work → `feat/native-driver-app-integration-20261108`
+   - Website/backend → `main` (in afcon360_app ONLY)
+4. Confirm the current task branch; use scoped `work/<feature-slug>-YYYYMMDD`
+5. Do authorized work on the explicitly assigned task branch
+6. git add <specific files>       # Never 'git add .' blindly
+7. git commit -m "type(scope): message"
+8. git push origin <task-branch>
+9. Open a PR targeting the DECLARED baseline (User→User, Driver→Driver)
+10. Verify that target's required checks pass
+11. Merge only when PR checks and human review are complete
 ```
+
+### 5.1 Sub-Branch Targeting Rule (MANDATORY)
+- **Every work branch (`work/<feature-slug>-YYYYMMDD`) MUST be created from and target exactly ONE protected baseline.**
+- The `gh pr create --base` argument MUST match the declared target baseline from step 3.
+- **NEVER create a work branch from `main` in this checkout** — it does not exist locally here.
+- **NEVER mix User and Driver changes in one work branch** — they target different baselines.
+- If work spans both apps, create TWO separate work branches and TWO PRs (one per baseline).
 
 ---
 
@@ -128,6 +151,7 @@ The local workspace runs a **live Metro + Flask + ADB reverse tunnel** stack:
 | CI check failing unexpectedly | Report exact job + logs; do not force merge |
 | Need to change baseline rules | Human decision required |
 | Local Metro/Flask broken | Report; do not `git clean` |
+| `git branch --show-current` returns `main` in this checkout | **STOP** — wrong branch, checkout correct one |
 
 ---
 
@@ -135,9 +159,10 @@ The local workspace runs a **live Metro + Flask + ADB reverse tunnel** stack:
 
 | Command | Purpose |
 |---------|---------|
+| `pwd && git branch --show-current` | **MANDATORY FIRST STEP** — verify checkout + branch |
 | `git branch --show-current` | Confirm the explicitly assigned task branch |
-| `git status --short` | See 6 modified + 11 untracked (expected) |
-| `gh pr view <number> --repo twikirize/afcon360 --json statusCheckRollup` | Check the current PR gates |
+| `git status --short` | See working tree state |
+| `gh pr view <number> --repo twikirize/afcon360 --json statusCheckRollup` | Check current PR gates |
 | `cat metro_status.json` | Verify Metro running |
 
 ---
