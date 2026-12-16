@@ -54,9 +54,10 @@ const SERVICES: Service[] = [
 
 interface HomeServiceGridProps {
   onServicePress?: (key: ServiceKey) => void;
+  loadImages?: boolean;
 }
 
-export const HomeServiceGrid = ({ onServicePress }: HomeServiceGridProps) => {
+export const HomeServiceGrid = ({ onServicePress, loadImages = true }: HomeServiceGridProps) => {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const cardWidth = (width - 20 * 2 - 12) / 2;
@@ -81,7 +82,7 @@ export const HomeServiceGrid = ({ onServicePress }: HomeServiceGridProps) => {
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <ImageBackground
-            source={{ uri: service.image }}
+            source={loadImages ? { uri: service.image } : undefined}
             style={styles.cardImage}
             imageStyle={styles.cardImageStyle}
             resizeMode="cover"
