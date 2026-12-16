@@ -78,5 +78,7 @@ app/utils/network.py
 /backups/
 /valhalla_data/
 /valhalla.json
+/.pgpass-container
+.pgpass*
 /migrations/h3b_candidate/
 /Configure
