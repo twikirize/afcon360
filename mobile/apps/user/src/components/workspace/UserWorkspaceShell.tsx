@@ -197,12 +197,21 @@ export function UserWorkspaceShell() {
           tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
           avatarInitial={avatarInitial}
           onOpenMenu={() => setDrawerOpen(true)}
-          onReturnToApp={returnToApp}
           onOpenAccount={() => navigate("/(workspace)/account")}
         />
       )}
 
       <View style={styles.contentPane}>
+        {wideLayout ? (
+          <WorkspaceHeaderBand
+            topInset={0}
+            title={activeLabel}
+            tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
+            avatarInitial={avatarInitial}
+            showMenu={false}
+            onOpenAccount={() => navigate("/(workspace)/account")}
+          />
+        ) : null}
         <Slot />
       </View>
 
