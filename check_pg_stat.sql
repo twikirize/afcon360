@@ -1,0 +1,1 @@
+\d pg_stat_statements

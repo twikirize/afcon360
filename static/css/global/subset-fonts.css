@@ -1,0 +1,59 @@
+/* ============================================
+   SUBSET FONT FACES - Self-hosted, optimized
+   Generated from font subsetting (Phase 6)
+   ============================================ */
+
+/* Bootstrap Icons Subset (23 KB WOFF vs 176 KB original) */
+@font-face {
+  font-family: 'Bootstrap Icons';
+  src: url('/static/fonts/subset/bootstrap-icons-subset.woff') format('woff');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* FontAwesome Solid Subset (56 KB WOFF vs ~300 KB original) */
+@font-face {
+  font-family: 'Font Awesome 6 Solid';
+  src: url('/static/fonts/subset/fa-solid-subset.woff') format('woff');
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* FontAwesome Regular Subset (15 KB WOFF) */
+@font-face {
+  font-family: 'Font Awesome 6 Regular';
+  src: url('/static/fonts/subset/fa-regular-subset.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* FontAwesome Brands Subset (2 KB WOFF) */
+@font-face {
+  font-family: 'Font Awesome 6 Brands';
+  src: url('/static/fonts/subset/fa-brands-subset.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Map legacy class names to subset font families */
+.fa,
+.fas,
+.far,
+.fab,
+.fal,
+.fad {
+  font-family: 'Font Awesome 6 Solid', 'Font Awesome 6 Regular', 'Font Awesome 6 Brands' !important;
+}
+
+.fas { font-weight: 900; }
+.far { font-weight: 400; font-family: 'Font Awesome 6 Regular' !important; }
+.fab { font-weight: 400; font-family: 'Font Awesome 6 Brands' !important; }
+
+.bi {
+  font-family: 'Bootstrap Icons' !important;
+  font-weight: normal;
+}
