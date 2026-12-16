@@ -579,9 +579,11 @@ def seed_workspace_next_ride(app) -> None:
                 "address": "Pamoja E2E Destination, Kampala, Uganda",
             },
             dropoff_address="Pamoja E2E Destination",
+            # Set the required timestamp before mode: SQLAlchemy's
+            # pickup_mode validator runs immediately on attribute assignment.
+            pickup_time=pickup_time,
             pickup_mode="scheduled",
             request_received_at=now,
-            pickup_time=pickup_time,
             passenger_count=1,
             base_price=Decimal("25.00"),
             subtotal=Decimal("25.00"),
