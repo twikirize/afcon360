@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#D8E9E1',
   },
   image: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     width: undefined,
     height: undefined,
   },
