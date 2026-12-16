@@ -58,9 +58,10 @@ const FEED: AdventureItem[] = [
 interface AdventureFeedProps {
   onNavigate?: (route: string) => void;
   fontFamily?: string;
+  loadImages?: boolean;
 }
 
-export const AdventureFeed = ({ onNavigate, fontFamily }: AdventureFeedProps) => {
+export const AdventureFeed = ({ onNavigate, fontFamily, loadImages = true }: AdventureFeedProps) => {
   const router = useRouter();
 
   const open = (route: string) => {
@@ -80,7 +81,7 @@ export const AdventureFeed = ({ onNavigate, fontFamily }: AdventureFeedProps) =>
           onPress={() => open(item.actionRoute)}
         >
           <View style={[styles.imageFrame, { backgroundColor: item.imageFallbackColor }]}>
-            <Image source={{ uri: item.image }} style={styles.image} resizeMode="cover" />
+            <Image source={loadImages ? { uri: item.image } : undefined} style={styles.image} resizeMode="cover" />
           </View>
           <View style={styles.content}>
             <View style={styles.topRow}>
