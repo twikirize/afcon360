@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { InteractionManager, RefreshControl, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
+import { InteractionManager, NativeScrollEvent, NativeSyntheticEvent, RefreshControl, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { userOfflineRepository } from '../../src/offline/repositories';
@@ -14,8 +14,6 @@ import {
   WalletCard,
   AdventureFeed,
 } from '../../src/components/home';
-
-const SITE = 'https://www.pamoja.space';
 
 export default function UserHome() {
   const router = useRouter();
@@ -43,7 +41,7 @@ export default function UserHome() {
     };
   }, []);
 
-  const onScroll = useCallback((event: any) => {
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (
       !adventureImagesRequested.current &&
       event.nativeEvent.contentOffset.y >= 420
