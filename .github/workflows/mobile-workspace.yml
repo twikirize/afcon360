@@ -624,7 +624,6 @@ jobs:
       AFCON360_E2E_PASSWORD: NativeE2ePassword2026
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
-      AFCON360_E2E_WORKSPACE_VISUAL_AUDIT: "true"
     steps:
       - name: Check out User App source
         uses: actions/checkout@v7
@@ -807,6 +806,7 @@ jobs:
       AFCON360_E2E_GEO_FIXTURES: "1"
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
+      AFCON360_E2E_WORKSPACE_VISUAL_AUDIT: "true"
     steps:
       - name: Check out source
         uses: actions/checkout@v7
