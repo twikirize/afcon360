@@ -97,18 +97,18 @@ const checks = [
   ["Generated native projects are excluded from Git and EAS archives", /\/mobile\/apps\/user\/android\//.test(read("../.gitignore")) && /\/mobile\/apps\/user\/android\//.test(read("../.easignore"))],
   ["Signed APK metadata parser is self-tested before builds and checks package/version/SDK identity", read("scripts/verify-user-dev-apk-metadata.mjs").includes("targetSdk must be at least 36") && read("../.github/workflows/mobile-workspace.yml").includes("verify-user-dev-apk-metadata.mjs --self-test") && read("../.github/workflows/mobile-workspace.yml").includes("verify-user-dev-apk-metadata.mjs \"$RUNNER_TEMP/afcon360-user-dev-badging.txt\" \"$EXPECTED_VERSION_NAME\"")],
   ["Explicit Metro APK verification-recipe changes request one gated candidate requalification", /^\s*AFCON360_USER_DEV_APK_RECIPE_VERSION: "v\d+"$/m.test(read("../.github/workflows/mobile-workspace.yml")) && read("../.github/workflows/mobile-workspace.yml").includes("outputs.dev_apk_recipe == \'true\'") && read("../.github/workflows/mobile-workspace.yml").includes("dev_apk_recipe = any(")],
-  ["E2E APK cache uses the v6 native-fingerprint key without legacy restore keys", (() => {
+  ["E2E APK cache uses the v7 channel-and-native-fingerprint key without legacy restore keys", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
     const restoreStart = workflow.indexOf("      - name: Restore native-fingerprint-keyed User E2E APK");
     const validateStart = workflow.indexOf("      - name: Validate cached User APK", restoreStart);
     const cacheRestore = restoreStart >= 0 && validateStart > restoreStart
       ? workflow.slice(restoreStart, validateStart)
       : "";
-    return workflow.includes('AFCON360_USER_E2E_APK_RECIPE_VERSION: "v6"')
+    return workflow.includes('AFCON360_USER_E2E_APK_RECIPE_VERSION: "v7"')
       && cacheRestore.includes("key: ${{ steps.user-apk-key.outputs.key }}")
       && !cacheRestore.includes("restore-keys:");
   })()],
-  ["Authenticated-journey APK is reused across OTA-only commits when the native fingerprint matches", /afcon360-user-e2e-apk-recipe-\$\{AFCON360_USER_E2E_APK_RECIPE_VERSION\}-native-\$FINGERPRINT/.test(read("../.github/workflows/mobile-workspace.yml")) && !/source-\$GITHUB_SHA/.test(read("../.github/workflows/mobile-workspace.yml")) && !/EXPECTED_SOURCE_COMMIT/.test(read("../.github/workflows/mobile-workspace.yml"))],
+  ["Authenticated-journey APK is reused across OTA-only commits when its isolated E2E channel and native fingerprint match", /afcon360-user-e2e-apk-recipe-\$\{AFCON360_USER_E2E_APK_RECIPE_VERSION\}-channel-\$\{AFCON360_USER_E2E_UPDATE_CHANNEL\}-native-\$FINGERPRINT/.test(read("../.github/workflows/mobile-workspace.yml")) && !/source-\$GITHUB_SHA/.test(read("../.github/workflows/mobile-workspace.yml")) && !/EXPECTED_SOURCE_COMMIT/.test(read("../.github/workflows/mobile-workspace.yml"))],
 
   ["CI parses PowerShell development helpers before APK-related validation", /Parse Windows User App development helpers/.test(read("../.github/workflows/mobile-workspace.yml")) && /Parser\]::ParseFile/.test(read("../.github/workflows/mobile-workspace.yml"))],
   ["Reconciliation branch runs pre-build checks before the Metro APK", (() => {
@@ -202,7 +202,17 @@ const checks = [
   ["Disposable authenticated-journey APK is gated behind strict TypeScript and Android/iOS bundle exports", /user-authenticated-journey:[\s\S]*?needs: \[classify-user-changes, mobile-typecheck, user-prebuild-tests\]/.test(read("../.github/workflows/mobile-workspace.yml")) && /name: Bundle User app for Android and iOS/.test(read("../.github/workflows/mobile-workspace.yml"))],
   ["Compatible preview updates are also published to the release-like user-development channel", /Publish compatible bundle to release-like User preview OTA channel/.test(read("../.github/workflows/mobile-workspace.yml")) && /AFCON360_UPDATE_CHANNEL: "user-development"/.test(read("../.github/workflows/mobile-workspace.yml"))],
 
-  ["E2E OTA channel is isolated from user-facing preview", /isE2EBuild\s*\?\s*"afcon360-user-e2e"/.test(read("apps/user/app.config.ts")) && /updates: easProjectId\s*\?/.test(read("apps/user/app.config.ts"))],
+  ["E2E OTA channel is isolated per PR/ref and is never the user-facing preview channel", (() => {
+    const appConfig = read("apps/user/app.config.ts");
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    return appConfig.includes("AFCON360_USER_E2E_UPDATE_CHANNEL")
+      && /isE2EBuild\s*\?\s*e2eUpdateChannel/.test(appConfig)
+      && /afcon360-user-e2e\(\?:-\(\?:pr-\[0-9\]\+\|ref-\[a-f0-9\]\{10\}\)\)\?/.test(appConfig)
+      && workflow.includes('LANE="pr-$PR_NUMBER"')
+      && workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"')
+      && workflow.includes('channel:edit "$CHANNEL" --branch "$CHANNEL"')
+      && workflow.includes('--branch "$CHANNEL"');
+  })()],
   ["E2E startup waits briefly for the isolated OTA bundle", /fallbackToCacheTimeout: isE2EBuild \? 30_000 : 0/.test(read("apps/user/app.config.ts"))],
   ["Preview APK retains its user-facing preview channel", /"apk-share"[\s\S]*?"channel": "preview"[\s\S]*?"buildType": "apk"/.test(read("apps/user/eas.json"))],
   ["Metro development APK uses its dedicated development-client profile and identity", /"development"[\s\S]*?"developmentClient": true[\s\S]*?"channel": "user-development-client"/.test(read("apps/user/eas.json")) && /package: c\.android\?\.package === "space\.pamoja\.afcon360\.user\.preview\.dev"/.test(read("../.github/workflows/mobile-workspace.yml"))],
