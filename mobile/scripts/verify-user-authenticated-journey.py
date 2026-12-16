@@ -488,7 +488,10 @@ def tap_text(
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
-                        elif allow_bottom_action:
+                        elif allow_drawer_footer or allow_bottom_action:
+                            # These exceptions are independently constrained by
+                            # their exact labels above and may reach the app area
+                            # below 85%, but never Android system navigation.
                             if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
                                 depth += 1
