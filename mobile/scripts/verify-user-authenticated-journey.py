@@ -142,6 +142,39 @@ def visible_text() -> str:
     return tree_text(dump_tree())
 
 
+def resumed_activity_from_dump(activity_dump: str) -> str:
+    """Return Android's currently resumed Activity across old and new API formats."""
+    lines = activity_dump.splitlines()
+    for marker in ("topResumedActivity=", "mResumedActivity:"):
+        for line in lines:
+            if marker in line:
+                value = line.split(marker, 1)[1].strip()
+                if value and value.casefold() not in {"null", "none"}:
+                    return value
+    return ""
+
+
+def require_user_app_foreground() -> tuple[str, str]:
+    """Fail closed unless the live Pamoja process is still the resumed Activity."""
+    app_pid = run_adb("shell", "pidof", PACKAGE).strip()
+    if not app_pid:
+        raise AssertionError(
+            "Pixel Launcher displayed an ANR dialog, but the AFCON360 User app "
+            "process is no longer running."
+        )
+    activity_dump = run_adb(
+        "shell", "dumpsys", "activity", "activities", check=False, timeout=20
+    )
+    resumed = resumed_activity_from_dump(activity_dump)
+    if PACKAGE not in resumed:
+        raise AssertionError(
+            "Pixel Launcher displayed an ANR dialog, but Pamoja is not the "
+            f"top-resumed Activity (pid={app_pid}; resumed={resumed or 'unavailable'}). "
+            "Refusing to dismiss another app's or the system's foreground state."
+        )
+    return app_pid, resumed
+
+
 def wait_for_text(
     *needles: str,
     timeout: int = 35,
@@ -169,38 +202,37 @@ def wait_for_text(
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
 
-        # A system ANR dialog can cover a healthy User app. Recover only the
-        # known Pixel Launcher overlay, and only while this User app process
-        # is still alive. Never choose "Close app" or weaken the expected UI
-        # assertion; if the process is gone or the overlay repeats, fail.
+        # A Pixel Launcher ANR dialog can cover a still-running Pamoja Activity
+        # on overloaded Google APIs emulators. Dismiss only that exact system
+        # dialog, only while Pamoja is the top-resumed Activity, and only a
+        # bounded number of times. The requested app text assertion remains
+        # mandatory after recovery; "Wait" never counts as a screen pass.
         if "pixel launcher isn't responding" in last.casefold():
-            if launcher_anr_wait_recoveries >= 2:
+            if launcher_anr_wait_recoveries >= 4:
+                app_pid, resumed = require_user_app_foreground()
                 raise AssertionError(
-                    f"Pixel Launcher kept becoming unresponsive while waiting for {label}. "
-                    f"User-app process was confirmed alive for the first recoveries. "
+                    f"Pixel Launcher repeatedly reported an ANR while waiting for {label} "
+                    f"(recoveries=4; Pamoja pid={app_pid}; resumed={resumed}). "
+                    f"The expected app UI was still not verified. "
                     f"Last visible hierarchy:\\n{last[:6000]}"
                 )
-            app_pid = run_adb("shell", "pidof", PACKAGE).strip()
-            if not app_pid:
-                raise AssertionError(
-                    f"Pixel Launcher showed an ANR while waiting for {label}, but the "
-                    "AFCON360 User app process was not running; refusing to dismiss it."
-                )
+            app_pid, resumed = require_user_app_foreground()
             try:
                 tap_text("Wait", timeout=4)
             except Exception as error:
                 raise AssertionError(
-                    f"Pixel Launcher ANR overlay appeared while AFCON360 User process "
-                    f"{app_pid} was alive, but its Wait action could not be safely selected: {error}"
+                    f"Pixel Launcher ANR overlay appeared while Pamoja remained top-resumed "
+                    f"(pid={app_pid}; resumed={resumed}), but its exact Wait action could "
+                    f"not be safely selected: {error}"
                 ) from error
             launcher_anr_wait_recoveries += 1
             print(
                 "ANDROID_SYSTEM_OVERLAY_RECOVERY: selected Pixel Launcher Wait; "
-                f"AFCON360 User process remains alive (pid={app_pid}), "
-                f"recovery={launcher_anr_wait_recoveries}/2.",
+                f"Pamoja remains top-resumed (pid={app_pid}; resumed={resumed}); "
+                f"recovery={launcher_anr_wait_recoveries}/4.",
                 flush=True,
             )
-            time.sleep(1)
+            time.sleep(1.5)
             continue
 
         if resolve_location_prompt and resolve_android_location_prompt(root):
@@ -1394,6 +1426,8 @@ def save_failure_diagnostics() -> None:
     capture("failure-activity-top.txt", "shell", "dumpsys", "activity", "top")
     capture("failure-focused-window.txt", "shell", "dumpsys", "window", "windows")
     capture("failure-package-path.txt", "shell", "pm", "path", PACKAGE)
+    capture("failure-app-meminfo.txt", "shell", "dumpsys", "meminfo", PACKAGE)
+    capture("failure-last-anr.txt", "shell", "dumpsys", "activity", "lastanr")
     capture("failure-ui-dump-command.txt", "shell", "uiautomator", "dump", UI_XML)
     capture("failure-ui-hierarchy.xml", "shell", "cat", UI_XML)
 
