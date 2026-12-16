@@ -15,6 +15,14 @@ const home = read("src/components/workspace/WorkspaceHomeView.tsx");
 const wallet = read("src/components/home/WalletCard.tsx");
 const feed = read("src/components/home/AdventureFeed.tsx");
 const headerConfig = read("src/components/workspace/workspaceHeaderConfig.ts");
+const journey = fs.readFileSync(
+  path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
+  "utf8"
+);
+const backendFixture = fs.readFileSync(
+  path.join(mobileRoot, "scripts/mobile-user-e2e-backend.py"),
+  "utf8"
+);
 
 const checks = [
   [
@@ -74,6 +82,20 @@ const checks = [
       header.includes("numberOfLines={1}") &&
       header.includes("adjustsFontSizeToFit"),
     "Long profile module titles are bounded in the top row as well as the active tab."
+  ],
+  [
+    journey.includes('save_screen("02-workspace-home-no-ride")') &&
+      journey.includes('save_screen("02c-workspace-home-next-ride")') &&
+      journey.includes('wait_for_text(\n            "Your next ride"') &&
+      journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")'),
+    "The Android emulator journey must capture both genuine no-ride and scheduled next-ride workspace states."
+  ],
+  [
+    backendFixture.includes('database_name != "afcon360_mobile_e2e_test"') &&
+      backendFixture.includes('pickup_mode="scheduled"') &&
+      backendFixture.includes('status=BookingStatus.CONFIRMED.value') &&
+      backendFixture.includes('booking_reference=_WORKSPACE_NEXT_RIDE_REFERENCE'),
+    "The next-ride visual fixture must be a confirmed scheduled booking restricted to disposable E2E PostgreSQL."
   ]
 ];
 
