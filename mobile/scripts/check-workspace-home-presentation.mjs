@@ -120,8 +120,10 @@ const checks = [
     backendFixture.includes('database_name != "afcon360_mobile_e2e_test"') &&
       backendFixture.includes('pickup_mode="scheduled"') &&
       backendFixture.includes('status=BookingStatus.CONFIRMED.value') &&
-      backendFixture.includes('booking_reference=_WORKSPACE_NEXT_RIDE_REFERENCE'),
-    "The next-ride visual fixture must be a confirmed scheduled booking restricted to disposable E2E PostgreSQL."
+      backendFixture.includes('booking_reference=_WORKSPACE_NEXT_RIDE_REFERENCE') &&
+      backendFixture.indexOf('            pickup_time=pickup_time,') <
+        backendFixture.indexOf('            pickup_mode="scheduled",'),
+    "The next-ride visual fixture must be a confirmed scheduled booking restricted to disposable E2E PostgreSQL, with pickup_time assigned before pickup_mode validation."
   ]
 ];
 
