@@ -1715,9 +1715,13 @@ def main() -> None:
         finally:
             run_workspace_fixture_command("cleanup-workspace-next-ride")
 
-        # Return to the regular User app after the workspace-only visual audit.
-        tap_text("Open workspace navigation")
-        tap_text("Return to app Home", allow_drawer_footer=True)
+        # Restoring Android's original size/density can recreate the Activity
+        # and Expo Router may already restore the regular public Home. Only use
+        # the workspace drawer when the app is still inside the workspace.
+        post_audit_screen = visible_text()
+        if "THE WORLD, OPEN TO YOU" not in post_audit_screen:
+            tap_text("Open workspace navigation")
+            tap_text("Return to app Home", allow_drawer_footer=True)
         wait_for_text(
             "THE WORLD, OPEN TO YOU",
             "journey matter.",
