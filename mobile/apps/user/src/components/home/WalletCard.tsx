@@ -5,8 +5,25 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { homeDesign } from '../../theme/tokens';
 
-export const WalletCard = ({ fontFamily }: { fontFamily?: string }) => {
+export const WalletCard = ({ fontFamily, loading = false }: { fontFamily?: string; loading?: boolean }) => {
   const router = useRouter();
+
+  if (loading) {
+    return (
+      <View style={styles.wrapper} accessible accessibilityLabel="Loading wallet panel">
+        <View style={styles.loadingBanner}>
+          <View style={styles.left}>
+            <View style={styles.loadingIcon} />
+            <View style={styles.loadingTextWrap}>
+              <View style={styles.loadingTitle} />
+              <View style={styles.loadingSubtitle} />
+            </View>
+          </View>
+          <View style={styles.loadingAction} />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrapper}>
@@ -57,6 +74,47 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.2,
     shadowRadius: 10,
+  },
+  loadingBanner: {
+    minHeight: 74,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: '#174B32',
+  },
+  loadingIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: 'rgba(242, 178, 26, 0.32)',
+  },
+  loadingTextWrap: {
+    marginLeft: 12,
+    flex: 1,
+    minWidth: 0,
+    gap: 7,
+  },
+  loadingTitle: {
+    height: 11,
+    width: '76%',
+    maxWidth: 150,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255,255,255,0.46)',
+  },
+  loadingSubtitle: {
+    height: 8,
+    width: '58%',
+    maxWidth: 112,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+  },
+  loadingAction: {
+    width: 76,
+    height: 32,
+    borderRadius: 20,
+    backgroundColor: 'rgba(242, 178, 26, 0.42)',
   },
   banner: {
     flexDirection: 'row',
