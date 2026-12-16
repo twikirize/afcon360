@@ -1681,6 +1681,23 @@ def main() -> None:
                 run_adb("shell", "wm", "size", "2400x1600")
                 run_adb("shell", "wm", "density", "240")
                 time.sleep(2)
+
+                # Android applies wm size/density changes by recreating the
+                # Activity. Expo Router restores the signed-in app at its
+                # regular tab Home rather than retaining the nested workspace
+                # route, so re-enter the dashboard at the new wide dimensions
+                # before asserting the desktop sidebar/header composition.
+                resized_screen = visible_text()
+                if "Trips" not in resized_screen:
+                    if "Your account." not in resized_screen:
+                        tap_text("Account", last=True, allow_tab_bar=True)
+                        wait_for_text(
+                            "Your account.",
+                            timeout=35,
+                            label="authenticated Account after wide-screen Activity recreation",
+                        )
+                    tap_text_scrolling("Open full dashboard")
+
                 wait_for_text(
                     "Trips",
                     "Your next ride",
