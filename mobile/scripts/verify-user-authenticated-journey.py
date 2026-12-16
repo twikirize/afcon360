@@ -1481,32 +1481,42 @@ def main() -> None:
     save_screen("02-account-authenticated")
     mark_stage("authenticated_account")
 
-    # Exercise the new workspace with a genuinely empty activity feed before
-    # any scheduled ride fixture or positive ride request is created.
-    tap_text_scrolling("Open full dashboard")
-    wait_for_text(
-        "Trips",
-        "Make room for what’s next.",
-        "Plan a trip",
-        "Latest",
-        "View activity",
-        timeout=45,
-        label="workspace Home without an upcoming ride",
+    workspace_visual_audit = (
+        os.environ.get("AFCON360_E2E_WORKSPACE_VISUAL_AUDIT") == "true"
     )
-    save_screen("02-workspace-home-no-ride")
-    mark_stage("workspace_home_no_ride")
+    if workspace_visual_audit:
+        # Exercise the workspace with a genuinely empty activity feed before
+        # creating the isolated next-ride visual fixture.
+        tap_text_scrolling("Open full dashboard")
+        wait_for_text(
+            "Trips",
+            "Make room for what’s next.",
+            "Plan a trip",
+            "Latest",
+            "View activity",
+            timeout=45,
+            label="workspace Home without an upcoming ride",
+        )
+        save_screen("02-workspace-home-no-ride")
+        mark_stage("workspace_home_no_ride")
 
-    # Check the existing drawer remains the path back to the regular app Home.
-    tap_text("Open workspace navigation")
-    wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
-    save_screen("02b-workspace-navigation-drawer")
-    tap_text("Return to app Home")
+        # Preserve and verify the existing route back to the regular app.
+        tap_text("Open workspace navigation")
+        wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
+        save_screen("02b-workspace-navigation-drawer")
+        tap_text("Return to app Home")
+    else:
+        # Keep the regular authenticated journey lightweight on the 14 Android
+        # compatibility-matrix emulators; the detailed workspace audit runs
+        # once on the primary Pixel 7/API 36 emulator.
+        tap_text("Home", last=True, allow_tab_bar=True)
+
     wait_for_text(
         "THE WORLD, OPEN TO YOU",
         "Make every",
         "journey matter.",
         timeout=35,
-        label="authenticated curated Pamoja Home header after workspace return",
+        label="authenticated curated Pamoja Home",
     )
     save_screen("02-home")
     wait_for_text_scrolling(
@@ -1517,35 +1527,92 @@ def main() -> None:
     save_screen("02a-home-wallet-card")
     mark_stage("authenticated_home")
 
-    # Insert one confirmed scheduled ride only after proving the real no-ride
-    # state. It lives in the disposable PostgreSQL E2E database, has no
-    # Wallet invoice, and is removed before backend integrity assertions.
-    run_workspace_fixture_command("seed-workspace-next-ride")
-    try:
-        tap_text("Account", last=True, allow_tab_bar=True)
-        wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
-        tap_text_scrolling("Open full dashboard")
-        wait_for_text(
-            "Your next ride",
-            "Pamoja E2E Pickup",
-            "Pamoja E2E Destination",
-            "View ride",
-            timeout=45,
-            label="workspace Home with a real future scheduled ride",
-        )
-        save_screen("02c-workspace-home-next-ride")
-        mark_stage("workspace_home_next_ride")
-    finally:
-        run_workspace_fixture_command("cleanup-workspace-next-ride")
+    if workspace_visual_audit:
+        # Insert one confirmed scheduled ride only after proving the genuine
+        # no-ride state. It lives in disposable PostgreSQL, with no Wallet
+        # invoice or payment transaction, and is removed before backend asserts.
+        run_workspace_fixture_command("seed-workspace-next-ride")
+        try:
+            tap_text("Account", last=True, allow_tab_bar=True)
+            wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
+            tap_text_scrolling("Open full dashboard")
+            wait_for_text(
+                "Your next ride",
+                "Pamoja E2E Pickup",
+                "Pamoja E2E Destination",
+                "View ride",
+                timeout=45,
+                label="workspace Home with a real future scheduled ride",
+            )
+            save_screen("02c-workspace-home-next-ride")
+            mark_stage("workspace_home_next_ride")
 
-    tap_text("Open workspace navigation")
-    tap_text("Return to app Home")
-    wait_for_text(
-        "THE WORLD, OPEN TO YOU",
-        "journey matter.",
-        timeout=35,
-        label="regular app Home after next-ride visual checkpoint",
-    )
+            # Capture every real workspace module's active tab label. The
+            # long Public Profile and Edit Profile titles get their own
+            # screenshots to expose truncation or overflow.
+            module_tabs = (
+                ("Events", "events"),
+                ("Wallet", "wallet"),
+                ("Rides", "rides"),
+                ("Stays", "stays"),
+                ("Tourism", "tourism"),
+                ("Become a Partner", "become-a-partner"),
+                ("Public Profile", "public-profile"),
+                ("Account", "account"),
+                ("Edit Profile", "edit-profile"),
+                ("Settings", "settings"),
+            )
+            for label, slug in module_tabs:
+                tap_text("Open workspace navigation")
+                tap_text(label, last=True)
+                wait_for_text(
+                    label,
+                    timeout=35,
+                    label=f"workspace active tab {label}",
+                )
+                save_screen(f"workspace-tab-{slug}")
+                mark_stage(f"workspace_tab_{slug.replace('-', '_')}")
+
+            # Return to workspace Home, then enlarge the emulator viewport to
+            # exercise the shared wide-screen header/sidebar composition.
+            tap_text("Open workspace navigation")
+            tap_text("Home", last=True)
+            wait_for_text(
+                "Trips",
+                "Your next ride",
+                timeout=35,
+                label="workspace Home before wide-screen layout check",
+            )
+            wide_viewport_applied = False
+            try:
+                run_adb("shell", "wm", "size", "2400x1600")
+                run_adb("shell", "wm", "density", "240")
+                wide_viewport_applied = True
+                time.sleep(2)
+                wait_for_text(
+                    "Trips",
+                    "Your next ride",
+                    timeout=35,
+                    label="wide-screen workspace header and next-ride scene",
+                )
+                save_screen("02d-workspace-wide-next-ride")
+                mark_stage("workspace_wide_layout")
+            finally:
+                if wide_viewport_applied:
+                    run_adb("shell", "wm", "size", "reset")
+                    run_adb("shell", "wm", "density", "reset")
+        finally:
+            run_workspace_fixture_command("cleanup-workspace-next-ride")
+
+        # Return to the regular User app after the workspace-only visual audit.
+        tap_text("Open workspace navigation")
+        tap_text("Return to app Home")
+        wait_for_text(
+            "THE WORLD, OPEN TO YOU",
+            "journey matter.",
+            timeout=35,
+            label="regular app Home after workspace visual audit",
+        )
 
     mark_stage("activity_navigation_started")
     tap_text("Activity", last=True, allow_tab_bar=True)
