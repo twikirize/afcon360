@@ -24,6 +24,11 @@ const backendFixture = fs.readFileSync(
   "utf8"
 );
 
+const workflow = fs.readFileSync(
+  path.join(repoRoot, ".github/workflows/mobile-workspace.yml"),
+  "utf8"
+);
+
 const checks = [
   [
     header.includes("rgba(4, 32, 21, 0.90)") &&
@@ -87,8 +92,28 @@ const checks = [
     journey.includes('save_screen("02-workspace-home-no-ride")') &&
       journey.includes('save_screen("02c-workspace-home-next-ride")') &&
       journey.includes('wait_for_text(\n            "Your next ride"') &&
-      journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")'),
-    "The Android emulator journey must capture both genuine no-ride and scheduled next-ride workspace states."
+      journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")') &&
+      journey.includes('save_screen("02d-workspace-wide-next-ride")') &&
+      journey.includes('run_adb("shell", "wm", "size", "reset")') &&
+      journey.includes('("Public Profile", "public-profile")') &&
+      journey.includes('("Edit Profile", "edit-profile")') &&
+      journey.includes('("Become a Partner", "become-a-partner")'),
+    "The Android emulator journey must capture both ride states, every module tab including long labels, and wide-layout composition."
+  ],
+  [
+    (() => {
+      const start = workflow.indexOf("  user-authenticated-journey:");
+      const end = workflow.indexOf("  user-android-version-compatibility:", start);
+      const primaryJob = start >= 0 && end > start ? workflow.slice(start, end) : "";
+      const matrixStart = end;
+      const matrixEnd = workflow.indexOf("  user-dev-client-delivery-qualification:", matrixStart);
+      const matrixJob = matrixStart >= 0 && matrixEnd > matrixStart
+        ? workflow.slice(matrixStart, matrixEnd)
+        : "";
+      return primaryJob.includes('AFCON360_E2E_WORKSPACE_VISUAL_AUDIT: "true"')
+        && !matrixJob.includes("AFCON360_E2E_WORKSPACE_VISUAL_AUDIT");
+    })(),
+    "The full workspace visual audit runs once on the primary API 36 emulator, not on every Android compatibility emulator."
   ],
   [
     backendFixture.includes('database_name != "afcon360_mobile_e2e_test"') &&
