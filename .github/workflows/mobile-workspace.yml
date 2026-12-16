@@ -1497,7 +1497,7 @@ jobs:
       AFCON360_USER_E2E_APK: mobile-e2e-artifact/user-e2e.apk
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         include:
           - android-label: android-7.0
@@ -1793,6 +1793,7 @@ jobs:
           arch: x86_64
           profile: ${{ steps.android17_sdk.outputs.avd_profile || matrix.profile || 'pixel_7' }}
           ram-size: ${{ matrix.ram-size || '4096M' }}
+          cores: 2
           disk-size: 12G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           disable-animations: true
