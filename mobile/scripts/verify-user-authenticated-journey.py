@@ -399,6 +399,7 @@ def tap_text(
     require_enabled: bool = False,
     allow_tab_bar: bool = False,
     allow_bottom_action: bool = False,
+    allow_drawer_footer: bool = False,
 ) -> None:
     """Tap a visible text target through its real clickable ancestor when needed.
 
@@ -420,10 +421,12 @@ def tap_text(
         "Cash",
         "Confirm Fare & Request Ride",
     }
-    if allow_tab_bar and allow_bottom_action:
-        raise ValueError("Choose either tab-bar or bottom-action tapping, not both")
+    if sum((allow_tab_bar, allow_bottom_action, allow_drawer_footer)) > 1:
+        raise ValueError("Choose only one of tab-bar, bottom-action or drawer-footer tapping")
     if allow_bottom_action and value not in bottom_action_labels:
         raise ValueError(f"Bottom-action tapping is not allowed for {value!r}")
+    if allow_drawer_footer and value != "Return to app Home":
+        raise ValueError(f"Drawer-footer tapping is not allowed for {value!r}")
 
     # Get screen dimensions once for navigation-area protection.
     size_output = run_adb("shell", "wm", "size")
@@ -439,7 +442,7 @@ def tap_text(
     system_navigation_top_y = int(screen_height * 0.96)
     tap_limit_y = (
         system_navigation_top_y
-        if allow_tab_bar or allow_bottom_action
+        if allow_tab_bar or allow_bottom_action or allow_drawer_footer
         else regular_tap_limit_y
     )
 
@@ -1504,7 +1507,7 @@ def main() -> None:
         tap_text("Open workspace navigation")
         wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
         save_screen("02b-workspace-navigation-drawer")
-        tap_text("Return to app Home")
+        tap_text("Return to app Home", allow_drawer_footer=True)
     else:
         # Keep the regular authenticated journey lightweight on the 14 Android
         # compatibility-matrix emulators; the detailed workspace audit runs
@@ -1610,7 +1613,7 @@ def main() -> None:
 
         # Return to the regular User app after the workspace-only visual audit.
         tap_text("Open workspace navigation")
-        tap_text("Return to app Home")
+        tap_text("Return to app Home", allow_drawer_footer=True)
         wait_for_text(
             "THE WORLD, OPEN TO YOU",
             "journey matter.",
