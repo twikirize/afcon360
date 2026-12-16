@@ -1,6 +1,5 @@
 import React, { useCallback, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -56,6 +55,7 @@ export function WorkspaceHomeView() {
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [activityLoading, setActivityLoading] = useState(true);
+  const [hasLoadedActivity, setHasLoadedActivity] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
   const requestInFlight = useRef(false);
 
@@ -64,6 +64,7 @@ export function WorkspaceHomeView() {
       setActivityItems([]);
       setActivityError(null);
       setActivityLoading(false);
+      setHasLoadedActivity(true);
       return;
     }
 
@@ -81,6 +82,7 @@ export function WorkspaceHomeView() {
       );
     } finally {
       setActivityLoading(false);
+      setHasLoadedActivity(true);
     }
   }, [user]);
 
@@ -131,6 +133,11 @@ export function WorkspaceHomeView() {
     .sort((left, right) =>
       Date.parse(left.pickup_time || "") - Date.parse(right.pickup_time || "")
     )[0] ?? null;
+
+  const initialLoading = activityLoading && !hasLoadedActivity;
+  const nextRideRoute = nextRide
+    ? [nextRide.pickup_location, nextRide.dropoff_location].filter(Boolean).join(" → ")
+    : "";
 
   const openRide = useCallback((item: ActivityItem) => {
     router.push({
@@ -190,36 +197,52 @@ export function WorkspaceHomeView() {
       <View style={styles.scene}>
         <WorkspaceLandscapeIllustration />
         <LinearGradient
-          colors={["rgba(4, 28, 18, 0.76)", "rgba(4, 28, 18, 0.12)"]}
-          start={{ x: 0, y: 0.5 }}
-          end={{ x: 1, y: 0.5 }}
+          colors={["rgba(4, 28, 18, 0.12)", "rgba(4, 28, 18, 0.84)"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
-        <View style={styles.sceneBody}>
-          <View style={styles.eyebrow}>
-            <Text style={[styles.eyebrowText, fontsLoaded ? styles.dmSans : undefined]}>{nextRide ? "NEXT UP" : "YOUR PAMOJA JOURNEY"}</Text>
+        {initialLoading ? (
+          <View style={styles.sceneBody} accessible accessibilityLabel="Loading your next-up scene">
+            <View style={styles.sceneSkeletonEyebrow} />
+            <View style={styles.sceneSkeletonTitle} />
+            <View style={styles.sceneSkeletonCopy} />
+            <View style={styles.sceneSkeletonButton} />
           </View>
-          <Text style={[styles.sceneTitle, fontsLoaded ? styles.fraunces : undefined]}>
-            {nextRide ? "Your next ride is scheduled." : "Make room for what’s next."}
-          </Text>
-          <Text style={[styles.sceneBodyText, fontsLoaded ? styles.dmSans : undefined]}>
-            {nextRide
-              ? [nextRide.pickup_location, nextRide.dropoff_location].filter(Boolean).join(" → ") ||
-                "Your upcoming ride details are ready."
-              : "Check your plans, explore new places and prepare for your next move."}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => nextRide ? openRide(nextRide) : openExplore()}
-            style={styles.goldButton}
-          >
-            <Text style={[styles.goldButtonText, fontsLoaded ? styles.dmSans : undefined]}>{nextRide ? "View ride" : "Plan a trip"}</Text>
-            <Ionicons name="arrow-forward" size={15} color={INK} />
-          </Pressable>
-        </View>
+        ) : (
+          <View style={styles.sceneBody}>
+            <View style={styles.eyebrow}>
+              <Text style={[styles.eyebrowText, fontsLoaded ? styles.dmSans : undefined]}>
+                {nextRide ? "NEXT UP" : "YOUR PAMOJA JOURNEY"}
+              </Text>
+            </View>
+            <Text style={[styles.sceneTitle, fontsLoaded ? styles.fraunces : undefined]}>
+              {nextRide ? "Your next ride" : "Make room for what’s next."}
+            </Text>
+            <Text style={[styles.sceneBodyText, fontsLoaded ? styles.dmSans : undefined]}>
+              {nextRide
+                ? [
+                    nextRideRoute || "Your upcoming transport booking",
+                    "Pickup " + formatTripDateTime(nextRide.pickup_time),
+                  ].join("\n")
+                : "Check your plans, explore new places and prepare for your next move."}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={nextRide ? "View your next ride" : "Plan a trip"}
+              onPress={() => nextRide ? openRide(nextRide) : openExplore()}
+              style={styles.goldButton}
+            >
+              <Text style={[styles.goldButtonText, fontsLoaded ? styles.dmSans : undefined]}>
+                {nextRide ? "View ride" : "Plan a trip"}
+              </Text>
+              <Ionicons name="arrow-forward" size={15} color={INK} />
+            </Pressable>
+          </View>
+        )}
       </View>
 
-      <WalletCard fontFamily={fontsLoaded ? "DMSans" : undefined} />
+      <WalletCard loading={initialLoading} fontFamily={fontsLoaded ? "DMSans" : undefined} />
 
       <View style={styles.sectionBlock}>
         <HomeSectionHeader
@@ -231,66 +254,85 @@ export function WorkspaceHomeView() {
           style={styles.sectionHeader}
         />
         <View style={styles.timeline}>
-          {activityLoading ? <ActivityIndicator color={homeDesign.primaryGreen} /> : null}
-          {activityError ? (
-            <Text style={[styles.activityMessage, fontsLoaded ? styles.dmSans : undefined]}>
-              Recent activity is unavailable: {activityError}
-            </Text>
-          ) : null}
-          {!activityLoading && !activityError && activityItems.length === 0 ? (
-            <Text style={[styles.activityMessage, fontsLoaded ? styles.dmSans : undefined]}>
-              Your recent ride requests and confirmed transport bookings will appear here.
-            </Text>
-          ) : null}
-          {activityItems.slice(0, 4).map((item, index) => {
-            const reference = item.booking_reference || item.request_id;
-            const route = [item.pickup_location, item.dropoff_location]
-              .filter((value): value is string => Boolean(value))
-              .join(" → ");
-            const title = item.kind === "booking" || item.converted
-              ? "Ride booking"
-              : "Ride request";
-            const amount = item.fare_estimate?.amount;
-            const amountLabel = amount != null
-              ? `${formatTripAmount(amount)} ${item.fare_estimate?.currency ?? ""}`.trim()
-              : "Fare pending";
-            const occurredAt = item.pickup_time || item.created_at;
-            const status = String(item.booking_status ?? item.status ?? "unknown")
-              .replace(/_/g, " ")
-              .replace(/\b\w/g, character => character.toUpperCase());
-
-            return (
-              <Pressable
-                key={(item.kind || "request") + ":" + item.request_id}
-                accessibilityRole="button"
-                accessibilityLabel={`${title}, ${status}`}
-                onPress={() => router.push({
-                  pathname: "/(service)/ride-status/[reference]",
-                  params: { reference, kind: item.kind || "request" },
-                } as never)}
-                style={[styles.event, index === 0 && styles.eventFirst]}
+          {initialLoading ? (
+            [0, 1, 2].map((index) => (
+              <View
+                key={"activity-skeleton-" + index}
+                style={[styles.event, styles.skeletonEvent]}
+                accessible
+                accessibilityLabel="Loading recent activity"
               >
-                <View style={styles.node}>
-                  <Ionicons
-                    name={item.kind === "booking" || item.converted ? "checkmark-outline" : "car-outline"}
-                    size={14}
-                    color="#FFFFFF"
-                  />
+                <View style={styles.skeletonNode} />
+                <View style={styles.skeletonEventText}>
+                  <View style={styles.skeletonEventHeading} />
+                  <View style={styles.skeletonEventDetail} />
+                  <View style={styles.skeletonEventMeta} />
                 </View>
-                <View style={styles.eventText}>
-                  <View style={styles.eventHeading}>
-                    <Text style={[styles.eventTitle, fontsLoaded ? styles.dmSans : undefined]}>{title}</Text>
-                    <Text style={[styles.eventStatus, fontsLoaded ? styles.dmSans : undefined]}>{status}</Text>
-                  </View>
-                  {route ? <Text style={[styles.eventDetail, fontsLoaded ? styles.dmSans : undefined]}>{route}</Text> : null}
-                  <Text style={[styles.eventMeta, fontsLoaded ? styles.dmSans : undefined]}>
-                    {formatTripDateTime(occurredAt)} · {amountLabel}
-                    {item.rated ? " · Rated" : ""}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
+              </View>
+            ))
+          ) : (
+            <>
+              {activityError ? (
+                <Text style={[styles.activityMessage, fontsLoaded ? styles.dmSans : undefined]}>
+                  Recent activity is unavailable: {activityError}
+                </Text>
+              ) : null}
+              {!activityError && activityItems.length === 0 ? (
+                <Text style={[styles.activityMessage, fontsLoaded ? styles.dmSans : undefined]}>
+                  Your recent ride requests and confirmed transport bookings will appear here.
+                </Text>
+              ) : null}
+              {activityItems.slice(0, 4).map((item, index) => {
+                const reference = item.booking_reference || item.request_id;
+                const route = [item.pickup_location, item.dropoff_location]
+                  .filter((value): value is string => Boolean(value))
+                  .join(" → ");
+                const title = item.kind === "booking" || item.converted
+                  ? "Ride booking"
+                  : "Ride request";
+                const amount = item.fare_estimate?.amount;
+                const amountLabel = amount != null
+                  ? `${formatTripAmount(amount)} ${item.fare_estimate?.currency ?? ""}`.trim()
+                  : "Fare pending";
+                const occurredAt = item.pickup_time || item.created_at;
+                const status = String(item.booking_status ?? item.status ?? "unknown")
+                  .replace(/_/g, " ")
+                  .replace(/\\b\\w/g, character => character.toUpperCase());
+
+                return (
+                  <Pressable
+                    key={(item.kind || "request") + ":" + item.request_id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${title}, ${status}`}
+                    onPress={() => router.push({
+                      pathname: "/(service)/ride-status/[reference]",
+                      params: { reference, kind: item.kind || "request" },
+                    } as never)}
+                    style={[styles.event, index === 0 && styles.eventFirst]}
+                  >
+                    <View style={styles.node}>
+                      <Ionicons
+                        name={item.kind === "booking" || item.converted ? "checkmark-outline" : "car-outline"}
+                        size={14}
+                        color="#FFFFFF"
+                      />
+                    </View>
+                    <View style={styles.eventText}>
+                      <View style={styles.eventHeading}>
+                        <Text style={[styles.eventTitle, fontsLoaded ? styles.dmSans : undefined]}>{title}</Text>
+                        <Text style={[styles.eventStatus, fontsLoaded ? styles.dmSans : undefined]}>{status}</Text>
+                      </View>
+                      {route ? <Text style={[styles.eventDetail, fontsLoaded ? styles.dmSans : undefined]}>{route}</Text> : null}
+                      <Text style={[styles.eventMeta, fontsLoaded ? styles.dmSans : undefined]}>
+                        {formatTripDateTime(occurredAt)} · {amountLabel}
+                        {item.rated ? " · Rated" : ""}
+                      </Text>
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </>
+          )}
         </View>
       </View>
 
@@ -317,14 +359,41 @@ const styles = StyleSheet.create({
   scene: {
     borderRadius: 24,
     overflow: "hidden",
-    minHeight: 190,
+    minHeight: 208,
     marginTop: 16,
     marginHorizontal: 14,
     backgroundColor: FOREST_DEEP,
   },
-  sceneBody: { padding: 16, minHeight: 190, justifyContent: "flex-end", zIndex: 2 },
+  sceneBody: { padding: 16, minHeight: 208, justifyContent: "flex-end", zIndex: 2 },
   dmSans: { fontFamily: "DMSans" },
   fraunces: { fontFamily: "Fraunces" },
+  sceneSkeletonEyebrow: {
+    width: 84,
+    height: 18,
+    borderRadius: 999,
+    marginBottom: 10,
+    backgroundColor: "rgba(255,255,255,0.34)",
+  },
+  sceneSkeletonTitle: {
+    width: "78%",
+    height: 22,
+    borderRadius: 7,
+    marginBottom: 9,
+    backgroundColor: "rgba(255,255,255,0.54)",
+  },
+  sceneSkeletonCopy: {
+    width: "90%",
+    height: 12,
+    borderRadius: 6,
+    marginBottom: 16,
+    backgroundColor: "rgba(255,255,255,0.32)",
+  },
+  sceneSkeletonButton: {
+    width: 112,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(242,178,26,0.66)",
+  },
   eyebrow: {
     alignSelf: "flex-start",
     backgroundColor: "rgba(255,255,255,0.18)",
@@ -374,6 +443,37 @@ const styles = StyleSheet.create({
     borderColor: "#DCE5DD",
   },
   eventFirst: { borderColor: "#EBD58E", backgroundColor: "#FFFBEA" },
+  skeletonEvent: {
+    minHeight: 76,
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+  },
+  skeletonNode: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#E2EBE4",
+  },
+  skeletonEventText: { flex: 1, gap: 8 },
+  skeletonEventHeading: {
+    width: "46%",
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: "#E3EBE5",
+  },
+  skeletonEventDetail: {
+    width: "82%",
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: "#EDF1ED",
+  },
+  skeletonEventMeta: {
+    width: "58%",
+    height: 8,
+    borderRadius: 5,
+    backgroundColor: "#EDF1ED",
+  },
+
   node: {
     width: 30,
     height: 30,
