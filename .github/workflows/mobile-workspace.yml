@@ -282,6 +282,8 @@ jobs:
         run: pnpm navigation:check
       - name: Verify OTA-only changes reuse native-compatible APKs
         run: node scripts/check-user-ota-delivery-policy.mjs
+      - name: Verify User workspace header and Home presentation contracts
+        run: node scripts/check-workspace-home-presentation.mjs
       - name: Verify Android journey expectations match the current rider screen
         run: node scripts/check-user-journey-ui-contracts.mjs
       - name: Verify native GEO road-route and service-area presentation
