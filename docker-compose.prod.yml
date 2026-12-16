@@ -1,0 +1,79 @@
+# Production compose overlay for Server 1 (tracked copy).
+#
+# HOST-SPECIFIC: the private-network addresses below (10.0.0.174) are Server 1's
+# private IP. Adjust per host. This file contains NO secrets; runtime secrets
+# live in .env* / .pgpass-container (gitignored) and are mounted read-only.
+#
+# Tracked so the production deployment is reproducible instead of living only
+# on the server. Apply with:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Back up the live copy with scripts/deploy/backup_server_config.sh before edits.
+
+services:
+  db:
+    ports:
+      - 10.0.0.174:5432:5432
+    command: >
+      postgres
+      -c timezone=UTC
+      -c shared_buffers=64MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=32MB
+      -c max_connections=80
+      -c effective_cache_size=192MB
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: 0.30
+
+  redis:
+    ports:
+      - 10.0.0.174:6379:6379
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+          cpus: 0.15
+
+  web:
+    ports:
+      - 127.0.0.1:5000:5000
+    environment:
+      GUNICORN_WORKERS: 2
+      GUNICORN_THREADS: 2
+      GUNICORN_TIMEOUT: 120
+      PGPASSFILE: /run/secrets/pgpass
+    volumes:
+      - app_logs:/app/logs
+      - ./static:/app/static:ro
+      - ./.env.runtime:/app/.env:ro
+      - ./.env.docker.runtime:/app/.env.docker:ro
+      - ./.pgpass-container:/run/secrets/pgpass:ro
+    deploy:
+      resources:
+        limits:
+          memory: 400M
+          cpus: 0.50
+
+  celery:
+    profiles: [background]
+    environment:
+      CELERY_CONCURRENCY: 1
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: 0.15
+
+  celery-beat:
+    profiles: [background]
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: 0.05
+
+  nginx:
+    profiles: [disabled]

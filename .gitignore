@@ -406,8 +406,9 @@ test_selfie_real.jpg
 # ---------------------------------------------------------------------------
 # Server-only production/deploy state (never commit)
 # Kept local to each server; the repo must remain laptop-safe.
+# NOTE: docker-compose.prod.yml is now tracked at the repo root (see
+# deploy/README.md). Secrets and backups remain ignored below.
 # ---------------------------------------------------------------------------
-/docker-compose.prod.yml
 /docker-compose.prod.yml.bak-*
 /docker-compose.valhalla.yml.local
 /docker-compose.valhalla.yml.bak-*
