@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -313,6 +314,56 @@ def swipe_page_body(
     return x, top, bottom
 
 
+def swipe_drawer_navigation(
+    direction: str,
+    *,
+    root: ET.Element | None = None,
+    duration: str = "450",
+) -> tuple[int, int, int]:
+    """Scroll the workspace drawer itself, not the underlying page or tab bar."""
+    if root is None:
+        root = dump_tree()
+    width, height = screen_dimensions()
+    candidates: list[tuple[int, tuple[int, int, int, int]]] = []
+    for node in root.iter("node"):
+        rect = bounds_rect(node.attrib.get("bounds", ""))
+        if rect is None:
+            continue
+        left, top, right, bottom = rect
+        if (
+            node.attrib.get("scrollable", "").lower() == "true"
+            and "ScrollView" in node.attrib.get("class", "")
+            and right - left >= int(width * 0.20)
+            and right - left <= int(width * 0.90)
+            and bottom - top >= int(height * 0.30)
+        ):
+            candidates.append(((right - left) * (bottom - top), rect))
+    if candidates:
+        _, (left, top, right, bottom) = max(candidates, key=lambda item: item[0])
+    else:
+        left, right = 0, int(width * 0.86)
+        top, bottom = int(height * 0.12), int(height * 0.82)
+
+    top = max(top, int(height * 0.12))
+    bottom = min(bottom, int(height * 0.82))
+    span = bottom - top
+    x = (left + right) // 2
+    if direction == "down":
+        start_y, end_y = top + int(span * 0.82), top + int(span * 0.18)
+    elif direction == "up":
+        start_y, end_y = top + int(span * 0.18), top + int(span * 0.82)
+    else:
+        raise ValueError(f"Unknown drawer swipe direction: {direction!r}")
+    print(
+        "ANDROID_DRAWER_SWIPE: "
+        f"direction={direction}, band=[{top},{bottom}], "
+        f"gesture=({x},{start_y})->({x},{end_y})",
+        flush=True,
+    )
+    run_adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), duration)
+    return x, top, bottom
+
+
 def scroll_input_container_into_view(label: str, root: ET.Element) -> bool:
     """Scroll the compact rider search panel when a later input is clipped.
 
@@ -398,6 +449,8 @@ def tap_text(
     require_enabled: bool = False,
     allow_tab_bar: bool = False,
     allow_bottom_action: bool = False,
+    allow_drawer_footer: bool = False,
+    allow_drawer_navigation: bool = False,
 ) -> None:
     """Tap a visible text target through its real clickable ancestor when needed.
 
@@ -419,10 +472,27 @@ def tap_text(
         "Cash",
         "Confirm Fare & Request Ride",
     }
-    if allow_tab_bar and allow_bottom_action:
-        raise ValueError("Choose either tab-bar or bottom-action tapping, not both")
+    drawer_navigation_labels = {
+        "Home", "Events", "Wallet", "Rides", "Stays", "Tourism",
+        "Become a Partner", "Public Profile", "Account", "Edit Profile",
+        "Settings", "Explore",
+    }
+    if sum((
+        allow_tab_bar,
+        allow_bottom_action,
+        allow_drawer_footer,
+        allow_drawer_navigation,
+    )) > 1:
+        raise ValueError(
+            "Choose only one of tab-bar, bottom-action, drawer-footer or "
+            "drawer-navigation tapping"
+        )
     if allow_bottom_action and value not in bottom_action_labels:
         raise ValueError(f"Bottom-action tapping is not allowed for {value!r}")
+    if allow_drawer_footer and value != "Return to app Home":
+        raise ValueError(f"Drawer-footer tapping is not allowed for {value!r}")
+    if allow_drawer_navigation and value not in drawer_navigation_labels:
+        raise ValueError(f"Drawer-navigation tapping is not allowed for {value!r}")
 
     # Get screen dimensions once for navigation-area protection.
     size_output = run_adb("shell", "wm", "size")
@@ -438,7 +508,12 @@ def tap_text(
     system_navigation_top_y = int(screen_height * 0.96)
     tap_limit_y = (
         system_navigation_top_y
-        if allow_tab_bar or allow_bottom_action
+        if (
+            allow_tab_bar
+            or allow_bottom_action
+            or allow_drawer_footer
+            or allow_drawer_navigation
+        )
         else regular_tap_limit_y
     )
 
@@ -484,7 +559,10 @@ def tap_text(
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
-                        elif allow_bottom_action:
+                        elif allow_drawer_footer or allow_bottom_action or allow_drawer_navigation:
+                            # These exceptions are independently constrained by
+                            # their exact labels above and may reach app content
+                            # below 85%, but never Android system navigation.
                             if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
                                 depth += 1
@@ -534,6 +612,7 @@ def tap_text(
                     allowed_region = (
                         "app tab-bar band" if allow_tab_bar
                         else "app area above system navigation" if allow_bottom_action
+                        else "workspace drawer area above system navigation" if allow_drawer_navigation
                         else "content area"
                     )
                     last_diagnostics = [
@@ -694,6 +773,8 @@ def tap_text_scrolling(
     *,
     max_swipes: int = 6,
     allow_bottom_action: bool = False,
+    allow_drawer_navigation: bool = False,
+    last: bool = False,
 ) -> None:
     """Scroll a long native screen until an exact action is visible, then tap it.
 
@@ -708,13 +789,18 @@ def tap_text_scrolling(
                 value,
                 timeout=2,
                 allow_bottom_action=allow_bottom_action,
+                allow_drawer_navigation=allow_drawer_navigation,
+                last=last,
             )
             print(f"PASS: tapped after {attempt} scroll(s): {value}", flush=True)
             return
         except AssertionError as error:
             last_error = error
         if attempt < max_swipes:
-            swipe_page_body("down")
+            if allow_drawer_navigation:
+                swipe_drawer_navigation("down")
+            else:
+                swipe_page_body("down")
             time.sleep(0.5)
     raise AssertionError(
         f"Could not reveal and tap {value!r} after {max_swipes} vertical swipes."
@@ -1392,6 +1478,27 @@ def install_user_apk_with_retries(apk_path: str, attempts: int = 3) -> None:
             time.sleep(3)
 
 
+
+def run_workspace_fixture_command(command: str) -> None:
+    """Operate a visual-only scheduled-ride fixture in the disposable E2E database."""
+    helper = Path(__file__).with_name("mobile-user-e2e-backend.py")
+    result = subprocess.run(
+        [sys.executable, str(helper), command],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    if result.stdout:
+        print(result.stdout.rstrip(), flush=True)
+    if result.returncode:
+        raise RuntimeError(
+            f"Workspace visual fixture command {command!r} failed "
+            f"({result.returncode}): {(result.stdout or '')[-3000:]}"
+        )
+
+
 def main() -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     PROGRESS.write_text(json.dumps({"completed_stages": []}, indent=2) + "\n", encoding="utf-8")
@@ -1459,14 +1566,42 @@ def main() -> None:
     save_screen("02-account-authenticated")
     mark_stage("authenticated_account")
 
-    # The journey explicitly navigates to Home after proving Account sign-in.
-    tap_text("Home", last=True, allow_tab_bar=True)
+    workspace_visual_audit = (
+        os.environ.get("AFCON360_E2E_WORKSPACE_VISUAL_AUDIT") == "true"
+    )
+    if workspace_visual_audit:
+        # Exercise the workspace with a genuinely empty activity feed before
+        # creating the isolated next-ride visual fixture.
+        tap_text_scrolling("Open full dashboard")
+        wait_for_text(
+            "Trips",
+            "Make room for what’s next.",
+            "Plan a trip",
+            "Latest",
+            "View activity",
+            timeout=45,
+            label="workspace Home without an upcoming ride",
+        )
+        save_screen("02-workspace-home-no-ride")
+        mark_stage("workspace_home_no_ride")
+
+        # Preserve and verify the existing route back to the regular app.
+        tap_text("Open workspace navigation")
+        wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
+        save_screen("02b-workspace-navigation-drawer")
+        tap_text("Return to app Home", allow_drawer_footer=True)
+    else:
+        # Keep the regular authenticated journey lightweight on the 14 Android
+        # compatibility-matrix emulators; the detailed workspace audit runs
+        # once on the primary Pixel 7/API 36 emulator.
+        tap_text("Home", last=True, allow_tab_bar=True)
+
     wait_for_text(
         "THE WORLD, OPEN TO YOU",
         "Make every",
         "journey matter.",
         timeout=35,
-        label="authenticated curated Pamoja Home header",
+        label="authenticated curated Pamoja Home",
     )
     save_screen("02-home")
     wait_for_text_scrolling(
@@ -1476,6 +1611,123 @@ def main() -> None:
     )
     save_screen("02a-home-wallet-card")
     mark_stage("authenticated_home")
+
+    if workspace_visual_audit:
+        # Insert one confirmed scheduled ride only after proving the genuine
+        # no-ride state. It lives in disposable PostgreSQL, with no Wallet
+        # invoice or payment transaction, and is removed before backend asserts.
+        run_workspace_fixture_command("seed-workspace-next-ride")
+        try:
+            tap_text("Account", last=True, allow_tab_bar=True)
+            wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
+            tap_text_scrolling("Open full dashboard")
+            wait_for_text(
+                "Your next ride",
+                "Pamoja E2E Pickup",
+                "Pamoja E2E Destination",
+                "View ride",
+                timeout=45,
+                label="workspace Home with a real future scheduled ride",
+            )
+            save_screen("02c-workspace-home-next-ride")
+            mark_stage("workspace_home_next_ride")
+
+            # Capture every real workspace module's active tab label. The
+            # long Public Profile and Edit Profile titles get their own
+            # screenshots to expose truncation or overflow.
+            module_tabs = (
+                ("Events", "events"),
+                ("Wallet", "wallet"),
+                ("Rides", "rides"),
+                ("Stays", "stays"),
+                ("Tourism", "tourism"),
+                ("Become a Partner", "become-a-partner"),
+                ("Public Profile", "public-profile"),
+                ("Account", "account"),
+                ("Edit Profile", "edit-profile"),
+                ("Settings", "settings"),
+            )
+            for label, slug in module_tabs:
+                tap_text("Open workspace navigation")
+                tap_text_scrolling(
+                    label,
+                    last=True,
+                    allow_drawer_navigation=True,
+                    max_swipes=4,
+                )
+                wait_for_text(
+                    label,
+                    timeout=35,
+                    label=f"workspace active tab {label}",
+                )
+                save_screen(f"workspace-tab-{slug}")
+                mark_stage(f"workspace_tab_{slug.replace('-', '_')}")
+
+            # Return to workspace Home, then enlarge the emulator viewport to
+            # exercise the shared wide-screen header/sidebar composition.
+            tap_text("Open workspace navigation")
+            tap_text("Home", last=True)
+            wait_for_text(
+                "Trips",
+                "Your next ride",
+                timeout=35,
+                label="workspace Home before wide-screen layout check",
+            )
+            wide_viewport_applied = False
+            try:
+                # Mark before either mutation so a partially-applied viewport
+                # change is still restored if the second command fails.
+                wide_viewport_applied = True
+                run_adb("shell", "wm", "size", "2400x1600")
+                run_adb("shell", "wm", "density", "240")
+                time.sleep(2)
+
+                # Android applies wm size/density changes by recreating the
+                # Activity. Expo Router restores the signed-in app at its
+                # regular tab Home rather than retaining the nested workspace
+                # route, so re-enter the dashboard at the new wide dimensions
+                # before asserting the desktop sidebar/header composition.
+                resized_screen = visible_text()
+                if "Trips" not in resized_screen:
+                    if "Your account." not in resized_screen:
+                        tap_text("Account", last=True, allow_tab_bar=True)
+                        wait_for_text(
+                            "Your account.",
+                            timeout=35,
+                            label="authenticated Account after wide-screen Activity recreation",
+                        )
+                    tap_text_scrolling("Open full dashboard")
+
+                wait_for_text(
+                    "Trips",
+                    "Your next ride",
+                    timeout=35,
+                    label="wide-screen workspace header and next-ride scene",
+                )
+                save_screen("02d-workspace-wide-next-ride")
+                mark_stage("workspace_wide_layout")
+            finally:
+                if wide_viewport_applied:
+                    try:
+                        run_adb("shell", "wm", "size", "reset")
+                    finally:
+                        run_adb("shell", "wm", "density", "reset")
+        finally:
+            run_workspace_fixture_command("cleanup-workspace-next-ride")
+
+        # Restoring Android's original size/density can recreate the Activity
+        # and Expo Router may already restore the regular public Home. Only use
+        # the workspace drawer when the app is still inside the workspace.
+        post_audit_screen = visible_text()
+        if "THE WORLD, OPEN TO YOU" not in post_audit_screen:
+            tap_text("Open workspace navigation")
+            tap_text("Return to app Home", allow_drawer_footer=True)
+        wait_for_text(
+            "THE WORLD, OPEN TO YOU",
+            "journey matter.",
+            timeout=35,
+            label="regular app Home after workspace visual audit",
+        )
 
     mark_stage("activity_navigation_started")
     tap_text("Activity", last=True, allow_tab_bar=True)

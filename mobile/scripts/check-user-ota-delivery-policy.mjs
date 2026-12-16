@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+"use strict";
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(mobileRoot, "..");
+const workflow = fs.readFileSync(
+  path.join(repoRoot, ".github/workflows/mobile-workspace.yml"),
+  "utf8"
+);
+const appConfig = fs.readFileSync(
+  path.join(mobileRoot, "apps/user/app.config.ts"),
+  "utf8"
+);
+
+const channelEnvLine = "AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}";
+
+function stepContains(stepName, expected) {
+  const start = workflow.indexOf("- name: " + stepName);
+  if (start < 0) return false;
+  const next = workflow.indexOf("\n      - name:", start + 1);
+  const block = workflow.slice(start, next < 0 ? workflow.length : next);
+  return block.includes(expected);
+}
+
+const checks = [
+  [
+    workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ inputs.force_apk_rebuild == true }}") &&
+      !workflow.includes("github.event_name == 'pull_request' || inputs.force_apk_rebuild"),
+    "Pull requests must use the native-fingerprint cache decision instead of forcing an APK build."
+  ],
+  [
+    workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"),
+    "The APK cache key must include both the isolated E2E channel and native fingerprint."
+  ],
+  [
+    workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
+    "Cached APK metadata must record the E2E channel embedded in its manifest."
+  ],
+  [
+    workflow.includes('LANE="pr-$PR_NUMBER"') &&
+      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"'),
+    "Each PR must use a stable, isolated E2E channel."
+  ],
+  [
+    workflow.includes("if: needs.classify-user-changes.outputs.ota == 'true'") &&
+      workflow.includes('--branch "$CHANNEL"') &&
+      workflow.includes("AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}"),
+    "OTA-compatible source changes must publish the current bundle only to the isolated E2E channel."
+  ],
+  [
+    appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
+      appConfig.includes("? e2eUpdateChannel"),
+    "The E2E APK must embed the lane-specific EAS update channel."
+  ],
+  [
+    stepContains("Generate a fresh User APK pointing only to the disposable local API", channelEnvLine) &&
+      stepContains("Build isolated User release APK", channelEnvLine),
+    "Both Expo prebuild and Gradle bundling must embed the same PR-scoped E2E update channel."
+  ],
+  [
+    workflow.includes("android-label: android-10") &&
+      workflow.includes("android-label: android-15") &&
+      workflow.includes("needs.classify-user-changes.outputs.ota == 'true'") &&
+      workflow.includes("needs.user-authenticated-journey.outputs.apk_rebuilt == 'true'"),
+    "OTA-only updates must still run the Android 10 and Android 15 compatibility journeys."
+  ],
+  [
+    workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
+      workflow.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease"),
+    "The disposable APK build must be conditional on the compatible APK cache being unavailable."
+  ]
+];
+
+let failed = false;
+for (const [passed, message] of checks) {
+  console.log((passed ? "PASS: " : "FAIL: ") + message);
+  if (!passed) failed = true;
+}
+
+if (failed) {
+  process.exitCode = 1;
+} else {
+  console.log("User OTA delivery policy contract passed.");
+}

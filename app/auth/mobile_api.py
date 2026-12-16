@@ -1064,6 +1064,19 @@ def mobile_user_activity():
     user = g._afcon360_mobile_auth_context["user"]
     items = []
 
+    def _booking_location_label(address, location):
+        explicit = str(address or "").strip()
+        if explicit:
+            return explicit
+        if isinstance(location, dict):
+            for key in ("address", "label", "name"):
+                candidate = location.get(key)
+                if isinstance(candidate, str) and candidate.strip():
+                    return candidate.strip()
+        if isinstance(location, str) and location.strip():
+            return location.strip()
+        return None
+
     # Request-first rides (instant Quick Ride) keep their durable request id and
     # search-cycle state until the driver accepts and a Booking is formed.
     rows = (
@@ -1158,6 +1171,21 @@ def mobile_user_activity():
             "created_at": (
                 booking.created_at.isoformat()
                 if getattr(booking, "created_at", None) else None
+            ),
+            # Booking-first rows are the source for scheduled pickups. Expose
+            # their authoritative pickup timestamp and address labels in the
+            # same shape consumed by the native Home next-up card.
+            "pickup_time": (
+                booking.pickup_time.isoformat()
+                if getattr(booking, "pickup_time", None) else None
+            ),
+            "pickup_location": _booking_location_label(
+                getattr(booking, "pickup_address", None),
+                getattr(booking, "pickup_location", None),
+            ),
+            "dropoff_location": _booking_location_label(
+                getattr(booking, "dropoff_address", None),
+                getattr(booking, "dropoff_location", None),
             ),
             "booking_mode": str(getattr(booking_mode, "value", booking_mode) or ""),
             "service_type": str(

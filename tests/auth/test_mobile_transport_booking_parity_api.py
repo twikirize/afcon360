@@ -463,6 +463,11 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
         booking_metadata={"booking_mode": "scheduled"},
         pickup_mode="scheduled",
         service_type=SimpleNamespace(value="airport_departure"),
+        pickup_time=datetime(2026, 12, 20, 10, 30, tzinfo=timezone.utc),
+        pickup_address="Kampala City",
+        pickup_location={"latitude": 0.3136, "longitude": 32.5811, "address": "Pickup snapshot"},
+        dropoff_address="Entebbe Airport",
+        dropoff_location={"latitude": 0.0522, "longitude": 32.4435, "address": "Destination snapshot"},
         assigned_driver_id=None,
         created_at=datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc),
     )
@@ -523,5 +528,8 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
     assert items[1]["status"] == "pending_payment"
     assert items[1]["booking_mode"] == "scheduled"
     assert items[1]["service_type"] == "airport_departure"
+    assert items[1]["pickup_time"] == "2026-12-20T10:30:00+00:00"
+    assert items[1]["pickup_location"] == "Kampala City"
+    assert items[1]["dropoff_location"] == "Entebbe Airport"
     assert items[1]["fare_estimate"] == {"amount": 125000.0, "currency": "UGX"}
     assert "booking_id" not in items[1]

@@ -86,7 +86,19 @@ const nativeInternalRoutes = [
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/edit-profile"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/settings"'],
   ["apps/user/app/(workspace)/_layout.tsx", '<Redirect href="/login" />'],
-  ["apps/user/app/(workspace)/index.tsx", 'export { default } from "../(tabs)/index";'],
+  ["apps/user/app/(workspace)/index.tsx", 'import { WorkspaceHomeView } from "../../src/components/workspace/WorkspaceHomeView";'],
+  ["apps/user/app/(workspace)/index.tsx", "return <WorkspaceHomeView />;"],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "userOfflineRepository.readHomeFeed(user.public_id)"],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", '<WalletCard loading={initialLoading} fontFamily={fontsLoaded ? "DMSans" : undefined} />'],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", '"/api/mobile/v1/activity"'],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "formatTripDateTime(occurredAt)"],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", '<AdventureFeed fontFamily={fontsLoaded ? "DMSans" : undefined} />'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", "<WorkspaceTypographyProvider>"],
+  ["apps/user/src/components/workspace/workspaceHeaderConfig.ts", "WORKSPACE_HEADER_IMAGE_URI"],
+  ["apps/user/src/components/workspace/WorkspaceTypography.tsx", "useFonts({"],
+  ["apps/user/src/components/workspace/WorkspaceLandscapeIllustration.tsx", 'from "react-native-svg"'],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "<WorkspaceLandscapeIllustration />"],
   ["apps/user/app/(workspace)/events.tsx", 'return <EventsScreen dashboardMode />;'],
   ["apps/user/app/(workspace)/wallet.tsx", 'export { default } from "../(tabs)/wallet";'],
   ["apps/user/app/(workspace)/rides.tsx", 'export { default } from "../(tabs)/activity";'],
@@ -373,3 +385,22 @@ for (const [source, expectedText, message] of riderTransportContracts) {
 console.log(
   "Native rider transport contract passed: Activity route/price/rating fields and owner-authenticated ride-rating submission remain aligned."
 );
+
+const workspaceVisualSources = {
+  shell: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/UserWorkspaceShell.tsx"), "utf8"),
+  header: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceHeaderBand.tsx"), "utf8"),
+  headerConfig: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/workspaceHeaderConfig.ts"), "utf8"),
+  typography: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceTypography.tsx"), "utf8"),
+  illustration: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceLandscapeIllustration.tsx"), "utf8"),
+};
+const workspaceVisualChecks = [
+  [workspaceVisualSources.shell.includes('tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}'), "Every mobile workspace route must derive its yellow tab from the active drawer item."],
+  [!workspaceVisualSources.shell.includes("isHomeRoute"), "The forest workspace header must not be restricted to Home."],
+  [workspaceVisualSources.header.includes("WORKSPACE_HEADER_IMAGE_URI") && workspaceVisualSources.headerConfig.includes("https://images.unsplash.com/") && workspaceVisualSources.headerConfig.includes("w=1600"), "The workspace header must use the centralized high-resolution HTTPS hero image URL."],
+  [workspaceVisualSources.typography.includes("Fraunces") && workspaceVisualSources.typography.includes("DMSans"), "Fraunces and DM Sans must be bundled and loaded."],
+  [workspaceVisualSources.illustration.includes('from "react-native-svg"'), "The Home landscape must use native SVG artwork."],
+];
+for (const [passed, message] of workspaceVisualChecks) {
+  if (!passed) throw new Error("Workspace visual contract failed: " + message);
+}
+console.log("Workspace visual contract passed: dynamic tabs, hero image, Fraunces/DM Sans and SVG landscape.");

@@ -10,6 +10,9 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { Slot, usePathname, useRouter } from "expo-router";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAuth } from "../../auth/AuthProvider";
+import { WorkspaceHeaderBand } from "./WorkspaceHeaderBand";
+import { WorkspaceTypographyProvider } from "./WorkspaceTypography";
 
 type WorkspaceItem = {
   label: string;
@@ -157,6 +160,8 @@ export function UserWorkspaceShell() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { user } = useAuth();
+  const avatarInitial = (user?.display_name || user?.username || "P").trim().charAt(0).toUpperCase() || "P";
   const wideLayout = width >= 820;
 
   const activeLabel = useMemo(() => {
@@ -175,7 +180,8 @@ export function UserWorkspaceShell() {
   };
 
   return (
-    <View style={[styles.shell, !wideLayout ? styles.mobileShell : null]}>
+    <WorkspaceTypographyProvider>
+      <View style={[styles.shell, !wideLayout ? styles.mobileShell : null]}>
       {wideLayout ? (
         <SafeAreaView style={styles.desktopSidebar} edges={["top", "left", "bottom"]}>
           <NavigationPanel
@@ -185,32 +191,27 @@ export function UserWorkspaceShell() {
           />
         </SafeAreaView>
       ) : (
-        <View style={styles.mobileToolbar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open workspace navigation"
-            accessibilityHint="Opens Home, Events, Wallet, Rides, Stays, Tourism, Partner and account links"
-            onPress={() => setDrawerOpen(true)}
-            style={styles.mobileMenuButton}
-          >
-            <Ionicons name="menu-outline" size={24} color="#123D27" />
-          </Pressable>
-          <View style={styles.mobileToolbarCopy}>
-            <Text style={styles.mobileBrand}>Pamoja</Text>
-            <Text style={styles.mobileActive}>{activeLabel}</Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Return to regular app Home"
-            onPress={returnToApp}
-            style={styles.mobileBackButton}
-          >
-            <Ionicons name="home-outline" size={19} color="#496254" />
-          </Pressable>
-        </View>
+        <WorkspaceHeaderBand
+          topInset={insets.top}
+          title={activeLabel}
+          tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
+          avatarInitial={avatarInitial}
+          onOpenMenu={() => setDrawerOpen(true)}
+          onOpenAccount={() => navigate("/(workspace)/account")}
+        />
       )}
 
       <View style={styles.contentPane}>
+        {wideLayout ? (
+          <WorkspaceHeaderBand
+            topInset={insets.top}
+            title={activeLabel}
+            tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
+            avatarInitial={avatarInitial}
+            showMenu={false}
+            onOpenAccount={() => navigate("/(workspace)/account")}
+          />
+        ) : null}
         <Slot />
       </View>
 
@@ -235,7 +236,8 @@ export function UserWorkspaceShell() {
           </SafeAreaView>
         </View>
       ) : null}
-    </View>
+      </View>
+    </WorkspaceTypographyProvider>
   );
 }
 
