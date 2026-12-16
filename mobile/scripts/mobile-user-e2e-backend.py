@@ -13,7 +13,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -510,6 +510,124 @@ def seed_user(app) -> None:
         cash.allowed_timings = allowed_timings
         db.session.commit()
         print("MOBILE_E2E_SYNTHETIC_USER_SEEDED_WITH_PROFILE_KYC_AND_CASH", flush=True)
+
+
+_WORKSPACE_NEXT_RIDE_REFERENCE = "E2EWSNEXTUP246"
+
+
+def _require_isolated_e2e_database() -> None:
+    database_url = os.environ.get("DATABASE_URL", "")
+    database_name = urlparse(database_url).path.rsplit("/", 1)[-1]
+    if (
+        os.environ.get("FLASK_ENV") != "testing"
+        or database_name != "afcon360_mobile_e2e_test"
+    ):
+        raise RuntimeError(
+            "Workspace ride fixtures are restricted to the disposable "
+            "afcon360_mobile_e2e_test database with FLASK_ENV=testing."
+        )
+
+
+def seed_workspace_next_ride(app) -> None:
+    """Create one disposable scheduled Booking for the workspace next-up UI test."""
+    _require_isolated_e2e_database()
+    from decimal import Decimal
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import (
+        Booking,
+        BookingStatus,
+        Currency,
+        PaymentStatus,
+        ProviderType,
+        ServiceType,
+    )
+
+    with app.app_context():
+        user = User.query.filter_by(username=USERNAME, email=EMAIL).one_or_none()
+        if user is None:
+            raise RuntimeError("The synthetic User required for the workspace fixture was not seeded.")
+
+        # Make the command idempotent after an interrupted UI job. This row is
+        # not a RideRequest and has no Wallet invoice or payment transaction.
+        existing = Booking.query.filter_by(
+            user_id=user.id,
+            booking_reference=_WORKSPACE_NEXT_RIDE_REFERENCE,
+        ).one_or_none()
+        if existing is not None:
+            db.session.delete(existing)
+            db.session.flush()
+
+        now = datetime.now(timezone.utc)
+        pickup_time = now + timedelta(hours=2)
+        booking = Booking(
+            booking_reference=_WORKSPACE_NEXT_RIDE_REFERENCE,
+            user_id=user.id,
+            user_type="fan",
+            provider_type=ProviderType.INDIVIDUAL_DRIVER,
+            provider_id=None,
+            service_type=ServiceType.ON_DEMAND,
+            pickup_location={
+                "latitude": 0.3136,
+                "longitude": 32.5811,
+                "address": "Pamoja E2E Pickup, Kampala, Uganda",
+            },
+            pickup_address="Pamoja E2E Pickup",
+            dropoff_location={
+                "latitude": 0.3476,
+                "longitude": 32.5825,
+                "address": "Pamoja E2E Destination, Kampala, Uganda",
+            },
+            dropoff_address="Pamoja E2E Destination",
+            pickup_mode="scheduled",
+            request_received_at=now,
+            pickup_time=pickup_time,
+            passenger_count=1,
+            base_price=Decimal("25.00"),
+            subtotal=Decimal("25.00"),
+            total_amount=Decimal("25.00"),
+            final_price=Decimal("25.00"),
+            currency=Currency.USD,
+            payment_status=PaymentStatus.PENDING,
+            payment_method="cash",
+            status=BookingStatus.CONFIRMED.value,
+            booking_metadata={
+                "booking_mode": "scheduled",
+                "e2e_fixture": "workspace_next_up_visual_test",
+            },
+        )
+        db.session.add(booking)
+        db.session.commit()
+        print(
+            "MOBILE_E2E_WORKSPACE_NEXT_RIDE_SEEDED: "
+            f"{_WORKSPACE_NEXT_RIDE_REFERENCE}; pickup={pickup_time.isoformat()}",
+            flush=True,
+        )
+
+
+def cleanup_workspace_next_ride(app) -> None:
+    """Remove the synthetic next-up row before backend integrity checks."""
+    _require_isolated_e2e_database()
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import Booking
+
+    with app.app_context():
+        user = User.query.filter_by(username=USERNAME, email=EMAIL).one_or_none()
+        if user is None:
+            raise RuntimeError("The synthetic User required to clean up the workspace fixture was not found.")
+        rows = Booking.query.filter_by(
+            user_id=user.id,
+            booking_reference=_WORKSPACE_NEXT_RIDE_REFERENCE,
+        ).all()
+        for row in rows:
+            db.session.delete(row)
+        db.session.commit()
+        print(
+            "MOBILE_E2E_WORKSPACE_NEXT_RIDE_CLEANED: "
+            f"removed={len(rows)} reference={_WORKSPACE_NEXT_RIDE_REFERENCE}",
+            flush=True,
+        )
 
 
 _E2E_HEARTBEAT_INTERVAL_SECONDS = max(
@@ -1231,7 +1349,7 @@ def assert_evidence(app) -> None:
 
 def main() -> None:
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
-    if GEO_FIXTURES_ENABLED and command in {"serve", "seed", "prebuild", "assert"}:
+    if GEO_FIXTURES_ENABLED and command in {"serve", "seed", "prebuild", "assert", "seed-workspace-next-ride", "cleanup-workspace-next-ride"}:
         # These provider overrides exist only in the disposable E2E process.
         os.environ["GEO_PHOTON_URL"] = GEO_FIXTURE_URL
         os.environ["GEO_PHOTON_ENABLED"] = "true"
@@ -1270,10 +1388,14 @@ def main() -> None:
         if LOGOUT_TARGET.exists():
             LOGOUT_TARGET.unlink()
         prebuild_checks(app)
+    elif command == "seed-workspace-next-ride":
+        seed_workspace_next_ride(app)
+    elif command == "cleanup-workspace-next-ride":
+        cleanup_workspace_next_ride(app)
     elif command == "assert":
         assert_evidence(app)
     else:
-        raise SystemExit("Usage: mobile-user-e2e-backend.py [seed|prebuild|serve|assert]")
+        raise SystemExit("Usage: mobile-user-e2e-backend.py [seed|seed-workspace-next-ride|cleanup-workspace-next-ride|prebuild|serve|assert]")
 
 
 if __name__ == "__main__":
