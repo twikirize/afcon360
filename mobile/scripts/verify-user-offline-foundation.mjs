@@ -207,7 +207,7 @@ const checks = [
     const workflow = read("../.github/workflows/mobile-workspace.yml");
     return appConfig.includes("AFCON360_USER_E2E_UPDATE_CHANNEL")
       && /isE2EBuild\s*\?\s*e2eUpdateChannel/.test(appConfig)
-      && /afcon360-user-e2e\(\?:-\(\?:pr-\[0-9\]\+\|ref-\[a-f0-9\]\{10\}\)\)\?/.test(appConfig)
+      && appConfig.includes("^afcon360-user-e2e(?:-(?:pr-[0-9]+|ref-[a-f0-9]{10}))?$")
       && workflow.includes('LANE="pr-$PR_NUMBER"')
       && workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"')
       && workflow.includes('channel:edit "$CHANNEL" --branch "$CHANNEL"')
