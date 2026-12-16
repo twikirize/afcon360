@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -1392,6 +1393,27 @@ def install_user_apk_with_retries(apk_path: str, attempts: int = 3) -> None:
             time.sleep(3)
 
 
+
+def run_workspace_fixture_command(command: str) -> None:
+    """Operate a visual-only scheduled-ride fixture in the disposable E2E database."""
+    helper = Path(__file__).with_name("mobile-user-e2e-backend.py")
+    result = subprocess.run(
+        [sys.executable, str(helper), command],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    if result.stdout:
+        print(result.stdout.rstrip(), flush=True)
+    if result.returncode:
+        raise RuntimeError(
+            f"Workspace visual fixture command {command!r} failed "
+            f"({result.returncode}): {(result.stdout or '')[-3000:]}"
+        )
+
+
 def main() -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     PROGRESS.write_text(json.dumps({"completed_stages": []}, indent=2) + "\n", encoding="utf-8")
@@ -1459,14 +1481,32 @@ def main() -> None:
     save_screen("02-account-authenticated")
     mark_stage("authenticated_account")
 
-    # The journey explicitly navigates to Home after proving Account sign-in.
-    tap_text("Home", last=True, allow_tab_bar=True)
+    # Exercise the new workspace with a genuinely empty activity feed before
+    # any scheduled ride fixture or positive ride request is created.
+    tap_text_scrolling("Open full dashboard")
+    wait_for_text(
+        "Trips",
+        "Make room for what’s next.",
+        "Plan a trip",
+        "Latest",
+        "View activity",
+        timeout=45,
+        label="workspace Home without an upcoming ride",
+    )
+    save_screen("02-workspace-home-no-ride")
+    mark_stage("workspace_home_no_ride")
+
+    # Check the existing drawer remains the path back to the regular app Home.
+    tap_text("Open workspace navigation")
+    wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
+    save_screen("02b-workspace-navigation-drawer")
+    tap_text("Return to app Home")
     wait_for_text(
         "THE WORLD, OPEN TO YOU",
         "Make every",
         "journey matter.",
         timeout=35,
-        label="authenticated curated Pamoja Home header",
+        label="authenticated curated Pamoja Home header after workspace return",
     )
     save_screen("02-home")
     wait_for_text_scrolling(
@@ -1476,6 +1516,36 @@ def main() -> None:
     )
     save_screen("02a-home-wallet-card")
     mark_stage("authenticated_home")
+
+    # Insert one confirmed scheduled ride only after proving the real no-ride
+    # state. It lives in the disposable PostgreSQL E2E database, has no
+    # Wallet invoice, and is removed before backend integrity assertions.
+    run_workspace_fixture_command("seed-workspace-next-ride")
+    try:
+        tap_text("Account", last=True, allow_tab_bar=True)
+        wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
+        tap_text_scrolling("Open full dashboard")
+        wait_for_text(
+            "Your next ride",
+            "Pamoja E2E Pickup",
+            "Pamoja E2E Destination",
+            "View ride",
+            timeout=45,
+            label="workspace Home with a real future scheduled ride",
+        )
+        save_screen("02c-workspace-home-next-ride")
+        mark_stage("workspace_home_next_ride")
+    finally:
+        run_workspace_fixture_command("cleanup-workspace-next-ride")
+
+    tap_text("Open workspace navigation")
+    tap_text("Return to app Home")
+    wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "journey matter.",
+        timeout=35,
+        label="regular app Home after next-ride visual checkpoint",
+    )
 
     mark_stage("activity_navigation_started")
     tap_text("Activity", last=True, allow_tab_bar=True)
