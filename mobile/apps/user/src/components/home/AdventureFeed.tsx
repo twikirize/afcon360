@@ -7,6 +7,7 @@ interface AdventureItem {
   id: string;
   title: string;
   image: string;
+  imageFallbackColor: string;
   badge: string;
   badgeColor: string;
   rating: string;
@@ -20,6 +21,7 @@ const FEED: AdventureItem[] = [
     id: 'zanzibar',
     title: 'Zanzibar Beach Getaway',
     image: 'https://images.unsplash.com/photo-1573843981267-be1999ff37cd?q=80&w=400&auto=format&fit=crop',
+    imageFallbackColor: '#D8E9E1',
     badge: 'Trending',
     badgeColor: '#0A4222',
     rating: '4.8',
@@ -31,6 +33,7 @@ const FEED: AdventureItem[] = [
     id: 'nairobi-jazz',
     title: 'Nairobi Jazz Fest',
     image: 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?q=80&w=400&auto=format&fit=crop',
+    imageFallbackColor: '#263B53',
     badge: 'Upcoming',
     badgeColor: '#D97706',
     rating: '4.9',
@@ -42,6 +45,7 @@ const FEED: AdventureItem[] = [
     id: 'maasai-mara',
     title: 'Maasai Mara Safari',
     image: 'https://images.unsplash.com/photo-1516426122078-c23e76319801?q=80&w=400&auto=format&fit=crop',
+    imageFallbackColor: '#718A65',
     badge: 'Tour',
     badgeColor: '#2563EB',
     rating: '5.0',
@@ -75,7 +79,9 @@ export const AdventureFeed = ({ onNavigate, fontFamily }: AdventureFeedProps) =>
           accessibilityLabel={item.title}
           onPress={() => open(item.actionRoute)}
         >
-          <Image source={{ uri: item.image }} style={styles.image} resizeMode="cover" />
+          <View style={[styles.imageFrame, { backgroundColor: item.imageFallbackColor }]}>
+            <Image source={{ uri: item.image }} style={styles.image} resizeMode="cover" />
+          </View>
           <View style={styles.content}>
             <View style={styles.topRow}>
               <View style={[styles.badge, { backgroundColor: item.badgeColor }]}>
@@ -129,10 +135,17 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 10,
   },
-  image: {
+  imageFrame: {
     width: 100,
     height: 105,
     borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#D8E9E1',
+  },
+  image: {
+    ...StyleSheet.absoluteFillObject,
+    width: undefined,
+    height: undefined,
   },
   content: {
     flex: 1,
