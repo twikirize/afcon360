@@ -98,6 +98,8 @@ services:
     volumes:
       - app_logs:/app/logs
       - ./static:/app/static:ro
+      - ./.pgpass-container:/run/secrets/pgpass:ro
+      - ./.env.docker.runtime:/app/.env.docker:ro
     env_file:
       - .env
       - .env.docker
@@ -112,7 +114,7 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "--max-time", "25", "http://localhost:5000/api/health/ping"]
+      test: ["CMD", "curl", "-f", "--max-time", "25", "http://127.0.0.1:5000/api/health/ping"]
       interval: 30s
       timeout: 30s
       retries: 3

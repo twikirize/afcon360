@@ -490,9 +490,22 @@ class ProfileChangeRequest(BaseModel):
 def enforce_immutable_after_verification(mapper, connection, target):
     if target.verification_status == "verified":
         state = db.inspect(target)
+
+        # Check if this is a profile completion (profile_completed changing from False to True)
+        profile_completing = False
+        if hasattr(target, "profile_completed"):
+            hist_profile_completed = db.inspect(target).attrs["profile_completed"].history
+            if hist_profile_completed.has_changes() and hist_profile_completed.deleted == [False] and hist_profile_completed.added == [True]:
+                profile_completing = True
+
         for field in IMMUTABLE_AFTER_VERIFICATION:
             hist = state.attrs[field].history
             if hist.has_changes():
+                # Allow full_name change during profile completion
+                if field == "full_name" and target.profile_completed is False:
+                    # Allow the change during initial profile completion
+                    continue
+
                 # Log audit attempt
                 connection.execute(
                     UserProfileAudit.__table__.insert().values(  # type: ignore[attr-defined]
