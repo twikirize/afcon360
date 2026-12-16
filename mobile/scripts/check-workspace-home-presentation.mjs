@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const mobileRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(mobileRoot, "..");
 const appRoot = path.join(mobileRoot, "apps/user");
 const componentRoot = path.join(appRoot, "src/components");
 const read = (relativePath) => fs.readFileSync(path.join(appRoot, relativePath), "utf8");
