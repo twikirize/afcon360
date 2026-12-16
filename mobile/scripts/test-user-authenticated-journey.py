@@ -308,6 +308,39 @@ class RiderInputScrollTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+class DrawerNavigationScrollTests(unittest.TestCase):
+    def test_drawer_scroll_stays_inside_scrollable_drawer(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,192][286,1840]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                return_value="Physical size: 1080x2400",
+            ) as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+        ):
+            journey.swipe_drawer_navigation("down")
+
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "input", "swipe", "143", "1560", "143", "567", "450"),
+        )
+
+    def test_drawer_navigation_rejects_unlisted_controls(self) -> None:
+        with patch.object(journey, "run_adb") as adb:
+            with self.assertRaisesRegex(ValueError, "not allowed"):
+                journey.tap_text(
+                    "DELETE ACCOUNT",
+                    allow_drawer_navigation=True,
+                )
+        adb.assert_not_called()
+
+
 class PageScrollBandTests(unittest.TestCase):
     """Reveal gestures must be measured from the live hierarchy.
 

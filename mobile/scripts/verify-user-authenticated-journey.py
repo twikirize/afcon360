@@ -314,6 +314,56 @@ def swipe_page_body(
     return x, top, bottom
 
 
+def swipe_drawer_navigation(
+    direction: str,
+    *,
+    root: ET.Element | None = None,
+    duration: str = "450",
+) -> tuple[int, int, int]:
+    """Scroll the workspace drawer itself, not the underlying page or tab bar."""
+    if root is None:
+        root = dump_tree()
+    width, height = screen_dimensions()
+    candidates: list[tuple[int, tuple[int, int, int, int]]] = []
+    for node in root.iter("node"):
+        rect = bounds_rect(node.attrib.get("bounds", ""))
+        if rect is None:
+            continue
+        left, top, right, bottom = rect
+        if (
+            node.attrib.get("scrollable", "").lower() == "true"
+            and "ScrollView" in node.attrib.get("class", "")
+            and right - left >= int(width * 0.20)
+            and right - left <= int(width * 0.90)
+            and bottom - top >= int(height * 0.30)
+        ):
+            candidates.append(((right - left) * (bottom - top), rect))
+    if candidates:
+        _, (left, top, right, bottom) = max(candidates, key=lambda item: item[0])
+    else:
+        left, right = 0, int(width * 0.86)
+        top, bottom = int(height * 0.12), int(height * 0.82)
+
+    top = max(top, int(height * 0.12))
+    bottom = min(bottom, int(height * 0.82))
+    span = bottom - top
+    x = (left + right) // 2
+    if direction == "down":
+        start_y, end_y = top + int(span * 0.82), top + int(span * 0.18)
+    elif direction == "up":
+        start_y, end_y = top + int(span * 0.18), top + int(span * 0.82)
+    else:
+        raise ValueError(f"Unknown drawer swipe direction: {direction!r}")
+    print(
+        "ANDROID_DRAWER_SWIPE: "
+        f"direction={direction}, band=[{top},{bottom}], "
+        f"gesture=({x},{start_y})->({x},{end_y})",
+        flush=True,
+    )
+    run_adb("shell", "input", "swipe", str(x), str(start_y), str(x), str(end_y), duration)
+    return x, top, bottom
+
+
 def scroll_input_container_into_view(label: str, root: ET.Element) -> bool:
     """Scroll the compact rider search panel when a later input is clipped.
 
@@ -400,6 +450,7 @@ def tap_text(
     allow_tab_bar: bool = False,
     allow_bottom_action: bool = False,
     allow_drawer_footer: bool = False,
+    allow_drawer_navigation: bool = False,
 ) -> None:
     """Tap a visible text target through its real clickable ancestor when needed.
 
@@ -421,12 +472,27 @@ def tap_text(
         "Cash",
         "Confirm Fare & Request Ride",
     }
-    if sum((allow_tab_bar, allow_bottom_action, allow_drawer_footer)) > 1:
-        raise ValueError("Choose only one of tab-bar, bottom-action or drawer-footer tapping")
+    drawer_navigation_labels = {
+        "Home", "Events", "Wallet", "Rides", "Stays", "Tourism",
+        "Become a Partner", "Public Profile", "Account", "Edit Profile",
+        "Settings", "Explore",
+    }
+    if sum((
+        allow_tab_bar,
+        allow_bottom_action,
+        allow_drawer_footer,
+        allow_drawer_navigation,
+    )) > 1:
+        raise ValueError(
+            "Choose only one of tab-bar, bottom-action, drawer-footer or "
+            "drawer-navigation tapping"
+        )
     if allow_bottom_action and value not in bottom_action_labels:
         raise ValueError(f"Bottom-action tapping is not allowed for {value!r}")
     if allow_drawer_footer and value != "Return to app Home":
         raise ValueError(f"Drawer-footer tapping is not allowed for {value!r}")
+    if allow_drawer_navigation and value not in drawer_navigation_labels:
+        raise ValueError(f"Drawer-navigation tapping is not allowed for {value!r}")
 
     # Get screen dimensions once for navigation-area protection.
     size_output = run_adb("shell", "wm", "size")
@@ -442,7 +508,12 @@ def tap_text(
     system_navigation_top_y = int(screen_height * 0.96)
     tap_limit_y = (
         system_navigation_top_y
-        if allow_tab_bar or allow_bottom_action or allow_drawer_footer
+        if (
+            allow_tab_bar
+            or allow_bottom_action
+            or allow_drawer_footer
+            or allow_drawer_navigation
+        )
         else regular_tap_limit_y
     )
 
@@ -488,9 +559,9 @@ def tap_text(
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
-                        elif allow_drawer_footer or allow_bottom_action:
+                        elif allow_drawer_footer or allow_bottom_action or allow_drawer_navigation:
                             # These exceptions are independently constrained by
-                            # their exact labels above and may reach the app area
+                            # their exact labels above and may reach app content
                             # below 85%, but never Android system navigation.
                             if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
@@ -541,6 +612,7 @@ def tap_text(
                     allowed_region = (
                         "app tab-bar band" if allow_tab_bar
                         else "app area above system navigation" if allow_bottom_action
+                        else "workspace drawer area above system navigation" if allow_drawer_navigation
                         else "content area"
                     )
                     last_diagnostics = [
@@ -701,6 +773,8 @@ def tap_text_scrolling(
     *,
     max_swipes: int = 6,
     allow_bottom_action: bool = False,
+    allow_drawer_navigation: bool = False,
+    last: bool = False,
 ) -> None:
     """Scroll a long native screen until an exact action is visible, then tap it.
 
@@ -715,13 +789,18 @@ def tap_text_scrolling(
                 value,
                 timeout=2,
                 allow_bottom_action=allow_bottom_action,
+                allow_drawer_navigation=allow_drawer_navigation,
+                last=last,
             )
             print(f"PASS: tapped after {attempt} scroll(s): {value}", flush=True)
             return
         except AssertionError as error:
             last_error = error
         if attempt < max_swipes:
-            swipe_page_body("down")
+            if allow_drawer_navigation:
+                swipe_drawer_navigation("down")
+            else:
+                swipe_page_body("down")
             time.sleep(0.5)
     raise AssertionError(
         f"Could not reveal and tap {value!r} after {max_swipes} vertical swipes."
@@ -1570,7 +1649,12 @@ def main() -> None:
             )
             for label, slug in module_tabs:
                 tap_text("Open workspace navigation")
-                tap_text(label, last=True)
+                tap_text_scrolling(
+                    label,
+                    last=True,
+                    allow_drawer_navigation=True,
+                    max_swipes=4,
+                )
                 wait_for_text(
                     label,
                     timeout=35,
