@@ -204,7 +204,7 @@ export function UserWorkspaceShell() {
       <View style={styles.contentPane}>
         {wideLayout ? (
           <WorkspaceHeaderBand
-            topInset={0}
+            topInset={insets.top}
             title={activeLabel}
             tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
             avatarInitial={avatarInitial}
