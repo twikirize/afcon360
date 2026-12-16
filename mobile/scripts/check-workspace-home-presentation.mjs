@@ -92,7 +92,7 @@ const checks = [
   [
     journey.includes('save_screen("02-workspace-home-no-ride")') &&
       journey.includes('save_screen("02c-workspace-home-next-ride")') &&
-      journey.includes('wait_for_text(\n            "Your next ride"') &&
+      /wait_for_text\(\s*"Your next ride"/.test(journey) &&
       journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")') &&
       journey.includes('save_screen("02d-workspace-wide-next-ride")') &&
       journey.includes('run_adb("shell", "wm", "size", "reset")') &&
