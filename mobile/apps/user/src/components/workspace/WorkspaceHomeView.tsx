@@ -297,7 +297,7 @@ export function WorkspaceHomeView() {
                 const occurredAt = item.pickup_time || item.created_at;
                 const status = String(item.booking_status ?? item.status ?? "unknown")
                   .replace(/_/g, " ")
-                  .replace(/\\b\\w/g, character => character.toUpperCase());
+                  .replace(/\b\w/g, character => character.toUpperCase());
 
                 return (
                   <Pressable
