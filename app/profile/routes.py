@@ -1100,7 +1100,15 @@ from app.auth.decorators import require_fresh_user
 
 
 def _identity_correction_roles(user):
-    return set(getattr(user, "role_names", []) or [])
+    roles = set(getattr(user, "role_names", []) or [])
+    try:
+        from app.auth.helpers import get_active_role_name
+        active_role = get_active_role_name()
+        if active_role:
+            return {active_role} if active_role in roles else set()
+    except Exception:
+        pass
+    return roles
 
 
 def _identity_correction_can_initiate(user):
