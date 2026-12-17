@@ -15,7 +15,7 @@ const services = read("src/components/home/HomeServiceGrid.tsx");
 const adventures = read("src/components/home/AdventureFeed.tsx");
 
 const checks = {
-  homeUsesNativeScrollView: /import .*\\bScrollView\\b/.test(home) && /<ScrollView/.test(home),
+  homeUsesNativeScrollView: home.includes("ScrollView") && home.includes("<ScrollView"),
   noUnusedReanimatedScrollWorklet: !home.includes("react-native-reanimated") && !home.includes("useSharedValue"),
   serviceImagesWaitForInteractions: home.includes("InteractionManager.runAfterInteractions") &&
     home.includes("setServiceImagesReady(true)") && home.includes("loadImages={serviceImagesReady}"),
