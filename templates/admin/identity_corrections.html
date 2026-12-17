@@ -76,7 +76,7 @@
           <input id="initiation_evidence" type="file" name="evidence_files" multiple accept="image/*,application/pdf">
           <label for="initiation_reference" style="margin-top:.8rem;">Existing KYC evidence reference</label>
           <input id="initiation_reference" type="text" name="existing_evidence_reference" maxlength="200" placeholder="Existing KYC case/evidence reference">
-          <div class="review-muted">At least one scanned attachment or existing KYC evidence reference is required.</div>
+          <div class="review-muted">Attach evidence or enter a reference_code/verification_id from an approved KYC record for this account. The system verifies ownership and approval status.</div>
         </div>
         <div class="review-actions"><button class="btn-review" type="submit">Open correction case for independent review</button></div>
       </form>
@@ -107,6 +107,11 @@
                 <div><strong>Proposed</strong><div>{{ row.requested_value }}</div></div>
               </div>
             {% endfor %}
+            {% if case.verified_kyc_reference %}
+              <p class="review-muted"><strong>Linked approved KYC evidence:</strong> {{ case.verified_kyc_reference.record_type or 'Verified record' }} · {{ case.external_evidence_reference }}</p>
+            {% elif case.external_evidence_reference %}
+              <p class="review-muted">Existing KYC reference supplied: {{ case.external_evidence_reference }}</p>
+            {% endif %}
             {% if case.evidence %}
               <div style="margin-top:.8rem;">
                 <strong>Supporting evidence</strong>
