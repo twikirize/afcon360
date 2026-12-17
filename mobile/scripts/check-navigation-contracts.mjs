@@ -22,6 +22,7 @@ const approved = [
   // handing it to the platform dialler keeps the call off the app's network.
   ["apps/user/app/(service)/ride-status/[reference].tsx", 'Linking.openURL("tel:" + trip.driverPhone)', "Call your driver"],
   ["apps/user/src/components/workspace/AccountWebsiteHandoff.tsx", "WebBrowser.openBrowserAsync(target.toString())", "Open on Pamoja website"],
+  ["apps/user/app/(service)/notifications.tsx", "WebBrowser.openBrowserAsync(destination.url)", "External notification links open in the secure browser"],
   ["apps/user/app/server-settings.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
   ["apps/user/app/connection.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
 ];
