@@ -75,6 +75,7 @@ def register_api_resources(api):
         BookingAssignmentResource,
         BookingPaymentResource,
         RiderWalletSettlementResource,
+        RiderBookingRatingResource,
         BookingRouteResource,
     )
     from .incident_routes import (
@@ -200,6 +201,11 @@ def register_api_resources(api):
         RiderWalletSettlementResource,
         "/rides/<string:booking_reference>/payment/settle-wallet",
         endpoint="rider_wallet_settlement",
+    )
+    safe_add_resource(
+        RiderBookingRatingResource,
+        "/rides/<string:booking_reference>/rating",
+        endpoint="rider_booking_rating",
     )
     safe_add_resource(BookingRouteResource, "/bookings/<int:booking_id>/route", endpoint="booking_route")
 
