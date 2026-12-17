@@ -101,7 +101,8 @@ const nativeInternalRoutes = [
   ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "<WorkspaceLandscapeIllustration />"],
   ["apps/user/app/(workspace)/events.tsx", 'return <EventsScreen dashboardMode />;'],
   ["apps/user/app/(workspace)/wallet.tsx", 'export { default } from "../(tabs)/wallet";'],
-  ["apps/user/app/(workspace)/rides.tsx", 'export { default } from "../(tabs)/activity";'],
+  ["apps/user/app/(workspace)/rides.tsx", 'import { RidesScreen } from "../../src/components/ride/RidesScreen";'],
+  ["apps/user/app/(workspace)/rides.tsx", "export default RidesScreen;"],
   ["apps/user/app/(workspace)/stays.tsx", 'return <StaysScreen dashboardMode />;'],
   ["apps/user/app/(workspace)/account.tsx", 'export { default } from "../(tabs)/account";'],
   ["apps/user/app/(workspace)/settings.tsx", 'websitePath="/settings-pane"'],
@@ -361,11 +362,24 @@ const activitySource = fs.readFileSync(
   path.join(root, "apps/user/app/(tabs)/activity.tsx"),
   "utf8"
 );
+const ridesSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/ride/RidesScreen.tsx"),
+  "utf8"
+);
 const ratingSource = fs.readFileSync(
   path.join(root, "apps/user/src/components/ride/RideRating.tsx"),
   "utf8"
 );
 const riderTransportContracts = [
+  [ridesSource, '"/api/mobile/v1/activity"', "Dashboard Rides must load the authenticated rider feed."],
+  [ridesSource, 'title="My Trips"', "Dashboard Rides must use the PWA My Trips destination title."],
+  [ridesSource, '<SectionTitle>Upcoming</SectionTitle>', "Dashboard Rides must separate upcoming trips."],
+  [ridesSource, '<SectionTitle>Past</SectionTitle>', "Dashboard Rides must separate past trips."],
+  [ridesSource, 'placeholder="Search route, destination or booking reference"', "Dashboard Rides must support searching trip references and routes."],
+  [ridesSource, 'label="Book a Ride"', "Dashboard Rides must link to the existing native booking flow."],
+  [ridesSource, 'pathname: "/(service)/ride-status/[reference]"', "Dashboard Rides must open the existing ride detail/status route."],
+  [ridesSource, 'kind: item.kind || "request"', "Dashboard Rides must preserve request-first versus booking-first resource routing."],
+  [ridesSource, "NATIVE_ACTIVITY_FEED_LIMIT = 30", "Dashboard Rides must disclose the native activity-feed limit instead of claiming complete history."],
   [activitySource, '"/api/mobile/v1/activity"', "Activity must load the authenticated rider feed."],
   [activitySource, 'item.kind || "request"', "Activity must route converted trips by their explicit resource kind."],
   [activitySource, "item.booking_reference || item.request_id", "Activity must use the public booking reference when a request converts."],

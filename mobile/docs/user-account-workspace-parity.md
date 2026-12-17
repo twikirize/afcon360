@@ -22,7 +22,7 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 | Home | Existing native User Home dashboard. |
 | Events | Existing native Events screen in dashboard mode. The signed-in user's ticket registrations, status/payment state and QR ticket view appear first; event discovery and registration remain available below. |
 | Wallet | Existing native Wallet tab and canonical Wallet API. This reuses the app's already implemented Wallet; it does not create a second wallet. |
-| Rides | Existing authenticated Activity / My Rides dashboard, loading the user's ride requests and bookings from `/api/mobile/v1/activity`. Each ride opens its existing status/detail route. **Book a ride** links to the existing server-authoritative ride booking flow. |
+| Rides | Dedicated native **My Trips** screen, matching the PWA Rides pane structure: Upcoming, Past, route/reference search, View/Track actions and Book a Ride. It loads owner-scoped request-first and booking-first records from `/api/mobile/v1/activity` and routes each item to its existing status/detail screen. The current native feed returns at most 30 combined items; the screen discloses this limit. Full-history server-side search/pagination requires a separate backend API enhancement and is not claimed as complete native parity yet. |
 | Stays | Existing native Stays screen in dashboard mode. The signed-in guest's accommodation bookings appear first, with the real property search, quote and booking flow below. |
 | Tourism | Explicit, labelled hand-off to the live Pamoja Tourism service at `/tourism`. No native customer tourism-booking API/dashboard is exposed by the current mobile contract, so the app does not show fabricated bookings or a placeholder dashboard. |
 | Become a Partner | Explicit, labelled hand-off to the existing partner onboarding route at `/onboarding/choose`. No parallel native partner application is created. |
@@ -47,7 +47,7 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 3. On an authenticated Android device, select every navigation item and verify:
    - Events shows the user's tickets/QR section first and can browse events.
    - Wallet opens the existing Wallet, not a duplicate.
-   - Rides shows the user's trips, opens trip details, and Book a ride opens the current ride flow.
+   - Rides shows distinct Upcoming and Past sections, searches by route/destination/reference, opens View/Track details, and Book a Ride opens the current ride flow. When the native endpoint returns its 30-item cap, the limit is disclosed rather than presenting the feed as complete history.
    - Stays shows the user's bookings first and still allows property search/booking.
    - Tourism, Partner, Public Profile, Edit Profile and Settings open their exact labelled Pamoja destinations.
    - Account uses the existing Account tab and its app settings remain available.
@@ -59,6 +59,7 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 - Flask/PostgreSQL remains authoritative. No client-side balance, fare, availability or booking calculations are introduced.
 - No website templates, Flask routes, APIs, models, migrations, backend tests or production configuration are changed in this mobile PR.
 - The native profile editor and tourism customer-booking dashboard are not claimed as native features without their corresponding API contracts.
+- The current native `/api/mobile/v1/activity` endpoint returns at most 30 combined request-first and booking-first records. Full PWA history parity (server-side search and paginated past trips over the larger PWA history window) requires a separate backend contract/implementation PR against `main`; this branch remains native-client-only and must not claim complete history until that endpoint is available.
 - Any required backend contract correction is a separate PR against backend `main`; this branch remains native-client-only.
 - No APK publication, OTA publication, production deployment, PR merge or store action is included.
 - The authenticated Android device journey remains a release gate; passing static checks/CI alone is not device acceptance.
