@@ -298,6 +298,7 @@ jobs:
           app/profile/routes.py
           app/profile/services/identity_correction_service.py
           tests/test_identity_correction_workflow.py
+          tests/test_local_media_storage_security.py
           app/utils/security.py
           app/admin/owner/routes.py
           app/models/system_config.py
