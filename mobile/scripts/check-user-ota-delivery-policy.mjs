@@ -48,11 +48,10 @@ const checks = [
     "Each PR must use an isolated EAS branch behind one serialized, stable APK channel."
   ],
   [
-    workflow.includes("if: needs.classify-user-changes.outputs.ota == 'true'") &&
-      workflow.includes('--branch "$BRANCH"') &&
+    workflow.includes('--branch "$BRANCH"') &&
       workflow.includes('channel:edit "$CHANNEL" --branch "$BRANCH"') &&
       workflow.includes("AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}"),
-    "OTA-compatible source changes must publish to the PR-isolated branch behind the shared E2E channel."
+    "Every authenticated journey must publish its exact JS bundle to the PR-isolated branch behind the shared E2E channel."
   ],
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
