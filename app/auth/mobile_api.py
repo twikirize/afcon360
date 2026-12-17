@@ -2042,12 +2042,11 @@ def _safe_native_notification_link(value) -> str | None:
     if (
         not candidate.startswith("/")
         or candidate.startswith("//")
-        or "\\\\" in candidate
-        or any(char in candidate for char in ("\\r", "\\n", "\\x00"))
+        or "\\" in candidate
+        or any(char in candidate for char in ("\r", "\n", "\x00"))
     ):
         return None
     return candidate[:512]
-
 
 @mobile_api_bp.get("/notifications")
 @_bearer_required("user")

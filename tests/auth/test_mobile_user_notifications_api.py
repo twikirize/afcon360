@@ -172,7 +172,6 @@ def test_user_notification_mark_all_read_only_touches_unread_rows(
     user = SimpleNamespace(id=905, public_id="user-public-905")
     _authenticated_user(monkeypatch, user)
     unread = _notification_row(903, is_read=False)
-    already_read = _notification_row(904, is_read=True)
     query = _NotificationQuery([unread])
     monkeypatch.setattr(Notification, "query", query)
     monkeypatch.setattr(
@@ -188,7 +187,7 @@ def test_user_notification_mark_all_read_only_touches_unread_rows(
     assert response.status_code == 200
     assert response.get_json()["data"]["marked"] == 1
     assert unread.is_read is True
-    assert already_read.is_read is True
+    assert any("notifications.is_read IS false" in str(expression) for expression in query.criteria)
 
 
 def test_native_notification_link_rejects_external_and_protocol_relative_urls():
