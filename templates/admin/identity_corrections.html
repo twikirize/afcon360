@@ -45,7 +45,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="review-field">
           <label for="target_public_id">Affected user's public ID</label>
-          <input id="target_public_id" type="text" name="target_public_id" required maxlength="64" placeholder="Paste the user's public ID from User Management">
+          <input id="target_public_id" type="text" name="target_public_id" value="{{ prefill_target_public_id or '' }}" required maxlength="64" placeholder="Paste the user's public ID from User Management">
           <div class="review-muted">Use the public ID shown in the user record. Internal database IDs must not be entered or exposed.</div>
         </div>
         <h3 style="margin:1.2rem 0 .8rem;">Select the details requiring correction</h3>
