@@ -558,10 +558,16 @@ class IdentityCorrectionService:
                 raise ValueError("Only fields included in this case can be amended.")
             by_field[field_name].requested_value = _normalise_field_value(field_name, raw_value)
 
-        new_evidence = list(evidence or [])
+        new_evidence = _validate_media_evidence(profile, evidence)
+        external_reference = (external_evidence_reference or "").strip()
+        validated_kyc_reference = (
+            _validate_existing_kyc_reference(profile, external_reference)
+            if external_reference else None
+        )
         case_event_details = {
             "evidence": new_evidence,
-            "external_evidence_reference": (external_evidence_reference or "").strip() or None,
+            "external_evidence_reference": external_reference or None,
+            "verified_kyc_reference": validated_kyc_reference,
         }
         for row in rows:
             row.status = "pending"
