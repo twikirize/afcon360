@@ -1060,22 +1060,10 @@ def mobile_user_activity():
     """Return one chronological rider feed for request-first and Booking-first trips."""
     from app.transport.models import Booking, RideRequest, SearchCycle
     from app.transport.services.ride_request_service import serialize_request
+    from app.transport.services.booking_service import rider_trip_row
 
     user = g._afcon360_mobile_auth_context["user"]
     items = []
-
-    def _booking_location_label(address, location):
-        explicit = str(address or "").strip()
-        if explicit:
-            return explicit
-        if isinstance(location, dict):
-            for key in ("address", "label", "name"):
-                candidate = location.get(key)
-                if isinstance(candidate, str) and candidate.strip():
-                    return candidate.strip()
-        if isinstance(location, str) and location.strip():
-            return location.strip()
-        return None
 
     # Request-first rides (instant Quick Ride) keep their durable request id and
     # search-cycle state until the driver accepts and a Booking is formed.
@@ -1106,9 +1094,30 @@ def mobile_user_activity():
                 is_deleted=False,
             ).first()
             if booking is not None:
+                # Once converted the trip IS the Booking — the same record the
+                # web ride page serves for that reference. Route the app to the
+                # booking detail (kind="booking") instead of the request
+                # tracker, and label the row with the My Trips fields.
+                row = rider_trip_row(booking)
+                row_reference = str(row.get("booking_reference") or "").strip()
+                if row_reference:
+                    item["kind"] = "booking"
+                    item["booking_reference"] = row_reference
                 item["booking_status"] = str(
                     getattr(booking.status, "value", booking.status)
                 )
+                item["pickup_location"] = row["pickup_location"]
+                item["dropoff_location"] = row["dropoff_location"]
+                item["pickup_time"] = row["pickup_time"]
+                item["service_type"] = str(
+                    getattr(booking.service_type, "value", booking.service_type) or ""
+                )
+                if row["final_price"] is not None:
+                    # A priced booking supersedes the pre-match fare estimate.
+                    item["fare_estimate"] = {
+                        "amount": row["final_price"],
+                        "currency": row["currency"],
+                    }
                 driver = booking.driver
                 driver_user = getattr(driver, "user", None) if driver else None
                 item["driver"] = ({
@@ -1127,6 +1136,7 @@ def mobile_user_activity():
                         getattr(booking.payment_status, "value", booking.payment_status)
                     ),
                 }
+                item["rated"] = getattr(booking, "rating", None) is not None
         items.append(item)
 
     # Booking-first rides (scheduled pickups and non-on-demand services such
@@ -1159,6 +1169,7 @@ def mobile_user_activity():
             getattr(booking, "pickup_mode", None)
             or (metadata.get("booking_mode") if isinstance(metadata, dict) else None)
         )
+        row = rider_trip_row(booking)
         items.append({
             # Preserve the existing Activity screen identifier contract while
             # keeping the type explicit for status-screen resource routing.
@@ -1172,36 +1183,25 @@ def mobile_user_activity():
                 booking.created_at.isoformat()
                 if getattr(booking, "created_at", None) else None
             ),
-            # Booking-first rows are the source for scheduled pickups. Expose
-            # their authoritative pickup timestamp and address labels in the
-            # same shape consumed by the native Home next-up card.
-            "pickup_time": (
-                booking.pickup_time.isoformat()
-                if getattr(booking, "pickup_time", None) else None
-            ),
-            "pickup_location": _booking_location_label(
-                getattr(booking, "pickup_address", None),
-                getattr(booking, "pickup_location", None),
-            ),
-            "dropoff_location": _booking_location_label(
-                getattr(booking, "dropoff_address", None),
-                getattr(booking, "dropoff_location", None),
-            ),
             "booking_mode": str(getattr(booking_mode, "value", booking_mode) or ""),
             "service_type": str(
                 getattr(booking.service_type, "value", booking.service_type) or ""
             ),
+            # My Trips row parity: route and pickup time alongside the reference.
+            "pickup_location": row["pickup_location"],
+            "dropoff_location": row["dropoff_location"],
+            "pickup_time": row["pickup_time"],
             "fare_estimate": {
                 "amount": float(amount) if amount is not None else None,
                 "currency": str(currency) if currency is not None else None,
             },
+            "rated": getattr(booking, "rating", None) is not None,
         })
 
     # Each source is queried newest-first; merge and sort on the server so
     # Activity presents a single consistent rider timeline.
     items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
     return jsonify({"success": True, "data": {"items": items[:30]}}), 200
-
 
 @mobile_api_bp.post("/transport/bookings")
 @limiter.limit("5 per minute", key_func=get_remote_address)
@@ -1542,6 +1542,14 @@ def mobile_settle_wallet(booking_reference):
     from app.transport.api.booking_routes import RiderWalletSettlementResource
     return RiderWalletSettlementResource().post(booking_reference)
 
+
+
+@mobile_api_bp.post("/transport/rides/<string:booking_reference>/rating")
+@_bearer_required("user")
+def mobile_rate_ride_driver(booking_reference):
+    """Rate the assigned driver (same canonical resource as the web page)."""
+    from app.transport.api.booking_routes import RiderBookingRatingResource
+    return RiderBookingRatingResource().post(booking_reference)
 
 
 # --- Driver Operations, Fleet, Trips & Earnings ---
