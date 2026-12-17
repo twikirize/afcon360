@@ -291,6 +291,30 @@ class EventPaymentService:
                     except Exception as rel_exc:
                         logger.warning(f"Failed to release capacity after registration error: {rel_exc}")
 
+                # A concurrent request with the same owner-scoped purchase key
+                # may have won the registration insert after both requests passed
+                # the initial idempotency lookup. Return that confirmed ticket
+                # rather than refunding a debit shared by the winning request.
+                if create_primary_for_payer and group_booking_id:
+                    winning_registration = EventRegistration.query.filter_by(
+                        event_id=event_id,
+                        user_id=user_id,
+                        booked_by_user_id=user_id,
+                        ticket_type_id=ticket_type_id,
+                        group_booking_id=group_booking_id,
+                    ).first()
+                    if winning_registration is not None:
+                        return {
+                            "success": True,
+                            "registrations": [{
+                                "registration_ref": winning_registration.registration_ref,
+                            }],
+                            "payment_reference": winning_registration.payment_reference,
+                            "total_paid": float(total_price),
+                            "audit_transaction_id": audit_transaction_id,
+                            "already_processed": True,
+                        }
+
                 if is_free_purchase:
                     return {"success": False, "error": f"Registration failed: {str(reg_exc)}"}
 
