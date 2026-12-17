@@ -55,6 +55,7 @@ class MobileMoneyService:
 
         # STEP 2: Create audit transaction ID
         audit_transaction_id = f"DEP-{uuid.uuid4().hex[:12].upper()}"
+        provider_reference_key = str(idempotency_key or "").strip() or audit_transaction_id
         provider_request_id = f"MM{self.operator.upper()}-{uuid.uuid4().hex[:12].upper()}"
 
         # STEP 3: Create PENDING audit record BEFORE calling provider
@@ -72,7 +73,7 @@ class MobileMoneyService:
                 ip_address=request.remote_addr if request else None,
                 user_agent=request.user_agent.string if request else None,
                 metadata={
-                    "idempotency_key": idempotency_key,
+                    "idempotency_key": provider_reference_key,
                     "provider_request_id": provider_request_id,
                     "phone_number": phone_number,
                     "operator": self.operator,
@@ -93,23 +94,23 @@ class MobileMoneyService:
         try:
             if self.operator == 'mtn' and self.country == 'UG':
                 result = self._mtn_uganda_deposit(
-                    amount, phone_number, audit_transaction_id
+                    amount, phone_number, provider_reference_key
                 )
             elif self.operator == 'airtel' and self.country == 'UG':
                 result = self._airtel_uganda_deposit(
-                    amount, phone_number, audit_transaction_id
+                    amount, phone_number, provider_reference_key
                 )
             elif self.operator == 'safaricom' and self.country == 'KE':
                 result = self._mpesa_deposit(
-                    amount, phone_number, audit_transaction_id
+                    amount, phone_number, provider_reference_key
                 )
             elif self.operator == 'mtn' and self.country == 'NG':
                 result = self._mtn_nigeria_deposit(
-                    amount, phone_number, audit_transaction_id
+                    amount, phone_number, provider_reference_key
                 )
             elif self.operator == 'airtel' and self.country == 'NG':
                 result = self._airtel_nigeria_deposit(
-                    amount, phone_number, audit_transaction_id
+                    amount, phone_number, provider_reference_key
                 )
             else:
                 raise Exception(f"Operator {self.operator} in {self.country} not supported")
@@ -131,10 +132,14 @@ class MobileMoneyService:
                     user_id=user_id,
                     amount=amount,
                     currency=currency,
-                    reference=f"{self.operator} mobile money deposit - {provider_reference}",
+                    client_request_id=provider_reference_key,
+                    external_reference=provider_reference,
+                    payment_method=f"{self.operator}_mobile_money",
+                    payment_provider=f"{self.operator}_{self.country}",
                     metadata={
                         "provider": f"{self.operator}_{self.country}",
                         "provider_transaction_id": provider_reference,
+                        "provider_reference_key": provider_reference_key,
                         "audit_transaction_id": audit_transaction_id,
                         "phone_number": phone_number,
                         "operator": self.operator,
@@ -142,7 +147,7 @@ class MobileMoneyService:
                     }
                 )
 
-                if deposit_result.get('success'):
+                if deposit_result.get('status') == 'success' or deposit_result.get('success') is True:
                     # Update audit as completed
                     AuditService.financial(
                         transaction_id=audit_transaction_id,
