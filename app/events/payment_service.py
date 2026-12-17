@@ -237,7 +237,10 @@ class EventPaymentService:
                                     "before retrying."
                                 ),
                             }
-                    return {"success": False, "error": f"Capacity exhausted: {exc}"}
+                    capacity_message = f"Capacity exhausted: {exc}"
+                    if refund_result and refund_result.get("success"):
+                        capacity_message += " The payment was returned to your wallet."
+                    return {"success": False, "error": capacity_message}
 
             # Order invariant: capacity reservation -> payment -> registration creation.
             # On registration failure, refund + release are attempted (compensating).
@@ -293,7 +296,13 @@ class EventPaymentService:
                     )
 
                 if refund_result and refund_result.get("success"):
-                    return {"success": False, "error": f"Payment was refunded due to a registration error. Please try again. Details: {str(reg_exc)}"}
+                    return {
+                        "success": False,
+                        "error": (
+                            "Payment was returned to your wallet after a registration "
+                            f"error. Please try again. Details: {str(reg_exc)}"
+                        ),
+                    }
 
                 if refund_result:
                     logger.critical("REFUND FAILED for user %s: %s", user_id, refund_result.get("error"))
