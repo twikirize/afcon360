@@ -233,7 +233,7 @@ export function RidesScreen() {
           onSubmitEditing={submitSearch}
           returnKeyType="search"
           maxLength={64}
-          placeholder="Search route, destination or reference"
+          placeholder="Search route, destination or booking reference"
           placeholderTextColor={palette.muted}
           style={styles.searchInput}
         />
