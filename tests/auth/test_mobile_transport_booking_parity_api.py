@@ -759,6 +759,51 @@ def _event_purchase_fakes(monkeypatch, request, existing_by_key=None):
     return event, ticket, registration
 
 
+def test_event_purchase_key_is_closed_after_wallet_refund(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+    from app.wallet.models.transaction import TransactionStatus
+
+    requested = []
+
+    class FakeTransactionRepository:
+        def get_by_client_request_id(self, client_request_id):
+            requested.append(client_request_id)
+            return SimpleNamespace(status=TransactionStatus.COMPLETED)
+
+    class FakeWallet:
+        def __init__(self):
+            self.tx_repo = FakeTransactionRepository()
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+
+    assert EventPaymentService._purchase_was_compensated(
+        9801, "TKT-STABLE-PURCHASE-KEY"
+    ) is True
+    assert requested == [
+        "EVT-PAY-REFUND-TKT-STABLE-PURCHASE-KEY-9801"
+    ]
+
+
+def test_event_purchase_key_is_not_closed_without_completed_refund(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    class FakeTransactionRepository:
+        def get_by_client_request_id(self, client_request_id):
+            return None
+
+    class FakeWallet:
+        def __init__(self):
+            self.tx_repo = FakeTransactionRepository()
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+
+    assert EventPaymentService._purchase_was_compensated(
+        9801, "TKT-STABLE-PURCHASE-KEY"
+    ) is False
+
+
 def test_event_ticket_refund_reuses_idempotent_wallet_credit(monkeypatch):
     from app.audit.comprehensive_audit import AuditService
     from app.events import payment_service
