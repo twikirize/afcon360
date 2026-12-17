@@ -228,7 +228,7 @@ def _bootstrap_policies() -> None:
           title='Welcome to AFCON360',
           message='Your account has been created successfully. Explore accommodation, transport and events.',
           channels=['in_app', 'email'], priority='high',
-          delivery_class=DeliveryClass.MANDATORY, module='account', link='/dashboard'),
+          delivery_class=DeliveryClass.MANDATORY, module='account', link='/user/dashboard'),
         P(event_type=E.USER_REGISTERED,
           notification_type='admin_notification',
           title='New user registration',
