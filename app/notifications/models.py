@@ -114,12 +114,6 @@ class NotificationType(str, enum.Enum):
     TRANSACTION_NOTIFICATION = "transaction_notification"
     MESSAGE_NOTIFICATION = "message_notification"
 
-    # Verified identity correction lifecycle
-    IDENTITY_CORRECTION_SUBMITTED = "identity_correction_submitted"
-    IDENTITY_CORRECTION_CLARIFICATION = "identity_correction_clarification"
-    IDENTITY_CORRECTION_REJECTED = "identity_correction_rejected"
-    IDENTITY_CORRECTION_APPLIED = "identity_correction_applied"
-
     # Compliance case lifecycle
     COMPLIANCE_CASE_CREATED = "compliance_case_created"
     COMPLIANCE_CASE_ASSIGNED = "compliance_case_assigned"
