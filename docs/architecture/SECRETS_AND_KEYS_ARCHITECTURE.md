@@ -258,7 +258,8 @@ Do not present the system as perfect; present it as **understood**. Say these ar
 | QR ticket signing/verifying | [app/events/models.py](../../app/events/models.py), [app/events/services.py](../../app/events/services.py) |
 | Wallet provider crypto | [app/wallet/models/config.py](../../app/wallet/models/config.py) |
 | Wallet security architecture (companion doc) | [docs/architecture/WALLET_SECURITY_ARCHITECTURE.md](WALLET_SECURITY_ARCHITECTURE.md) |
-| Operator rotation runbook | [docs/operations/PRODUCTION_CREDENTIAL_ROTATION.md](../operations/PRODUCTION_CREDENTIAL_ROTATION.md) |
+| Operational infrastructure credential rotation runbook | [docs/operations/PRODUCTION_CREDENTIAL_ROTATION.md](../operations/PRODUCTION_CREDENTIAL_ROTATION.md) |
+| Application secret/key rotation runbook | [docs/operations/APPLICATION_SECRET_ROTATION.md](../operations/APPLICATION_SECRET_ROTATION.md) |
 | Secret-management policy | [docs/operations/PRODUCTION_SECRET_MANAGEMENT.md](../operations/PRODUCTION_SECRET_MANAGEMENT.md) |
 
 ---
@@ -267,4 +268,4 @@ Do not present the system as perfect; present it as **understood**. Say these ar
 
 This document describes **how the cryptographic machinery is arranged**. It is not a node contract, not an incident report, and contains no credential values by design. Line references were verified against the working tree on the date above; if the code moves, update them rather than trusting this file.
 
-*Related: [PRODUCTION_SECRET_MANAGEMENT.md](../operations/PRODUCTION_SECRET_MANAGEMENT.md) for policy, [PRODUCTION_CREDENTIAL_ROTATION.md](../operations/PRODUCTION_CREDENTIAL_ROTATION.md) for the operator procedure.*
+*Related: [PRODUCTION_SECRET_MANAGEMENT.md](../operations/PRODUCTION_SECRET_MANAGEMENT.md) for policy, [PRODUCTION_CREDENTIAL_ROTATION.md](../operations/PRODUCTION_CREDENTIAL_ROTATION.md) for infrastructure credential rotation, and [APPLICATION_SECRET_ROTATION.md](../operations/APPLICATION_SECRET_ROTATION.md) for application key rotation and encrypted-store re-encryption.*

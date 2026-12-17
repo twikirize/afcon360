@@ -254,6 +254,12 @@ class Config:
     REFUND_POLICY_SIGNING_KEY = os.getenv("REFUND_POLICY_SIGNING_KEY") or SECRET_KEY
     SECURITY_SALT = os.getenv("SECURITY_SALT")
 
+    # Dedicated raw Fernet keys for wallet provider configs and payment
+    # webhook payloads. When unset, PaymentProviderConfig keeps its legacy
+    # SECRET_KEY-derived fallback and webhook payload encryption stays off.
+    DB_ENCRYPTION_KEY = os.getenv("DB_ENCRYPTION_KEY")
+    WEBHOOK_PAYLOAD_ENCRYPTION_KEY = os.getenv("WEBHOOK_PAYLOAD_ENCRYPTION_KEY")
+
     # Owner MFA can be bootstrapped after every active owner has enrolled.
     # Once persisted, SystemConfig.REQUIRE_OWNER_MFA is authoritative.
     REQUIRE_OWNER_MFA = os.getenv("REQUIRE_OWNER_MFA", "false").strip().lower() in (

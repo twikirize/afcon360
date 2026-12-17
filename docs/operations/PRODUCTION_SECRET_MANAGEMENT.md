@@ -33,7 +33,7 @@ The legacy Authentication Settings page also uses an encrypted `auth_providers` 
 
 The existing environment `MAIL_*` values are a migration fallback only when the Owner-managed provider row does not yet exist. Once the row exists, it is authoritative, including when disabled. Do not copy the SMTP password separately into Server 2's worker Compose file.
 
-Before first use, confirm the same already-existing `ENCRYPTION_KEY` is available to both Server 1 and Server 2. Never generate a new key as a quick fix, and never rotate it during ordinary SMTP changes. Key rotation requires a separately reviewed re-encryption and restore plan.
+Before first use, confirm the same already-existing `ENCRYPTION_KEY` is available to both Server 1 and Server 2. Never generate a new key as a quick fix, and never rotate it during ordinary SMTP changes. Key rotation requires a separately reviewed re-encryption and restore plan; see [APPLICATION_SECRET_ROTATION.md](APPLICATION_SECRET_ROTATION.md) and the scoped tooling under `scripts/security/`.
 
 ## Provisioning and access procedure
 
