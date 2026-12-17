@@ -6,6 +6,7 @@ import pytest
 
 from app.extensions import db
 from app.identity.models.user import User
+from app.kyc.models import KycRecord
 from app.profile.models import ProfileChangeRequest, UserProfile, UserProfileAudit
 from app.profile.services.identity_correction_service import IdentityCorrectionService
 from tests.conftest import _login_client
@@ -24,12 +25,23 @@ def _attach_verified_profile(app, user, *, full_name="Nabirye Amina", dob=date(1
             profile_completed=True,
         )
         db.session.add(profile)
+        db.session.flush()
+        evidence_reference = f"TEST-KYC-{attached_user.public_id[:12]}"
+        db.session.add(KycRecord(
+            user_id=attached_user.id,
+            record_type="identity_correction_test",
+            id_number="TEST-IDENTITY-REFERENCE",
+            status="verified",
+            verification_id=evidence_reference,
+            document_url="private://identity-correction-test-evidence",
+            raw_response={"fixture": "approved evidence"},
+        ))
         db.session.commit()
-        return attached_user.public_id, profile.id
+        return attached_user.public_id, profile.id, evidence_reference
 
 
 def test_verified_customer_can_open_a_multi_field_correction_case(app, authenticated_client, test_user):
-    _, profile_id = _attach_verified_profile(app, test_user)
+    _, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
 
     response = authenticated_client.get("/profile/identity-corrections")
     assert response.status_code == 200
@@ -42,7 +54,7 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
             "new_full_name": "Amina Nabirye",
             "new_date_of_birth": "1991-03-12",
             "reason": "The original profile details were entered in the wrong order and the birth year was mistyped.",
-            "existing_evidence_reference": "KYC-REVIEW-REFERENCE-1001",
+            "existing_evidence_reference": evidence_reference,
         },
         follow_redirects=False,
     )
@@ -67,7 +79,7 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
 
 
 def test_requester_cannot_approve_own_identity_correction(app, test_user):
-    public_id, profile_id = _attach_verified_profile(app, test_user)
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
         actor = User.query.filter_by(public_id=public_id).first()
         profile = db.session.get(UserProfile, profile_id)
@@ -78,7 +90,7 @@ def test_requester_cannot_approve_own_identity_correction(app, test_user):
             reason="The customer identified an incorrect year of birth.",
             source="customer",
             evidence=[],
-            external_evidence_reference="KYC-REF-SELF-APPROVAL",
+            external_evidence_reference=evidence_reference,
         )
         rows = IdentityCorrectionService.get_case(profile, case_id)
         with pytest.raises(PermissionError, match="cannot approve"):
@@ -102,7 +114,7 @@ def test_only_super_admin_or_compliance_can_apply_a_correction(app, test_user):
             reason="Correcting a transposed legal name from the submitted ID.",
             source="customer",
             evidence=[],
-            external_evidence_reference="KYC-REF-ROLE-GATE",
+            external_evidence_reference=evidence_reference,
         )
         rows = IdentityCorrectionService.get_case(profile, case_id)
         admin = SimpleNamespace(id=987654, role_names=["admin"])
