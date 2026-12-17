@@ -1,0 +1,179 @@
+"""Contract tests for the audited verified-identity correction workflow."""
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from app.extensions import db
+from app.identity.models.user import User
+from app.profile.models import ProfileChangeRequest, UserProfile, UserProfileAudit
+from app.profile.services.identity_correction_service import IdentityCorrectionService
+from tests.conftest import _login_client
+
+
+def _attach_verified_profile(app, user, *, full_name="Nabirye Amina", dob=date(1992, 3, 12)):
+    with app.app_context():
+        attached_user = db.session.merge(user)
+        profile = UserProfile(
+            user_id=attached_user.public_id,
+            full_name=full_name,
+            date_of_birth=dob,
+            gender="female",
+            nationality="UG",
+            verification_status="verified",
+            profile_completed=True,
+        )
+        db.session.add(profile)
+        db.session.commit()
+        return attached_user.public_id, profile.id
+
+
+def test_verified_customer_can_open_a_multi_field_correction_case(app, authenticated_client, test_user):
+    public_id, profile_id = _attach_verified_profile(app, test_user)
+
+    response = authenticated_client.get("/profile/identity-corrections")
+    assert response.status_code == 200
+    assert b"Request correction of personal details" in response.data
+
+    response = authenticated_client.post(
+        "/profile/identity-corrections",
+        data={
+            "fields": ["full_name", "date_of_birth"],
+            "new_full_name": "Amina Nabirye",
+            "new_date_of_birth": "1991-03-12",
+            "reason": "The original profile details were entered in the wrong order and the birth year was mistyped.",
+            "existing_evidence_reference": "KYC-REVIEW-REFERENCE-1001",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        assert profile.verification_status == "verified"
+        assert profile.full_name == "Nabirye Amina"
+        assert profile.date_of_birth == date(1992, 3, 12)
+        rows = ProfileChangeRequest.query.filter_by(user_profile_id=profile_id).all()
+        assert len(rows) == 2
+        assert {row.field_name for row in rows} == {"full_name", "date_of_birth"}
+        case_ids = {
+            entry["case_id"]
+            for row in rows
+            for entry in (row.audit_trail or [])
+            if entry.get("action") == "case_submitted"
+        }
+        assert len(case_ids) == 1
+        assert {row.status for row in rows} == {"pending"}
+
+
+def test_requester_cannot_approve_own_identity_correction(app, test_user):
+    _, profile_id = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        actor = User.query.filter_by(public_id=test_user.public_id).first()
+        profile = db.session.get(UserProfile, profile_id)
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={"date_of_birth": "1991-03-12"},
+            reason="The customer identified an incorrect year of birth.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference="KYC-REF-SELF-APPROVAL",
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        with pytest.raises(PermissionError, match="cannot approve"):
+            IdentityCorrectionService.apply_case(
+                rows,
+                actor=actor,
+                approval_reason="I confirm that this is correct.",
+            )
+        db.session.rollback()
+
+
+def test_only_super_admin_or_compliance_can_apply_a_correction(app, test_user):
+    _, profile_id = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        actor = User.query.filter_by(public_id=test_user.public_id).first()
+        profile = db.session.get(UserProfile, profile_id)
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={"full_name": "Amina Nabirye"},
+            reason="Correcting a transposed legal name from the submitted ID.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference="KYC-REF-ROLE-GATE",
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        admin = SimpleNamespace(id=987654, role_names=["admin"])
+        with pytest.raises(PermissionError, match="Only Super Admin or Compliance Officer"):
+            IdentityCorrectionService.apply_case(
+                rows,
+                actor=admin,
+                approval_reason="The supporting document has been reviewed.",
+            )
+        db.session.rollback()
+
+
+def test_super_admin_correction_applies_exact_values_and_keeps_verified_lock(app, test_user):
+    _, profile_id = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        actor = User.query.filter_by(public_id=test_user.public_id).first()
+        profile = db.session.get(UserProfile, profile_id)
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={
+                "full_name": "Amina Nabirye",
+                "date_of_birth": "1991-03-12",
+            },
+            reason="The approved identification record corrects the name order and birth year.",
+            source="customer",
+            evidence=[{"media_id": "private-test-evidence"}],
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        approver = SimpleNamespace(id=987655, role_names=["super_admin"])
+
+        corrected = IdentityCorrectionService.apply_case(
+            rows,
+            actor=approver,
+            approval_reason="The official identity document was independently checked and the discrepancy is substantiated.",
+        )
+
+        assert corrected.verification_status == "verified"
+        assert corrected.full_name == "Amina Nabirye"
+        assert corrected.date_of_birth == date(1991, 3, 12)
+        assert all(row.status == "applied" for row in rows)
+        audit = UserProfileAudit.query.filter_by(user_profile_id=profile_id).all()
+        assert {entry.field_name for entry in audit} == {"full_name", "date_of_birth"}
+        assert db.session.info.get("identity_correction_authorization") is None
+
+
+def test_direct_immutable_edit_still_fails_without_an_approved_case(app, test_user):
+    _, profile_id = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        profile.full_name = "Unapproved Direct Edit"
+        with pytest.raises(ValueError, match="cannot be changed after verification"):
+            db.session.commit()
+        db.session.rollback()
+        profile = db.session.get(UserProfile, profile_id)
+        assert profile.full_name == "Nabirye Amina"
+        assert profile.verification_status == "verified"
+
+
+def test_customer_cannot_open_correction_when_profile_is_not_verified(app, client, test_user):
+    with app.app_context():
+        user = db.session.merge(test_user)
+        profile = UserProfile(
+            user_id=user.public_id,
+            full_name="Unverified Member",
+            verification_status="pending",
+        )
+        db.session.add(profile)
+        db.session.commit()
+
+    _login_client(client, test_user)
+    response = client.get("/profile/identity-corrections", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/profile/edit")
