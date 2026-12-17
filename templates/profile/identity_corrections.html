@@ -88,7 +88,7 @@
           <div class="hint">Attach up to five clear supporting documents. Files are stored through the existing KYC security and scanning pipeline. Changes to the actual ID type or ID number must go through KYC document replacement and re-verification so the new evidence becomes authoritative.</div>
           <label for="existing_evidence_reference" style="margin-top:.8rem;">Or identify existing KYC evidence</label>
           <input id="existing_evidence_reference" type="text" name="existing_evidence_reference" maxlength="200" placeholder="Existing KYC case or evidence reference">
-          <div class="hint">At least one supporting document or an existing KYC evidence reference is required.</div>
+          <div class="hint">Attach a supporting document or enter a reference_code/verification_id from an approved KYC record belonging to your account. The system verifies ownership and approval status.</div>
         </div>
         <div class="correction-actions">
           <button class="correction-submit" type="submit">Submit correction request</button>
@@ -119,6 +119,11 @@
               </div>
             {% endfor %}
             <p style="margin-top:.7rem;"><strong>Reason:</strong> {{ case.reason }}</p>
+            {% if case.verified_kyc_reference %}
+              <p class="case-muted"><strong>Linked approved KYC evidence:</strong> {{ case.verified_kyc_reference.record_type or 'Verified record' }} · {{ case.external_evidence_reference }}</p>
+            {% elif case.external_evidence_reference %}
+              <p class="case-muted">Existing KYC reference supplied: {{ case.external_evidence_reference }}</p>
+            {% endif %}
             {% if case.events %}
               <details>
                 <summary>Case history</summary>
