@@ -113,7 +113,7 @@
                 {% for item in case.evidence %}
                   <div class="review-muted">
                     {{ item.filename or 'Supporting document' }}
-                    {% if item.media_id %} · <a href="{{ url_for('profile.staff_identity_correction_evidence', case_id=case.case_id, media_id=item.media_id) }}" target="_blank" rel="noopener">Open securely</a>{% endif %}
+                    {% if item.media_id and can_review %} · <a href="{{ url_for('profile.staff_identity_correction_evidence', case_id=case.case_id, media_id=item.media_id) }}" target="_blank" rel="noopener">Open securely</a>{% elif item.media_id %} · Evidence access is restricted to reviewers{% endif %}
                   </div>
                 {% endfor %}
               </div>
@@ -122,7 +122,7 @@
               <details style="margin-top:.8rem;">
                 <summary>Audit history</summary>
                 {% for event in case.events %}
-                  <p class="review-muted">{{ event.timestamp }} — {{ event.action|replace('_',' ')|title }} · Actor {{ event.performed_by }}{% if event.notes %}: {{ event.notes }}{% endif %}</p>
+                  <p class="review-muted">{{ event.timestamp }} — {{ event.action|replace('_',' ')|title }} · Audit event recorded{% if event.notes %}: {{ event.notes }}{% endif %}</p>
                 {% endfor %}
               </details>
             {% endif %}
