@@ -47,7 +47,7 @@ def _event_purchase_fakes(monkeypatch):
     monkeypatch.setattr(
         native_event_service.NativeEventService,
         "_serialize_registration",
-        staticmethod(lambda _registration: {"registration_ref": "REG-PUBLIC-71"}),
+        staticmethod(lambda _registration: {"registration_reference": "REG-PUBLIC-71"}),
     )
     monkeypatch.setattr(
         services.EventService,
@@ -94,7 +94,7 @@ def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
     assert response.status_code == 201, response.get_data(as_text=True)
     body = response.get_json()
     assert body["success"] is True
-    assert body["data"]["registration_ref"] == "REG-PUBLIC-71"
+    assert body["data"]["registration_reference"] == "REG-PUBLIC-71"
     assert captured["user_id"] == user.id
     assert captured["event_id"] == event.id
     assert captured["ticket_type_id"] == ticket.id
