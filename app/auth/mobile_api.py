@@ -2004,6 +2004,197 @@ def _resolve_driver_notification_ref(value: str, user_id: int):
         return None
 
 
+
+
+def _user_notification_ref(user_id: int, notification_id: int) -> str:
+    """Return an opaque, user-bound reference for a User inbox notification."""
+    return _driver_notification_ref(user_id, notification_id)
+
+
+def _resolve_user_notification_ref(value: str, user_id: int):
+    """Resolve only references signed for the authenticated User account."""
+    return _resolve_driver_notification_ref(value, user_id)
+
+
+def _mobile_user_notification_unread_counts(user_id: int) -> dict[str, int]:
+    """Return unread counts by module, excluding soft-deleted records."""
+    from sqlalchemy import func
+    from app.notifications.models import Notification
+
+    rows = (
+        db.session.query(Notification.module, func.count(Notification.id))
+        .filter(
+            Notification.user_id == user_id,
+            Notification.is_read.is_(False),
+            Notification.is_deleted.is_(False),
+        )
+        .group_by(Notification.module)
+        .all()
+    )
+    return {(module or "system"): int(count) for module, count in rows}
+
+
+def _safe_native_notification_link(value) -> str | None:
+    """Expose only same-site relative paths; native routing never opens arbitrary URLs."""
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if (
+        not candidate.startswith("/")
+        or candidate.startswith("//")
+        or "\\\\" in candidate
+        or any(char in candidate for char in ("\\r", "\\n", "\\x00"))
+    ):
+        return None
+    return candidate[:512]
+
+
+@mobile_api_bp.get("/notifications")
+@_bearer_required("user")
+def mobile_user_notifications():
+    """List the authenticated User's shared, module-aware notification inbox.
+
+    The PWA and native client use the same Notification rows. The native API
+    deliberately uses bearer auth and opaque notification references; it
+    never accepts a user id from the request or returns internal row ids.
+    """
+    from app.notifications.models import Notification, NotificationModule
+
+    user = g._afcon360_mobile_auth_context["user"]
+    try:
+        limit = min(max(int(request.args.get("limit", 30)), 1), 50)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _error("invalid_pagination", "Use a positive limit and non-negative offset.", 400)
+
+    module = str(request.args.get("module") or "").strip().lower()
+    valid_modules = {item.value for item in NotificationModule}
+    if module and module not in valid_modules:
+        return _error("invalid_notification_module", "That notification module is not supported.", 400)
+
+    unread_only = str(request.args.get("unread_only") or "").strip().lower() in {"1", "true", "yes"}
+    query = Notification.query.filter(
+        Notification.user_id == user.id,
+        Notification.is_deleted.is_(False),
+    )
+    if module:
+        query = query.filter(Notification.module == module)
+    if unread_only:
+        query = query.filter(Notification.is_read.is_(False))
+
+    total = query.count()
+    rows = (
+        query.order_by(Notification.created_at.desc(), Notification.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    items = [
+        {
+            "notification_ref": _user_notification_ref(int(user.id), int(row.id)),
+            "type": row.type,
+            "module": row.module or "system",
+            "module_label": row.module_label,
+            "module_icon": row.module_icon,
+            "module_color": row.module_color,
+            "subject": row.subject or str(row.type or "Notification").replace("_", " ").title(),
+            "body": (row.body or "")[:1600],
+            "priority": row.priority,
+            "status": str(getattr(row.status, "value", row.status)),
+            "is_read": bool(row.is_read),
+            "is_important": bool(row.is_important),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "read_at": row.read_at.isoformat() if row.read_at else None,
+            "link": _safe_native_notification_link(getattr(row, "link", None)),
+        }
+        for row in rows
+    ]
+    unread_by_module = _mobile_user_notification_unread_counts(int(user.id))
+    response = jsonify({
+        "success": True,
+        "data": {
+            "items": items,
+            "count": len(items),
+            "total": total,
+            "unread_count": sum(unread_by_module.values()),
+            "unread_by_module": unread_by_module,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(items) < total,
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+@mobile_api_bp.post("/notifications/<string:notification_ref>/read")
+@_bearer_required("user")
+def mobile_user_notification_read(notification_ref):
+    """Mark one notification read, scoped to the authenticated User."""
+    from app.notifications.models import Notification
+
+    user = g._afcon360_mobile_auth_context["user"]
+    notification_id = _resolve_user_notification_ref(notification_ref, int(user.id))
+    if notification_id is None:
+        return _error("notification_not_found", "This notification was not found.", 404)
+
+    notification = Notification.query.filter(
+        Notification.id == notification_id,
+        Notification.user_id == user.id,
+        Notification.is_deleted.is_(False),
+    ).first()
+    if notification is None:
+        return _error("notification_not_found", "This notification was not found.", 404)
+
+    if not notification.is_read:
+        notification.mark_read()
+        db.session.commit()
+
+    unread_by_module = _mobile_user_notification_unread_counts(int(user.id))
+    response = jsonify({
+        "success": True,
+        "data": {
+            "unread_count": sum(unread_by_module.values()),
+            "unread_by_module": unread_by_module,
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+@mobile_api_bp.post("/notifications/read-all")
+@_bearer_required("user")
+def mobile_user_notifications_read_all():
+    """Mark every non-deleted notification for this authenticated User as read."""
+    from app.notifications.models import Notification
+
+    user = g._afcon360_mobile_auth_context["user"]
+    rows = Notification.query.filter(
+        Notification.user_id == user.id,
+        Notification.is_read.is_(False),
+        Notification.is_deleted.is_(False),
+    ).all()
+    for row in rows:
+        row.mark_read()
+    if rows:
+        db.session.commit()
+
+    response = jsonify({
+        "success": True,
+        "data": {
+            "marked": len(rows),
+            "unread_count": 0,
+            "unread_by_module": {},
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+
 @mobile_api_bp.get("/driver/map-config")
 @_bearer_required("driver")
 def mobile_driver_map_config():

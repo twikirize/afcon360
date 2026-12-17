@@ -45,6 +45,7 @@ on:
       - "mobile/packages/ui/src/auth.tsx"
       - "tests/auth/test_mobile_registration_api.py"
       - "tests/auth/test_mobile_driver_core_parity_api.py"
+      - "tests/auth/test_mobile_user_notifications_api.py"
       - "tests/auth/test_mobile_driver_trip_history_api.py"
       # Covers the native Upcoming, Recent and All Driver trip-history filters.
       - "tests/auth/test_mobile_driver_demand_api.py"
@@ -250,6 +251,7 @@ jobs:
           python -m pytest -q --timeout=120
           tests/auth/test_mobile_registration_api.py
           tests/auth/test_mobile_driver_core_parity_api.py
+          tests/auth/test_mobile_user_notifications_api.py
           tests/auth/test_mobile_driver_trip_history_api.py
           tests/auth/test_mobile_driver_demand_api.py
           tests/auth/test_mobile_wallet_api.py
