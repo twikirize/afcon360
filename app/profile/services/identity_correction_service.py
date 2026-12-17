@@ -134,15 +134,35 @@ def _case_event(
 
 
 def _case_evidence(rows: list[ProfileChangeRequest]) -> list[dict]:
+    evidence = []
+    seen = set()
     for row in rows:
         for entry in row.audit_trail or []:
-            if (
-                isinstance(entry, dict)
-                and entry.get("action") == "case_submitted"
-                and entry.get("evidence")
-            ):
-                return list(entry["evidence"])
-    return []
+            if not isinstance(entry, dict):
+                continue
+            candidates = entry.get("evidence") or (entry.get("details") or {}).get("evidence") or []
+            for item in candidates:
+                if not isinstance(item, dict):
+                    continue
+                media_id = item.get("media_id")
+                key = str(media_id or item.get("filename") or item)
+                if key not in seen:
+                    seen.add(key)
+                    evidence.append(dict(item))
+    return evidence
+
+
+def _case_external_reference(rows: list[ProfileChangeRequest]) -> str | None:
+    for row in rows:
+        for entry in row.audit_trail or []:
+            if not isinstance(entry, dict):
+                continue
+            reference = entry.get("external_evidence_reference")
+            if not reference:
+                reference = (entry.get("details") or {}).get("external_evidence_reference")
+            if reference:
+                return str(reference)
+    return None
 
 
 def _case_source(rows: list[ProfileChangeRequest]) -> str:
@@ -191,6 +211,9 @@ class IdentityCorrectionService:
             raise ValueError("Please provide a meaningful explanation (at least 12 characters).")
         if len(reason) > 2000:
             raise ValueError("The explanation is too long.")
+        external_evidence_reference = (external_evidence_reference or "").strip()
+        if len(external_evidence_reference) > 200:
+            raise ValueError("The existing evidence reference is too long.")
         if source not in {"customer", "system_admin", "compliance", "super_admin"}:
             raise ValueError("Invalid correction-case source.")
 
@@ -202,7 +225,7 @@ class IdentityCorrectionService:
 
         if not cleaned:
             raise ValueError("Select at least one identity field to correct.")
-        if not evidence and not (external_evidence_reference or "").strip():
+        if not evidence and not external_evidence_reference:
             raise ValueError("Attach supporting identity evidence or provide an existing KYC evidence reference.")
 
         # Do not permit two live correction cases to race on the same field.
@@ -298,6 +321,7 @@ class IdentityCorrectionService:
             "reason": rows[0].reason,
             "source": _case_source(rows),
             "evidence": _case_evidence(rows),
+            "external_evidence_reference": _case_external_reference(rows),
             "events": _case_events(rows),
         }
 
@@ -410,15 +434,12 @@ class IdentityCorrectionService:
         privileged_override: bool = False,
     ) -> UserProfile:
         """Apply approved values atomically while leaving verified status intact."""
-        from app.auth.helpers import has_global_role
         from app.profile.models import UserProfile
 
         if not rows:
             raise ValueError("Correction case not found.")
-        if not (
-            has_global_role(actor, "super_admin")
-            or has_global_role(actor, "compliance_officer")
-        ):
+        actor_roles = set(getattr(actor, "role_names", []) or [])
+        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
             raise PermissionError("Only Super Admin or Compliance Officer can authorize an identity correction.")
         if any(int(row.requested_by_user_id) == int(actor.id) for row in rows):
             raise PermissionError("The person who initiated a correction cannot approve or apply it.")
@@ -431,6 +452,8 @@ class IdentityCorrectionService:
             raise ValueError("A privileged override requires a detailed justification (at least 20 characters).")
 
         case_id = _case_id_for_row(rows[0])
+        if not _case_evidence(rows) and not _case_external_reference(rows):
+            raise ValueError("The correction cannot be applied without supporting identity evidence.")
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
         if not profile or any(row.user_profile_id != profile.id for row in rows):
             raise ValueError("Correction case profile could not be resolved.")
@@ -456,7 +479,7 @@ class IdentityCorrectionService:
 
         now = datetime.now(timezone.utc)
         actor_role = (
-            "super_admin" if has_global_role(actor, "super_admin") else "compliance_officer"
+            "super_admin" if "super_admin" in actor_roles else "compliance_officer"
         )
         authorization = {
             "case_id": case_id,
