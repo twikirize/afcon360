@@ -737,6 +737,100 @@ def _event_purchase_fakes(monkeypatch, existing_by_key=None):
     return event, ticket, registration
 
 
+def test_event_mobile_money_purchase_debits_wallet_after_provider_deposit(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    calls = []
+
+    class FakeWallet:
+        account_repo = SimpleNamespace(
+            get_by_user_id=lambda user_id, currency: SimpleNamespace(id="WALLET-9801")
+        )
+
+    class FakeMobileMoneyService:
+        def __init__(self, operator, country):
+            calls.append(("provider", operator, country))
+
+        def process_deposit(self, user_id, amount, currency, phone, idempotency_key):
+            calls.append((
+                "deposit",
+                user_id,
+                amount,
+                currency,
+                phone,
+                idempotency_key,
+            ))
+            return {
+                "success": True,
+                "provider_reference": "MM-PROVIDER-9801",
+            }
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+    monkeypatch.setattr(
+        payment_service, "MobileMoneyService", FakeMobileMoneyService
+    )
+
+    service = EventPaymentService()
+
+    def settle_from_wallet(
+        user_id,
+        amount,
+        currency,
+        audit_transaction_id,
+        payment_method="wallet",
+        payment_provider="afcon360_wallet",
+    ):
+        calls.append((
+            "settle",
+            user_id,
+            amount,
+            currency,
+            audit_transaction_id,
+            payment_method,
+            payment_provider,
+        ))
+        return {
+            "success": True,
+            "payment_reference": "WALLET-DEBIT-9801",
+            "amount": float(amount),
+        }
+
+    monkeypatch.setattr(service, "_process_wallet_payment", settle_from_wallet)
+    result = service._process_mobile_money_payment(
+        9801,
+        Decimal("50000"),
+        "UGX",
+        "mtn",
+        "+256700000001",
+        "TKT-STABLE-PURCHASE-KEY",
+    )
+
+    assert result["success"] is True
+    assert result["payment_reference"] == "WALLET-DEBIT-9801"
+    assert result["mobile_money_provider_reference"] == "MM-PROVIDER-9801"
+    assert calls == [
+        ("provider", "mtn", "UG"),
+        (
+            "deposit",
+            9801,
+            Decimal("50000"),
+            "UGX",
+            "+256700000001",
+            "TKT-STABLE-PURCHASE-KEY",
+        ),
+        (
+            "settle",
+            9801,
+            Decimal("50000"),
+            "UGX",
+            "TKT-STABLE-PURCHASE-KEY",
+            "mobile_money",
+            "mtn_UG",
+        ),
+    ]
+
+
 def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
     client, monkeypatch
 ):
