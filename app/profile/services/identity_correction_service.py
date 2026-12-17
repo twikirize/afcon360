@@ -10,6 +10,8 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any
 
+from sqlalchemy import or_
+
 from app.extensions import db
 from app.profile.models import (
     IMMUTABLE_AFTER_VERIFICATION,
@@ -108,6 +110,55 @@ def _effective_actor_roles(actor) -> set[str]:
     except Exception:
         pass
     return roles
+
+
+def _validate_existing_kyc_reference(profile: UserProfile, reference: str):
+    """Resolve a supplied reference to an approved KYC record for this user."""
+    reference = (reference or "").strip()
+    if not reference:
+        return None
+    if len(reference) > 200:
+        raise ValueError("The existing KYC reference is too long.")
+    user = getattr(profile, "user", None)
+    if user is None or getattr(user, "id", None) is None:
+        raise ValueError("The account holder could not be resolved for KYC evidence lookup.")
+
+    from app.kyc.models import KycRecord
+
+    record = (
+        KycRecord.query
+        .filter(
+            KycRecord.user_id == user.id,
+            KycRecord.is_deleted.is_(False),
+            KycRecord.status.in_(("verified", "approved")),
+            or_(
+                KycRecord.reference_code == reference,
+                KycRecord.verification_id == reference,
+            ),
+        )
+        .first()
+    )
+    if record is None:
+        raise ValueError(
+            "That reference does not match an approved KYC record for this account. "
+            "Attach the supporting document or use the correct KYC reference."
+        )
+    if not (
+        getattr(record, "document_url", None)
+        or getattr(record, "front_image_url", None)
+        or getattr(record, "back_image_url", None)
+        or getattr(record, "raw_response", None)
+        or getattr(record, "scope", None)
+    ):
+        raise ValueError(
+            "The referenced KYC record has no retrievable supporting evidence. "
+            "Please attach the document for independent review."
+        )
+    return {
+        "reference": reference,
+        "record_type": getattr(record, "record_type", None),
+        "verification_status": getattr(record, "status", None),
+    }
 
 
 def _case_id_for_row(row: ProfileChangeRequest) -> str | None:
@@ -259,8 +310,12 @@ class IdentityCorrectionService:
 
         if not cleaned:
             raise ValueError("Select at least one identity field to correct.")
-        if not evidence and not external_evidence_reference:
-            raise ValueError("Attach supporting identity evidence or provide an existing KYC evidence reference.")
+        validated_kyc_reference = (
+            _validate_existing_kyc_reference(profile, external_evidence_reference)
+            if external_evidence_reference else None
+        )
+        if not evidence and not validated_kyc_reference:
+            raise ValueError("Attach supporting identity evidence or provide an approved KYC evidence reference.")
 
         # Do not permit two live correction cases to race on the same field.
         open_rows = (
@@ -287,6 +342,7 @@ class IdentityCorrectionService:
             "target_public_id": getattr(target_user, "public_id", None),
             "evidence": list(evidence or []),
             "external_evidence_reference": (external_evidence_reference or "").strip() or None,
+            "verified_kyc_reference": validated_kyc_reference,
         }
 
         try:
