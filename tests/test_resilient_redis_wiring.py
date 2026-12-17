@@ -571,19 +571,18 @@ def test_mobile_money_process_deposit_uses_idempotency_key_for_provider_and_ledg
             ledger_requests.append(kwargs)
             return {"success": True, "transaction_id": "txn-idempotent"}
 
-    service = MobileMoneyService("mtn", "UG")
-    service.wallet_service = Wallet()
+    monkeypatch.setattr(
+        AuditService, "financial", staticmethod(lambda **kwargs: None)
+    )
 
     def provider_push(amount, phone_number, reference):
         provider_references.append(reference)
         return {"success": True, "reference": "MTN-CHECKOUT-IDEMPOTENT"}
 
-    monkeypatch.setattr(service, "_mtn_uganda_deposit", provider_push)
-    monkeypatch.setattr(
-        AuditService, "financial", staticmethod(lambda **kwargs: None)
-    )
-
     with app.test_request_context("/wallet/deposit", method="POST"):
+        service = MobileMoneyService("mtn", "UG")
+        service.wallet_service = Wallet()
+        monkeypatch.setattr(service, "_mtn_uganda_deposit", provider_push)
         result = service.process_deposit(
             user_id=7,
             amount=Decimal("50000"),
