@@ -280,7 +280,7 @@ export default function NotificationsScreen() {
     } finally {
       setOpeningRef(null);
     }
-  }, [openingRef, refreshUnreadCounts, router]);
+  }, [openingRef, refreshUnreadCounts, router, unreadOnly]);
 
   const markAllRead = useCallback(async () => {
     if (markingAll || unreadCount === 0) return;
