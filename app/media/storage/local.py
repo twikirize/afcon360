@@ -57,29 +57,34 @@ class LocalStorageBackend(StorageBackend):
         ):
             raise ValueError("Local media storage key must be a safe relative path.")
 
-        base_path = self._get_base_path()
+        base_path = os.path.realpath(str(self._get_base_path()))
+        if base_path == os.path.abspath(os.sep):
+            raise ValueError("The local media root cannot be the filesystem root.")
+
         try:
-            resolved_path = (base_path / relative_key).resolve(strict=False)
-            resolved_path.relative_to(base_path)
-        except (OSError, RuntimeError, ValueError) as exc:
+            # realpath follows existing symlinks and removes traversal before
+            # the explicit containment check. Keep the returned canonical path
+            # for every later filesystem operation; never reopen the raw key.
+            resolved_path = os.path.realpath(os.path.join(base_path, storage_key))
+            common_path = os.path.commonpath((base_path, resolved_path))
+        except (OSError, ValueError) as exc:
             raise ValueError(
-                "Local media storage key resolves outside the media directory."
+                "Local media storage key could not be safely resolved."
             ) from exc
 
-        # Do not allow a stored key to traverse a symlink, even one that
-        # currently resolves to a location inside the media root.
-        current_path = base_path
-        for part in relative_key.parts:
-            current_path = current_path / part
-            try:
-                if current_path.is_symlink():
-                    raise ValueError(
-                        "Symlinks are not permitted in local media storage paths."
-                    )
-            except OSError as exc:
-                raise ValueError("Local media storage path could not be validated.") from exc
+        # The separator boundary matters: a sibling such as /media-backup
+        # must not pass a plain startswith(/media) test. commonpath provides
+        # the additional structural containment check.
+        root_prefix = base_path.rstrip(os.sep) + os.sep
+        if (
+            common_path != base_path
+            or not resolved_path.startswith(root_prefix)
+        ):
+            raise ValueError(
+                "Local media storage key resolves outside the media directory."
+            )
 
-        return resolved_path
+        return Path(resolved_path)
 
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
         full_path = self._resolve_storage_path(storage_key)
