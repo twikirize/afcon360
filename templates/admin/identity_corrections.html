@@ -113,7 +113,6 @@
                 {% for item in case.evidence %}
                   <div class="review-muted">
                     {{ item.filename or 'Supporting document' }}
-                    {% if item.review_url %} · <a href="{{ item.review_url }}" target="_blank" rel="noopener">Open evidence</a>{% endif %}
                     {% if item.media_id %} · <a href="{{ url_for('profile.staff_identity_correction_evidence', case_id=case.case_id, media_id=item.media_id) }}" target="_blank" rel="noopener">Open securely</a>{% endif %}
                   </div>
                 {% endfor %}
@@ -134,6 +133,11 @@
                 <div class="review-field">
                   <label for="review_reason_{{ case.case_id }}">Review note / decision justification</label>
                   <textarea id="review_reason_{{ case.case_id }}" name="reason" rows="3" required minlength="8" placeholder="Record what you verified, what is missing, or why you are making this decision."></textarea>
+                </div>
+                <div class="review-field" style="margin-top:.9rem;">
+                  <label for="mfa_code_{{ case.case_id }}">Authenticator code (required to approve)</label>
+                  <input id="mfa_code_{{ case.case_id }}" type="text" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit authenticator code">
+                  <div class="review-muted">Approval requires active MFA and a fresh TOTP code. Backup codes are not accepted for identity correction approvals.</div>
                 </div>
                 <div class="review-actions">
                   <button class="btn-neutral" type="submit" name="action" value="clarify">Request clarification</button>
