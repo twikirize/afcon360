@@ -96,6 +96,21 @@ def _normalise_field_value(field_name: str, raw_value: Any) -> str:
     raise ValueError("That identity field cannot be corrected through this workflow.")
 
 
+def _effective_actor_roles(actor) -> set[str]:
+    """Respect the currently selected global role, not merely assigned roles."""
+    roles = set(getattr(actor, "role_names", []) or [])
+    try:
+        from flask import has_request_context
+        if has_request_context():
+            from app.auth.helpers import get_active_role_name
+            active_role = get_active_role_name()
+            if active_role:
+                return {active_role} if active_role in roles else set()
+    except Exception:
+        pass
+    return roles
+
+
 def _case_id_for_row(row: ProfileChangeRequest) -> str | None:
     for entry in row.audit_trail or []:
         if isinstance(entry, dict) and entry.get("case_id"):
@@ -211,7 +226,7 @@ class IdentityCorrectionService:
         if source not in {"customer", "system_admin", "compliance", "super_admin"}:
             raise ValueError("Invalid correction-case source.")
 
-        actor_roles = set(getattr(actor, "role_names", []) or [])
+        actor_roles = _effective_actor_roles(actor)
         target_user = getattr(profile, "user", None)
         if source == "customer":
             if not target_user or getattr(actor, "public_id", None) != target_user.public_id:
@@ -380,7 +395,7 @@ class IdentityCorrectionService:
     def request_clarification(
         rows: list[ProfileChangeRequest], *, actor, message: str
     ) -> None:
-        actor_roles = set(getattr(actor, "role_names", []) or [])
+        actor_roles = _effective_actor_roles(actor)
         if not actor_roles.intersection({"super_admin", "compliance_officer"}):
             raise PermissionError("Only Compliance Officer or Super Admin may request clarification.")
         if rows and int(rows[0].requested_by_user_id) == int(actor.id):
@@ -494,6 +509,10 @@ class IdentityCorrectionService:
         if not _case_evidence(rows) and not _case_external_reference(rows):
             raise ValueError("The correction cannot be applied without supporting identity evidence.")
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
+        profile_status = getattr(profile, "verification_status", None) if profile else None
+        profile_status = getattr(profile_status, "value", profile_status)
+        if profile_status != "verified":
+            raise ValueError("The profile is no longer verified. Reassess its KYC state before applying this correction.")
         if not profile or any(row.user_profile_id != profile.id for row in rows):
             raise ValueError("Correction case profile could not be resolved.")
 
