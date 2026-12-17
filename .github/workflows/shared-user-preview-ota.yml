@@ -160,8 +160,39 @@ jobs:
               }
               return changed_keys.issubset(metadata_only_keys)
 
+          def app_config_change_is_e2e_only(path):
+              # app.config.ts is normally a native input. This narrow exception
+              # permits only the already-reviewed PR-scoped E2E-channel switch
+              # from PR #246: Preview's resolved channel/runtime/native config
+              # remains unchanged. Any additional config edit remains native.
+              if path != "mobile/apps/user/app.config.ts":
+                  return False
+              patch = subprocess.check_output(
+                  ["git", "diff", "--unified=0", base, source, "--", path],
+                  text=True,
+              )
+              changed_lines = [
+                  line for line in patch.splitlines()
+                  if (line.startswith("+") and not line.startswith("+++"))
+                  or (line.startswith("-") and not line.startswith("---"))
+              ]
+              allowed_e2e_lines = {
+                  "+const e2eUpdateChannel =",
+                  '+  process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim() || "afcon360-user-e2e";',
+                  "+if (",
+                  "+  isE2EBuild &&",
+                  "+  !/^afcon360-user-e2e(?:-(?:pr-[0-9]+|ref-[a-f0-9]{10}))?$/.test(e2eUpdateChannel)",
+                  "+) {",
+                  '+  throw new Error("AFCON360 E2E builds require a lane-scoped isolated update channel.");',
+                  "+}",
+                  '-  ? "afcon360-user-e2e"',
+                  "+  ? e2eUpdateChannel",
+              }
+              return bool(changed_lines) and set(changed_lines).issubset(allowed_e2e_lines)
+
           native = False
           ota = False
+          e2e_app_config_exempted = False
           native_paths = []
           ota_paths = []
 
@@ -179,6 +210,10 @@ jobs:
               )
               if is_native and manifest_change_is_metadata_only(path):
                   is_native = False
+              if is_native and app_config_change_is_e2e_only(path):
+                  is_native = False
+                  e2e_app_config_exempted = True
+
               if is_native:
                   native = True
                   native_paths.append(path)
@@ -201,6 +236,7 @@ jobs:
               summary.write(f"- Changed paths: **{len(changed)}**\n")
               summary.write(f"- OTA source changed: **{str(ota).lower()}**\n")
               summary.write(f"- Native-incompatible change found: **{str(native).lower()}**\n")
+              summary.write(f"- Reviewed E2E-only app.config exception used: **{str(e2e_app_config_exempted).lower()}**\n")
               summary.write(f"- Eligible for Preview OTA: **{str(eligible).lower()}**\n\n")
               if native_paths:
                   summary.write("Native-incompatible paths:\n")
@@ -215,6 +251,7 @@ jobs:
           print(f"Base SHA: {base}")
           print(f"OTA source changed: {ota}")
           print(f"Native-incompatible change: {native}")
+          print(f"Reviewed E2E-only app.config exception used: {e2e_app_config_exempted}")
           print(f"Preview OTA eligible: {eligible}")
           PY
 
