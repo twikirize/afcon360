@@ -103,7 +103,7 @@ def test_requester_cannot_approve_own_identity_correction(app, test_user):
 
 
 def test_only_super_admin_or_compliance_can_apply_a_correction(app, test_user):
-    public_id, profile_id = _attach_verified_profile(app, test_user)
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
         actor = User.query.filter_by(public_id=public_id).first()
         profile = db.session.get(UserProfile, profile_id)
@@ -128,7 +128,7 @@ def test_only_super_admin_or_compliance_can_apply_a_correction(app, test_user):
 
 
 def test_super_admin_correction_applies_exact_values_and_keeps_verified_lock(app, test_user):
-    public_id, profile_id = _attach_verified_profile(app, test_user)
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
         actor = User.query.filter_by(public_id=public_id).first()
         profile = db.session.get(UserProfile, profile_id)
@@ -141,7 +141,8 @@ def test_super_admin_correction_applies_exact_values_and_keeps_verified_lock(app
             },
             reason="The approved identification record corrects the name order and birth year.",
             source="customer",
-            evidence=[{"media_id": "private-test-evidence"}],
+            evidence=[],
+            external_evidence_reference=evidence_reference,
         )
         rows = IdentityCorrectionService.get_case(profile, case_id)
         approver = SimpleNamespace(id=987655, role_names=["super_admin"])
