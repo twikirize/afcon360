@@ -309,7 +309,7 @@ class EventPaymentService:
                             "registrations": [{
                                 "registration_ref": winning_registration.registration_ref,
                             }],
-                            "payment_reference": winning_registration.payment_reference,
+                            "payment_reference": getattr(winning_registration, "wallet_txn_id", None),
                             "total_paid": float(total_price),
                             "audit_transaction_id": audit_transaction_id,
                             "already_processed": True,
