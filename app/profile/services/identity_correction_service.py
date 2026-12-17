@@ -249,7 +249,13 @@ class IdentityCorrectionService:
         for field_name, raw_value in (proposed_values or {}).items():
             if field_name not in CORRECTABLE_IDENTITY_FIELDS:
                 raise ValueError(f"{field_name} is not an eligible identity field.")
-            cleaned[field_name] = _normalise_field_value(field_name, raw_value)
+            normalized = _normalise_field_value(field_name, raw_value)
+            current_value = _value_text(getattr(profile, field_name, None))
+            if current_value == normalized:
+                raise ValueError(
+                    f"{FIELD_LABELS[field_name]} already contains the proposed value."
+                )
+            cleaned[field_name] = normalized
 
         if not cleaned:
             raise ValueError("Select at least one identity field to correct.")
