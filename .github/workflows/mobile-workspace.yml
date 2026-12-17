@@ -1322,7 +1322,6 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
         # This updates only a PR/branch-scoped test channel, never user-facing Preview or Production.
-        if: needs.classify-user-changes.outputs.ota == 'true'
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
