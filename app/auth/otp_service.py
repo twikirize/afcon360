@@ -785,6 +785,28 @@ class OTPService:
             return False
         return OTPService.verify_otp(identifier=identifier, otp=otp, purpose="sms_verification")
 
+    def regenerate_backup_codes(self, user_id) -> Tuple[List[str], bool]:
+        """Generate and persist a fresh set of backup codes for an active TOTP factor."""
+        from app.extensions import db
+        from app.identity.models.user import MFASecret
+
+        try:
+            mfa_secret = MFASecret.query.filter_by(
+                user_id=user_id,
+                mfa_type="totp",
+                is_active=True,
+            ).first()
+            if not mfa_secret:
+                return [], False
+            codes = mfa_secret.generate_backup_codes()
+            mfa_secret.store_backup_codes(codes)
+            db.session.commit()
+            return codes, True
+        except Exception:
+            db.session.rollback()
+            logger.exception("Failed to regenerate MFA backup codes")
+            return [], False
+
     def get_user_mfa_method(self, user_id) -> Optional[str]:
         """
         Return the MFA method ('totp', 'sms', ...) of the user's active

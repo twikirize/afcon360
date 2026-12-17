@@ -1150,7 +1150,8 @@ def create_app(config_object=None) -> Flask:
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if "Referrer-Policy" not in response.headers:
+            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         # Propagate correlation ID to frontend
         if hasattr(g, 'correlation_id'):
             response.headers["X-Correlation-ID"] = g.correlation_id

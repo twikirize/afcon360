@@ -12,7 +12,58 @@
           Your authenticator app is enabled for this account.
         </div>
         <p class="mb-1"><strong>Method:</strong> Authenticator app (TOTP)</p>
-        <p class="text-muted">Backup codes are stored securely. Each code can be used only once.</p>
+        <p class="text-muted mb-1">
+          <strong>Backup codes:</strong>
+          <span class="badge bg-{{ 'success' if backup_code_count > 0 else 'danger' }}">
+            {{ backup_code_count }} available
+          </span>
+        </p>
+        <p class="text-muted">Each backup code can be used only once.</p>
+
+        {% if new_backup_codes %}
+        <div class="alert alert-warning" role="alert">
+          <strong>Save these new backup codes now.</strong>
+          They will not be shown again. Previous backup codes no longer work.
+          <div class="row g-2 mt-2">
+            {% for code in new_backup_codes %}
+            <div class="col-6 col-sm-4">
+              <code class="d-block p-2 bg-light border rounded text-center">{{ code }}</code>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+
+        {% if owner_backup_codes_operator_only %}
+        <div class="alert alert-info mb-3" role="status">
+          Owner backup codes are managed from the server console and cannot be regenerated from this page.
+        </div>
+        {% else %}
+        <form method="POST" action="{{ url_for('auth.mfa_regenerate_backup_codes') }}" class="mb-3">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="mb-2">
+            <label for="current_totp_code" class="form-label">Current authenticator-app code</label>
+            <input
+              type="text"
+              id="current_totp_code"
+              name="current_totp_code"
+              class="form-control"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              pattern="[0-9]{6}"
+              required
+            >
+          </div>
+          <button type="submit" class="btn btn-outline-warning">
+            Regenerate backup codes
+          </button>
+          <div class="form-text mt-1">
+            Enter the current 6-digit code from your authenticator app. Regenerating replaces all existing backup codes.
+          </div>
+        </form>
+        {% endif %}
+
         <a class="btn btn-outline-primary" href="{{ url_for('auth.mfa_setup') }}">
           Replace authenticator
         </a>
