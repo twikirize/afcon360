@@ -213,8 +213,9 @@ class EventPaymentService:
                         ticket_type.id, expected_registrations, event_id=ticket_type.event_id
                     )
                 except ReservationInventoryError as exc:
+                    refund_result = None
                     if not is_free_purchase and payment_method in {"wallet", "mobile_money"}:
-                        self._refund_payment(
+                        refund_result = self._refund_payment(
                             user_id=user_id,
                             amount=total_price,
                             currency=event.currency,
@@ -222,6 +223,20 @@ class EventPaymentService:
                             reason=f"Capacity exhausted: {exc}",
                             audit_transaction_id=audit_transaction_id,
                         )
+                        if not refund_result.get("success"):
+                            logger.critical(
+                                "REFUND FAILED after event capacity exhaustion for user %s: %s",
+                                user_id,
+                                refund_result.get("error"),
+                            )
+                            return {
+                                "success": False,
+                                "error": (
+                                    "Ticket capacity was exhausted after payment, and the "
+                                    "wallet refund could not be confirmed. Contact support "
+                                    "before retrying."
+                                ),
+                            }
                     return {"success": False, "error": f"Capacity exhausted: {exc}"}
 
             # Order invariant: capacity reservation -> payment -> registration creation.
