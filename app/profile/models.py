@@ -501,6 +501,37 @@ def enforce_immutable_after_verification(mapper, connection, target):
         for field in IMMUTABLE_AFTER_VERIFICATION:
             hist = state.attrs[field].history
             if hist.has_changes():
+                # Allow a narrowly scoped, one-transaction identity correction
+                # only when the correction service has verified the approved case,
+                # actor, target profile and exact field/value pair. Verification
+                # status remains "verified"; no general unlock flag is written.
+                session = state.session
+                correction = (
+                    session.info.get("identity_correction_authorization")
+                    if session is not None else None
+                )
+                if isinstance(correction, dict) and correction.get("profile_id") == target.id:
+                    approved_changes = correction.get("changes") or {}
+                    approved_value = approved_changes.get(field)
+                    attempted_value = hist.added[0] if hist.added else None
+
+                    def _audit_compare(value):
+                        enum_value = getattr(value, "value", None)
+                        if enum_value is not None:
+                            return str(enum_value)
+                        if hasattr(value, "isoformat"):
+                            return value.isoformat()
+                        return "" if value is None else str(value)
+
+                    if (
+                        field in approved_changes
+                        and correction.get("case_id")
+                        and correction.get("approved_by")
+                        and correction.get("requested_by") != correction.get("approved_by")
+                        and _audit_compare(approved_value) == _audit_compare(attempted_value)
+                    ):
+                        continue
+
                 # Allow full_name change during profile completion
                 if field == "full_name" and target.profile_completed is False:
                     # Allow the change during initial profile completion
