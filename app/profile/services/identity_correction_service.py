@@ -224,6 +224,17 @@ def _case_external_reference(rows: list[ProfileChangeRequest]) -> str | None:
     return None
 
 
+def _case_verified_kyc_reference(rows: list[ProfileChangeRequest]) -> dict | None:
+    for row in rows:
+        for entry in row.audit_trail or []:
+            if not isinstance(entry, dict) or entry.get("action") != "case_submitted":
+                continue
+            reference = entry.get("verified_kyc_reference")
+            if isinstance(reference, dict):
+                return dict(reference)
+    return None
+
+
 def _case_source(rows: list[ProfileChangeRequest]) -> str:
     for row in rows:
         for entry in row.audit_trail or []:
@@ -411,6 +422,7 @@ class IdentityCorrectionService:
             "source": _case_source(rows),
             "evidence": _case_evidence(rows),
             "external_evidence_reference": _case_external_reference(rows),
+            "verified_kyc_reference": _case_verified_kyc_reference(rows),
             "events": _case_events(rows),
         }
 
@@ -566,7 +578,8 @@ class IdentityCorrectionService:
             raise ValueError("A privileged override requires a detailed justification (at least 20 characters).")
 
         case_id = _case_id_for_row(rows[0])
-        if not _case_evidence(rows) and not _case_external_reference(rows):
+        external_reference = _case_external_reference(rows)
+        if not _case_evidence(rows) and not external_reference:
             raise ValueError("The correction cannot be applied without supporting identity evidence.")
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
         profile_status = getattr(profile, "verification_status", None) if profile else None
@@ -575,6 +588,8 @@ class IdentityCorrectionService:
             raise ValueError("The profile is no longer verified. Reassess its KYC state before applying this correction.")
         if not profile or any(row.user_profile_id != profile.id for row in rows):
             raise ValueError("Correction case profile could not be resolved.")
+        if external_reference:
+            _validate_existing_kyc_reference(profile, external_reference)
 
         # Re-check both the protected-field allowlist and the original values.
         changes = {}
