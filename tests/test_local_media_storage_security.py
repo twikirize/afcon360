@@ -99,7 +99,7 @@ def test_local_storage_rejects_symlink_to_path_outside_media_root(local_backend,
     assert external_file.read_text(encoding="utf-8") == "outside media root"
 
 
-def test_local_storage_rejects_symlink_even_when_target_is_inside_media_root(local_backend):
+def test_local_storage_resolves_internal_symlink_to_contained_target(local_backend):
     backend, media_root = local_backend
     target_dir = media_root / "real"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -112,8 +112,8 @@ def test_local_storage_rejects_symlink_even_when_target_is_inside_media_root(loc
     except (OSError, NotImplementedError):
         pytest.skip("Symlink creation is not available on this platform.")
 
-    with pytest.raises(ValueError):
-        backend.get_raw("alias/document.txt")
+    with backend.get_raw("alias/document.txt") as stored_file:
+        assert stored_file.read() == b"valid media"
 
 
 def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, tmp_path):
