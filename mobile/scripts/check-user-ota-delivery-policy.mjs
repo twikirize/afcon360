@@ -34,7 +34,7 @@ const checks = [
   ],
   [
     workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"),
-    "The APK cache key must include both the isolated E2E channel and native fingerprint."
+    "The APK cache key must include the stable embedded E2E channel and native fingerprint."
   ],
   [
     workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
@@ -42,14 +42,17 @@ const checks = [
   ],
   [
     workflow.includes('LANE="pr-$PR_NUMBER"') &&
-      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"'),
-    "Each PR must use a stable, isolated E2E channel."
+      workflow.includes('CHANNEL="afcon360-user-e2e"') &&
+      workflow.includes('BRANCH="afcon360-user-e2e-$LANE"') &&
+      workflow.includes("group: afcon360-user-e2e-shared-channel"),
+    "Each PR must use an isolated EAS branch behind one serialized, stable APK channel."
   ],
   [
     workflow.includes("if: needs.classify-user-changes.outputs.ota == 'true'") &&
-      workflow.includes('--branch "$CHANNEL"') &&
+      workflow.includes('--branch "$BRANCH"') &&
+      workflow.includes('channel:edit "$CHANNEL" --branch "$BRANCH"') &&
       workflow.includes("AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}"),
-    "OTA-compatible source changes must publish the current bundle only to the isolated E2E channel."
+    "OTA-compatible source changes must publish to the PR-isolated branch behind the shared E2E channel."
   ],
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
