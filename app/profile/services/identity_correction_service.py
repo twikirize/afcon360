@@ -17,7 +17,7 @@ from app.profile.models import (
     UserProfile,
     UserProfileAudit,
 )
-from app.utils.enums import Gender, IDType
+from app.utils.enums import Gender
 
 
 CORRECTABLE_IDENTITY_FIELDS = frozenset({
@@ -33,7 +33,6 @@ FIELD_LABELS = {
     "nationality": "Nationality",
 }
 OPEN_STATUSES = ("pending", "clarification")
-TERMINAL_STATUSES = ("applied", "rejected", "expired")
 
 
 def _value_text(value: Any) -> str:
@@ -359,6 +358,7 @@ class IdentityCorrectionService:
         rows = (
             ProfileChangeRequest.query
             .order_by(ProfileChangeRequest.created_at.desc())
+            .limit(10000)
             .all()
         )
         matched = [row for row in rows if _case_id_for_row(row) == str(case_id)]
@@ -488,8 +488,6 @@ class IdentityCorrectionService:
         privileged_override: bool = False,
     ) -> UserProfile:
         """Apply approved values atomically while leaving verified status intact."""
-        from app.profile.models import UserProfile
-
         if not rows:
             raise ValueError("Correction case not found.")
         actor_roles = set(getattr(actor, "role_names", []) or [])
