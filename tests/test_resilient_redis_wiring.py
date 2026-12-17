@@ -569,7 +569,7 @@ def test_mobile_money_process_deposit_uses_idempotency_key_for_provider_and_ledg
 
         def deposit(self, **kwargs):
             ledger_requests.append(kwargs)
-            return {"success": True, "transaction_id": "txn-idempotent"}
+            return {"status": "success", "transaction_id": "txn-idempotent"}
 
     monkeypatch.setattr(
         AuditService, "financial", staticmethod(lambda **kwargs: None)
