@@ -27,8 +27,8 @@ class _FirstQuery:
         return self.row
 
 
-def _event_purchase_fakes(monkeypatch, user):
-    from app.events import native_event_service, payment_service, services
+def _event_purchase_fakes(monkeypatch):
+    from app.events import native_event_service, services
     from app.events.models import EventRegistration
 
     event = SimpleNamespace(id=71, public_id="EVT-PUBLIC-71")
@@ -66,7 +66,6 @@ def _event_purchase_fakes(monkeypatch, user):
 def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
     client, monkeypatch
 ):
-    from app.auth import mobile_api
     from app.events.payment_service import EventPaymentService
 
     user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
@@ -105,8 +104,6 @@ def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
 
 
 def test_mobile_paid_event_purchase_rejects_missing_idempotency_key(client, monkeypatch):
-    from app.auth import mobile_api
-
     user = SimpleNamespace(id=9802, public_id="USER-PUBLIC-9802")
     _authenticate_mobile_user(monkeypatch, user)
     response = client.post(
@@ -139,7 +136,6 @@ def test_mobile_paid_event_purchase_rejects_unknown_payment_method(client, monke
 def test_mobile_destination_suggestions_are_owner_scoped_and_not_cacheable(
     client, monkeypatch
 ):
-    from app.auth import mobile_api
     from app.transport.services import destination_suggestion_service
 
     user = SimpleNamespace(id=9804)
