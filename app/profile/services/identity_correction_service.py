@@ -223,7 +223,9 @@ class IdentityCorrectionService:
         elif source == "super_admin" and "super_admin" not in actor_roles:
             raise PermissionError("Only a Super Admin may initiate this type of case.")
 
-        if getattr(profile, "verification_status", None) != "verified":
+        profile_status = getattr(profile, "verification_status", None)
+        profile_status = getattr(profile_status, "value", profile_status)
+        if profile_status != "verified":
             raise ValueError(
                 "This workflow is for verified identity corrections. "
                 "Unverified profiles must be completed through the normal profile/KYC process."
