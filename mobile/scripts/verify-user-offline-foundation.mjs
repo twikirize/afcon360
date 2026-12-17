@@ -45,10 +45,10 @@ const checks = [
     return (
       /<HomeHeader\s*\/>/.test(home) &&
       /<HomeHeroBanner\b/.test(home) &&
-      /<HomeServiceGrid\s*\/>/.test(home) &&
+      /<HomeServiceGrid\b/.test(home) &&
       /<HomeSectionHeader\b/.test(home) &&
       /<WalletCard\s*\/>/.test(home) &&
-      /<AdventureFeed\s*\/>/.test(home) &&
+      /<AdventureFeed\b/.test(home) &&
       /<RefreshControl\b/.test(home) &&
       /onRefresh=\{onRefresh\}/.test(home) &&
       /userOfflineRepository\.readHomeFeed\(user\.public_id\)/.test(home) &&
