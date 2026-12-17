@@ -1536,6 +1536,13 @@ def staff_identity_correction_action(case_id):
                 actor,
                 {"reason": reason},
             )
+            _notify_identity_correction(
+                case["profile"],
+                "identity_correction_rejected",
+                "Identity correction request declined",
+                "Your identity correction request was not approved. Sign in to review the case outcome and any explanation provided by the review team.",
+                case_id,
+            )
             flash("The identity correction request was rejected.", "success")
         elif action in {"approve", "override"}:
             if action == "override" and request.form.get("confirm_override") != "yes":
@@ -1601,3 +1608,66 @@ def staff_identity_correction_action(case_id):
         flash("The case action could not be completed.", "danger")
 
     return redirect(url_for("profile.staff_identity_corrections"))
+
+
+
+@profile_bp.route(
+    "/admin/identity-corrections/<string:case_id>/evidence/<string:media_id>",
+    methods=["GET"],
+    endpoint="staff_identity_correction_evidence",
+)
+@login_required
+@require_fresh_user
+def staff_identity_correction_evidence(case_id, media_id):
+    """Serve correction evidence only to an authorized reviewer for that case."""
+    from app.profile.services.identity_correction_service import IdentityCorrectionService
+    from app.media.models import Media
+    from app.media.storage import get_storage_backend
+
+    actor = getattr(g, "fresh_user", current_user)
+    if not _identity_correction_can_review(actor):
+        abort(403)
+
+    case = next(
+        (item for item in IdentityCorrectionService.open_cases() if item["case_id"] == case_id),
+        None,
+    )
+    if not case or not case.get("target_user"):
+        abort(404)
+
+    permitted_ids = {
+        str(item.get("media_id"))
+        for item in case.get("evidence") or []
+        if item.get("media_id")
+    }
+    if str(media_id) not in permitted_ids:
+        abort(404)
+
+    media = Media.query.filter_by(
+        public_id=media_id,
+        module="kyc",
+        entity_id=str(case["target_user"].public_id),
+        is_deleted=False,
+    ).first_or_404()
+    if not media.storage_key:
+        abort(404)
+
+    backend = get_storage_backend()
+    if current_app.config.get("STORAGE_TYPE") == "local":
+        try:
+            response = send_file(
+                backend.get_raw(media.storage_key),
+                mimetype=media.mime_type or "application/octet-stream",
+                as_attachment=True,
+                download_name=media.original_filename or "identity-evidence",
+                max_age=0,
+            )
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        except FileNotFoundError:
+            abort(404)
+
+    # Production object storage is private. Issue a short-lived signed URL
+    # only after checking staff role, case membership and target ownership.
+    return redirect(backend.get_url(media.storage_key, expires_in=300))
