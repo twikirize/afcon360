@@ -147,7 +147,7 @@ class MobileMoneyService:
                     }
                 )
 
-                if deposit_result.get('success'):
+                if deposit_result.get('status') == 'success' or deposit_result.get('success') is True:
                     # Update audit as completed
                     AuditService.financial(
                         transaction_id=audit_transaction_id,
