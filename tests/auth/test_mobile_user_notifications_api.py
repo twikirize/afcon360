@@ -85,7 +85,7 @@ def test_user_notifications_require_user_bearer(client):
 
 
 def test_user_notification_list_returns_opaque_refs_and_shared_module_metadata(
-    client, monkeypatch
+    app, client, monkeypatch
 ):
     from app.auth import mobile_api
     from app.notifications.models import Notification
@@ -94,7 +94,8 @@ def test_user_notification_list_returns_opaque_refs_and_shared_module_metadata(
     captured = _authenticated_user(monkeypatch, user)
     rows = [_notification_row(901), _notification_row(902, "wallet")]
     query = _NotificationQuery(rows)
-    monkeypatch.setattr(Notification, "query", query)
+    with app.app_context():
+        monkeypatch.setattr(Notification, "query", query)
     monkeypatch.setattr(
         mobile_api,
         "_mobile_user_notification_unread_counts",
@@ -145,7 +146,8 @@ def test_user_notification_read_is_idempotent_and_returns_fresh_counts(
     _authenticated_user(monkeypatch, user)
     row = _notification_row(902, is_read=False)
     query = _NotificationQuery([row])
-    monkeypatch.setattr(Notification, "query", query)
+    with app.app_context():
+        monkeypatch.setattr(Notification, "query", query)
     monkeypatch.setattr(
         mobile_api,
         "_mobile_user_notification_unread_counts",
@@ -164,7 +166,7 @@ def test_user_notification_read_is_idempotent_and_returns_fresh_counts(
 
 
 def test_user_notification_mark_all_read_only_touches_unread_rows(
-    client, monkeypatch
+    app, client, monkeypatch
 ):
     from app.auth import mobile_api
     from app.notifications.models import Notification
@@ -173,7 +175,8 @@ def test_user_notification_mark_all_read_only_touches_unread_rows(
     _authenticated_user(monkeypatch, user)
     unread = _notification_row(903, is_read=False)
     query = _NotificationQuery([unread])
-    monkeypatch.setattr(Notification, "query", query)
+    with app.app_context():
+        monkeypatch.setattr(Notification, "query", query)
     monkeypatch.setattr(
         mobile_api,
         "_mobile_user_notification_unread_counts",
@@ -196,4 +199,5 @@ def test_native_notification_link_rejects_external_and_protocol_relative_urls():
     assert _safe_native_notification_link("/wallet/transactions/abc") == "/wallet/transactions/abc"
     assert _safe_native_notification_link("https://evil.example/path") is None
     assert _safe_native_notification_link("//evil.example/path") is None
+    assert _safe_native_notification_link("/wallet\\evil.example/path") is None
     assert _safe_native_notification_link("javascript:alert(1)") is None
