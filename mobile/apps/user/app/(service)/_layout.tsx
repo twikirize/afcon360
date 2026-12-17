@@ -39,6 +39,7 @@ export default function UserServiceRoutes() {
         <Stack.Screen name="settings" />
         <Stack.Screen name="delete-account" />
         <Stack.Screen name="ride-status/[reference]" />
+        <Stack.Screen name="notifications" />
       </Stack.Protected>
     </Stack>
   );
