@@ -847,7 +847,11 @@ def test_mobile_destination_suggestions_are_owner_scoped_and_not_cacheable(
     assert captured["user_id"] == user.id
     assert captured["anchor"] == {"latitude": 0.3136, "longitude": 32.5811}
     assert response.headers["Cache-Control"] == "private, no-store, max-age=0"
-    assert response.headers["Vary"] == "Authorization"
+    vary_headers = {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
+    assert "authorization" in vary_headers
 
 
 def test_mobile_destination_suggestions_reject_invalid_coordinate_pair(
