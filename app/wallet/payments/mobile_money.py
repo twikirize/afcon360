@@ -55,7 +55,7 @@ class MobileMoneyService:
 
         # STEP 2: Create audit transaction ID
         audit_transaction_id = f"DEP-{uuid.uuid4().hex[:12].upper()}"
-        provider_reference_key = str(idempotency_key or audit_transaction_id).strip()
+        provider_reference_key = str(idempotency_key or "").strip() or audit_transaction_id
         provider_request_id = f"MM{self.operator.upper()}-{uuid.uuid4().hex[:12].upper()}"
 
         # STEP 3: Create PENDING audit record BEFORE calling provider
