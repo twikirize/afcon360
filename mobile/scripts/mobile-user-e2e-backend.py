@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from mobile_e2e_audit_contracts import authenticated_request_sequence_succeeded
+
 ROOT = Path(
     os.environ.get(
         "AFCON360_E2E_BACKEND_ROOT",
@@ -1292,7 +1294,9 @@ def assert_evidence(app) -> None:
             service_api_requests[name] = statuses or ["not-requested"]
             if statuses:
                 checks[f"native service API: {name}"] = (
-                    "PASS" if all(status == 200 for status in statuses) else "FAIL"
+                    "PASS"
+                    if authenticated_request_sequence_succeeded(records, method, path)
+                    else "FAIL"
                 )
             elif required_stage in stages:
                 checks[f"native service API: {name}"] = "FAIL"

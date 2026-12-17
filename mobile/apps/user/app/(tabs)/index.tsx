@@ -1,12 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshControl, StyleSheet, Text, View, StatusBar } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedScrollHandler,
-} from 'react-native-reanimated';
+import { NativeScrollEvent, NativeSyntheticEvent, RefreshControl, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { getSelectedApiBaseUrl } from '../../src/services/api';
 import { userOfflineRepository } from '../../src/offline/repositories';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { spacing, radii } from '../../src/theme/tokens';
@@ -20,32 +15,33 @@ import {
   AdventureFeed,
 } from '../../src/components/home';
 
-const SITE = 'https://www.pamoja.space';
-
 export default function UserHome() {
   const router = useRouter();
   const { user, isOffline, lastVerifiedAt, offlineStorageError, retryRestoreSession } = useAuth();
-  const [apiBaseUrl, setApiBaseUrl] = useState(SITE);
   const [refreshing, setRefreshing] = useState(false);
+  const [serviceImagesReady, setServiceImagesReady] = useState(false);
+  const [adventureImagesReady, setAdventureImagesReady] = useState(false);
+  const adventureImagesRequested = useRef(false);
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const requestInFlight = useRef(false);
 
-  const scrollY = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      scrollY.value = event.contentOffset.y;
-    },
-  });
-
+  // Keep remote discovery-image decoding out of the initial render window.
+  // Local content and actions render immediately; service photos are enabled
+  // after a short startup grace period, and adventure photos only after scroll.
   useEffect(() => {
-    let mounted = true;
-    void getSelectedApiBaseUrl().then((url) => {
-      if (mounted) setApiBaseUrl(url);
-    }).catch(() => {
-      if (mounted) setApiBaseUrl(SITE);
-    });
-    return () => { mounted = false; };
+    const timer = setTimeout(() => setServiceImagesReady(true), 500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (
+      !adventureImagesRequested.current &&
+      event.nativeEvent.contentOffset.y >= 420
+    ) {
+      adventureImagesRequested.current = true;
+      setAdventureImagesReady(true);
+    }
   }, []);
 
   const onRefresh = useCallback(async () => {
@@ -80,9 +76,9 @@ export default function UserHome() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
-      <Animated.ScrollView
+      <ScrollView
         onScroll={onScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={64}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
           <RefreshControl
@@ -135,7 +131,7 @@ export default function UserHome() {
           onActionPress={openExplore}
         />
 
-        <HomeServiceGrid />
+        <HomeServiceGrid loadImages={serviceImagesReady} />
 
         <WalletCard />
 
@@ -146,8 +142,8 @@ export default function UserHome() {
           style={styles.adventureHeader}
         />
 
-        <AdventureFeed />
-      </Animated.ScrollView>
+        <AdventureFeed loadImages={adventureImagesReady} />
+      </ScrollView>
     </SafeAreaView>
   );
 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ImageBackground, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, ImageBackground, TextInput, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -217,7 +217,7 @@ export const HomeHeroBanner = ({
 
       <View style={styles.searchWrap}>
         <View style={styles.searchTint} />
-        <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} />
+        {Platform.OS === 'ios' ? <BlurView tint="dark" intensity={45} style={StyleSheet.absoluteFill} /> : null}
         <LinearGradient
           colors={['rgba(255, 255, 255, 0.26)', 'rgba(255, 255, 255, 0.02)'] as const}
           start={{ x: 0, y: 0 }}
