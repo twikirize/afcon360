@@ -3,7 +3,7 @@ from flask_login import current_user, login_required, logout_user
 from datetime import datetime, timezone
 from app.identity.models.user import User, Session as UserSession
 from app.profile.models import get_profile_by_user
-from app.extensions import db
+from app.extensions import db, limiter
 from app.utils.immutable_fields import filter_immutable_changes, enforce_immutability
 from app.auth.kyc_compliance import calculate_kyc_tier, get_user_limits
 from app.kyc.services import KycService
@@ -1125,15 +1125,23 @@ def _identity_correction_can_review(user):
     })
 
 
-def _identity_correction_require_step_up(actor):
+def _identity_correction_require_step_up(actor, case_id):
     """Require an enrolled authenticator and a fresh TOTP for privileged actions."""
     if not getattr(actor, "mfa_enabled", False):
+        _log_identity_correction(
+            "privileged_step_up_blocked", case_id, actor,
+            {"reason": "mfa_not_enrolled"},
+        )
         raise PermissionError(
             "Enroll an authenticator app and enable MFA before approving identity corrections."
         )
     from app.auth.routes import _verify_mfa_token
     code = (request.form.get("mfa_code") or "").strip()
     if len(code) != 6 or not code.isdigit() or not _verify_mfa_token(actor, code, backup_code=False):
+        _log_identity_correction(
+            "privileged_step_up_failed", case_id, actor,
+            {"reason": "invalid_or_missing_totp"},
+        )
         raise PermissionError("A valid current authenticator code is required for this decision.")
 
 
@@ -1247,6 +1255,7 @@ def _identity_correction_case_evidence(case, include_links=False):
 @profile_bp.route("/profile/identity-corrections", methods=["GET", "POST"], endpoint="identity_corrections")
 @login_required
 @require_fresh_user
+@limiter.limit("5 per hour", methods=["POST"])
 def identity_corrections():
     """Customer entry point for requesting corrections to locked identity data."""
     from app.profile.services.identity_correction_service import (
@@ -1288,6 +1297,13 @@ def identity_corrections():
                 case_id,
                 actor,
                 {"fields": sorted(proposed), "evidence_count": len(evidence)},
+            )
+            _notify_identity_correction(
+                profile,
+                "identity_correction_submitted",
+                "Identity correction request received",
+                "Your request to correct personal details has been received and is awaiting review. Your current verified information remains unchanged.",
+                case_id,
             )
             flash("Your identity correction request has been submitted for review.", "success")
             return redirect(url_for("profile.identity_corrections"))
@@ -1337,6 +1353,7 @@ def identity_corrections():
 )
 @login_required
 @require_fresh_user
+@limiter.limit("5 per hour")
 def identity_correction_respond(case_id):
     """Let the affected customer answer a clarification request."""
     from app.profile.services.identity_correction_service import (
@@ -1394,6 +1411,7 @@ def identity_correction_respond(case_id):
 @profile_bp.route("/admin/identity-corrections", methods=["GET", "POST"], endpoint="staff_identity_corrections")
 @login_required
 @require_fresh_user
+@limiter.limit("10 per hour", methods=["POST"])
 def staff_identity_corrections():
     """Staff case queue; admins may initiate, only Compliance/Super Admin may review."""
     from app.identity.models.user import User
@@ -1500,6 +1518,7 @@ def staff_identity_corrections():
 )
 @login_required
 @require_fresh_user
+@limiter.limit("5 per minute")
 def staff_identity_correction_action(case_id):
     """Review, clarify, reject, approve, or invoke a privileged audited override."""
     from app.profile.services.identity_correction_service import IdentityCorrectionService
@@ -1555,7 +1574,7 @@ def staff_identity_correction_action(case_id):
         elif action in {"approve", "override"}:
             if action == "override" and request.form.get("confirm_override") != "yes":
                 raise ValueError("Confirm the privileged override before applying it.")
-            _identity_correction_require_step_up(actor)
+            _identity_correction_require_step_up(actor, case_id)
             profile = IdentityCorrectionService.apply_case(
                 rows,
                 actor=actor,
