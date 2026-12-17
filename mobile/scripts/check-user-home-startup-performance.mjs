@@ -17,8 +17,8 @@ const adventures = read("src/components/home/AdventureFeed.tsx");
 const checks = {
   homeUsesNativeScrollView: home.includes("ScrollView") && home.includes("<ScrollView"),
   noUnusedReanimatedScrollWorklet: !home.includes("react-native-reanimated") && !home.includes("useSharedValue"),
-  serviceImagesWaitForInteractions: home.includes("InteractionManager.runAfterInteractions") &&
-    home.includes("setServiceImagesReady(true)") && home.includes("loadImages={serviceImagesReady}"),
+  serviceImagesDeferredAfterInitialRender: /setTimeout\(\(\) => setServiceImagesReady\(true\), 500\)/.test(home) &&
+    !home.includes("InteractionManager") && home.includes("loadImages={serviceImagesReady}"),
   adventureImagesWaitUntilScrolled: home.includes("contentOffset.y >= 420") &&
     home.includes("loadImages={adventureImagesReady}"),
   serviceGridUsesExplicitImageGate: services.includes("loadImages = true") &&
