@@ -737,6 +737,46 @@ def _event_purchase_fakes(monkeypatch, existing_by_key=None):
     return event, ticket, registration
 
 
+def test_event_ticket_refund_reuses_idempotent_wallet_credit(monkeypatch):
+    from app.audit.comprehensive_audit import AuditService
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    deposit_calls = []
+
+    class FakeWallet:
+        account_repo = SimpleNamespace(
+            get_by_user_id=lambda user_id, currency: SimpleNamespace(id="WALLET-9801")
+        )
+
+        def deposit(self, **kwargs):
+            deposit_calls.append(kwargs)
+            return {"status": "success", "transaction_id": "REFUND-TXN-9801"}
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+    monkeypatch.setattr(
+        AuditService, "financial", staticmethod(lambda **kwargs: None)
+    )
+
+    service = EventPaymentService()
+    for _ in range(2):
+        result = service._refund_payment(
+            user_id=9801,
+            amount=Decimal("50000"),
+            currency="UGX",
+            original_payment_ref="WALLET-PAYMENT-9801",
+            reason="Registration failed",
+            audit_transaction_id="TKT-STABLE-PURCHASE-KEY",
+        )
+        assert result["success"] is True
+
+    assert len(deposit_calls) == 2
+    assert deposit_calls[0]["client_request_id"] == (
+        "EVT-PAY-REFUND-TKT-STABLE-PURCHASE-KEY-9801"
+    )
+    assert deposit_calls[1]["client_request_id"] == deposit_calls[0]["client_request_id"]
+
+
 def test_event_mobile_money_purchase_debits_wallet_after_provider_deposit(monkeypatch):
     from app.events import payment_service
     from app.events.payment_service import EventPaymentService
