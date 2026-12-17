@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { InteractionManager, NativeScrollEvent, NativeSyntheticEvent, RefreshControl, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
+import { NativeScrollEvent, NativeSyntheticEvent, RefreshControl, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { userOfflineRepository } from '../../src/offline/repositories';
@@ -26,19 +26,12 @@ export default function UserHome() {
   const [query, setQuery] = useState('');
   const requestInFlight = useRef(false);
 
-  // Keep remote discovery-image decoding out of the first interactive frame.
-  // The local hero and all text/actions render immediately; service photos are
-  // enabled after native interactions settle, and adventure photos only when
-  // the user scrolls down to that section.
+  // Keep remote discovery-image decoding out of the initial render window.
+  // Local content and actions render immediately; service photos are enabled
+  // after a short startup grace period, and adventure photos only after scroll.
   useEffect(() => {
-    let frame: number | null = null;
-    const task = InteractionManager.runAfterInteractions(() => {
-      frame = requestAnimationFrame(() => setServiceImagesReady(true));
-    });
-    return () => {
-      task.cancel();
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
+    const timer = setTimeout(() => setServiceImagesReady(true), 500);
+    return () => clearTimeout(timer);
   }, []);
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
