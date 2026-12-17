@@ -213,6 +213,18 @@ document.addEventListener('DOMContentLoaded', function() {
             Enforce owner MFA
           </span>
         </label>
+        <div style="margin-top:0.75rem;">
+          <label for="current_totp_code" style="display:block;font-weight:600;color:#1a1a1a;margin-bottom:0.25rem;">
+            Current authenticator code
+          </label>
+          <input id="current_totp_code" name="current_totp_code" type="text"
+                 inputmode="numeric" autocomplete="one-time-code"
+                 maxlength="6" pattern="[0-9]{6}" placeholder="123456"
+                 style="width:100%;max-width:220px;padding:0.5rem 0.75rem;border:1px solid #d1d5db;border-radius:8px;">
+          <div style="margin-top:0.25rem;font-size:0.75rem;color:#6b7280;">
+            Enter the current 6-digit code from your authenticator app. Required if your last TOTP verification was more than five minutes ago.
+          </div>
+        </div>
         <button type="submit" class="btn btn-primary btn-sm" style="margin-top:1rem;">
           Save owner MFA policy
         </button>

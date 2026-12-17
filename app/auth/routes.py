@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse, urljoin
-from flask import (Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for,)
+from flask import (Blueprint, current_app, flash, jsonify, make_response, redirect, render_template, request, session, url_for,)
 from flask_login import current_user, login_required, login_user, logout_user
 
 from app.auth.decorators import require_role, require_fresh_user  # noqa: F401
@@ -2038,7 +2038,130 @@ def mfa_status():
     """Show MFA enrollment status without exposing authenticator secrets."""
     from app.identity.models.user import MFASecret
     mfa_secrets = MFASecret.query.filter_by(user_id=current_user.id).all()
-    return render_template('auth/mfa_status.html', mfa_secrets=mfa_secrets)
+    active_totp = next(
+        (
+            record for record in mfa_secrets
+            if record.mfa_type == 'totp' and record.is_active
+        ),
+        None,
+    )
+    backup_code_count = (
+        len(active_totp.get_backup_codes()) if active_totp is not None else 0
+    )
+    return render_template(
+        'auth/mfa_status.html',
+        mfa_secrets=mfa_secrets,
+        backup_code_count=backup_code_count,
+        new_backup_codes=None,
+        owner_backup_codes_operator_only=current_user.is_app_owner(),
+    )
+
+
+@auth_bp.route('/mfa/backup-codes/regenerate', methods=['POST'])
+@login_required
+@limiter.limit("3 per hour")
+def mfa_regenerate_backup_codes():
+    """Rotate backup codes for non-owner accounts after an inline TOTP proof."""
+    from app.identity.models.user import MFASecret
+    from app.auth.services import generate_backup_codes
+    from app.utils.audit import audit_log
+
+    if current_user.is_app_owner():
+        audit_log(
+            "owner_mfa_backup_codes_web_blocked",
+            user_id=current_user.public_id,
+            status="blocked",
+            details={"source": "web"},
+        )
+        flash(
+            "Owner backup codes are managed from the server console and cannot be regenerated from the web interface.",
+            "warning",
+        )
+        return redirect(url_for('auth.mfa_status'))
+
+    supplied_code = (request.form.get('current_totp_code') or '').strip()
+    if not supplied_code:
+        flash(
+            "For security, enter a current 6-digit authenticator-app code to regenerate backup codes.",
+            "warning",
+        )
+        return redirect(url_for('auth.mfa_status'))
+
+    if len(supplied_code) != 6 or not supplied_code.isdigit():
+        flash(
+            "The authenticator-app code is invalid or has expired. Enter the current 6-digit code and try again.",
+            "danger",
+        )
+        return redirect(url_for('auth.mfa_status'))
+
+    active_totp = MFASecret.query.filter_by(
+        user_id=current_user.id,
+        mfa_type='totp',
+        is_active=True,
+    ).first()
+    if active_totp is None:
+        flash("No active authenticator app was found for this account.", "danger")
+        return redirect(url_for('auth.mfa_status'))
+
+    import pyotp
+
+    valid_code = False
+    plaintext_secret = None
+    try:
+        plaintext_secret = active_totp.get_totp_secret()
+        valid_code = pyotp.TOTP(plaintext_secret).verify(
+            supplied_code, valid_window=1
+        )
+    except Exception:
+        current_app.logger.exception("Could not verify MFA backup-code TOTP step-up")
+
+    if not valid_code:
+        flash(
+            "The authenticator-app code is invalid or has expired. Enter the current 6-digit code and try again.",
+            "danger",
+        )
+        return redirect(url_for('auth.mfa_status'))
+
+    verified_at = datetime.now(timezone.utc)
+    try:
+        if not active_totp.totp_secret_is_encrypted:
+            active_totp.set_totp_secret(plaintext_secret)
+        active_totp.last_used = verified_at
+
+        codes, success = generate_backup_codes(current_user.public_id)
+        if not success:
+            db.session.rollback()
+            flash("No active authenticator app was found for this account.", "danger")
+            return redirect(url_for('auth.mfa_status'))
+
+        session['mfa_verified'] = True
+        session['mfa_verified_at'] = verified_at.isoformat()
+        session['mfa_verified_method'] = 'totp'
+
+        mfa_secrets = MFASecret.query.filter_by(user_id=current_user.id).all()
+        audit_log(
+            "mfa_backup_codes_regenerated",
+            user_id=current_user.public_id,
+            details={"source": "web", "count": len(codes), "method": "totp"},
+        )
+        response = make_response(
+            render_template(
+                'auth/mfa_status.html',
+                mfa_secrets=mfa_secrets,
+                backup_code_count=len(codes),
+                new_backup_codes=codes,
+                owner_backup_codes_operator_only=False,
+            )
+        )
+        response.headers['Cache-Control'] = 'no-store, private'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        return response
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Failed to regenerate MFA backup codes")
+        flash("Unable to regenerate backup codes. No change was saved.", "danger")
+        return redirect(url_for('auth.mfa_status'))
 
 
 @auth_bp.route("/mfa/<user_id>", methods=["GET", "POST"], endpoint="mfa")

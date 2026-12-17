@@ -173,6 +173,99 @@ def register_owner_commands(app):
             )
         )
 
+    @app.cli.command("owner-mfa-backup-codes")
+    @click.option(
+        "--email",
+        default=None,
+        help="Email address of the owner account.",
+    )
+    @click.option(
+        "--username",
+        default=None,
+        help="Username of the owner account.",
+    )
+    @click.option(
+        "--yes",
+        is_flag=True,
+        default=False,
+        help="Skip the confirmation prompt.",
+    )
+    def owner_mfa_backup_codes(email, username, yes):
+        """Generate new MFA backup codes for an owner account (server operator only)."""
+        from app.auth.otp_service import otp_service
+        from app.identity.models.user import MFASecret, User, UserRole
+        from app.identity.models.roles_permission import Role
+        from app.utils.audit import audit_log
+
+        if not email and not username:
+            console.print("[red]Provide --email or --username.[/red]")
+            raise SystemExit(1)
+
+        user = None
+        if email:
+            user = User.query.filter_by(email=email).first()
+        if not user and username:
+            user = User.query.filter_by(username=username).first()
+        if not user:
+            console.print("[red]No user found for the supplied identifier.[/red]")
+            raise SystemExit(1)
+
+        owner_role = Role.query.filter_by(name="owner", scope="global").first()
+        if not owner_role:
+            console.print("[red]Global owner role not found.[/red]")
+            raise SystemExit(1)
+
+        is_owner = UserRole.query.filter_by(
+            user_id=user.id, role_id=owner_role.id
+        ).first()
+        if not is_owner:
+            console.print(
+                "[red]Refusing: target account is not a platform owner.[/red]"
+            )
+            raise SystemExit(1)
+
+        factor = MFASecret.query.filter_by(
+            user_id=user.id, mfa_type="totp", is_active=True
+        ).first()
+        if not factor:
+            console.print(
+                "[red]Refusing: target owner has no active authenticator app.[/red]"
+            )
+            raise SystemExit(1)
+
+        if not yes:
+            click.confirm(
+                "This invalidates all existing backup codes for this owner. Continue?",
+                abort=True,
+            )
+
+        codes, success = otp_service.regenerate_backup_codes(user.id)
+        if not success or not codes:
+            console.print(
+                "[red]Failed to generate backup codes. No change was saved.[/red]"
+            )
+            raise SystemExit(1)
+
+        audit_log(
+            "owner_mfa_backup_codes_regenerated",
+            user_id=user.public_id,
+            details={"source": "operator_cli", "count": len(codes)},
+        )
+
+        console.print(
+            Panel(
+                "[yellow]Save these codes offline now. They are shown once and cannot be recovered from the server.[/yellow]\n"
+                "Previous backup codes no longer work.",
+                title="New owner MFA backup codes",
+                border_style="yellow",
+            )
+        )
+        for index, code in enumerate(codes, start=1):
+            console.print(f"  {index:>2}. {code}")
+        console.print(
+            "[dim]Clear this terminal after saving the codes in your offline vault.[/dim]"
+        )
+
 
 def _list_current_owners(db, Role, User, UserRole):
     """Helper - print current owner assignments."""

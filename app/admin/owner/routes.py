@@ -1726,13 +1726,62 @@ def update_owner_mfa_requirement():
         if not current_user.is_app_owner():
             flash("Only the platform owner can change the owner MFA policy.", "danger")
             return redirect(url_for('admin.owner.settings'))
-        from app.auth.security_policy import recent_owner_totp_proof
+        from app.auth.security_policy import recent_owner_totp_proof, record_totp_proof
         if not recent_owner_totp_proof(max_age_seconds=300):
-            flash(
-                "For security, verify a current authenticator-app code and save this setting within five minutes.",
-                "warning",
+            supplied_code = (request.form.get('current_totp_code') or '').strip()
+            if not supplied_code:
+                flash(
+                    "For security, enter a current 6-digit authenticator-app code to save this setting.",
+                    "warning",
+                )
+                return redirect(url_for('admin.owner.settings'))
+
+            import pyotp
+
+            active_totp = MFASecret.query.filter_by(
+                user_id=current_user.id,
+                mfa_type='totp',
+                is_active=True,
+            ).first()
+            if active_totp is None:
+                flash(
+                    "Set up an authenticator app before changing the owner MFA policy.",
+                    "danger",
+                )
+                return redirect(url_for('admin.owner.settings'))
+
+            valid_code = False
+            try:
+                plaintext_secret = active_totp.get_totp_secret()
+                if (
+                    len(supplied_code) == 6
+                    and supplied_code.isdigit()
+                    and pyotp.TOTP(plaintext_secret).verify(supplied_code, valid_window=1)
+                ):
+                    valid_code = True
+            except Exception:
+                current_app.logger.exception("Could not verify owner TOTP step-up code")
+
+            if not valid_code:
+                flash(
+                    "The authenticator-app code is invalid or has expired. Enter the current 6-digit code and try again.",
+                    "danger",
+                )
+                return redirect(url_for('admin.owner.settings'))
+
+            verified_at = datetime.now(timezone.utc)
+            if not active_totp.totp_secret_is_encrypted:
+                active_totp.set_totp_secret(plaintext_secret)
+            active_totp.last_used = verified_at
+            record_totp_proof(
+                current_user,
+                verified_at,
+                secret=plaintext_secret,
+                commit=False,
             )
-            return redirect(url_for('admin.owner.settings'))
+            session['mfa_verified'] = True
+            session['mfa_verified_at'] = verified_at.isoformat()
+            session['mfa_verified_method'] = 'totp'
 
         enabled = request.form.get('require_owner_mfa') == 'on'
 
