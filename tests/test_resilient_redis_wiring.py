@@ -553,6 +553,54 @@ def test_mobile_money_does_not_call_provider_when_intent_persistence_fails(monke
     assert provider_called == []
 
 
+def test_mobile_money_process_deposit_uses_idempotency_key_for_provider_and_ledger(
+    monkeypatch,
+):
+    from app.audit.comprehensive_audit import AuditService
+    from app.wallet.payments.mobile_money import MobileMoneyService
+
+    app = Flask(__name__)
+    provider_references = []
+    ledger_requests = []
+
+    class Wallet:
+        def get_balance(self, user_id):
+            return {"balance_home": "0"}
+
+        def deposit(self, **kwargs):
+            ledger_requests.append(kwargs)
+            return {"success": True, "transaction_id": "txn-idempotent"}
+
+    service = MobileMoneyService("mtn", "UG")
+    service.wallet_service = Wallet()
+
+    def provider_push(amount, phone_number, reference):
+        provider_references.append(reference)
+        return {"success": True, "reference": "MTN-CHECKOUT-IDEMPOTENT"}
+
+    monkeypatch.setattr(service, "_mtn_uganda_deposit", provider_push)
+    monkeypatch.setattr(
+        AuditService, "financial", staticmethod(lambda **kwargs: None)
+    )
+
+    with app.test_request_context("/wallet/deposit", method="POST"):
+        result = service.process_deposit(
+            user_id=7,
+            amount=Decimal("50000"),
+            currency="UGX",
+            phone_number="+256700000007",
+            idempotency_key="TKT-STABLE-PURCHASE-KEY",
+        )
+
+    assert result["success"] is True
+    assert provider_references == ["TKT-STABLE-PURCHASE-KEY"]
+    assert len(ledger_requests) == 1
+    assert ledger_requests[0]["client_request_id"] == "TKT-STABLE-PURCHASE-KEY"
+    assert ledger_requests[0]["external_reference"] == "MTN-CHECKOUT-IDEMPOTENT"
+    assert ledger_requests[0]["payment_method"] == "mtn_mobile_money"
+    assert ledger_requests[0]["payment_provider"] == "mtn_UG"
+
+
 def test_mobile_money_webhook_keeps_completed_intent_for_safe_replay(monkeypatch):
     from app.audit.comprehensive_audit import AuditService
     from app.wallet.payments.mobile_money import MobileMoneyService
