@@ -695,7 +695,7 @@ class _EventFirstQuery:
         return None
 
 
-def _event_purchase_fakes(monkeypatch, existing_by_key=None):
+def _event_purchase_fakes(monkeypatch, request, existing_by_key=None):
     from app.events import native_event_service, services
     from app.events.models import EventRegistration
 
@@ -728,11 +728,22 @@ def _event_purchase_fakes(monkeypatch, existing_by_key=None):
         "_registration_gate_error",
         staticmethod(lambda _event, _ticket_id: None),
     )
-    monkeypatch.setattr(
-        EventRegistration,
-        "query",
-        _EventFirstQuery(registration, existing_by_key=existing_by_key),
-        raising=False,
+    query_override = _EventFirstQuery(
+        registration, existing_by_key=existing_by_key
+    )
+    original_query_descriptor = EventRegistration.__dict__["query"]
+
+    class _StaticQueryDescriptor:
+        def __get__(self, instance, owner):
+            return query_override
+
+    type.__setattr__(
+        EventRegistration, "query", _StaticQueryDescriptor()
+    )
+    request.addfinalizer(
+        lambda: type.__setattr__(
+            EventRegistration, "query", original_query_descriptor
+        )
     )
     return event, ticket, registration
 
@@ -872,13 +883,13 @@ def test_event_mobile_money_purchase_debits_wallet_after_provider_deposit(monkey
 
 
 def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
-    client, monkeypatch
+    client, monkeypatch, request
 ):
     from app.events.payment_service import EventPaymentService
 
     user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
     _authenticated_mobile_user(monkeypatch, user)
-    event, ticket, _registration = _event_purchase_fakes(monkeypatch)
+    event, ticket, _registration = _event_purchase_fakes(monkeypatch, request)
     captured = {}
 
     def purchase(self, **kwargs):
@@ -1012,7 +1023,7 @@ def test_mobile_destination_suggestions_reject_invalid_coordinate_pair(
 
 
 def test_mobile_paid_event_mobile_money_purchase_uses_event_payment_service(
-    client, monkeypatch
+    client, monkeypatch, request
 ):
     from app.events.payment_service import EventPaymentService
 
@@ -1057,7 +1068,7 @@ def test_mobile_paid_event_mobile_money_purchase_uses_event_payment_service(
 
 
 def test_mobile_paid_event_purchase_retry_returns_existing_ticket_without_recharging(
-    client, monkeypatch
+    client, monkeypatch, request
 ):
     from app.events.payment_service import EventPaymentService
 
@@ -1071,7 +1082,7 @@ def test_mobile_paid_event_purchase_retry_returns_existing_ticket_without_rechar
     )
     user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
     _authenticated_mobile_user(monkeypatch, user)
-    _event_purchase_fakes(monkeypatch, existing_by_key=existing)
+    _event_purchase_fakes(monkeypatch, request, existing_by_key=existing)
 
     def must_not_charge(self, **kwargs):
         raise AssertionError("A retry with the same idempotency key must not charge again")
