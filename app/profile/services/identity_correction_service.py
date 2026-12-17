@@ -491,11 +491,13 @@ class IdentityCorrectionService:
 
     @staticmethod
     def open_cases(limit: int = 300) -> list[dict]:
+        # Load every row for open cases before applying the presentation
+        # limit. Limiting field rows first could truncate a multi-field case at
+        # a page boundary and lead a reviewer to approve only part of it.
         rows = (
             ProfileChangeRequest.query
             .filter(ProfileChangeRequest.status.in_(OPEN_STATUSES))
             .order_by(ProfileChangeRequest.created_at.desc())
-            .limit(limit)
             .all()
         )
         grouped = {}
@@ -509,7 +511,11 @@ class IdentityCorrectionService:
                 cases.append(IdentityCorrectionService.case_view(case_rows))
             except ValueError:
                 continue
-        return sorted(cases, key=lambda item: item["rows"][0].created_at or datetime.min, reverse=True)
+        return sorted(
+            cases,
+            key=lambda item: item["rows"][0].created_at or datetime.min,
+            reverse=True,
+        )[:max(1, int(limit))]
 
     @staticmethod
     def request_clarification(
