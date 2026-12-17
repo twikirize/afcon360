@@ -270,9 +270,11 @@ def _case_external_reference(rows: list[ProfileChangeRequest]) -> str | None:
 def _case_verified_kyc_reference(rows: list[ProfileChangeRequest]) -> dict | None:
     for row in rows:
         for entry in row.audit_trail or []:
-            if not isinstance(entry, dict) or entry.get("action") != "case_submitted":
+            if not isinstance(entry, dict):
                 continue
             reference = entry.get("verified_kyc_reference")
+            if not reference:
+                reference = (entry.get("details") or {}).get("verified_kyc_reference")
             if isinstance(reference, dict):
                 return dict(reference)
     return None
@@ -522,8 +524,12 @@ class IdentityCorrectionService:
         if len(message) < 8:
             raise ValueError("A clarification question is required.")
         case_id = _case_id_for_row(rows[0]) if rows else None
-        if not case_id or any(row.status not in OPEN_STATUSES for row in rows):
-            raise ValueError("This case is no longer awaiting review.")
+        if (
+            not case_id
+            or any(_case_id_for_row(row) != case_id for row in rows)
+            or any(row.status not in OPEN_STATUSES for row in rows)
+        ):
+            raise ValueError("This case is no longer awaiting review or contains inconsistent rows.")
         for row in rows:
             row.status = "clarification"
             _case_event(row, "clarification_requested", actor.id, case_id=case_id, notes=message)
@@ -628,6 +634,8 @@ class IdentityCorrectionService:
             raise ValueError("A privileged override requires a detailed justification (at least 20 characters).")
 
         case_id = _case_id_for_row(rows[0])
+        if not case_id or any(_case_id_for_row(row) != case_id for row in rows):
+            raise ValueError("The correction case contains inconsistent field records.")
         external_reference = _case_external_reference(rows)
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
         if not profile:
