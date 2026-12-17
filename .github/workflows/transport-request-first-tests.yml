@@ -296,6 +296,8 @@ jobs:
           app/auth/services.py
           app/identity/models/user.py
           app/profile/routes.py
+          app/profile/services/identity_correction_service.py
+          tests/test_identity_correction_workflow.py
           app/utils/security.py
           app/admin/owner/routes.py
           app/models/system_config.py
@@ -348,6 +350,15 @@ jobs:
               "base.html",
               "transport/driver/base.html",
               "components/workspace_context_switcher.html",
+              "profile/identity_corrections.html",
+              "profile/edit.html",
+              "profile/edit_pane.html",
+              "profile/account.html",
+              "admin/identity_corrections.html",
+              "admin/view_user.html",
+              "admin/dashboard.html",
+              "super_admin_dashboard.html",
+              "compliance/dashboard.html",
           )
           env = Environment(
               loader=FileSystemLoader("templates"),
@@ -522,6 +533,7 @@ jobs:
               tests/notifications/test_scheduled_notification_delivery.py
               tests/notifications/test_models.py
               tests/test_notification_idempotency.py
+              tests/test_identity_correction_workflow.py
               tests/test_resilient_redis_wiring.py
               tests/notifications/test_sms_service_adapter.py
               tests/notifications/test_shared_email_configuration.py
