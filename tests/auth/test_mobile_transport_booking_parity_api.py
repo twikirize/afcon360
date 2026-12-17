@@ -1029,7 +1029,7 @@ def test_mobile_paid_event_mobile_money_purchase_uses_event_payment_service(
 
     user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
     _authenticated_mobile_user(monkeypatch, user)
-    event, ticket, _registration = _event_purchase_fakes(monkeypatch)
+    event, ticket, _registration = _event_purchase_fakes(monkeypatch, request)
     captured = {}
 
     def purchase(self, **kwargs):
