@@ -76,7 +76,7 @@ def test_mobile_user_notifications_are_scoped_redacted_and_report_module_counts(
             user_id, module="transport", subject="Ride update", is_read=True
         )
         _create_notification(
-            user_id, module="events", subject="Another rider's event"
+            user_id, module="events", subject="Another rider's event", is_read=True
         )
         _create_notification(
             user_id, module="wallet", subject="Hidden deleted item", is_deleted=True
@@ -95,8 +95,8 @@ def test_mobile_user_notifications_are_scoped_redacted_and_report_module_counts(
     assert calls["expected_client"] == "user"
     body = response.get_json()
     data = body["data"]
-    assert data["total"] == 2
-    assert data["count"] == 2
+    assert data["total"] == 3
+    assert data["count"] == 3
     assert data["unread_count"] == 1
     assert data["unread_by_module"] == {"wallet": 1}
     assert "Private other-user item" not in response.get_data(as_text=True)
