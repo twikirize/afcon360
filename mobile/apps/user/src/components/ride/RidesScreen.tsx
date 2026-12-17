@@ -17,8 +17,8 @@ import {
   PamojaScreen as AppScreen,
   PamojaSectionTitle as SectionTitle,
   PamojaStatusPill as StatusPill,
-  palette,
-} from "@afcon360/mobile-ui";
+} from "../PamojaScreen";
+import { palette } from "@afcon360/mobile-ui";
 import { useAuth } from "../../auth/AuthProvider";
 import { SignInScreen } from "../../auth/SignInScreen";
 import { authClient } from "../../services/api";
