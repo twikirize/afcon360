@@ -67,9 +67,9 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
 
 
 def test_requester_cannot_approve_own_identity_correction(app, test_user):
-    _, profile_id = _attach_verified_profile(app, test_user)
+    public_id, profile_id = _attach_verified_profile(app, test_user)
     with app.app_context():
-        actor = User.query.filter_by(public_id=test_user.public_id).first()
+        actor = User.query.filter_by(public_id=public_id).first()
         profile = db.session.get(UserProfile, profile_id)
         case_id = IdentityCorrectionService.create_case(
             profile=profile,
@@ -91,9 +91,9 @@ def test_requester_cannot_approve_own_identity_correction(app, test_user):
 
 
 def test_only_super_admin_or_compliance_can_apply_a_correction(app, test_user):
-    _, profile_id = _attach_verified_profile(app, test_user)
+    public_id, profile_id = _attach_verified_profile(app, test_user)
     with app.app_context():
-        actor = User.query.filter_by(public_id=test_user.public_id).first()
+        actor = User.query.filter_by(public_id=public_id).first()
         profile = db.session.get(UserProfile, profile_id)
         case_id = IdentityCorrectionService.create_case(
             profile=profile,
@@ -116,9 +116,9 @@ def test_only_super_admin_or_compliance_can_apply_a_correction(app, test_user):
 
 
 def test_super_admin_correction_applies_exact_values_and_keeps_verified_lock(app, test_user):
-    _, profile_id = _attach_verified_profile(app, test_user)
+    public_id, profile_id = _attach_verified_profile(app, test_user)
     with app.app_context():
-        actor = User.query.filter_by(public_id=test_user.public_id).first()
+        actor = User.query.filter_by(public_id=public_id).first()
         profile = db.session.get(UserProfile, profile_id)
         case_id = IdentityCorrectionService.create_case(
             profile=profile,
