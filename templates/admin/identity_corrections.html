@@ -66,14 +66,6 @@
             <label><input type="checkbox" name="fields" value="nationality"> Nationality</label>
             <input type="text" name="new_nationality" maxlength="64" placeholder="Correct nationality">
           </div>
-          <div class="review-field">
-            <label><input type="checkbox" name="fields" value="id_type"> Identification document type</label>
-            <select name="new_id_type"><option value="">Select document type</option>{% for option in id_type_options %}<option value="{{ option }}">{{ option|replace('_',' ')|title }}</option>{% endfor %}</select>
-          </div>
-          <div class="review-field">
-            <label><input type="checkbox" name="fields" value="id_number"> Identification document number</label>
-            <input type="text" name="new_id_number" maxlength="64" placeholder="Correct document number">
-          </div>
         </div>
         <div class="review-field" style="margin-top:1rem;">
           <label for="initiation_reason">Reason for opening this case</label>
@@ -122,7 +114,7 @@
                   <div class="review-muted">
                     {{ item.filename or 'Supporting document' }}
                     {% if item.review_url %} · <a href="{{ item.review_url }}" target="_blank" rel="noopener">Open evidence</a>{% endif %}
-                    {% if item.media_id %} · Reference {{ item.media_id }}{% endif %}
+                    {% if item.media_id %} · <a href="{{ url_for('profile.staff_identity_correction_evidence', case_id=case.case_id, media_id=item.media_id) }}" target="_blank" rel="noopener">Open securely</a>{% endif %}
                   </div>
                 {% endfor %}
               </div>
