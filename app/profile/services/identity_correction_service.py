@@ -339,6 +339,22 @@ class IdentityCorrectionService:
         }
 
     @staticmethod
+    def case_for_review(case_id: str) -> dict | None:
+        """Resolve a case by its opaque case reference, including closed history."""
+        rows = (
+            ProfileChangeRequest.query
+            .order_by(ProfileChangeRequest.created_at.desc())
+            .all()
+        )
+        matched = [row for row in rows if _case_id_for_row(row) == str(case_id)]
+        if not matched:
+            return None
+        try:
+            return IdentityCorrectionService.case_view(matched)
+        except ValueError:
+            return None
+
+    @staticmethod
     def open_cases(limit: int = 300) -> list[dict]:
         rows = (
             ProfileChangeRequest.query
