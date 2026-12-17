@@ -282,8 +282,6 @@ def main(argv: list[str] | None = None) -> int:
             passphrase = _prompt_passphrase(confirm=False)
             secrets = read_vault_file(Path(args.vault), passphrase)
             print(f"Vault verified: {len(secrets)} secret key(s)")
-            for name in sorted(secrets):
-                print(name)
         return 0
     except VaultError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

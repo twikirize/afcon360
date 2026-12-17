@@ -304,7 +304,7 @@ python scripts/security/secret_vault.py export \
 - The output is written atomically with owner-only permissions where supported; it
   refuses to write inside the repository and refuses to overwrite an existing vault.
 - PostgreSQL password keys are excluded, and password-bearing URLs are refused.
-- Verify only the key count/names:
+- Verify only the key count (key names and values are not printed):
 
 ```bash
 python scripts/security/secret_vault.py verify \

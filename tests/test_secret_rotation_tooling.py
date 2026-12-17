@@ -140,8 +140,9 @@ def test_vault_cli_export_and_verify_never_print_values(tmp_path, monkeypatch, c
     rc = secret_vault.main(["verify", "--vault", str(vault_file)])
     verify_output = capsys.readouterr()
     assert rc == 0
-    assert "ENCRYPTION_KEY" in verify_output.out
-    assert "SECRET_KEY" in verify_output.out
+    assert "Vault verified: 2 secret key(s)" in verify_output.out
+    assert "ENCRYPTION_KEY" not in verify_output.out
+    assert "SECRET_KEY" not in verify_output.out
     assert "DB_PASS" not in verify_output.out
     assert "do-not-print-encryption" not in verify_output.out
     assert "do-not-print-secret" not in verify_output.out
