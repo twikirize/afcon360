@@ -483,7 +483,7 @@ export default function NotificationsScreen() {
               ) : null}
             </View>
           }
-          ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.footerLoader} color={colors.brand.green} /> : null}
+          ListFooterComponent={loadingMore ? <ActivityIndicator style={styles.footerLoader} color={colors.brand.green} /> : undefined}
         />
       )}
 
