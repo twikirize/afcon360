@@ -29,7 +29,7 @@ def _attach_verified_profile(app, user, *, full_name="Nabirye Amina", dob=date(1
 
 
 def test_verified_customer_can_open_a_multi_field_correction_case(app, authenticated_client, test_user):
-    public_id, profile_id = _attach_verified_profile(app, test_user)
+    _, profile_id = _attach_verified_profile(app, test_user)
 
     response = authenticated_client.get("/profile/identity-corrections")
     assert response.status_code == 200
