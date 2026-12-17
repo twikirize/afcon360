@@ -32,10 +32,9 @@ class LocalStorageBackend(StorageBackend):
 
         Media keys may contain normal nested POSIX path components (for
         example, kyc/<user-uuid>/raw/document.pdf), but may never select an
-        absolute path, a parent directory, a Windows drive/UNC path, or a
-        symlink. Path.resolve canonicalizes existing filesystem links before
-        the containment check, while the explicit component check also
-        rejects links that happen to point back inside the media root.
+        absolute path, a parent directory, a Windows drive/UNC path, or a symlink
+        that resolves outside the media root. Canonicalization also ensures
+        later operations use the contained target rather than the raw key.
         """
         if (
             not isinstance(storage_key, str)
