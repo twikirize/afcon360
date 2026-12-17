@@ -32,7 +32,7 @@ def _attach_verified_profile(app, user, *, full_name="Nabirye Amina", dob=date(1
             record_type="identity_correction_test",
             id_number="TEST-IDENTITY-REFERENCE",
             status="verified",
-            verification_id=evidence_reference,
+            reference_code=evidence_reference,
             document_url="private://identity-correction-test-evidence",
             raw_response={"fixture": "approved evidence"},
         ))
