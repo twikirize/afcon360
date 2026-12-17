@@ -1807,10 +1807,10 @@ class Rating(TransportBase):
 
     @property
     def requires_safety_review(self):
-        """Check if rating requires safety review"""
+        """Check safety concern state; an omitted optional score is not a concern."""
         return (
                 self.safety_concern_reported or
-                self.safety_rating <= 2 or
+                (self.safety_rating is not None and self.safety_rating <= 2) or
                 not self.felt_safe
         )
 
