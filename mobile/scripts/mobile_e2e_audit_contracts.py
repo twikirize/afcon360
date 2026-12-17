@@ -64,8 +64,13 @@ def authenticated_request_sequence_succeeded(
         if retry is None:
             return False
 
-        retry_index, _ = retry
-        while cursor < len(target) and target[cursor][0] <= retry_index:
-            cursor += 1
+        retry_index, retry_record = retry
+        if (
+            cursor + 1 >= len(target)
+            or target[cursor + 1][0] != retry_index
+            or target[cursor + 1][1][0] != 200
+        ):
+            return False
+        cursor += 2
 
     return True
