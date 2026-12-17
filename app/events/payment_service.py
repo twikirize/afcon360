@@ -213,7 +213,7 @@ class EventPaymentService:
                         ticket_type.id, expected_registrations, event_id=ticket_type.event_id
                     )
                 except ReservationInventoryError as exc:
-                    if not is_free_purchase and payment_method == "wallet":
+                    if not is_free_purchase and payment_method in {"wallet", "mobile_money"}:
                         self._refund_payment(
                             user_id=user_id,
                             amount=total_price,
@@ -267,7 +267,7 @@ class EventPaymentService:
 
                 # Compensating refund for wallet payment.
                 refund_result = None
-                if payment_method == "wallet":
+                if payment_method in {"wallet", "mobile_money"}:
                     refund_result = self._refund_payment(
                         user_id=user_id,
                         amount=total_price,
@@ -305,15 +305,13 @@ class EventPaymentService:
     ) -> Dict:
         """Refund a failed ticket purchase with a compensating wallet deposit."""
         try:
-            import time
-
             wallet_service = WalletService()
             account = wallet_service.account_repo.get_by_user_id(user_id, currency)
             if not account:
                 return {"success": False, "error": "Wallet account not found"}
 
-            client_request_id = f"EVT-PAY-REFUND-{audit_transaction_id}-{user_id}-{int(time.time())}"
-            wallet_service.deposit(
+            client_request_id = f"EVT-PAY-REFUND-{audit_transaction_id}-{user_id}"
+            refund_result = wallet_service.deposit(
                 account_id=str(account.id),
                 amount=amount,
                 currency=currency,
@@ -324,6 +322,11 @@ class EventPaymentService:
                     "audit_transaction_id": audit_transaction_id
                 }
             )
+            if refund_result.get("status") != "success" and refund_result.get("success") is not True:
+                return {
+                    "success": False,
+                    "error": refund_result.get("error") or "Wallet refund was not completed",
+                }
 
             AuditService.financial(
                 transaction_id=audit_transaction_id,
@@ -349,7 +352,9 @@ class EventPaymentService:
         user_id: int,
         amount: Decimal,
         currency: str,
-        audit_transaction_id: str
+        audit_transaction_id: str,
+        payment_method: str = "wallet",
+        payment_provider: str = "afcon360_wallet",
     ) -> Dict:
         """Process payment using wallet system."""
         try:
@@ -372,8 +377,8 @@ class EventPaymentService:
                 status="pending",
                 from_user_id=user_id,
                 from_balance_before=float(balance),
-                payment_method="wallet",
-                payment_provider="afcon360_wallet",
+                payment_method=payment_method,
+                payment_provider=payment_provider,
                 ip_address=request.remote_addr if request else None,
                 user_agent=request.user_agent.string if request else None,
                 metadata={
@@ -388,6 +393,8 @@ class EventPaymentService:
                 amount=amount,
                 currency=currency,
                 client_request_id=client_request_id,
+                payment_method=payment_method,
+                payment_provider=payment_provider,
                 metadata={"event_ticket_purchase": True, "reference": payment_reference, "audit_transaction_id": audit_transaction_id}
             )
 
@@ -400,8 +407,8 @@ class EventPaymentService:
                     status="failed",
                     from_user_id=user_id,
                     from_balance_before=float(balance),
-                    payment_method="wallet",
-                    payment_provider="afcon360_wallet",
+                    payment_method=payment_method,
+                    payment_provider=payment_provider,
                     ip_address=request.remote_addr if request else None,
                     user_agent=request.user_agent.string if request else None,
                     metadata={"error": debit_result.get("error")}
@@ -418,8 +425,8 @@ class EventPaymentService:
                 from_user_id=user_id,
                 from_balance_before=float(balance),
                 from_balance_after=float(new_balance),
-                payment_method="wallet",
-                payment_provider="afcon360_wallet",
+                payment_method=payment_method,
+                payment_provider=payment_provider,
                 ip_address=request.remote_addr if request else None,
                 user_agent=request.user_agent.string if request else None,
                 metadata={"payment_reference": payment_reference}
@@ -450,20 +457,41 @@ class EventPaymentService:
             if not country:
                 return {"success": False, "error": "Unsupported currency for mobile money"}
 
-            mobile_service = MobileMoneyService(operator, country)
+            # The existing MobileMoneyService deposit flow credits the user's
+            # wallet. Verify that a wallet exists before initiating a provider
+            # charge, then debit that credited amount as the event settlement.
+            wallet_service = WalletService()
+            account = wallet_service.account_repo.get_by_user_id(user_id, currency)
+            if not account:
+                return {"success": False, "error": f"No wallet found for {currency}"}
 
+            mobile_service = MobileMoneyService(operator, country)
             deposit_result = mobile_service.process_deposit(
                 user_id, amount, currency, phone, audit_transaction_id
             )
-
-            if deposit_result.get("success"):
-                return {
-                    "success": True,
-                    "payment_reference": deposit_result.get("provider_reference"),
-                    "amount": float(amount)
-                }
-            else:
+            if not deposit_result.get("success"):
                 return deposit_result
+
+            settlement_result = self._process_wallet_payment(
+                user_id,
+                amount,
+                currency,
+                audit_transaction_id,
+                payment_method="mobile_money",
+                payment_provider=f"{operator}_{country}",
+            )
+            if settlement_result.get("success"):
+                settlement_result["mobile_money_provider_reference"] = (
+                    deposit_result.get("provider_reference")
+                )
+            else:
+                # The provider deposit has reached the wallet, so a failed
+                # event debit leaves the funds available in the user's wallet.
+                settlement_result["error"] = (
+                    "Mobile Money was received into your wallet, but the event "
+                    "payment could not be completed. The funds remain in your wallet."
+                )
+            return settlement_result
 
         except Exception as e:
             logger.error(f"Mobile money payment error: {e}")
