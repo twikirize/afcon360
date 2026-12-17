@@ -1410,6 +1410,7 @@ def staff_identity_corrections():
             flash("The correction case could not be opened.", "danger")
 
     cases = IdentityCorrectionService.open_cases()
+    prefill_target_public_id = (request.args.get("user_public_id") or "").strip()
     for case in cases:
         case["evidence"] = _identity_correction_case_evidence(case, include_links=True)
     return render_template(
@@ -1417,6 +1418,7 @@ def staff_identity_corrections():
         cases=cases,
         field_labels=FIELD_LABELS,
         can_review=_identity_correction_can_review(current_user),
+        prefill_target_public_id=prefill_target_public_id,
         gender_options=__import__("app.utils.enums", fromlist=["Gender"]).Gender.values(),
         id_type_options=__import__("app.utils.enums", fromlist=["IDType"]).IDType.values(),
     )
