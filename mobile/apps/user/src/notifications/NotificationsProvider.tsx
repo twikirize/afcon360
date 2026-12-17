@@ -26,11 +26,13 @@ const EMPTY_COUNTS: NotificationUnreadCounts = {
   unread_by_module: {},
 };
 
+type OwnedCounts = NotificationUnreadCounts & { owner: string | null };
+
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const { user, isOffline } = useAuth();
-  const [counts, setCounts] = useState<NotificationUnreadCounts>(EMPTY_COUNTS);
+  const [counts, setCounts] = useState<OwnedCounts>({ ...EMPTY_COUNTS, owner: null });
   const requestInFlight = useRef(false);
 
   const refreshUnreadCounts = useCallback(async () => {
@@ -38,7 +40,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     requestInFlight.current = true;
     try {
       const next = await fetchUserNotificationUnreadCounts();
-      setCounts(next);
+      setCounts({ ...next, owner: user.public_id });
     } catch {
       // Retain the last known badge during outages. The next foreground poll
       // retries without interrupting ride, wallet, or Account workflows.
@@ -49,7 +51,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!user?.public_id) {
-      setCounts(EMPTY_COUNTS);
+      setCounts({ ...EMPTY_COUNTS, owner: null });
       return;
     }
     if (isOffline) return;
@@ -67,11 +69,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     };
   }, [user?.public_id, isOffline, refreshUnreadCounts]);
 
+  // Never render a previous account's badge while a different account is
+  // signing in and before its first unread-count response arrives.
+  const visibleCounts = counts.owner === user?.public_id ? counts : EMPTY_COUNTS;
   const value = useMemo<NotificationsContextValue>(() => ({
-    unreadCount: counts.unread_count,
-    unreadByModule: counts.unread_by_module,
+    unreadCount: visibleCounts.unread_count,
+    unreadByModule: visibleCounts.unread_by_module,
     refreshUnreadCounts,
-  }), [counts, refreshUnreadCounts]);
+  }), [visibleCounts, refreshUnreadCounts]);
 
   return (
     <NotificationsContext.Provider value={value}>
