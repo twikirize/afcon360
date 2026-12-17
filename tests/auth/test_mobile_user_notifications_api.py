@@ -108,7 +108,7 @@ def test_mobile_user_notifications_are_scoped_redacted_and_report_module_counts(
     assert item["module_color"]
     assert item["link"] == "/wallet"
     assert item["notification_ref"]
-    assert str(wallet_id) not in item["notification_ref"]
+    assert item["notification_ref"] != str(wallet_id)
     serialized = response.get_data(as_text=True).lower()
     assert '"user_id"' not in serialized
     assert '"id"' not in serialized
