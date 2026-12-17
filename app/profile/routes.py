@@ -1111,12 +1111,6 @@ def _identity_correction_roles(user):
     return roles
 
 
-def _identity_correction_can_initiate(user):
-    return bool(_identity_correction_roles(user) & {
-        "admin", "super_admin", "compliance_officer"
-    })
-
-
 def _identity_correction_can_review(user):
     # Deliberately narrower than admin_required: only these two roles can
     # authorize or invoke the privileged correction path.
@@ -1240,22 +1234,6 @@ def _identity_correction_form_values():
     return proposed
 
 
-def _identity_correction_case_evidence(case, include_links=False):
-    evidence = list(case.get("evidence") or [])
-    if not include_links or not evidence:
-        return evidence
-    try:
-        from app.media.models import Media
-        from app.media.service import MediaService
-        for item in evidence:
-            media = Media.query.filter_by(public_id=item.get("media_id")).first()
-            if media and not getattr(media, "is_deleted", False):
-                item["review_url"] = MediaService.get_original_url(media)
-    except Exception:
-        current_app.logger.warning("Could not resolve correction evidence links", exc_info=True)
-    return evidence
-
-
 @profile_bp.route("/profile/identity-corrections", methods=["GET", "POST"], endpoint="identity_corrections")
 @login_required
 @require_fresh_user
@@ -1346,7 +1324,6 @@ def identity_corrections():
         cases=cases,
         field_labels=FIELD_LABELS,
         gender_options=__import__("app.utils.enums", fromlist=["Gender"]).Gender.values(),
-        id_type_options=__import__("app.utils.enums", fromlist=["IDType"]).IDType.values(),
     )
 
 
@@ -1419,7 +1396,6 @@ def identity_correction_respond(case_id):
 def staff_identity_corrections():
     """Staff case queue; admins may initiate, only Compliance/Super Admin may review."""
     from app.identity.models.user import User
-    from app.profile.models import UserProfile
     from app.profile.services.identity_correction_service import (
         IdentityCorrectionService,
         FIELD_LABELS,
