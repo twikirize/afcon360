@@ -1,3 +1,4 @@
-// Rides opens the rider's own trip and booking history. The dashboard
-// contains an explicit "Book a ride" action for the existing booking flow.
-export { default } from "../(tabs)/activity";
+import { RidesScreen } from "../../src/components/ride/RidesScreen";
+
+// Dashboard → Rides is the native counterpart of the PWA's My Trips pane.
+export default RidesScreen;
