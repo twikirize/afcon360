@@ -1628,10 +1628,7 @@ def staff_identity_correction_evidence(case_id, media_id):
     if not _identity_correction_can_review(actor):
         abort(403)
 
-    case = next(
-        (item for item in IdentityCorrectionService.open_cases() if item["case_id"] == case_id),
-        None,
-    )
+    case = IdentityCorrectionService.case_for_review(case_id)
     if not case or not case.get("target_user"):
         abort(404)
 
