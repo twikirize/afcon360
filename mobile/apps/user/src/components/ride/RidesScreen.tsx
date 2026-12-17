@@ -22,7 +22,7 @@ import { palette } from "@afcon360/mobile-ui";
 import { useAuth } from "../../auth/AuthProvider";
 import { SignInScreen } from "../../auth/SignInScreen";
 import { authClient } from "../../services/api";
-import { formatTripAmount, formatTripDateTime } from "../ride/utils";
+import { formatTripAmount, formatTripDateTime } from "./utils";
 
 type RiderTrip = {
   request_id: string;
@@ -262,7 +262,9 @@ export function RidesScreen() {
 
       {error ? (
         <Panel>
-          <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {items.length > 0 ? "Could not refresh your trips. Your last loaded results are still shown." : error}
+          </Text>
           <ActionButton label="Try again" onPress={() => void load()} />
         </Panel>
       ) : null}
@@ -288,7 +290,7 @@ export function RidesScreen() {
         </Panel>
       ) : null}
 
-      {!loading && !error && filteredItems.length > 0 ? (
+      {items.length > 0 && filteredItems.length > 0 ? (
         <>
           <Panel>
             <SectionTitle>Upcoming</SectionTitle>
