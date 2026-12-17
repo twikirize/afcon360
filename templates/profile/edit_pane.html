@@ -148,7 +148,7 @@
                    value="{{ profile.full_name or '' if profile else '' }}"
                    {% if is_verified %}readonly aria-disabled="true"{% endif %}>
             {% if is_verified %}
-              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Contact support to dispute.</div>
+              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Need a correction? Use the secure correction request below.</div>
             {% endif %}
           </div>
 
@@ -164,7 +164,7 @@
                    value="{{ profile.date_of_birth.isoformat() if profile and profile.date_of_birth else '' }}"
                    {% if is_verified %}readonly aria-disabled="true"{% endif %}>
             {% if is_verified %}
-              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Contact support to dispute.</div>
+              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Need a correction? Use the secure correction request below.</div>
             {% endif %}
           </div>
           {% if is_verified %}
@@ -204,7 +204,7 @@
                    value="{{ profile.nationality or '' if profile else '' }}"
                    {% if is_verified %}readonly aria-disabled="true"{% endif %}>
             {% if is_verified %}
-              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Contact support to dispute.</div>
+              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Need a correction? Use the secure correction request below.</div>
             {% endif %}
           </div>
         </div>
