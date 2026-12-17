@@ -54,7 +54,7 @@ export const HomeHeader = () => {
         {user ? (
           <TouchableOpacity
             style={styles.iconButton}
-            onPress={() => router.push("/notifications" as never)}
+            onPress={() => router.push("/(service)/notifications" as never)}
             accessibilityRole="button"
             accessibilityLabel={unreadCount > 0 ? "Notifications, " + unreadCount + " unread" : "Notifications"}
             accessibilityHint="Opens your Pamoja notification inbox"

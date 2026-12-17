@@ -14,10 +14,10 @@ import {
 import { MaterialIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useAuth } from "../src/auth/AuthProvider";
-import { useNotifications } from "../src/auth/NotificationProvider";
-import { NativeNotification, notificationClient } from "../src/services/notifications";
-import { colors, radii, shadows, spacing } from "../src/theme/tokens";
+import { useAuth } from "../../src/auth/AuthProvider";
+import { useNotifications } from "../../src/auth/NotificationProvider";
+import { NativeNotification, notificationClient } from "../../src/services/notifications";
+import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
 
 const PAGE_SIZE = 30;
 type Filter = "all" | "unread";
@@ -103,7 +103,7 @@ function formatDate(value: string | null): string {
 function nativeDestination(item: NativeNotification): string | null {
   const path = (item.link ?? "").split("?")[0].replace(/\/+$/, "").toLowerCase();
   if (path === "/user/dashboard" || path === "/dashboard") return "/(tabs)";
-  if (path === "/notifications") return "/notifications";
+  if (path === "/notifications") return null;
   if (path.startsWith("/wallet")) return "/(tabs)/wallet";
   if (path.startsWith("/transport/rides") || path.startsWith("/transport/bookings")) return "/(tabs)/activity";
   if (path.startsWith("/events") || path.startsWith("/tournament")) return "/(service)/events";
