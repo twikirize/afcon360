@@ -42,7 +42,8 @@ class EventPaymentService:
         create_primary_for_payer: bool = True,
         group_booking_id: Optional[str] = None,
         group_label: Optional[str] = None,
-        unit_price_override: Optional[Decimal] = None
+        unit_price_override: Optional[Decimal] = None,
+        idempotency_key: Optional[str] = None,
     ) -> Dict:
         """
         Process ticket purchase with payment integration.
@@ -93,8 +94,26 @@ class EventPaymentService:
             unit_price = unit_price_override if unit_price_override is not None else Decimal(str(ticket_type.price))
             total_price = unit_price * expected_registrations
 
-            # Create audit transaction ID
-            audit_transaction_id = f"TKT-{uuid.uuid4().hex[:12].upper()}"
+            # Derive a stable provider/wallet request reference when the caller
+            # supplies an idempotency key. Scope it to the owner and purchase
+            # parameters so retries of the same operation reuse the same key.
+            if idempotency_key:
+                import hashlib
+                idempotency_scope = "|".join((
+                    str(user_id),
+                    str(event_id),
+                    str(ticket_type_id),
+                    str(quantity),
+                    str(payment_method or "wallet").strip().lower(),
+                    str(mobile_money_operator or "").strip().lower(),
+                    str(idempotency_key).strip(),
+                ))
+                stable_suffix = hashlib.sha256(
+                    idempotency_scope.encode("utf-8")
+                ).hexdigest()[:12].upper()
+                audit_transaction_id = f"TKT-{stable_suffix}"
+            else:
+                audit_transaction_id = f"TKT-{uuid.uuid4().hex[:12].upper()}"
 
             # Check capacity using correct remaining seats interpretation.
             if ticket_type.capacity and ticket_type.capacity > 0:
