@@ -348,6 +348,9 @@ export default function NotificationsScreen() {
           title="Notifications."
           description="Updates from your rides, stays, events, wallet and the wider Pamoja community."
         />
+        <Text style={styles.websiteHint}>
+          External notification links open in the secure browser.
+        </Text>
 
         <PamojaPanel style={styles.summaryPanel}>
           <View style={styles.summaryCopy}>
@@ -570,6 +573,13 @@ const styles = StyleSheet.create({
   },
   topBarTitle: { color: palette.ink, fontSize: 13, fontWeight: "900" },
   topBarSpacer: { flex: 1 },
+  websiteHint: {
+    color: palette.muted,
+    fontSize: 10,
+    lineHeight: 15,
+    marginTop: -8,
+    marginBottom: 2,
+  },
   summaryPanel: {
     flexDirection: "row", alignItems: "center",
     justifyContent: "space-between", gap: 10,
