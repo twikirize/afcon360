@@ -115,6 +115,17 @@ class EventPaymentService:
             else:
                 audit_transaction_id = f"TKT-{uuid.uuid4().hex[:12].upper()}"
 
+            if idempotency_key and self._purchase_was_compensated(
+                user_id, audit_transaction_id
+            ):
+                return {
+                    "success": False,
+                    "error": (
+                        "This purchase request was already returned to your wallet. "
+                        "Start a new purchase with a new request key."
+                    ),
+                }
+
             # Check capacity using correct remaining seats interpretation.
             if ticket_type.capacity and ticket_type.capacity > 0:
                 available = (
@@ -317,6 +328,22 @@ class EventPaymentService:
             db.session.rollback()
             logger.error(f"Error processing ticket purchase: {e}")
             return {"success": False, "error": str(e)}
+
+    @staticmethod
+    def _purchase_was_compensated(user_id: int, audit_transaction_id: str) -> bool:
+        """Reject reuse of a purchase key after its wallet refund has completed."""
+        from app.wallet.models.transaction import TransactionStatus
+
+        refund_request_id = f"EVT-PAY-REFUND-{audit_transaction_id}-{user_id}"
+        refund_transaction = WalletService().tx_repo.get_by_client_request_id(
+            refund_request_id
+        )
+        if refund_transaction is None:
+            return False
+        return refund_transaction.status in {
+            TransactionStatus.PENDING,
+            TransactionStatus.COMPLETED,
+        }
 
     def _refund_payment(
         self,
