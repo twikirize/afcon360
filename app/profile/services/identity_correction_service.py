@@ -396,10 +396,10 @@ class IdentityCorrectionService:
         rows: list[ProfileChangeRequest], *, actor, message: str
     ) -> None:
         actor_roles = _effective_actor_roles(actor)
-        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
-            raise PermissionError("Only Compliance Officer or Super Admin may request clarification.")
         if rows and int(rows[0].requested_by_user_id) == int(actor.id):
             raise PermissionError("The case initiator cannot review their own correction request.")
+        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
+            raise PermissionError("Only Compliance Officer or Super Admin may request clarification.")
         message = (message or "").strip()
         if len(message) < 8:
             raise ValueError("A clarification question is required.")
@@ -459,11 +459,11 @@ class IdentityCorrectionService:
 
     @staticmethod
     def reject_case(rows: list[ProfileChangeRequest], *, actor, reason: str) -> None:
-        actor_roles = set(getattr(actor, "role_names", []) or [])
-        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
-            raise PermissionError("Only Compliance Officer or Super Admin may reject an identity correction.")
+        actor_roles = _effective_actor_roles(actor)
         if rows and int(rows[0].requested_by_user_id) == int(actor.id):
             raise PermissionError("The case initiator cannot reject their own correction request.")
+        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
+            raise PermissionError("Only Compliance Officer or Super Admin may reject an identity correction.")
         reason = (reason or "").strip()
         if len(reason) < 8:
             raise ValueError("A reason is required when rejecting a correction.")
@@ -490,11 +490,11 @@ class IdentityCorrectionService:
         """Apply approved values atomically while leaving verified status intact."""
         if not rows:
             raise ValueError("Correction case not found.")
-        actor_roles = set(getattr(actor, "role_names", []) or [])
-        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
-            raise PermissionError("Only Super Admin or Compliance Officer can authorize an identity correction.")
+        actor_roles = _effective_actor_roles(actor)
         if any(int(row.requested_by_user_id) == int(actor.id) for row in rows):
             raise PermissionError("The person who initiated a correction cannot approve or apply it.")
+        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
+            raise PermissionError("Only Super Admin or Compliance Officer can authorize an identity correction.")
         if any(row.status not in OPEN_STATUSES for row in rows):
             raise ValueError("This case is no longer awaiting approval.")
         approval_reason = (approval_reason or "").strip()
@@ -595,6 +595,10 @@ class IdentityCorrectionService:
                     },
                 )
 
+            # Flush under the exact case authorization, then revoke that
+            # exception before the transaction can perform any later flush.
+            db.session.flush()
+            session_info.pop("identity_correction_authorization", None)
             db.session.commit()
         except Exception:
             db.session.rollback()
