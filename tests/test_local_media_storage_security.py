@@ -1,7 +1,6 @@
 """Security contracts for filesystem-backed media storage."""
 
 import io
-from pathlib import Path
 
 import pytest
 
