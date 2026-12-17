@@ -25,6 +25,7 @@ EVIDENCE = Path(os.environ.get("AFCON360_E2E_EVIDENCE_DIR", "mobile-e2e-evidence
 UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
 
 PROGRESS = EVIDENCE / "journey-progress.json"
+LAUNCHER_ANR_MAX_RECOVERIES = 4
 
 
 def mark_stage(stage: str) -> None:
@@ -208,11 +209,11 @@ def wait_for_text(
         # bounded number of times. The requested app text assertion remains
         # mandatory after recovery; "Wait" never counts as a screen pass.
         if "pixel launcher isn't responding" in last.casefold():
-            if launcher_anr_wait_recoveries >= 4:
+            if launcher_anr_wait_recoveries >= LAUNCHER_ANR_MAX_RECOVERIES:
                 app_pid, resumed = require_user_app_foreground()
                 raise AssertionError(
                     f"Pixel Launcher repeatedly reported an ANR while waiting for {label} "
-                    f"(recoveries=4; Pamoja pid={app_pid}; resumed={resumed}). "
+                    f"(recoveries={LAUNCHER_ANR_MAX_RECOVERIES}; Pamoja pid={app_pid}; resumed={resumed}). "
                     f"The expected app UI was still not verified. "
                     f"Last visible hierarchy:\\n{last[:6000]}"
                 )
@@ -229,7 +230,7 @@ def wait_for_text(
             print(
                 "ANDROID_SYSTEM_OVERLAY_RECOVERY: selected Pixel Launcher Wait; "
                 f"Pamoja remains top-resumed (pid={app_pid}; resumed={resumed}); "
-                f"recovery={launcher_anr_wait_recoveries}/4.",
+                f"recovery={launcher_anr_wait_recoveries}/{LAUNCHER_ANR_MAX_RECOVERIES}.",
                 flush=True,
             )
             time.sleep(1.5)
