@@ -163,7 +163,7 @@ def test_super_admin_correction_applies_exact_values_and_keeps_verified_lock(app
 
 
 def test_direct_immutable_edit_still_fails_without_an_approved_case(app, test_user):
-    _, profile_id = _attach_verified_profile(app, test_user)
+    _, profile_id, _ = _attach_verified_profile(app, test_user)
     with app.app_context():
         profile = db.session.get(UserProfile, profile_id)
         profile.full_name = "Unapproved Direct Edit"
