@@ -10,8 +10,6 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import or_
-
 from app.extensions import db
 from app.profile.models import (
     IMMUTABLE_AFTER_VERIFICATION,
@@ -27,16 +25,12 @@ CORRECTABLE_IDENTITY_FIELDS = frozenset({
     "date_of_birth",
     "gender",
     "nationality",
-    "id_type",
-    "id_number",
 })
 FIELD_LABELS = {
     "full_name": "Full legal name",
     "date_of_birth": "Date of birth",
     "gender": "Gender",
     "nationality": "Nationality",
-    "id_type": "Identification document type",
-    "id_number": "Identification document number",
 }
 OPEN_STATUSES = ("pending", "clarification")
 TERMINAL_STATUSES = ("applied", "rejected", "expired")
@@ -217,6 +211,24 @@ class IdentityCorrectionService:
         if source not in {"customer", "system_admin", "compliance", "super_admin"}:
             raise ValueError("Invalid correction-case source.")
 
+        actor_roles = set(getattr(actor, "role_names", []) or [])
+        target_user = getattr(profile, "user", None)
+        if source == "customer":
+            if not target_user or getattr(actor, "public_id", None) != target_user.public_id:
+                raise PermissionError("Customers may only request corrections to their own identity.")
+        elif source == "system_admin" and "admin" not in actor_roles:
+            raise PermissionError("Only a System Admin may initiate this type of case.")
+        elif source == "compliance" and "compliance_officer" not in actor_roles:
+            raise PermissionError("Only a Compliance Officer may initiate this type of case.")
+        elif source == "super_admin" and "super_admin" not in actor_roles:
+            raise PermissionError("Only a Super Admin may initiate this type of case.")
+
+        if getattr(profile, "verification_status", None) != "verified":
+            raise ValueError(
+                "This workflow is for verified identity corrections. "
+                "Unverified profiles must be completed through the normal profile/KYC process."
+            )
+
         cleaned = {}
         for field_name, raw_value in (proposed_values or {}).items():
             if field_name not in CORRECTABLE_IDENTITY_FIELDS:
@@ -243,7 +255,6 @@ class IdentityCorrectionService:
 
         case_id = str(uuid.uuid4())
         timestamp = datetime.now(timezone.utc).isoformat()
-        target_user = getattr(profile, "user", None)
         submission_event = {
             "action": "case_submitted",
             "case_id": case_id,
@@ -351,6 +362,11 @@ class IdentityCorrectionService:
     def request_clarification(
         rows: list[ProfileChangeRequest], *, actor, message: str
     ) -> None:
+        actor_roles = set(getattr(actor, "role_names", []) or [])
+        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
+            raise PermissionError("Only Compliance Officer or Super Admin may request clarification.")
+        if rows and int(rows[0].requested_by_user_id) == int(actor.id):
+            raise PermissionError("The case initiator cannot review their own correction request.")
         message = (message or "").strip()
         if len(message) < 8:
             raise ValueError("A clarification question is required.")
@@ -410,6 +426,11 @@ class IdentityCorrectionService:
 
     @staticmethod
     def reject_case(rows: list[ProfileChangeRequest], *, actor, reason: str) -> None:
+        actor_roles = set(getattr(actor, "role_names", []) or [])
+        if not actor_roles.intersection({"super_admin", "compliance_officer"}):
+            raise PermissionError("Only Compliance Officer or Super Admin may reject an identity correction.")
+        if rows and int(rows[0].requested_by_user_id) == int(actor.id):
+            raise PermissionError("The case initiator cannot reject their own correction request.")
         reason = (reason or "").strip()
         if len(reason) < 8:
             raise ValueError("A reason is required when rejecting a correction.")
