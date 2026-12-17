@@ -51,6 +51,62 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class LauncherAnrRecoveryTests(unittest.TestCase):
+    def test_resumed_activity_parser_supports_current_android_format(self) -> None:
+        dump = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t8}\\n"
+        )
+        self.assertIn(journey.PACKAGE, journey.resumed_activity_from_dump(dump))
+
+    def test_resumed_activity_parser_supports_legacy_android_format(self) -> None:
+        dump = (
+            "mResumedActivity: ActivityRecord{abc u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t8}\\n"
+        )
+        self.assertIn(journey.PACKAGE, journey.resumed_activity_from_dump(dump))
+
+    def test_resumed_activity_parser_does_not_claim_launcher_is_pamoja(self) -> None:
+        dump = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}\\n"
+        )
+        self.assertNotIn(journey.PACKAGE, journey.resumed_activity_from_dump(dump))
+
+    def test_recovery_requires_live_pamoja_process_and_pamoja_foreground(self) -> None:
+        resumed = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t8}\\n"
+        )
+        with patch.object(journey, "run_adb", side_effect=["3178", resumed]) as adb:
+            pid, activity = journey.require_user_app_foreground()
+
+        self.assertEqual(pid, "3178")
+        self.assertIn(journey.PACKAGE, activity)
+        self.assertEqual(
+            adb.call_args_list[0].args,
+            ("shell", "pidof", journey.PACKAGE),
+        )
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "dumpsys", "activity", "activities"),
+        )
+
+    def test_recovery_refuses_when_launcher_is_foreground(self) -> None:
+        launcher = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}\\n"
+        )
+        with patch.object(journey, "run_adb", side_effect=["3178", launcher]):
+            with self.assertRaisesRegex(AssertionError, "Pamoja is not the top-resumed Activity"):
+                journey.require_user_app_foreground()
+
+    def test_recovery_refuses_when_pamoja_process_is_gone(self) -> None:
+        with patch.object(journey, "run_adb", return_value=""):
+            with self.assertRaisesRegex(AssertionError, "process is no longer running"):
+                journey.require_user_app_foreground()
+
+
 class RiderBottomActionTests(unittest.TestCase):
     def test_sticky_ride_action_can_be_tapped_above_system_navigation(self) -> None:
         # The live emulator rendered See Ride Options at y=2291 on a 2400px
