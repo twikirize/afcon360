@@ -1,0 +1,138 @@
+"""Security contracts for filesystem-backed media storage."""
+
+import io
+from pathlib import Path
+
+import pytest
+
+from app.media.storage.local import LocalStorageBackend
+
+
+@pytest.fixture
+def local_backend(app, tmp_path):
+    with app.app_context():
+        media_root = tmp_path / "media"
+        app.config.update(
+            MEDIA_LOCAL_PATH=str(media_root),
+            MEDIA_LOCAL_URL_PREFIX="/api/media/files",
+        )
+        yield LocalStorageBackend(), media_root
+
+
+def test_local_storage_round_trip_allows_nested_media_keys(local_backend):
+    backend, media_root = local_backend
+    storage_key = "kyc/9b7b4a5c/raw/identity-document.pdf"
+
+    url = backend.save(
+        io.BytesIO(b"private identity evidence"),
+        storage_key,
+        "application/pdf",
+    )
+
+    assert url == f"/api/media/files/{storage_key}"
+    assert backend.exists(storage_key)
+    assert (media_root / storage_key).read_bytes() == b"private identity evidence"
+
+    with backend.get_raw(storage_key) as stored_file:
+        assert stored_file.read() == b"private identity evidence"
+
+    assert backend.delete(storage_key) is True
+    assert backend.exists(storage_key) is False
+
+
+@pytest.mark.parametrize(
+    "storage_key",
+    [
+        "../outside.txt",
+        "kyc/../../outside.txt",
+        "/etc/passwd",
+        "C:\\Windows\\win.ini",
+        "\\\\server\\share\\secret.txt",
+        "folder\\..\\outside.txt",
+        "",
+        "   ",
+        None,
+    ],
+)
+def test_local_storage_rejects_traversal_and_absolute_keys(local_backend, storage_key):
+    backend, _ = local_backend
+
+    with pytest.raises(ValueError):
+        backend.get_url(storage_key)
+
+    with pytest.raises(ValueError):
+        backend.exists(storage_key)
+
+    with pytest.raises(ValueError):
+        backend.get_raw(storage_key)
+
+    with pytest.raises(ValueError):
+        backend.delete(storage_key)
+
+    with pytest.raises(ValueError):
+        backend.save(io.BytesIO(b"must not escape"), storage_key, "text/plain")
+
+
+def test_local_storage_rejects_symlink_to_path_outside_media_root(local_backend, tmp_path):
+    backend, media_root = local_backend
+    media_root.mkdir(parents=True, exist_ok=True)
+
+    external_dir = tmp_path / "outside"
+    external_dir.mkdir()
+    external_file = external_dir / "secret.txt"
+    external_file.write_text("outside media root", encoding="utf-8")
+
+    link = media_root / "external"
+    try:
+        link.symlink_to(external_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not available on this platform.")
+
+    with pytest.raises(ValueError):
+        backend.get_raw("external/secret.txt")
+
+    with pytest.raises(ValueError):
+        backend.exists("external/secret.txt")
+
+    with pytest.raises(ValueError):
+        backend.get_url("external/secret.txt")
+
+    assert external_file.read_text(encoding="utf-8") == "outside media root"
+
+
+def test_local_storage_rejects_symlink_even_when_target_is_inside_media_root(local_backend):
+    backend, media_root = local_backend
+    target_dir = media_root / "real"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_file = target_dir / "document.txt"
+    target_file.write_text("valid media", encoding="utf-8")
+
+    link = media_root / "alias"
+    try:
+        link.symlink_to(target_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not available on this platform.")
+
+    with pytest.raises(ValueError):
+        backend.get_raw("alias/document.txt")
+
+
+def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, tmp_path):
+    backend, media_root = local_backend
+    media_root.mkdir(parents=True, exist_ok=True)
+    external_file = tmp_path / "outside-final.txt"
+    external_file.write_text("external", encoding="utf-8")
+
+    link = media_root / "document.txt"
+    try:
+        link.symlink_to(external_file)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not available on this platform.")
+
+    with pytest.raises(ValueError):
+        backend.get_raw("document.txt")
+
+    with pytest.raises(ValueError):
+        backend.save(io.BytesIO(b"overwrite attempt"), "document.txt", "text/plain")
+
+    assert external_file.read_text(encoding="utf-8") == "external"
