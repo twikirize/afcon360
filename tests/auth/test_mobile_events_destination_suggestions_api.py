@@ -196,3 +196,76 @@ def test_mobile_destination_suggestions_reject_invalid_coordinate_pair(
 
     assert response.status_code == 400
     assert response.get_json()["code"] == "invalid_coordinates"
+
+
+def test_mobile_paid_event_mobile_money_purchase_starts_pending_deposit(
+    client, monkeypatch
+):
+    from app.events.payment_service import EventPaymentService
+    from app.wallet.services.wallet_service import WalletService
+    from app.wallet.payments import mobile_money as mobile_money_module
+
+    user = SimpleNamespace(id=9806, public_id="USER-PUBLIC-9806")
+    _authenticate_mobile_user(monkeypatch, user)
+    _event_purchase_fakes(monkeypatch)
+    captured = {}
+
+    monkeypatch.setattr(
+        WalletService,
+        "get_wallet_by_user_id",
+        staticmethod(lambda user_id, currency: SimpleNamespace(id="WALLET-9806")),
+    )
+    monkeypatch.setattr(
+        EventPaymentService,
+        "_get_country_from_currency",
+        lambda self, currency: "UG" if currency == "UGX" else None,
+    )
+
+    class FakeMobileMoneyService:
+        def __init__(self, operator, country):
+            captured["operator"] = operator
+            captured["country"] = country
+
+        def initiate_deposit(self, **kwargs):
+            captured["deposit"] = kwargs
+            return {
+                "success": True,
+                "message": "Payment request sent to your phone.",
+                "reference": "EVENT-MM-9806",
+                "provider_reference": "PROVIDER-MM-9806",
+                "audit_transaction_id": "AUDIT-MM-9806",
+            }
+
+    monkeypatch.setattr(
+        mobile_money_module,
+        "MobileMoneyService",
+        FakeMobileMoneyService,
+    )
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "mobile_money",
+            "mobile_money_operator": "MTN",
+            "mobile_money_phone": "+256700000006",
+            "idempotency_key": "native-event-purchase-9806-001",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 202, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["success"] is True
+    assert body["data"]["status"] == "pending"
+    assert body["data"]["reference"] == "EVENT-MM-9806"
+    assert captured["operator"] == "MTN"
+    assert captured["country"] == "UG"
+    assert captured["deposit"]["user_id"] == user.id
+    assert captured["deposit"]["account_id"] == "WALLET-9806"
+    assert captured["deposit"]["amount"] == Decimal("50000")
+    assert captured["deposit"]["currency"] == "UGX"
+    assert captured["deposit"]["phone_number"] == "+256700000006"
+    assert captured["deposit"]["idempotency_key"] == "native-event-purchase-9806-001"
+    assert captured["deposit"]["event_context"]["event_id"] == 71
+    assert captured["deposit"]["event_context"]["ticket_type_id"] == 19
+    assert captured["deposit"]["event_context"]["group_booking_id"] == "native-event-purchase-9806-001"
