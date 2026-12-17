@@ -678,8 +678,9 @@ def test_native_rating_submit_delegates_to_canonical_resource(client, monkeypatc
 
 
 class _EventFirstQuery:
-    def __init__(self, row):
+    def __init__(self, row, existing_by_key=None):
         self.row = row
+        self.existing_by_key = existing_by_key
         self.filters = None
 
     def filter_by(self, **kwargs):
@@ -687,16 +688,26 @@ class _EventFirstQuery:
         return self
 
     def first(self):
-        return self.row
+        if self.filters and "group_booking_id" in self.filters:
+            return self.existing_by_key
+        if self.filters and "registration_ref" in self.filters:
+            return self.row
+        return None
 
 
-def _event_purchase_fakes(monkeypatch):
+def _event_purchase_fakes(monkeypatch, existing_by_key=None):
     from app.events import native_event_service, services
     from app.events.models import EventRegistration
 
     event = SimpleNamespace(id=71, public_id="EVT-PUBLIC-71")
     ticket = SimpleNamespace(id=19, price=Decimal("50000"), currency="UGX")
-    registration = SimpleNamespace(registration_ref="REG-PUBLIC-71")
+    registration = SimpleNamespace(
+        registration_ref="REG-PUBLIC-71",
+        ticket_type_id=ticket.id,
+        event_id=event.id,
+        booked_by_user_id=9801,
+        group_booking_id="native-event-purchase-9801-001",
+    )
     monkeypatch.setattr(
         native_event_service.NativeEventService,
         "_get_public_event",
@@ -720,7 +731,7 @@ def _event_purchase_fakes(monkeypatch):
     monkeypatch.setattr(
         EventRegistration,
         "query",
-        _EventFirstQuery(registration),
+        _EventFirstQuery(registration, existing_by_key=existing_by_key),
         raising=False,
     )
     return event, ticket, registration
@@ -733,7 +744,7 @@ def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
 
     user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
     _authenticated_mobile_user(monkeypatch, user)
-    event, ticket, _registration = _event_purchase_fakes(monkeypatch, user)
+    event, ticket, _registration = _event_purchase_fakes(monkeypatch)
     captured = {}
 
     def purchase(self, **kwargs):
@@ -764,6 +775,7 @@ def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
     assert captured["quantity"] == 1
     assert captured["payment_method"] == "wallet"
     assert captured["group_booking_id"] == "native-event-purchase-9801-001"
+    assert captured["idempotency_key"] == "native-event-purchase-9801-001"
 
 
 def test_mobile_paid_event_purchase_rejects_missing_idempotency_key(client, monkeypatch):
@@ -861,49 +873,24 @@ def test_mobile_destination_suggestions_reject_invalid_coordinate_pair(
     assert response.get_json()["code"] == "invalid_coordinates"
 
 
-def test_mobile_paid_event_mobile_money_purchase_starts_pending_deposit(
+def test_mobile_paid_event_mobile_money_purchase_uses_event_payment_service(
     client, monkeypatch
 ):
     from app.events.payment_service import EventPaymentService
-    from app.wallet.services.wallet_service import WalletService
-    from app.wallet.payments import mobile_money as mobile_money_module
 
-    user = SimpleNamespace(id=9806, public_id="USER-PUBLIC-9806")
+    user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
     _authenticated_mobile_user(monkeypatch, user)
-    _event_purchase_fakes(monkeypatch)
+    event, ticket, _registration = _event_purchase_fakes(monkeypatch)
     captured = {}
 
-    monkeypatch.setattr(
-        WalletService,
-        "get_wallet_by_user_id",
-        staticmethod(lambda user_id, currency: SimpleNamespace(id="WALLET-9806")),
-    )
-    monkeypatch.setattr(
-        EventPaymentService,
-        "_get_country_from_currency",
-        lambda self, currency: "UG" if currency == "UGX" else None,
-    )
+    def purchase(self, **kwargs):
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "registrations": [{"registration_ref": "REG-PUBLIC-71"}],
+        }
 
-    class FakeMobileMoneyService:
-        def __init__(self, operator, country):
-            captured["operator"] = operator
-            captured["country"] = country
-
-        def initiate_deposit(self, **kwargs):
-            captured["deposit"] = kwargs
-            return {
-                "success": True,
-                "message": "Payment request sent to your phone.",
-                "reference": "EVENT-MM-9806",
-                "provider_reference": "PROVIDER-MM-9806",
-                "audit_transaction_id": "AUDIT-MM-9806",
-            }
-
-    monkeypatch.setattr(
-        mobile_money_module,
-        "MobileMoneyService",
-        FakeMobileMoneyService,
-    )
+    monkeypatch.setattr(EventPaymentService, "process_ticket_purchase", purchase)
     response = client.post(
         "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
         json={
@@ -911,24 +898,57 @@ def test_mobile_paid_event_mobile_money_purchase_starts_pending_deposit(
             "payment_method": "mobile_money",
             "mobile_money_operator": "MTN",
             "mobile_money_phone": "+256700000006",
-            "idempotency_key": "native-event-purchase-9806-001",
+            "idempotency_key": "native-event-purchase-9801-001",
         },
         headers={"Authorization": "Bearer native-test-token"},
     )
 
-    assert response.status_code == 202, response.get_data(as_text=True)
+    assert response.status_code == 201, response.get_data(as_text=True)
     body = response.get_json()
     assert body["success"] is True
-    assert body["data"]["status"] == "pending"
-    assert body["data"]["reference"] == "EVENT-MM-9806"
-    assert captured["operator"] == "MTN"
-    assert captured["country"] == "UG"
-    assert captured["deposit"]["user_id"] == user.id
-    assert captured["deposit"]["account_id"] == "WALLET-9806"
-    assert captured["deposit"]["amount"] == Decimal("50000")
-    assert captured["deposit"]["currency"] == "UGX"
-    assert captured["deposit"]["phone_number"] == "+256700000006"
-    assert captured["deposit"]["idempotency_key"] == "native-event-purchase-9806-001"
-    assert captured["deposit"]["event_context"]["event_id"] == 71
-    assert captured["deposit"]["event_context"]["ticket_type_id"] == 19
-    assert captured["deposit"]["event_context"]["group_booking_id"] == "native-event-purchase-9806-001"
+    assert body["data"]["registration_reference"] == "REG-PUBLIC-71"
+    assert captured["user_id"] == user.id
+    assert captured["event_id"] == event.id
+    assert captured["ticket_type_id"] == ticket.id
+    assert captured["quantity"] == 1
+    assert captured["payment_method"] == "mobile_money"
+    assert captured["mobile_money_operator"] == "mtn"
+    assert captured["mobile_money_phone"] == "+256700000006"
+    assert captured["group_booking_id"] == "native-event-purchase-9801-001"
+    assert captured["idempotency_key"] == "native-event-purchase-9801-001"
+
+
+def test_mobile_paid_event_purchase_retry_returns_existing_ticket_without_recharging(
+    client, monkeypatch
+):
+    from app.events.payment_service import EventPaymentService
+
+    existing = SimpleNamespace(
+        registration_ref="REG-PUBLIC-71",
+        registration_reference="REG-PUBLIC-71",
+        ticket_type_id=19,
+        event_id=71,
+        booked_by_user_id=9801,
+        group_booking_id="native-event-purchase-9801-001",
+    )
+    user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
+    _authenticated_mobile_user(monkeypatch, user)
+    _event_purchase_fakes(monkeypatch, existing_by_key=existing)
+
+    def must_not_charge(self, **kwargs):
+        raise AssertionError("A retry with the same idempotency key must not charge again")
+
+    monkeypatch.setattr(EventPaymentService, "process_ticket_purchase", must_not_charge)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "wallet",
+            "idempotency_key": "native-event-purchase-9801-001",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["data"]["registration_reference"] == "REG-PUBLIC-71"
+
