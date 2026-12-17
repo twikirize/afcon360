@@ -1153,10 +1153,14 @@ def _notify_identity_correction(profile, notification_type, title, message, case
         from app.notifications.services import NotificationService
         NotificationService.send(
             user_id=profile.user.id,
-            notification_type=notification_type,
+            notification_type="compliance_case_updated",
             title=title,
             message=message,
-            data={"case_id": str(case_id)},
+            data={
+                "case_id": str(case_id),
+                "workflow": "identity_correction",
+                "event": str(notification_type),
+            },
             channels=["in_app", "email"],
             link=url_for("profile.identity_corrections"),
             priority="high",
