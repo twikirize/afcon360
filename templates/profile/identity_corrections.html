@@ -76,21 +76,6 @@
             <div class="case-muted">Current: {{ profile.nationality or 'Not captured' }}</div>
             <input type="text" name="new_nationality" maxlength="64" placeholder="Enter the correct nationality">
           </div>
-          <div class="correction-field">
-            <label><input type="checkbox" name="fields" value="id_type"> Correct identification document type</label>
-            <div class="case-muted">Current: {{ profile.id_type.value if profile.id_type and profile.id_type.value is defined else (profile.id_type or 'Not captured') }}</div>
-            <select name="new_id_type">
-              <option value="">Select document type</option>
-              {% for option in id_type_options %}
-                <option value="{{ option }}">{{ option|replace('_',' ')|title }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="correction-field">
-            <label><input type="checkbox" name="fields" value="id_number"> Correct identification document number</label>
-            <div class="case-muted">Current: {{ profile.id_number or 'Not captured' }}</div>
-            <input type="text" name="new_id_number" maxlength="64" placeholder="Enter the correct document number">
-          </div>
         </div>
 
         <div class="correction-field" style="margin-top:1rem;">
@@ -100,7 +85,7 @@
         <div class="correction-field" style="margin-top:1rem;">
           <label for="evidence_files">Supporting identity evidence</label>
           <input id="evidence_files" type="file" name="evidence_files" multiple accept="image/*,application/pdf">
-          <div class="hint">Attach up to five clear supporting documents. Files are stored through the existing KYC security and scanning pipeline.</div>
+          <div class="hint">Attach up to five clear supporting documents. Files are stored through the existing KYC security and scanning pipeline. Changes to the actual ID type or ID number must go through KYC document replacement and re-verification so the new evidence becomes authoritative.</div>
           <label for="existing_evidence_reference" style="margin-top:.8rem;">Or identify existing KYC evidence</label>
           <input id="existing_evidence_reference" type="text" name="existing_evidence_reference" maxlength="200" placeholder="Existing KYC case or evidence reference">
           <div class="hint">At least one supporting document or an existing KYC evidence reference is required.</div>
