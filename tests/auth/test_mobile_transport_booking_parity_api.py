@@ -731,7 +731,13 @@ def _event_purchase_fakes(monkeypatch, request, existing_by_key=None):
     query_override = _EventFirstQuery(
         registration, existing_by_key=existing_by_key
     )
-    original_query_descriptor = EventRegistration.__dict__["query"]
+    own_query_descriptor = EventRegistration.__dict__.get("query")
+    if own_query_descriptor is None:
+        original_query_descriptor = next(
+            base.__dict__["query"]
+            for base in EventRegistration.__mro__
+            if "query" in base.__dict__
+        )
 
     class _StaticQueryDescriptor:
         def __get__(self, instance, owner):
@@ -740,11 +746,16 @@ def _event_purchase_fakes(monkeypatch, request, existing_by_key=None):
     type.__setattr__(
         EventRegistration, "query", _StaticQueryDescriptor()
     )
-    request.addfinalizer(
-        lambda: type.__setattr__(
-            EventRegistration, "query", original_query_descriptor
-        )
-    )
+
+    def restore_query_descriptor():
+        if own_query_descriptor is None:
+            type.__delattr__(EventRegistration, "query")
+        else:
+            type.__setattr__(
+                EventRegistration, "query", own_query_descriptor
+            )
+
+    request.addfinalizer(restore_query_descriptor)
     return event, ticket, registration
 
 
