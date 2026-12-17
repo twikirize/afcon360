@@ -233,18 +233,31 @@ export default function NotificationsScreen() {
     try {
       if (!item.is_read) {
         await markUserNotificationRead(item.notification_ref);
-        setItems(current => current.map(entry =>
-          entry.notification_ref === item.notification_ref
-            ? { ...entry, is_read: true }
-            : entry
-        ));
+        if (unreadOnly) {
+          setItems(current => current.filter(
+            entry => entry.notification_ref !== item.notification_ref
+          ));
+          setTotal(current => Math.max(0, current - 1));
+        } else {
+          setItems(current => current.map(entry =>
+            entry.notification_ref === item.notification_ref
+              ? { ...entry, is_read: true }
+              : entry
+          ));
+        }
         await refreshUnreadCounts();
       }
 
       const baseUrl = await getSelectedApiBaseUrl();
       const apiOrigin = new URL(baseUrl).origin;
       const destination = resolveNotificationDestination(item, apiOrigin);
-      if (!destination) return;
+      if (!destination) {
+        // Match the PWA bell fallback: a linkless notification stays in the
+        // inbox and narrows the list to its originating module.
+        setUnreadOnly(false);
+        setSelectedModule(item.module || null);
+        return;
+      }
       if (destination.kind === "native") {
         if (destination.reference) {
           router.push({
@@ -274,7 +287,12 @@ export default function NotificationsScreen() {
     setMarkingAll(true);
     try {
       await markAllUserNotificationsRead();
-      setItems(current => current.map(item => ({ ...item, is_read: true })));
+      if (unreadOnly) {
+        setItems([]);
+        setTotal(0);
+      } else {
+        setItems(current => current.map(item => ({ ...item, is_read: true })));
+      }
       await refreshUnreadCounts();
     } catch (markError) {
       Alert.alert(
