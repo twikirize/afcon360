@@ -112,6 +112,49 @@ def _effective_actor_roles(actor) -> set[str]:
     return roles
 
 
+def _validate_media_evidence(profile: UserProfile, evidence: list[dict] | None) -> list[dict]:
+    """Accept only stored KYC media objects belonging to the target account."""
+    evidence = list(evidence or [])
+    if len(evidence) > 5:
+        raise ValueError("You may attach up to five supporting documents.")
+    if not evidence:
+        return []
+
+    from app.media.models import Media
+
+    target_user = getattr(profile, "user", None)
+    target_public_id = getattr(target_user, "public_id", None)
+    if not target_public_id:
+        raise ValueError("The target account could not be resolved for evidence validation.")
+
+    validated = []
+    seen = set()
+    for item in evidence:
+        if not isinstance(item, dict) or not item.get("media_id"):
+            raise ValueError("Supporting evidence must reference a stored KYC document.")
+        media_id = str(item["media_id"])
+        if media_id in seen:
+            continue
+        seen.add(media_id)
+        media = Media.query.filter_by(
+            public_id=media_id,
+            module="kyc",
+            entity_id=str(target_public_id),
+            is_deleted=False,
+        ).first()
+        if media is None or not getattr(media, "storage_key", None):
+            raise ValueError(
+                "A supporting document is not stored against the affected user's private KYC record."
+            )
+        validated.append({
+            "media_id": media.public_id,
+            "filename": getattr(media, "original_filename", None) or "identity-evidence",
+            "content_type": getattr(media, "mime_type", None),
+            "size": getattr(media, "file_size", None),
+        })
+    return validated
+
+
 def _validate_existing_kyc_reference(profile: UserProfile, reference: str):
     """Resolve a supplied reference to an approved KYC record for this user."""
     reference = (reference or "").strip()
@@ -321,11 +364,12 @@ class IdentityCorrectionService:
 
         if not cleaned:
             raise ValueError("Select at least one identity field to correct.")
+        validated_evidence = _validate_media_evidence(profile, evidence)
         validated_kyc_reference = (
             _validate_existing_kyc_reference(profile, external_evidence_reference)
             if external_evidence_reference else None
         )
-        if not evidence and not validated_kyc_reference:
+        if not validated_evidence and not validated_kyc_reference:
             raise ValueError("Attach supporting identity evidence or provide an approved KYC evidence reference.")
 
         # Do not permit two live correction cases to race on the same field.
@@ -351,7 +395,7 @@ class IdentityCorrectionService:
             "notes": reason,
             "source": source,
             "target_public_id": getattr(target_user, "public_id", None),
-            "evidence": list(evidence or []),
+            "evidence": validated_evidence,
             "external_evidence_reference": (external_evidence_reference or "").strip() or None,
             "verified_kyc_reference": validated_kyc_reference,
         }
@@ -579,17 +623,20 @@ class IdentityCorrectionService:
 
         case_id = _case_id_for_row(rows[0])
         external_reference = _case_external_reference(rows)
-        if not _case_evidence(rows) and not external_reference:
-            raise ValueError("The correction cannot be applied without supporting identity evidence.")
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
-        profile_status = getattr(profile, "verification_status", None) if profile else None
+        if not profile:
+            raise ValueError("Correction case profile could not be resolved.")
+        _validate_media_evidence(profile, _case_evidence(rows))
+        if external_reference:
+            _validate_existing_kyc_reference(profile, external_reference)
+        elif not _case_evidence(rows):
+            raise ValueError("The correction cannot be applied without supporting identity evidence.")
+        profile_status = getattr(profile, "verification_status", None)
         profile_status = getattr(profile_status, "value", profile_status)
         if profile_status != "verified":
             raise ValueError("The profile is no longer verified. Reassess its KYC state before applying this correction.")
-        if not profile or any(row.user_profile_id != profile.id for row in rows):
+        if any(row.user_profile_id != profile.id for row in rows):
             raise ValueError("Correction case profile could not be resolved.")
-        if external_reference:
-            _validate_existing_kyc_reference(profile, external_reference)
 
         # Re-check both the protected-field allowlist and the original values.
         changes = {}
