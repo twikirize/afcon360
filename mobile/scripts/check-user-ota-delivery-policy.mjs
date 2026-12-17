@@ -57,12 +57,12 @@ const checks = [
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
       appConfig.includes("? e2eUpdateChannel"),
-    "The E2E APK must embed the lane-specific EAS update channel."
+    "The E2E APK must embed the stable shared EAS channel used by all reusable test binaries."
   ],
   [
     stepContains("Generate a fresh User APK pointing only to the disposable local API", channelEnvLine) &&
       stepContains("Build isolated User release APK", channelEnvLine),
-    "Both Expo prebuild and Gradle bundling must embed the same PR-scoped E2E update channel."
+    "Both Expo prebuild and Gradle bundling must embed the same stable E2E update channel."
   ],
   [
     workflow.includes("android-label: android-10") &&
