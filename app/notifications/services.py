@@ -1495,7 +1495,7 @@ class NotificationService:
             message="Your account has been created successfully. Welcome aboard!",
             data={'username': user_data.get('username', ''), 'email': user_data.get('email', '')},
             channels=['email', 'in_app'],
-            link="/dashboard",
+            link="/user/dashboard",
             priority='normal',
         )
 
@@ -1636,7 +1636,7 @@ class NotificationService:
                     message=message,
                     data={'broadcast': True, 'sender_id': sender_id},
                     channels=channels,
-                    link='/dashboard',
+                    link='/user/dashboard',
                     priority='high',
                 )
                 count += 1
@@ -2620,7 +2620,7 @@ class NotificationService:
         title,
         message,
         data=None,
-        link='/dashboard',
+        link='/user/dashboard',
         channels=None,
         priority='high',
         module=None,
