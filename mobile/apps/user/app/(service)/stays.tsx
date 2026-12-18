@@ -248,10 +248,18 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
   // Do not retain private booking detail, quote tokens or transaction PINs
   // when the authenticated account changes or signs out.
   useEffect(() => {
+    // Clear every account-scoped value immediately; the new user's requests
+    // repopulate state only after their own bearer-authenticated responses.
+    setBookings([]);
+    setBookingsError(null);
+    setBookingsHasMore(false);
+    setBookingOffset(0);
+    setWishlist([]);
     setSelectedBookingDetail(null);
     setBookingDetailError(null);
     setQuote(null);
     setPin("");
+    setSpecialRequests("");
   }, [user?.public_id]);
 
   // Client-side filtering
