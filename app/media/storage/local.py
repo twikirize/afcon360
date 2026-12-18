@@ -37,8 +37,7 @@ class LocalStorageBackend(StorageBackend):
             raise ValueError("The configured local media root contains unsafe characters.")
         return resolved
 
-    @classmethod
-    def _storage_parts(cls, storage_key: str) -> tuple[str, ...]:
+    def _storage_parts(self, storage_key: str) -> tuple[str, ...]:
         """
         Canonicalize a stored key and return only safe components relative to
         MEDIA_LOCAL_PATH. CodeQL's path check is deliberately applied to the
@@ -59,7 +58,10 @@ class LocalStorageBackend(StorageBackend):
         if (
             len(supplied_parts) > 32
             or any(not part or part in {".", ".."} for part in supplied_parts)
-            or any(not cls._KEY_COMPONENT.fullmatch(part) for part in supplied_parts)
+            or any(
+                not self._KEY_COMPONENT.fullmatch(part) or part.endswith(".")
+                for part in supplied_parts
+            )
         ):
             raise ValueError("Local media storage key contains an unsafe path component.")
 
@@ -76,7 +78,7 @@ class LocalStorageBackend(StorageBackend):
             ):
                 raise ValueError("Local media storage key uses a reserved device name.")
 
-        base_path = cls._active_base_path()
+        base_path = self._get_base_path()
         try:
             canonical_path = os.path.normpath(
                 os.path.realpath(os.path.join(base_path, storage_key))
@@ -88,7 +90,7 @@ class LocalStorageBackend(StorageBackend):
         # This allow-list check is applied to the complete real path, not the
         # raw user/DB value. It rejects control chars and path metacharacters
         # before the canonical path is used by the filesystem APIs.
-        if not cls._CANONICAL_PATH.fullmatch(canonical_path):
+        if not self._CANONICAL_PATH.fullmatch(canonical_path):
             raise ValueError("Resolved local media path contains unsafe characters.")
 
         root_prefix = base_path.rstrip(os.sep) + os.sep
@@ -106,29 +108,14 @@ class LocalStorageBackend(StorageBackend):
         resolved_parts = tuple(relative_path.split(os.sep))
         if (
             len(resolved_parts) > 32
-            or any(not cls._KEY_COMPONENT.fullmatch(part) for part in resolved_parts)
+            or any(
+                not self._KEY_COMPONENT.fullmatch(part) or part.endswith(".")
+                for part in resolved_parts
+            )
         ):
             raise ValueError("Resolved local media path contains an unsafe component.")
 
         return resolved_parts
-
-    @staticmethod
-    def _active_base_path() -> str:
-        # Separate helper keeps the configured root source distinct from the
-        # storage key while sharing the same canonicalization checks.
-        from flask import current_app
-
-        configured_path = current_app.config.get(
-            "MEDIA_LOCAL_PATH", "/tmp/afcon360_media"
-        )
-        base_path = os.path.expanduser(os.fspath(configured_path))
-        os.makedirs(base_path, mode=0o700, exist_ok=True)
-        resolved = os.path.normpath(os.path.realpath(base_path))
-        if os.path.dirname(resolved) == resolved:
-            raise ValueError("The local media root cannot be a filesystem root.")
-        if not LocalStorageBackend._CANONICAL_PATH.fullmatch(resolved):
-            raise ValueError("The configured local media root contains unsafe characters.")
-        return resolved
 
     @staticmethod
     def _supports_secure_dir_fd() -> bool:
@@ -344,39 +331,6 @@ class LocalStorageBackend(StorageBackend):
 
     def get_url(self, storage_key: str, expires_in: int = None) -> str:
         components = self._storage_parts(storage_key)
-        if self._supports_secure_dir_fd():
-            try:
-                parent_fd, leaf_name = self._open_parent_directory(
-                    components, create=False
-                )
-            except FileNotFoundError:
-                parent_fd = None
-            if parent_fd is not None:
-                try:
-                    try:
-                        entry = os.stat(
-                            leaf_name, dir_fd=parent_fd, follow_symlinks=False
-                        )
-                    except FileNotFoundError:
-                        pass
-                    else:
-                        if stat.S_ISLNK(entry.st_mode) or not stat.S_ISREG(entry.st_mode):
-                            raise ValueError("Local media URL must reference a regular file.")
-                finally:
-                    os.close(parent_fd)
-        else:
-            try:
-                _, leaf_path = self._fallback_parent_path(
-                    components, create=False
-                )
-            except FileNotFoundError:
-                leaf_path = None
-            if leaf_path is not None and (
-                os.path.islink(leaf_path)
-                or (os.path.exists(leaf_path) and not os.path.isfile(leaf_path))
-            ):
-                raise ValueError("Local media URL must reference a regular file.")
-
         from flask import current_app
 
         prefix = current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
