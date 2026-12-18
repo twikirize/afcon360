@@ -502,6 +502,60 @@ class TestCanonicalFieldEditability:
             assert profile.profile_completed is True
             assert profile.verification_status == "verified"
 
+    def test_verified_profile_allows_full_name_on_initial_completion_transition(
+        self, app, kyc_user
+    ):
+        """The first profile-completion write may set full_name and flip
+        profile_completed False -> True in one transaction, without unlocking
+        any later verified identity edits."""
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
+            # Model an account whose KYC is already verified but whose initial
+            # profile-completion step has not yet been finalized.
+            profile.profile_completed = False
+            db.session.commit()
+
+            profile.full_name = "First Completion Name"
+            profile.profile_completed = True
+            db.session.commit()
+            db.session.refresh(profile)
+
+            assert profile.full_name == "First Completion Name"
+            assert profile.profile_completed is True
+            assert profile.verification_status == "verified"
+
+    def test_verified_completed_profile_rejects_direct_identity_mutations(
+        self, app, kyc_user
+    ):
+        """Once completion is finalized, direct ORM writes cannot change
+        verified name or date of birth; corrections must use the appeal flow."""
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            original_name = profile.full_name
+            original_date_of_birth = profile.date_of_birth
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
+            profile.full_name = "Unauthorized Name Change"
+            with pytest.raises(ValueError, match="full_name cannot be changed after verification"):
+                db.session.flush()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.date_of_birth = dt.date(2001, 2, 3)
+            with pytest.raises(ValueError, match="date_of_birth cannot be changed after verification"):
+                db.session.flush()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == original_name
+            assert profile.date_of_birth == original_date_of_birth
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
     def test_missing_unverified_field_not_trapped(self, app, client, base_user):
         """A profile missing a contact field (city/address) can still complete
         it once - the field stays editable until it is provided."""
