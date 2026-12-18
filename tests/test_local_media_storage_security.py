@@ -337,12 +337,12 @@ def test_private_kyc_entity_media_listing_is_owner_only(authenticated_client, te
 
 
 def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
-    local_backend, app, test_user
+    local_backend, app, test_user, authenticated_client
 ):
     backend, _ = local_backend
     anonymous_client = app.test_client()
     other_client = app.test_client()
-    owner_client = app.test_client()
+    owner_client = authenticated_client
     from app.extensions import db
     from app.identity.models.user import User
 
@@ -357,6 +357,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
         other_user.set_password("TestPass123!")
         db.session.add(other_user)
         db.session.commit()
+        other_public_id = str(other_user.public_id)
 
     storage_key = (
         f"kyc/{uuid.UUID(owner_public_id).hex}/raw/private-identity-document.pdf"
@@ -378,9 +379,13 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     # assertion does not depend on mutating one client's login state.
     assert anonymous_client.get(url).status_code == 404
     _login_client(other_client, other_user)
+    # Prove the non-owner session is actually authenticated; otherwise a 404
+    # from the private-file route would also pass for an anonymous client.
+    assert other_client.get(
+        f'/api/media/entity/kyc/{other_public_id}'
+    ).status_code == 200
     assert other_client.get(url).status_code == 404
 
-    _login_client(owner_client, test_user)
     # The owner can also see their KYC entity through the private listing.
     assert owner_client.get(
         f"/api/media/entity/kyc/{owner_public_id}"
@@ -390,6 +395,48 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     assert response.data == b"private identity evidence"
     assert "no-store" in response.headers.get("Cache-Control", "")
 
+
+
+def test_media_status_never_exposes_raw_processing_exception_details(
+    authenticated_client, test_user
+):
+    from app.extensions import db
+    from app.media.models import Media
+
+    internal_error = (
+        'Traceback (most recent call last): /srv/app/private-storage/kyc.pdf; '
+        'provider credential or database detail'
+    )
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        media = Media(
+            public_id=str(uuid.uuid4()),
+            module='kyc',
+            entity_id=str(owner.public_id),
+            uploaded_by=owner.id,
+            media_type='document',
+            storage_key=f'kyc/{uuid.UUID(str(owner.public_id)).hex}/raw/evidence.pdf',
+            storage_backend='local',
+            original_filename='evidence.pdf',
+            file_size=64,
+            mime_type='application/pdf',
+            status='failed',
+            urls={},
+            error_message=internal_error,
+            is_public=False,
+        )
+        db.session.add(media)
+        db.session.commit()
+        media_public_id = media.public_id
+
+    response = authenticated_client.get(f'/api/media/status/{media_public_id}')
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload['status'] == 'failed'
+    assert payload['error'] == (
+        'Media processing failed. Please try again or contact support.'
+    )
+    assert internal_error not in response.get_data(as_text=True)
 
 
 def test_generic_kyc_upload_paths_cannot_target_another_account(authenticated_client):

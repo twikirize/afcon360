@@ -267,3 +267,47 @@ def test_reject_case_refuses_rows_from_multiple_correction_cases(app, test_user)
             )
 
         assert {row.status for row in first_rows + second_rows} == {"pending"}
+
+
+
+def test_privileged_identity_correction_requires_current_totp_not_backup_code(
+    app, monkeypatch
+):
+    from app.auth import routes as auth_routes
+    from app.profile import routes as profile_routes
+
+    monkeypatch.setattr(
+        profile_routes,
+        '_log_identity_correction',
+        lambda *args, **kwargs: None,
+    )
+    actor = SimpleNamespace(id=987659, mfa_enabled=False)
+
+    with app.test_request_context('/', method='POST', data={}):
+        with pytest.raises(PermissionError, match='enable MFA'):
+            profile_routes._identity_correction_require_step_up(actor, 'test-case')
+
+    actor.mfa_enabled = True
+    verification_calls = []
+
+    def backup_code_only(_actor, code, *, backup_code=False):
+        verification_calls.append((code, backup_code))
+        return backup_code
+
+    monkeypatch.setattr(auth_routes, '_verify_mfa_token', backup_code_only)
+    with app.test_request_context(
+        '/', method='POST', data={'mfa_code': '654321'}
+    ):
+        with pytest.raises(PermissionError, match='current authenticator code'):
+            profile_routes._identity_correction_require_step_up(actor, 'test-case')
+    assert verification_calls == [('654321', False)]
+
+    monkeypatch.setattr(
+        auth_routes,
+        '_verify_mfa_token',
+        lambda _actor, code, *, backup_code=False: code == '123456' and not backup_code,
+    )
+    with app.test_request_context(
+        '/', method='POST', data={'mfa_code': '123456'}
+    ):
+        assert profile_routes._identity_correction_require_step_up(actor, 'test-case') is None

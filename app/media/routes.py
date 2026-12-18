@@ -176,7 +176,13 @@ def status(media_public_id: str):
         'media_id': media.public_id,
         'status': media.status,
         'urls': media.urls,
-        'error': media.error_message
+        # Persisted worker exceptions may contain file paths, provider details,
+        # or other internals. Keep the response contract but expose only a
+        # stable user-facing message for terminal processing failures.
+        'error': (
+            'Media processing failed. Please try again or contact support.'
+            if media.status == 'failed' else None
+        )
     })
 
 
