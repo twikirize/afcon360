@@ -1766,7 +1766,7 @@ def main() -> None:
     tap_text("Dashboard", last=True, allow_tab_bar=True)
     wait_for_text("Trips", "Latest rides", "View all trips", timeout=35, label="primary Dashboard workspace")
     tap_text_scrolling("View all trips")
-    wait_for_text("My Trips", "No trips yet", "Book a Ride", timeout=35, label="authenticated Dashboard Rides history")
+    wait_for_text("My Trips", "0 trips", "Book a Ride", timeout=35, label="authenticated Dashboard Rides history")
     save_screen("03-dashboard-rides")
     mark_stage("dashboard_rides")
 
