@@ -105,8 +105,9 @@ def test_local_storage_rejects_symlink_to_path_outside_media_root(local_backend,
     with pytest.raises(ValueError):
         backend.exists("external/secret.txt")
 
-    with pytest.raises(ValueError):
-        backend.get_url("external/secret.txt")
+    # URL generation validates the logical key. Actual filesystem access is
+    # blocked by descriptor-relative no-follow checks.
+    assert backend.get_url("external/secret.txt").endswith("/external/secret.txt")
 
     with pytest.raises(ValueError):
         backend.save(
@@ -121,7 +122,7 @@ def test_local_storage_rejects_symlink_to_path_outside_media_root(local_backend,
     assert external_file.read_text(encoding="utf-8") == "outside media root"
 
 
-def test_local_storage_resolves_internal_symlink_to_canonical_target(local_backend):
+def test_local_storage_rejects_internal_symlink_components(local_backend):
     backend, media_root = local_backend
     target_dir = media_root / "real"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -134,12 +135,33 @@ def test_local_storage_resolves_internal_symlink_to_canonical_target(local_backe
     except (OSError, NotImplementedError):
         pytest.skip("Symlink creation is not available on this platform.")
 
-    with backend.get_raw("alias/document.txt") as stored_file:
-        assert stored_file.read() == b"valid media"
+    with pytest.raises(ValueError):
+        backend.get_raw("alias/document.txt")
 
-    assert backend.exists("alias/document.txt")
-    assert backend.get_url("alias/document.txt").endswith("/real/document.txt")
+    with pytest.raises(ValueError):
+        backend.exists("alias/document.txt")
+
+    # A display URL preserves the stored logical key; the read route still
+    # refuses to follow the symlink when it accesses the object.
+    assert backend.get_url("alias/document.txt").endswith("/alias/document.txt")
     assert target_file.read_bytes() == b"valid media"
+
+
+def test_local_storage_uses_private_file_and_directory_permissions(local_backend):
+    import os
+    import stat
+
+    backend, media_root = local_backend
+    storage_key = "kyc/private/identity-document.pdf"
+    backend.save(io.BytesIO(b"private"), storage_key, "application/pdf")
+
+    if os.name != "posix":
+        pytest.skip("POSIX permission bits are not available on this platform.")
+
+    assert stat.S_IMODE(media_root.stat().st_mode) == 0o700
+    assert stat.S_IMODE((media_root / "kyc").stat().st_mode) == 0o700
+    assert stat.S_IMODE((media_root / "kyc" / "private").stat().st_mode) == 0o700
+    assert stat.S_IMODE((media_root / storage_key).stat().st_mode) == 0o600
 
 
 def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, tmp_path):
@@ -160,8 +182,7 @@ def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, 
     with pytest.raises(ValueError):
         backend.exists("document.txt")
 
-    with pytest.raises(ValueError):
-        backend.get_url("document.txt")
+    assert backend.get_url("document.txt").endswith("/document.txt")
 
     with pytest.raises(ValueError):
         backend.delete("document.txt")
