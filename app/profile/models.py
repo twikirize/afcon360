@@ -501,9 +501,18 @@ def enforce_immutable_after_verification(mapper, connection, target):
         for field in IMMUTABLE_AFTER_VERIFICATION:
             hist = state.attrs[field].history
             if hist.has_changes():
-                # Allow full_name change during profile completion
-                if field == "full_name" and (target.profile_completed is False or profile_completing):
-                    # Allow the change during initial profile completion
+                # Allow only the first capture of a missing name during
+                # the False -> True profile-completion transition. A verified
+                # name that is already present stays immutable even if a stale
+                # profile_completed flag is False.
+                previous_name_is_blank = bool(hist.deleted) and (
+                    hist.deleted[0] is None or not str(hist.deleted[0]).strip()
+                )
+                if (
+                    field == "full_name"
+                    and profile_completing
+                    and previous_name_is_blank
+                ):
                     continue
 
                 # Log audit attempt
