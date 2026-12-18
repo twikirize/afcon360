@@ -346,6 +346,45 @@ class TestCanonicalDisplay:
         assert resp.status_code == 200
         assert "Canonical Identity User" in _body(resp)
 
+    def test_verified_incomplete_banner_offers_correction_review(self, app, client, kyc_user):
+        """A verified, already-named account must not be prompted to re-enter identity."""
+        _session_login(client, kyc_user)
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.profile_completed = False
+            db.session.commit()
+
+        with client.session_transaction() as sess:
+            sess["profile_incomplete"] = True
+
+        response = client.get("/profile/edit")
+        assert response.status_code == 200
+        body = _body(response)
+        assert "Your verified identity is protected." in body
+        assert "Review / Request Correction" in body
+        assert "Complete Profile" not in body
+
+    def test_complete_profile_redirects_verified_captured_name_to_correction_entry(
+        self, app, client, kyc_user
+    ):
+        """The completion URL must not expose a second edit path for a captured name."""
+        _session_login(client, kyc_user)
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.verification_status == "verified"
+            assert (profile.full_name or "").strip()
+            profile.profile_completed = False
+            db.session.commit()
+
+        response = client.get("/complete-profile", follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["Location"].endswith("/profile/edit")
+
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == "Canonical Identity User"
+            assert profile.verification_status == "verified"
+
     def test_profile_contact_status_uses_canonical_user_flags(self, app, client, base_user):
         """The User row, not lagging UserProfile mirrors, owns contact status."""
         _session_login(client, base_user)
