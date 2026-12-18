@@ -412,8 +412,12 @@ def init_chunked_upload():
 
     try:
         module, entity_id = MediaService.validate_storage_identity(module, entity_id)
-    except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+    except ValueError:
+        current_app.logger.warning(
+            "Rejected chunk-upload media identity input for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid media module or entity identifier'}), 400
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
