@@ -72,6 +72,11 @@ const checks = [
     workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
       workflow.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease"),
     "The disposable APK build must be conditional on the compatible APK cache being unavailable."
+  ],
+  [
+    workflow.includes("group: afcon360-user-mobile-" + "$" + "{{ github.event.pull_request.number || github.ref }}") &&
+      workflow.includes("cancel-in-progress: true"),
+    "A newer User PR commit must supersede stale test matrices; the native-fingerprint APK cache, not an obsolete run, preserves reusable binaries."
   ]
 ];
 
