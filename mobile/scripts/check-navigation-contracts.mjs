@@ -406,7 +406,7 @@ const riderTransportContracts = [
   [ridesSource, "NATIVE_ACTIVITY_FEED_LIMIT = 30", "Dashboard Rides must disclose the native activity-feed limit instead of claiming complete history."],
   [activityAliasSource, '<Redirect href="/(workspace)/rides" />', "Legacy Activity links must resolve to the canonical Dashboard Rides history."],
   [dashboardTabSource, '<Redirect href="/(workspace)" />', "The primary Dashboard tab must open the workspace."],
-  [tabsLayoutSource, '<Tabs.Screen name="dashboard" options={{ title: 'Dashboard' }} />', "Dashboard must be a visible primary tab."],
+  [tabsLayoutSource, "<Tabs.Screen name=\"dashboard\" options={{ title: 'Dashboard' }} />", "Dashboard must be a visible primary tab."],
   [tabsLayoutSource, '<Tabs.Screen name="activity" options={{ href: null }} />', "Activity must remain hidden as a standalone tab."],
   [tabBarSource, "const LEFT_TABS = ['index', 'dashboard'];", "The left side of the Pamoja bar must be Home then Dashboard."],
   [tabBarSource, "dashboard: 'Dashboard'", "The primary nav must label the second item Dashboard."],
