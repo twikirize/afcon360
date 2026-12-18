@@ -90,6 +90,68 @@ def test_local_storage_rejects_traversal_and_absolute_keys(local_backend, storag
         backend.save(io.BytesIO(b"must not escape"), storage_key, "text/plain")
 
 
+def test_local_storage_portable_fallback_round_trip(local_backend, monkeypatch):
+    backend, media_root = local_backend
+    monkeypatch.setattr(
+        LocalStorageBackend,
+        "_supports_secure_dir_fd",
+        staticmethod(lambda: False),
+    )
+    storage_key = "kyc/fallback/private-document.pdf"
+
+    url = backend.save(
+        io.BytesIO(b"portable fallback evidence"),
+        storage_key,
+        "application/pdf",
+    )
+
+    assert url.endswith(f"/{storage_key}")
+    assert backend.exists(storage_key)
+    with backend.get_raw(storage_key) as stored_file:
+        assert stored_file.read() == b"portable fallback evidence"
+    assert backend.delete(storage_key) is True
+    assert backend.exists(storage_key) is False
+    assert not (media_root / "kyc" / "fallback" / "private-document.pdf").exists()
+
+
+def test_local_storage_portable_fallback_rejects_external_symlink(
+    local_backend, tmp_path, monkeypatch
+):
+    backend, media_root = local_backend
+    monkeypatch.setattr(
+        LocalStorageBackend,
+        "_supports_secure_dir_fd",
+        staticmethod(lambda: False),
+    )
+
+    external_dir = tmp_path / "fallback-outside"
+    external_dir.mkdir()
+    external_file = external_dir / "secret.txt"
+    external_file.write_text("outside media root", encoding="utf-8")
+
+    media_root.mkdir(parents=True, exist_ok=True)
+    link = media_root / "external"
+    try:
+        link.symlink_to(external_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlink creation is not available on this platform.")
+
+    with pytest.raises(ValueError):
+        backend.get_raw("external/secret.txt")
+    with pytest.raises(ValueError):
+        backend.exists("external/secret.txt")
+    with pytest.raises(ValueError):
+        backend.save(
+            io.BytesIO(b"must not escape"),
+            "external/new-file.txt",
+            "text/plain",
+        )
+    with pytest.raises(ValueError):
+        backend.delete("external/secret.txt")
+
+    assert external_file.read_text(encoding="utf-8") == "outside media root"
+
+
 def test_local_storage_rejects_symlink_to_path_outside_media_root(local_backend, tmp_path):
     backend, media_root = local_backend
     media_root.mkdir(parents=True, exist_ok=True)
