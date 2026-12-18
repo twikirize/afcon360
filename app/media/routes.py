@@ -392,6 +392,7 @@ def init_chunked_upload():
     """Create a durable resumable-upload session."""
     from datetime import datetime, timedelta, timezone
     from app.media.models import MediaUploadSession
+    from app.media.service import MediaService
     from app.media.utils.quota_manager import QuotaManager
 
     data = request.get_json(silent=True) or request.form
@@ -408,6 +409,11 @@ def init_chunked_upload():
         return jsonify({'error': 'Missing required fields'}), 400
     if total_size <= 0 or total_chunks <= 0 or total_chunks > 5000 or total_chunks > total_size:
         return jsonify({'error': 'Invalid upload size or chunk count'}), 400
+
+    try:
+        module, entity_id = MediaService.validate_storage_identity(module, entity_id)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
@@ -502,7 +508,9 @@ def upload_chunk(upload_id: str):
     if sum(row.file_size for row in other_chunks) + len(payload) > upload_session.total_size:
         return jsonify({'error': 'Uploaded chunks exceed the declared file size'}), 400
 
-    storage_key = f"chunks/{upload_id}/{chunk_index}"
+    # Use the database-resolved session UUID, not the untrusted URL segment.
+    safe_upload_id = uuid_lib.UUID(upload_session.public_id).hex
+    storage_key = f"chunks/{safe_upload_id}/{chunk_index:d}"
     backend = get_storage_backend()
     backend.save(
         BytesIO(payload),
@@ -734,13 +742,16 @@ def presign(module: str):
 
     if not all([entity_id, filename]):
         return jsonify({'error': 'entity_id and filename required'}), 400
-    if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
     try:
         from app.media.service import MediaService
+        module, entity_id = MediaService.validate_storage_identity(module, entity_id)
+        safe_filename = MediaService.validate_storage_filename(filename)
         category = MediaService.validate_photo_category(category)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+
+    if not _can_manage_entity_media(module, entity_id, current_user):
+        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
@@ -761,7 +772,11 @@ def presign(module: str):
     backend = get_storage_backend()
     try:
         # SHA-256 unknown pre-upload; use a random key to avoid collisions.
-        storage_key = f"{module}/{entity_id}/raw/{_uuid.uuid4().hex}_{filename}"
+        storage_entity_id = _uuid.UUID(entity_id).hex
+        storage_key = (
+            f"{module}/{storage_entity_id}/raw/"
+            f"{_uuid.uuid4().hex}_{safe_filename}"
+        )
         target = backend.create_presigned_upload(
             storage_key, content_type, expires_in=900
         )
@@ -780,7 +795,7 @@ def presign(module: str):
         media_type=('document' if content_type.split(';')[0].strip() == 'application/pdf' else 'photo'),
         storage_key=storage_key,
         storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
-        original_filename=filename,
+        original_filename=safe_filename,
         mime_type=content_type,
         file_size=total_size,
         processing_metadata={'photo_category': category},
