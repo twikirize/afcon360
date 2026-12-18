@@ -116,8 +116,8 @@ export function WorkspaceHomeView() {
     router.push("/(tabs)/explore" as never);
   }, [router]);
 
-  const openActivity = useCallback(() => {
-    router.push("/(tabs)/activity" as never);
+  const openRides = useCallback(() => {
+    router.push("/(workspace)/rides" as never);
   }, [router]);
 
   const firstName = user?.display_name?.trim() || user?.username || "";
@@ -246,9 +246,9 @@ export function WorkspaceHomeView() {
 
       <View style={styles.sectionBlock}>
         <HomeSectionHeader
-          title="Latest"
-          actionLabel="View activity"
-          onActionPress={openActivity}
+          title="Latest rides"
+          actionLabel="View all trips"
+          onActionPress={openRides}
           titleFontFamily={fontsLoaded ? "Fraunces" : undefined}
           actionFontFamily={fontsLoaded ? "DMSans" : undefined}
           style={styles.sectionHeader}

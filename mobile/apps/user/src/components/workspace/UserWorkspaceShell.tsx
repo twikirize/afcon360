@@ -13,6 +13,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { useAuth } from "../../auth/AuthProvider";
 import { WorkspaceHeaderBand } from "./WorkspaceHeaderBand";
 import { WorkspaceTypographyProvider } from "./WorkspaceTypography";
+import { PamojaTabBar } from "../home/PamojaTabBar";
 
 type WorkspaceItem = {
   label: string;
@@ -33,6 +34,17 @@ const PARTNER_ITEM: WorkspaceItem = {
   label: "Become a Partner",
   href: "/(workspace)/partner",
   icon: "briefcase-outline",
+};
+
+const WORKSPACE_PRIMARY_NAV_STATE = {
+  index: 1,
+  routes: [
+    { key: "workspace-home", name: "index" },
+    { key: "workspace-dashboard", name: "dashboard" },
+    { key: "workspace-explore", name: "explore" },
+    { key: "workspace-wallet", name: "wallet" },
+    { key: "workspace-account", name: "account" },
+  ],
 };
 
 const ACCOUNT_ITEMS: WorkspaceItem[] = [
@@ -214,6 +226,10 @@ export function UserWorkspaceShell() {
         ) : null}
         <Slot />
       </View>
+
+      {!wideLayout ? (
+        <PamojaTabBar state={WORKSPACE_PRIMARY_NAV_STATE} navigateOnReselect />
+      ) : null}
 
       {!wideLayout && drawerOpen ? (
         <View style={styles.drawerLayer}>

@@ -671,7 +671,7 @@ def tap_text(
             # no clickable ancestor detected (common with React Native tab bars).
             # Calculate tap coordinates based on tab label and screen width.
             if allow_tab_bar:
-                tab_order = ["Home", "Explore", "Activity", "Wallet", "Account"]
+                tab_order = ["Home", "Dashboard", "Explore", "Wallet", "Account"]
                 if value in tab_order:
                     tab_index = tab_order.index(value)
                     # Each tab is 1/5 of screen width; tap center of tab.
@@ -1607,13 +1607,13 @@ def main() -> None:
     if workspace_visual_audit:
         # Exercise the workspace with a genuinely empty activity feed before
         # creating the isolated next-ride visual fixture.
-        tap_text_scrolling("Open full dashboard")
+        tap_text("Dashboard", last=True, allow_tab_bar=True)
         wait_for_text(
             "Trips",
             "Make room for what’s next.",
             "Plan a trip",
-            "Latest",
-            "View activity",
+            "Latest rides",
+            "View all trips",
             timeout=45,
             label="workspace Home without an upcoming ride",
         )
@@ -1655,7 +1655,7 @@ def main() -> None:
         try:
             tap_text("Account", last=True, allow_tab_bar=True)
             wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
-            tap_text_scrolling("Open full dashboard")
+            tap_text("Dashboard", last=True, allow_tab_bar=True)
             wait_for_text(
                 "Your next ride",
                 "Pamoja E2E Pickup",
@@ -1731,7 +1731,7 @@ def main() -> None:
                             timeout=35,
                             label="authenticated Account after wide-screen Activity recreation",
                         )
-                    tap_text_scrolling("Open full dashboard")
+                    tap_text("Dashboard", last=True, allow_tab_bar=True)
 
                 wait_for_text(
                     "Trips",
@@ -1764,11 +1764,13 @@ def main() -> None:
             label="regular app Home after workspace visual audit",
         )
 
-    mark_stage("activity_navigation_started")
-    tap_text("Activity", last=True, allow_tab_bar=True)
-    wait_for_text("Your rides and bookings.", "No rides yet", timeout=35, label="authenticated ride activity")
-    save_screen("03-activity")
-    mark_stage("activity_screen")
+    mark_stage("dashboard_navigation_started")
+    tap_text("Dashboard", last=True, allow_tab_bar=True)
+    wait_for_text("Trips", "Latest rides", "View all trips", timeout=35, label="primary Dashboard workspace")
+    tap_text_scrolling("View all trips")
+    wait_for_text("My Trips", "No trips yet", "Book a Ride", timeout=35, label="authenticated Dashboard Rides history")
+    save_screen("03-dashboard-rides")
+    mark_stage("dashboard_rides")
 
     mark_stage("wallet_navigation_started")
     tap_text("Wallet", last=True, allow_tab_bar=True)
@@ -2102,7 +2104,7 @@ def main() -> None:
 
     print(
         "USER_ANDROID_E2E_UI_PASS: signed-out Home and Wallet guest, Account-tab sign-in, "
-        "authenticated Home/Activity/Wallet/Account, Explore, Ride, Stays, Events, "
+        "authenticated Home/Dashboard-Rides/Wallet/Account, Explore, Ride, Stays, Events, "
         "process-death session restore, in-place logout and public Home after sign-out.",
         flush=True,
     )

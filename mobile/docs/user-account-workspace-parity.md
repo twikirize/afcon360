@@ -3,7 +3,7 @@
 **Integrated work branch:** `integration/native-user-account-ride-parity-20261211`  
 **Pull request:** #194 (draft; do not merge without approval)  
 **Parent:** `feat/native-user-app-integration-20261108`  
-**Purpose:** provide one authenticated native User workspace with the same left-navigation/right-content pattern as the signed-in website, while routing each item to its real module screen or explicitly identified website destination.
+**Purpose:** provide one authenticated native User workspace with the same left-navigation/right-content pattern as the signed-in website, while making Dashboard a first-class destination in the five-item native bottom navigation.
 
 ## Website reference
 
@@ -22,7 +22,7 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 | Home | Existing native User Home dashboard. |
 | Events | Existing native Events screen in dashboard mode. The signed-in user's ticket registrations, status/payment state and QR ticket view appear first; event discovery and registration remain available below. |
 | Wallet | Existing native Wallet tab and canonical Wallet API. This reuses the app's already implemented Wallet; it does not create a second wallet. |
-| Rides | Dedicated native **My Trips** screen, matching the PWA Rides pane structure: Upcoming, Past, route/reference search, View/Track actions and Book a Ride. It loads owner-scoped request-first and booking-first records from `/api/mobile/v1/activity` and routes each item to its existing status/detail screen. The current native feed returns at most 30 combined items; the screen discloses this limit. Full-history server-side search/pagination requires a separate backend API enhancement and is not claimed as complete native parity yet. |
+| Rides | The single native **My Trips** and rider-activity destination, consolidating the former Activity view with the PWA Rides pane: Upcoming, Past, route/reference search, View/Track actions and Book a Ride. It loads owner-scoped request-first and booking-first records from `/api/mobile/v1/activity` and routes each item to its existing status/detail screen. The current native feed returns at most 30 combined items; the screen discloses this limit. Full-history server-side search/pagination requires a separate backend API enhancement and is not claimed as complete native parity yet. |
 | Stays | Existing native Stays screen in dashboard mode. The signed-in guest's accommodation bookings appear first, with the real property search, quote and booking flow below. |
 | Tourism | Explicit, labelled hand-off to the live Pamoja Tourism service at `/tourism`. No native customer tourism-booking API/dashboard is exposed by the current mobile contract, so the app does not show fabricated bookings or a placeholder dashboard. |
 | Become a Partner | Explicit, labelled hand-off to the existing partner onboarding route at `/onboarding/choose`. No parallel native partner application is created. |
@@ -33,7 +33,9 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 
 ## Workspace behavior
 
-- The workspace is opened only by the existing **Account → Dashboard → Open full dashboard** action. The app does not create a second install, EAS project, login or Wallet.
+- The workspace is opened directly by **Dashboard** in the primary native bottom navigation (Home, Dashboard, Explore, Wallet, Account). The Account page retains its existing dashboard shortcut for continuity; it is no longer the only entry point. The app does not create a second install, EAS project, login or Wallet.
+- On phones, the same five-item primary bottom navigation stays visible throughout workspace pages. Dashboard remains selected while navigating its Home, Events, Wallet, Rides, Stays, Tourism and account panes; selecting Home, Explore, Wallet or Account returns to the corresponding existing native tab.
+- Activity is no longer a separate bottom-tab destination. Existing Activity links redirect to the canonical Dashboard → Rides screen, so trip-history capability is neither discarded nor duplicated.
 - Wider screens use a persistent left navigation pane.
 - Phone screens use an off-canvas drawer with a scrim.
 - Selecting a native destination changes the right-hand route while the workspace shell stays mounted.
@@ -50,6 +52,7 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
    - Rides shows distinct Upcoming and Past sections, searches by route/destination/reference, opens View/Track details, and Book a Ride opens the current ride flow. When the native endpoint returns its 30-item cap, the limit is disclosed rather than presenting the feed as complete history.
    - Stays shows the user's bookings first and still allows property search/booking.
    - Tourism, Partner, Public Profile, Edit Profile and Settings open their exact labelled Pamoja destinations.
+   - Dashboard opens directly from the second primary tab; Rides contains the merged Activity and My Trips history; the bottom bar remains available while navigating workspace panes.
    - Account uses the existing Account tab and its app settings remain available.
    - Home returns the existing native User Home dashboard.
 4. Verify wide-screen persistence, phone drawer behavior, active route indication, Android Back and return-to-app Home.

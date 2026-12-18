@@ -9,11 +9,11 @@ import { PamojaLogomark } from '../PamojaLogomark';
 // The disc renders the shared logomark at the size the pill was designed around.
 const CenterLogo = () => <PamojaLogomark size={26} />;
 
-type TabIcon = 'home' | 'clipboard-outline' | 'wallet' | 'person-outline';
+type TabIcon = 'home' | 'grid-outline' | 'wallet' | 'person-outline';
 
 const TAB_LABELS: Record<string, string> = {
   index: 'Home',
-  activity: 'Activity',
+  dashboard: 'Dashboard',
   explore: 'Explore',
   wallet: 'Wallet',
   account: 'Account',
@@ -21,20 +21,20 @@ const TAB_LABELS: Record<string, string> = {
 
 const TAB_ICONS: Record<string, TabIcon> = {
   index: 'home',
-  activity: 'clipboard-outline',
+  dashboard: 'grid-outline',
   wallet: 'wallet',
   account: 'person-outline',
 };
 
 const TAB_HREF: Record<string, string> = {
   index: '/',
-  activity: '/(tabs)/activity',
+  dashboard: '/(workspace)',
   explore: '/(tabs)/explore',
   wallet: '/(tabs)/wallet',
   account: '/(tabs)/account',
 };
 
-const LEFT_TABS = ['index', 'activity'];
+const LEFT_TABS = ['index', 'dashboard'];
 const RIGHT_TABS = ['wallet', 'account'];
 const FAB_TAB = 'explore';
 
@@ -42,6 +42,7 @@ interface PamojaTabBarProps {
   state: { index: number; routes: Array<{ key: string; name: string }> };
   // expo-router's vendored bottom tab bar supplies these; it does NOT supply navigation.
   navigateToTab?: (routeKey: string) => void;
+  navigateOnReselect?: boolean;
   emitter?: {
     emit: (event: { type: 'tabPress'; target: string; canPreventDefault?: boolean }) => {
       defaultPrevented?: boolean;
@@ -50,7 +51,7 @@ interface PamojaTabBarProps {
   insets?: { bottom?: number };
 }
 
-export const PamojaTabBar = ({ state, navigateToTab, emitter, insets }: PamojaTabBarProps) => {
+export const PamojaTabBar = ({ state, navigateToTab, navigateOnReselect = false, emitter, insets }: PamojaTabBarProps) => {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const bottomInset = insets?.bottom ?? safeAreaInsets.bottom;
@@ -60,7 +61,7 @@ export const PamojaTabBar = ({ state, navigateToTab, emitter, insets }: PamojaTa
 
   const press = (route: { key: string; name: string }, focused: boolean) => {
     const event = emitter?.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (focused || event?.defaultPrevented) return;
+    if (event?.defaultPrevented || (focused && !navigateOnReselect)) return;
     if (navigateToTab) {
       navigateToTab(route.key);
       return;

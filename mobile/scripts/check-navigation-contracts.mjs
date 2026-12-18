@@ -48,9 +48,8 @@ const nativeInternalRoutes = [
 
   // Account-only service routes stay behind a session — per route, never for
   // the whole group.
-  ["apps/user/app/(tabs)/activity.tsx", 'pathname: "/(service)/ride-status/[reference]"'],
-  ["apps/user/app/(tabs)/activity.tsx", 'label="Book a ride"'],
-  ["apps/user/app/(tabs)/activity.tsx", 'router.push("/(service)/ride" as never)'],
+  ["apps/user/app/(tabs)/dashboard.tsx", 'return <Redirect href="/(workspace)" />;'],
+  ["apps/user/app/(tabs)/activity.tsx", 'return <Redirect href="/(workspace)/rides" />;'],
   ["apps/user/app/(tabs)/account.tsx", 'router.push("/(service)/delete-account" as never)'],
   ["apps/user/src/auth/SignInScreen.tsx", 'router.push("/server-settings" as never)'],
   ["apps/user/app/server-settings.tsx", "export default function ServerSettingsScreen()"],
@@ -74,6 +73,7 @@ const nativeInternalRoutes = [
   ["apps/user/app/(tabs)/account.tsx", 'title="Open full dashboard"'],
   ["apps/user/app/(tabs)/account.tsx", 'title="Dashboard"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<Slot />'],
+  ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<PamojaTabBar state={WORKSPACE_PRIMARY_NAV_STATE} navigateOnReselect />'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/events"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/wallet"'],
@@ -358,8 +358,20 @@ console.log(
 // Keep the mobile Activity and ride-rating UI aligned with the authenticated
 // backend contracts. These checks are intentionally static: they prevent a
 // client-only change from silently drifting away from the server payload/API.
-const activitySource = fs.readFileSync(
+const activityAliasSource = fs.readFileSync(
   path.join(root, "apps/user/app/(tabs)/activity.tsx"),
+  "utf8"
+);
+const dashboardTabSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(tabs)/dashboard.tsx"),
+  "utf8"
+);
+const tabsLayoutSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(tabs)/_layout.tsx"),
+  "utf8"
+);
+const tabBarSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/home/PamojaTabBar.tsx"),
   "utf8"
 );
 const ridesSource = fs.readFileSync(
@@ -370,6 +382,18 @@ const ratingSource = fs.readFileSync(
   path.join(root, "apps/user/src/components/ride/RideRating.tsx"),
   "utf8"
 );
+const primaryTabOrder = ["index", "dashboard", "explore", "wallet", "account"];
+const declaredPrimaryTabs = [...tabsLayoutSource.matchAll(/<Tabs\.Screen name="([^"]+)" options={{ title: /g)].map((match) => match[1]);
+if (JSON.stringify(declaredPrimaryTabs) !== JSON.stringify(primaryTabOrder)) {
+  throw new Error("Visible User bottom tabs must be exactly Home, Dashboard, Explore, Wallet and Account, in that order.");
+}
+if (!tabsLayoutSource.includes('<Tabs.Screen name="activity" options={{ href: null }} />')) {
+  throw new Error("Activity must not remain a visible standalone bottom tab.");
+}
+if (!tabBarSource.includes("navigateOnReselect")) {
+  throw new Error("Dashboard must return to workspace Home when reselected from a workspace child page.");
+}
+
 const riderTransportContracts = [
   [ridesSource, '"/api/mobile/v1/activity"', "Dashboard Rides must load the authenticated rider feed."],
   [ridesSource, 'title="My Trips"', "Dashboard Rides must use the PWA My Trips destination title."],
@@ -380,13 +404,12 @@ const riderTransportContracts = [
   [ridesSource, 'pathname: "/(service)/ride-status/[reference]"', "Dashboard Rides must open the existing ride detail/status route."],
   [ridesSource, 'kind: item.kind || "request"', "Dashboard Rides must preserve request-first versus booking-first resource routing."],
   [ridesSource, "NATIVE_ACTIVITY_FEED_LIMIT = 30", "Dashboard Rides must disclose the native activity-feed limit instead of claiming complete history."],
-  [activitySource, '"/api/mobile/v1/activity"', "Activity must load the authenticated rider feed."],
-  [activitySource, 'item.kind || "request"', "Activity must route converted trips by their explicit resource kind."],
-  [activitySource, "item.booking_reference || item.request_id", "Activity must use the public booking reference when a request converts."],
-  [activitySource, "item.pickup_location", "Activity must render the server-provided pickup."],
-  [activitySource, "item.dropoff_location", "Activity must render the server-provided destination."],
-  [activitySource, "item.pickup_time", "Activity must render the server-provided pickup time."],
-  [activitySource, "item.rated", "Activity must show the persisted rating state."],
+  [activityAliasSource, '<Redirect href="/(workspace)/rides" />', "Legacy Activity links must resolve to the canonical Dashboard Rides history."],
+  [dashboardTabSource, '<Redirect href="/(workspace)" />', "The primary Dashboard tab must open the workspace."],
+  [tabsLayoutSource, '<Tabs.Screen name="dashboard" options={{ title: 'Dashboard' }} />', "Dashboard must be a visible primary tab."],
+  [tabsLayoutSource, '<Tabs.Screen name="activity" options={{ href: null }} />', "Activity must remain hidden as a standalone tab."],
+  [tabBarSource, "const LEFT_TABS = ['index', 'dashboard'];", "The left side of the Pamoja bar must be Home then Dashboard."],
+  [tabBarSource, "dashboard: 'Dashboard'", "The primary nav must label the second item Dashboard."],
   [ratingSource, '"/api/mobile/v1/transport/rides/"', "Ride rating must call the authenticated mobile rating endpoint."],
   [ratingSource, "encodeURIComponent(bookingReference)", "Ride rating must encode the public booking reference."],
   [ratingSource, "felt_safe: feltSafe", "Ride rating must submit the required safety answer."],
@@ -397,7 +420,7 @@ for (const [source, expectedText, message] of riderTransportContracts) {
   if (!source.includes(expectedText)) throw new Error(message + " Missing: " + expectedText);
 }
 console.log(
-  "Native rider transport contract passed: Activity route/price/rating fields and owner-authenticated ride-rating submission remain aligned."
+  "Native rider transport contract passed: Dashboard → Rides owns trip/activity history and owner-authenticated ride-rating submission remains aligned."
 );
 
 const workspaceVisualSources = {
@@ -408,6 +431,7 @@ const workspaceVisualSources = {
   illustration: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceLandscapeIllustration.tsx"), "utf8"),
 };
 const workspaceVisualChecks = [
+  [workspaceVisualSources.shell.includes('<PamojaTabBar state={WORKSPACE_PRIMARY_NAV_STATE} navigateOnReselect />'), "The mobile workspace must keep the five-item primary Pamoja navigation visible."],
   [workspaceVisualSources.shell.includes('tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}'), "Every mobile workspace route must derive its yellow tab from the active drawer item."],
   [!workspaceVisualSources.shell.includes("isHomeRoute"), "The forest workspace header must not be restricted to Home."],
   [workspaceVisualSources.header.includes("WORKSPACE_HEADER_IMAGE_URI") && workspaceVisualSources.headerConfig.includes("https://images.unsplash.com/") && workspaceVisualSources.headerConfig.includes("w=1600"), "The workspace header must use the centralized high-resolution HTTPS hero image URL."],
