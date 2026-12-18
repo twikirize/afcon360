@@ -35,6 +35,9 @@ export type AccommodationProperty = {
   room_types: AccommodationRoomType[];
   cancellation_policy?: string;
   house_rules?: string | null;
+  allow_pets?: boolean;
+  allow_smoking?: boolean;
+  allow_events?: boolean;
 };
 
 export type AccommodationPropertyList = {
