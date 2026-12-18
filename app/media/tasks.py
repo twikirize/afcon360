@@ -6,6 +6,7 @@ from app.tasks.context import with_flask_app_context
 from PIL import Image as PILImage
 import logging
 import io
+import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional
 from sqlalchemy import or_, select, func, and_
