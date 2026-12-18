@@ -15,7 +15,7 @@ const checks = [
   ["Booking history supports the API limit/offset contract", /listBookings\(50, offset\)/.test(screen) && /loadBookings\(bookingOffset, true\)/.test(screen)],
   ["Wallet PIN entry is masked", /secureTextEntry/.test(screen) && /secureTextEntry\s*\/>/.test(screen)],
   ["Quote expiry is checked before booking submission", /quote\.expires_at/.test(screen) && /Request a fresh quote/.test(screen)],
-  ["Account changes clear private booking, wishlist and payment state", /setBookings\(\[\]\);[\s\S]*setWishlist\(\[\]\);[\s\S]*setSelectedBookingDetail\(null\);[\s\S]*setQuote\(null\);[\s\S]*setPin\("\);[\s\S]*setSpecialRequests\(" "\);?[\s\S]*\[user\?\.public_id\]/.test(screen)],
+  ["Account changes clear private booking, wishlist and payment state", /setBookings\(\[\]\);[\s\S]*setWishlist\(\[\]\);[\s\S]*setSelectedBookingDetail\(null\);[\s\S]*setQuote\(null\);[\s\S]*setPin\("");[\s\S]*setSpecialRequests\("");[\s\S]*\[user\?\.public_id\]/.test(screen)],
   ["Property-type filters use canonical lower-case API values", /property\.property_type\s*\|\|\s*""\)\.toLowerCase/.test(filters) && /PROPERTY_TYPE_LABELS/.test(filters)],
   ["No amenity filter is offered without API amenity data", !/AMENITIES|selectedAmenities|toggleAmenity/.test(filters) && /does not return amenity data/.test(filters)],
   ["Property cards expose server verification status", /property\.verified/.test(card) && /✓ Verified/.test(card)],
