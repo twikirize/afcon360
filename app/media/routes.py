@@ -10,6 +10,10 @@ media_bp = Blueprint('media', __name__, url_prefix='/api/media')
 
 def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
     """Authorize media writes against the owning entity, never a raw DB id."""
+    if module == 'kyc':
+        # KYC uploads through generic media routes are self-service only.
+        # Staff-initiated evidence is handled by the audited correction route.
+        return _is_media_entity_owner(entity_id, user)
     if module != 'accommodation':
         return True
 

@@ -376,3 +376,41 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     assert response.status_code == 200
     assert response.data == b"private identity evidence"
     assert "no-store" in response.headers.get("Cache-Control", "")
+
+
+
+def test_generic_kyc_upload_paths_cannot_target_another_account(authenticated_client):
+    target_public_id = str(uuid.uuid4())
+
+    upload = authenticated_client.post(
+        "/api/media/upload/kyc",
+        data={
+            "entity_id": target_public_id,
+            "file": (io.BytesIO(b"not processed because authorization must fail first"), "identity.pdf", "application/pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    presign = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": target_public_id,
+            "filename": "identity.pdf",
+            "content_type": "application/pdf",
+            "total_size": 1024,
+        },
+    )
+    chunk_init = authenticated_client.post(
+        "/api/media/upload/chunk/init",
+        json={
+            "module": "kyc",
+            "entity_id": target_public_id,
+            "filename": "identity.pdf",
+            "total_size": 1024,
+            "total_chunks": 1,
+            "content_type": "application/pdf",
+        },
+    )
+
+    assert upload.status_code == 403
+    assert presign.status_code == 403
+    assert chunk_init.status_code == 403
