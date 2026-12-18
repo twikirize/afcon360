@@ -415,6 +415,10 @@ class LocalStorageBackend(StorageBackend):
                 components, create=False
             )
             try:
+                if re.fullmatch(
+                    self._SAFE_COMPONENT_PATTERN, safe_leaf, flags=re.ASCII
+                ) is None:
+                    raise ValueError("Local media filename is not safe.")
                 try:
                     file_descriptor = os.open(
                         safe_leaf,
