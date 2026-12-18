@@ -138,14 +138,14 @@ class LocalStorageBackend(StorageBackend):
                     not safe_component
                     or safe_component != component
                     or re.fullmatch(
-                        self._SAFE_COMPONENT_PATTERN, component, flags=re.ASCII
+                        self._SAFE_COMPONENT_PATTERN, safe_component, flags=re.ASCII
                     ) is None
                 ):
                     raise ValueError("Local media path component is not safe.")
 
                 try:
                     child_fd = os.open(
-                        component,
+                        safe_component,
                         self._directory_flags(),
                         dir_fd=directory_fd,
                     )
@@ -154,7 +154,7 @@ class LocalStorageBackend(StorageBackend):
                         raise
                     try:
                         os.mkdir(
-                            component,
+                            safe_component,
                             mode=0o700,
                             dir_fd=directory_fd,
                         )
@@ -163,7 +163,7 @@ class LocalStorageBackend(StorageBackend):
                         # symlink or file is rejected by the next call.
                         pass
                     child_fd = os.open(
-                        component,
+                        safe_component,
                         self._directory_flags(),
                         dir_fd=directory_fd,
                     )
@@ -182,7 +182,7 @@ class LocalStorageBackend(StorageBackend):
                 not safe_leaf
                 or safe_leaf != components[-1]
                 or re.fullmatch(
-                    self._SAFE_COMPONENT_PATTERN, components[-1], flags=re.ASCII
+                    self._SAFE_COMPONENT_PATTERN, safe_leaf, flags=re.ASCII
                 ) is None
             ):
                 raise ValueError("Local media filename is not safe.")
@@ -217,12 +217,12 @@ class LocalStorageBackend(StorageBackend):
                 not safe_component
                 or safe_component != component
                 or re.fullmatch(
-                    self._SAFE_COMPONENT_PATTERN, component, flags=re.ASCII
+                    self._SAFE_COMPONENT_PATTERN, safe_component, flags=re.ASCII
                 ) is None
             ):
                 raise ValueError("Local media directory name is not safe.")
 
-            candidate = os.path.join(current, component)
+            candidate = os.path.join(current, safe_component)
             resolved_candidate = os.path.normpath(os.path.realpath(candidate))
             try:
                 candidate_is_contained = (
@@ -273,7 +273,7 @@ class LocalStorageBackend(StorageBackend):
         ):
             raise ValueError("Local media filename is not safe.")
 
-        full_path = os.path.join(current, components[-1])
+        full_path = os.path.join(current, safe_leaf)
         resolved_path = os.path.normpath(os.path.realpath(full_path))
         try:
             path_is_contained = (
