@@ -513,6 +513,8 @@ class TestCanonicalFieldEditability:
         with app.app_context():
             profile = get_profile_by_user(kyc_user.public_id)
             assert profile.verification_status == "verified"
+            # Model a verified account whose name has not yet been captured.
+            profile.full_name = None
             profile.profile_completed = False
             db.session.commit()
 
@@ -567,7 +569,8 @@ class TestCanonicalFieldEditability:
             assert profile.profile_completed is True
 
             # Reproduce an account whose verification predates the first
-            # completed-profile write.
+            # completed-profile write and whose name is genuinely missing.
+            profile.full_name = None
             profile.profile_completed = False
             db.session.commit()
 
@@ -599,6 +602,33 @@ class TestCanonicalFieldEditability:
 
             profile = get_profile_by_user(kyc_user.public_id)
             assert profile.date_of_birth == dt.date(1990, 1, 15)
+
+    def test_verified_incomplete_profile_cannot_overwrite_captured_name(
+        self, app, kyc_user
+    ):
+        """A stale incomplete flag must not unlock a name that KYC already captured."""
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            original_name = profile.full_name
+            assert original_name == "Canonical Identity User"
+            assert profile.verification_status == "verified"
+
+            profile.profile_completed = False
+            db.session.commit()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.full_name = "Attempted Replacement Name"
+            profile.profile_completed = True
+            with pytest.raises(
+                ValueError,
+                match="full_name cannot be changed after verification",
+            ):
+                db.session.commit()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == original_name
+            assert profile.verification_status == "verified"
 
     def test_missing_unverified_field_not_trapped(self, app, client, base_user):
         """A profile missing a contact field (city/address) can still complete
