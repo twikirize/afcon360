@@ -34,7 +34,7 @@ const checks = [
   ],
   [
     workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"),
-    "The APK cache key must include both the isolated E2E channel and native fingerprint."
+    "The APK cache key must include the stable embedded E2E channel and native fingerprint."
   ],
   [
     workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
@@ -42,24 +42,26 @@ const checks = [
   ],
   [
     workflow.includes('LANE="pr-$PR_NUMBER"') &&
-      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"'),
-    "Each PR must use a stable, isolated E2E channel."
+      workflow.includes('CHANNEL="afcon360-user-e2e"') &&
+      workflow.includes('BRANCH="afcon360-user-e2e-$LANE"') &&
+      workflow.includes("group: afcon360-user-e2e-shared-channel"),
+    "Each PR must use an isolated EAS branch behind one serialized, stable APK channel."
   ],
   [
-    workflow.includes("if: needs.classify-user-changes.outputs.ota == 'true'") &&
-      workflow.includes('--branch "$CHANNEL"') &&
+    workflow.includes('--branch "$BRANCH"') &&
+      workflow.includes('channel:edit "$CHANNEL" --branch "$BRANCH"') &&
       workflow.includes("AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}"),
-    "OTA-compatible source changes must publish the current bundle only to the isolated E2E channel."
+    "Every authenticated journey must publish its exact JS bundle to the PR-isolated branch behind the shared E2E channel."
   ],
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
       appConfig.includes("? e2eUpdateChannel"),
-    "The E2E APK must embed the lane-specific EAS update channel."
+    "The E2E APK must embed the stable shared EAS channel used by all reusable test binaries."
   ],
   [
     stepContains("Generate a fresh User APK pointing only to the disposable local API", channelEnvLine) &&
       stepContains("Build isolated User release APK", channelEnvLine),
-    "Both Expo prebuild and Gradle bundling must embed the same PR-scoped E2E update channel."
+    "Both Expo prebuild and Gradle bundling must embed the same stable E2E update channel."
   ],
   [
     workflow.includes("android-label: android-10") &&

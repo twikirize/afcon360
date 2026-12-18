@@ -760,6 +760,9 @@ jobs:
         )
       }}
     runs-on: ubuntu-24.04
+    concurrency:
+      group: afcon360-user-e2e-shared-channel
+      cancel-in-progress: false
     timeout-minutes: 100
     outputs:
       apk_ready: ${{ steps.stage_user_apk.outputs.ready }}
@@ -876,7 +879,7 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || {
-              echo "::error::A valid pull request number is required for the isolated E2E update channel."
+              echo "::error::A valid pull request number is required for the isolated E2E update branch."
               exit 1
             }
             LANE="pr-$PR_NUMBER"
@@ -884,10 +887,14 @@ jobs:
             REF_HASH="$(printf '%s' "$REF_NAME" | sha256sum | cut -c1-10)"
             LANE="ref-$REF_HASH"
           fi
-          CHANNEL="afcon360-user-e2e-$LANE"
+          # The APK embeds one stable channel so native-compatible binaries can be reused.
+          # Each run publishes to its own branch; the journey job serializes channel remapping.
+          CHANNEL="afcon360-user-e2e"
+          BRANCH="afcon360-user-e2e-$LANE"
           echo "AFCON360_USER_E2E_UPDATE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
-          echo "This run uses isolated EAS channel: $CHANNEL"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "Stable E2E channel $CHANNEL uses isolated branch $BRANCH"
 
       - name: Prepare User APK cache directory
         run: mkdir -p mobile-e2e-cache
@@ -1315,7 +1322,6 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
         # This updates only a PR/branch-scoped test channel, never user-facing Preview or Production.
-        if: needs.classify-user-changes.outputs.ota == 'true'
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -1332,20 +1338,21 @@ jobs:
             exit 1
           }
           CHANNEL="$AFCON360_USER_E2E_UPDATE_CHANNEL"
-          [[ "$CHANNEL" == afcon360-user-e2e-* ]] || {
-            echo "::error::Refusing to publish outside an isolated AFCON360 E2E channel."
+          BRANCH="${{ steps.user-e2e-channel.outputs.branch }}"
+          [[ "$CHANNEL" == "afcon360-user-e2e" && "$BRANCH" == afcon360-user-e2e-* ]] || {
+            echo "::error::Refusing to publish outside the isolated User E2E channel/branch."
             exit 1
           }
-          # Keep this branch/channel separate from the user-facing preview channel.
+          # The stable channel is embedded in reusable APKs; each PR uses its own EAS branch.
           if ! npx --yes eas-cli@latest channel:view "$CHANNEL" --json >/dev/null 2>&1; then
             npx --yes eas-cli@latest channel:create "$CHANNEL" --non-interactive
           fi
-          if ! npx --yes eas-cli@latest branch:view "$CHANNEL" --json >/dev/null 2>&1; then
-            npx --yes eas-cli@latest branch:create "$CHANNEL" --non-interactive
+          if ! npx --yes eas-cli@latest branch:view "$BRANCH" --json >/dev/null 2>&1; then
+            npx --yes eas-cli@latest branch:create "$BRANCH" --non-interactive
           fi
-          npx --yes eas-cli@latest channel:edit "$CHANNEL" --branch "$CHANNEL" --non-interactive
+          npx --yes eas-cli@latest channel:edit "$CHANNEL" --branch "$BRANCH" --non-interactive
           npx --yes eas-cli@latest update \
-            --branch "$CHANNEL" \
+            --branch "$BRANCH" \
             --environment preview \
             --platform android \
             --message "AFCON360 User E2E JS ${GITHUB_SHA}" \
