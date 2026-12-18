@@ -174,6 +174,12 @@ class LocalStorageBackend(StorageBackend):
             os.close(directory_fd)
             raise
 
+    @staticmethod
+    def _is_link_or_junction(path: str) -> bool:
+        candidate = Path(path)
+        is_junction = getattr(candidate, "is_junction", None)
+        return os.path.islink(path) or bool(is_junction and is_junction())
+
     def _fallback_path(
         self, components: tuple[str, ...], *, create_parents: bool
     ) -> str:
@@ -191,12 +197,14 @@ class LocalStorageBackend(StorageBackend):
                 raise ValueError("Local media directory name is not safe.")
 
             candidate = os.path.join(current, safe_component)
-            if os.path.islink(candidate):
-                raise ValueError("Local media directories cannot be symlinks.")
+            if self._is_link_or_junction(candidate):
+                raise ValueError("Local media directories cannot be symlinks or junctions.")
             if create_parents:
                 os.makedirs(candidate, mode=0o700, exist_ok=True)
             elif not os.path.isdir(candidate):
                 raise FileNotFoundError(candidate)
+            if self._is_link_or_junction(candidate):
+                raise ValueError("Local media directories cannot be symlinks or junctions.")
             if not os.path.isdir(candidate):
                 raise ValueError("Local media parent path is not a directory.")
 
@@ -208,8 +216,8 @@ class LocalStorageBackend(StorageBackend):
         if not safe_leaf or safe_leaf != components[-1]:
             raise ValueError("Local media filename is not safe.")
         full_path = os.path.join(current, safe_leaf)
-        if os.path.islink(full_path):
-            raise ValueError("Local media files cannot be symlinks.")
+        if self._is_link_or_junction(full_path):
+            raise ValueError("Local media files cannot be symlinks or junctions.")
 
         resolved_path = os.path.realpath(full_path)
         root_prefix = base_path.rstrip(os.sep) + os.sep
@@ -239,12 +247,19 @@ class LocalStorageBackend(StorageBackend):
                 components, create=True
             )
             try:
-                file_descriptor = os.open(
-                    safe_leaf,
-                    flags,
-                    0o600,
-                    dir_fd=parent_fd,
-                )
+                try:
+                    file_descriptor = os.open(
+                        safe_leaf,
+                        flags,
+                        0o600,
+                        dir_fd=parent_fd,
+                    )
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise ValueError(
+                            "Local media files cannot be symlinks or directories."
+                        ) from exc
+                    raise
             finally:
                 os.close(parent_fd)
         else:
@@ -359,11 +374,18 @@ class LocalStorageBackend(StorageBackend):
                 components, create=False
             )
             try:
-                file_descriptor = os.open(
-                    safe_leaf,
-                    flags,
-                    dir_fd=parent_fd,
-                )
+                try:
+                    file_descriptor = os.open(
+                        safe_leaf,
+                        flags,
+                        dir_fd=parent_fd,
+                    )
+                except OSError as exc:
+                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        raise ValueError(
+                            "Local media files cannot be symlinks or directories."
+                        ) from exc
+                    raise
             finally:
                 os.close(parent_fd)
         else:
