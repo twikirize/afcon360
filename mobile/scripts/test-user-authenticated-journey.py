@@ -397,6 +397,40 @@ class DrawerNavigationScrollTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+    def test_drawer_navigation_chooses_drawer_wallet_not_primary_tab_wallet(self) -> None:
+        # The workspace drawer and the persistent bottom bar intentionally
+        # share visible labels. Drawer navigation must never tap the lower
+        # primary-tab duplicate when last=True is used by the emulator journey.
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.widget.Button" content-desc="Wallet" '
+            'clickable="true" enabled="true" bounds="[37,746][711,869]" />'
+            '<node class="android.view.View" content-desc="Wallet" '
+            'clickable="true" enabled="true" bounds="[638,2180][774,2295]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                return_value="Physical size: 1080x2400",
+            ) as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text(
+                "Wallet",
+                last=True,
+                allow_drawer_navigation=True,
+            )
+
+        self.assertEqual(
+            adb.call_args_list[-1].args,
+            ("shell", "input", "tap", "374", "807"),
+        )
+
+
 class PageScrollBandTests(unittest.TestCase):
     """Reveal gestures must be measured from the live hierarchy.
 

@@ -539,14 +539,13 @@ def tap_text(
     regular_tap_limit_y = int(screen_height * 0.85)
     tab_bar_top_y = regular_tap_limit_y
     system_navigation_top_y = int(screen_height * 0.96)
+    # Drawer choices must stay above the persistent app bottom bar. They are
+    # intentionally not part of the lower app-content exceptions: a drawer may
+    # contain labels such as Wallet and Account that also exist in the primary
+    # bar, and selecting the latter would silently leave the workspace.
     tap_limit_y = (
         system_navigation_top_y
-        if (
-            allow_tab_bar
-            or allow_bottom_action
-            or allow_drawer_footer
-            or allow_drawer_navigation
-        )
+        if (allow_tab_bar or allow_bottom_action or allow_drawer_footer)
         else regular_tap_limit_y
     )
 
@@ -592,10 +591,9 @@ def tap_text(
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
-                        elif allow_drawer_footer or allow_bottom_action or allow_drawer_navigation:
-                            # These exceptions are independently constrained by
-                            # their exact labels above and may reach app content
-                            # below 85%, but never Android system navigation.
+                        elif allow_drawer_footer or allow_bottom_action:
+                            # The exact footer/action labels may reach app
+                            # content below 85%, but never Android system UI.
                             if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
                                 depth += 1
@@ -645,7 +643,7 @@ def tap_text(
                     allowed_region = (
                         "app tab-bar band" if allow_tab_bar
                         else "app area above system navigation" if allow_bottom_action
-                        else "workspace drawer area above system navigation" if allow_drawer_navigation
+                        else "workspace drawer area above the primary bottom navigation" if allow_drawer_navigation
                         else "content area"
                     )
                     last_diagnostics = [
