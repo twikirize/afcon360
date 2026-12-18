@@ -399,7 +399,10 @@ class TestCanonicalDisplay:
 
         response = client.get("/complete-profile", follow_redirects=False)
         assert response.status_code == 302
-        assert response.headers["Location"].endswith("/profile/edit")
+        if "profile.identity_corrections" in app.view_functions:
+            assert response.headers["Location"].endswith("/profile/identity-corrections")
+        else:
+            assert response.headers["Location"].endswith("/profile/edit")
 
         with app.app_context():
             profile = get_profile_by_user(kyc_user.public_id)
@@ -569,7 +572,7 @@ class TestCanonicalFieldEditability:
         """POST /complete-profile writes full_name and profile_completed=True
         together. A profile already verified by KYC must be allowed to finish
         this one initial completion transaction."""
-        _session_login(client, kyc_user)
+        _session_login(client, verified_incomplete_user)
         with app.app_context():
             profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.verification_status == "verified"
