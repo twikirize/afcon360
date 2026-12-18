@@ -45,7 +45,16 @@ _TIER2_SCOPE = {
 }
 
 
-def _make_user(app, *, kyc=False, phone_only=False, driver=False, verified=False):
+def _make_user(
+    app,
+    *,
+    kyc=False,
+    phone_only=False,
+    driver=False,
+    verified=False,
+    full_name="Canonical Identity User",
+    profile_completed=True,
+):
     """Create a committed User + UserProfile mirroring registration.
 
     kyc=True     -> canonical tier 2 (phone + National ID + selfie) and
@@ -73,12 +82,12 @@ def _make_user(app, *, kyc=False, phone_only=False, driver=False, verified=False
         db.session.add(
             UserProfile(
                 user_id=user.public_id,
-                full_name="Canonical Identity User",
+                full_name=full_name,
                 date_of_birth=dt.date(1990, 1, 15),
                 nationality="UG",
                 id_type="national_id",
                 id_number="NID-CID-001",
-                profile_completed=True,
+                profile_completed=profile_completed,
             )
         )
 
@@ -134,6 +143,18 @@ def base_user(app):
 @pytest.fixture
 def kyc_user(app):
     return _make_user(app, kyc=True, verified=True)
+
+
+@pytest.fixture
+def verified_incomplete_user(app):
+    """Verified by KYC, but missing the first captured profile name."""
+    return _make_user(
+        app,
+        kyc=True,
+        verified=True,
+        full_name=None,
+        profile_completed=False,
+    )
 
 
 @pytest.fixture
@@ -543,19 +564,17 @@ class TestCanonicalFieldEditability:
             assert profile.nationality == "UG"
 
     def test_verified_incomplete_profile_can_complete_through_real_route(
-        self, app, client, kyc_user
+        self, app, client, verified_incomplete_user
     ):
         """POST /complete-profile writes full_name and profile_completed=True
         together. A profile already verified by KYC must be allowed to finish
         this one initial completion transaction."""
         _session_login(client, kyc_user)
         with app.app_context():
-            profile = get_profile_by_user(kyc_user.public_id)
+            profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.verification_status == "verified"
-            # Model a verified account whose name has not yet been captured.
-            profile.full_name = None
-            profile.profile_completed = False
-            db.session.commit()
+            assert profile.full_name is None
+            assert profile.profile_completed is False
 
         response = client.post(
             "/complete-profile",
@@ -565,7 +584,7 @@ class TestCanonicalFieldEditability:
         assert response.status_code == 302
 
         with app.app_context():
-            profile = get_profile_by_user(kyc_user.public_id)
+            profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.full_name == "First Completion Name"
             assert profile.profile_completed is True
             assert profile.verification_status == "verified"
@@ -599,26 +618,22 @@ class TestCanonicalFieldEditability:
             assert profile.verification_status == "verified"
             assert profile.profile_completed is True
 
-    def test_verified_profile_allows_only_first_completion_name(self, app, kyc_user):
+    def test_verified_profile_allows_only_first_completion_name(
+        self, app, verified_incomplete_user
+    ):
         """A verified account may set its name during the first completion
         transition, but the completed identity remains immutable afterwards."""
         with app.app_context():
-            profile = get_profile_by_user(kyc_user.public_id)
+            profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.verification_status == "verified"
-            assert profile.profile_completed is True
+            assert profile.full_name is None
+            assert profile.profile_completed is False
 
-            # Reproduce an account whose verification predates the first
-            # completed-profile write and whose name is genuinely missing.
-            profile.full_name = None
-            profile.profile_completed = False
-            db.session.commit()
-
-            profile = get_profile_by_user(kyc_user.public_id)
             profile.full_name = "First Completion Name"
             profile.profile_completed = True
             db.session.commit()
 
-            profile = get_profile_by_user(kyc_user.public_id)
+            profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.full_name == "First Completion Name"
             assert profile.profile_completed is True
 
@@ -629,7 +644,7 @@ class TestCanonicalFieldEditability:
                 db.session.commit()
             db.session.rollback()
 
-            profile = get_profile_by_user(kyc_user.public_id)
+            profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.full_name == "First Completion Name"
 
             # Other protected identity fields never receive the completion
@@ -639,7 +654,7 @@ class TestCanonicalFieldEditability:
                 db.session.commit()
             db.session.rollback()
 
-            profile = get_profile_by_user(kyc_user.public_id)
+            profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.date_of_birth == dt.date(1990, 1, 15)
 
     def test_verified_incomplete_profile_cannot_overwrite_captured_name(
