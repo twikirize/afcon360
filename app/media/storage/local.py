@@ -139,12 +139,34 @@ class LocalStorageBackend(StorageBackend):
             raise
 
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
-        _, full_path = self._validated_path(storage_key)
+        base_path, full_path = self._validated_path(storage_key)
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
         os.makedirs(os.path.dirname(full_path), mode=0o700, exist_ok=True)
 
         # Resolve again after creating the parent directory. The root is
         # private (0700), and O_NOFOLLOW prevents following a final symlink.
-        _, full_path = self._validated_path(storage_key)
+        base_path, full_path = self._validated_path(storage_key)
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         file_descriptor = os.open(full_path, flags, 0o600)
@@ -160,7 +182,18 @@ class LocalStorageBackend(StorageBackend):
         return f"{prefix}/{relative_path.replace(os.sep, '/')}"
 
     def delete(self, storage_key: str) -> bool:
-        _, full_path = self._validated_path(storage_key)
+        base_path, full_path = self._validated_path(storage_key)
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
         try:
             entry = os.stat(full_path, follow_symlinks=False)
         except FileNotFoundError:
@@ -177,6 +210,17 @@ class LocalStorageBackend(StorageBackend):
 
     def get_url(self, storage_key: str, expires_in: int = None) -> str:
         base_path, full_path = self._validated_path(storage_key)
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
         from flask import current_app
 
         relative_path = os.path.relpath(full_path, base_path)
@@ -184,7 +228,18 @@ class LocalStorageBackend(StorageBackend):
         return f"{prefix}/{relative_path.replace(os.sep, '/')}"
 
     def exists(self, storage_key: str) -> bool:
-        _, full_path = self._validated_path(storage_key)
+        base_path, full_path = self._validated_path(storage_key)
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
         try:
             entry = os.stat(full_path, follow_symlinks=False)
         except FileNotFoundError:
@@ -194,7 +249,18 @@ class LocalStorageBackend(StorageBackend):
         return stat.S_ISREG(entry.st_mode)
 
     def get_raw(self, storage_key: str):
-        _, full_path = self._validated_path(storage_key)
+        base_path, full_path = self._validated_path(storage_key)
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
         flags = os.O_RDONLY
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         file_descriptor = os.open(full_path, flags)
