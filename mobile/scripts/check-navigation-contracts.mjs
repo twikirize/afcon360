@@ -119,7 +119,14 @@ const nativeInternalRoutes = [
   // visitors and fences only the reader's own records, so each screen must
   // check for a session before requesting that reader's data, and must gate
   // the commit action rather than the page.
-  ["apps/user/app/(service)/stays.tsx", "if (!user?.public_id) { setBookings([]); setBookingsError(null); setBookingsLoading(false); return; }"],
+  ["apps/user/app/(service)/stays.tsx", `if (!user?.public_id) {
+      setBookings([]);
+      setBookingsError(null);
+      setBookingsHasMore(false);
+      setBookingsLoading(false);
+      setBookingsLoadingMore(false);
+      return;
+    }`],
   ["apps/user/app/(service)/stays.tsx", '"Login to Book"'],
   ["apps/user/app/(service)/events.tsx", "if (!user?.public_id) { setRegistrations([]); setRegistrationsError(null); setRegistrationsLoading(false); return; }"],
   ["apps/user/app/(service)/events.tsx", 'if (!user?.public_id) { router.push("/login" as never); return; }'],
