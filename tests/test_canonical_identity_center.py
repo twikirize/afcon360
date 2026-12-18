@@ -357,7 +357,7 @@ class TestCanonicalDisplay:
             profile.email_verified = False
             profile.phone_verified = False
             user.email_verified = True
-            user.email_verified_at = None
+            user.email_verified_at = dt.datetime.now(dt.timezone.utc)
             user.phone = "+256700000002"
             user.phone_verified = True
             user.phone_verified_at = None
@@ -407,15 +407,15 @@ class TestCanonicalDisplay:
         assert f'href="{verify_phone_url}"' in body
         assert 'readonly aria-disabled="true"' not in body
 
-    def test_verified_email_boolean_blocks_profile_editor_change_without_timestamp(
+    def test_verified_email_timestamp_blocks_change_even_when_boolean_is_false(
         self, app, client, base_user
     ):
-        """The canonical verified flag enforces immutability even without its timestamp."""
+        """The canonical verification timestamp locks email even if its mirror flag is stale."""
         _session_login(client, base_user)
         with app.app_context():
             user = User.query.filter_by(public_id=base_user.public_id).one()
-            user.email_verified = True
-            user.email_verified_at = None
+            user.email_verified = False
+            user.email_verified_at = dt.datetime.now(dt.timezone.utc)
             original_email = user.email
             db.session.commit()
 
@@ -429,6 +429,29 @@ class TestCanonicalDisplay:
             user = User.query.filter_by(public_id=base_user.public_id).one()
             assert user.email == original_email
 
+    def test_stale_email_verified_boolean_does_not_lock_without_timestamp(
+        self, app, client, base_user
+    ):
+        """The derived Boolean alone cannot lock an address without canonical verification."""
+        _session_login(client, base_user)
+        with app.app_context():
+            user = User.query.filter_by(public_id=base_user.public_id).one()
+            user.email_verified = True
+            user.email_verified_at = None
+            db.session.commit()
+
+        response = client.post(
+            "/profile/edit",
+            data={"email": "replacement@example.com"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
+        with app.app_context():
+            user = User.query.filter_by(public_id=base_user.public_id).one()
+            assert user.email == "replacement@example.com"
+            assert user.email_verified is False
+            assert user.email_verified_at is None
+
     def test_driver_step1_prefills_canonical_identity(self, app, client, kyc_user):
         """Driver onboarding Step 1 prefills and locks the canonical name and
         National ID from UserProfile - it never asks to retype them."""
@@ -436,9 +459,12 @@ class TestCanonicalDisplay:
         resp = client.get("/onboarding/driver/step/1")
         assert resp.status_code == 200
         body = _body(resp)
-        assert 'value="Canonical Identity User"' in body
-        assert 'value="NID-CID-001"' in body
-        assert "readonly" in body
+        assert '<div class="ob-readonly-value">Canonical Identity User</div>' in body
+        assert '<div class="ob-readonly-value">1990-01-15</div>' in body
+        assert '<div class="ob-readonly-value">UG</div>' in body
+        assert body.count('class="ob-readonly-value"') == 3
+        assert "National ID verification is handled once through the KYC process." in body
+        assert "NID-CID-001" not in body
 
 
 # ---------------------------------------------------------------------------
@@ -580,11 +606,9 @@ class TestIdentitySecurityBoundary:
             assert actor.city == "Hacked-City"
             assert target.city is None or target.city != "Hacked-City"
 
-    def test_driver_wizard_does_not_change_canonical_identity(self, app, client, base_user):
-        """Driver onboarding consumes identity but never writes it: after the
-        wizard (entering the Driver Workspace as participation) the canonical
-        UserProfile identity is byte-for-byte unchanged."""
-        _session_login(client, base_user)
+    def test_driver_wizard_does_not_change_canonical_identity(self, app, client, kyc_user):
+        """Eligible driver onboarding consumes identity but never writes it."""
+        _session_login(client, kyc_user)
 
         assert client.get("/onboarding/driver/step/1").status_code == 200
         assert client.post(
@@ -619,11 +643,12 @@ class TestIdentitySecurityBoundary:
             follow_redirects=False,
         )
         assert r3.status_code == 302
-        # Participation: step 3 enters the Driver Workspace (no KYC gate)
+        # This verified profile satisfies identity eligibility. The separate
+        # go-live capability remains responsible for operational KYC controls.
         assert "/transport/driver-dashboard" in r3.headers.get("Location", "")
 
         with app.app_context():
-            profile = get_profile_by_user(base_user.public_id)
+            profile = get_profile_by_user(kyc_user.public_id)
             assert profile.full_name == "Canonical Identity User"
             assert profile.nationality == "UG"
             assert profile.id_type == "national_id"
