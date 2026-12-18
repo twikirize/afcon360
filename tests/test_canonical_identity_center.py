@@ -558,6 +558,48 @@ class TestCanonicalFieldEditability:
             assert profile.verification_status == "verified"
             assert profile.profile_completed is True
 
+    def test_verified_profile_allows_only_first_completion_name(self, app, kyc_user):
+        """A verified account may set its name during the first completion
+        transition, but the completed identity remains immutable afterwards."""
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
+            # Reproduce an account whose verification predates the first
+            # completed-profile write.
+            profile.profile_completed = False
+            db.session.commit()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.full_name = "First Completion Name"
+            profile.profile_completed = True
+            db.session.commit()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == "First Completion Name"
+            assert profile.profile_completed is True
+
+            # The exception is deliberately one-time: a later name edit must
+            # still be rejected by the verified-profile immutability hook.
+            profile.full_name = "Later Name Override"
+            with pytest.raises(ValueError, match="full_name cannot be changed after verification"):
+                db.session.commit()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == "First Completion Name"
+
+            # Other protected identity fields never receive the completion
+            # allowance.
+            profile.date_of_birth = dt.date(1991, 2, 3)
+            with pytest.raises(ValueError, match="date_of_birth cannot be changed after verification"):
+                db.session.commit()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.date_of_birth == dt.date(1990, 1, 15)
+
     def test_missing_unverified_field_not_trapped(self, app, client, base_user):
         """A profile missing a contact field (city/address) can still complete
         it once - the field stays editable until it is provided."""
