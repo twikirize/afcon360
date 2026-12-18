@@ -186,7 +186,14 @@ def _process_photo(media, backend) -> Dict[str, Any]:
     if not file_data:
         raise ValueError(f"File not found: {media.storage_key}")
 
-    prefix = f"{media.module}/{media.entity_id}/{media.public_id}"
+    from app.media.service import MediaService
+    safe_module, canonical_entity_id = MediaService.validate_storage_identity(
+        media.module, media.entity_id
+    )
+    safe_media_id = uuid.UUID(media.public_id).hex
+    prefix = (
+        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}/{safe_media_id}"
+    )
 
     # Extract metadata if needed
     if not media.width or not media.height:
@@ -240,7 +247,14 @@ def _process_document(media, backend) -> Dict[str, Any]:
     if not file_data:
         raise ValueError(f"File not found: {media.storage_key}")
 
-    prefix = f"{media.module}/{media.entity_id}/{media.public_id}"
+    from app.media.service import MediaService
+    safe_module, canonical_entity_id = MediaService.validate_storage_identity(
+        media.module, media.entity_id
+    )
+    safe_media_id = uuid.UUID(media.public_id).hex
+    prefix = (
+        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}/{safe_media_id}"
+    )
 
     try:
         urls = DocumentProcessor.process(file_data, prefix, backend)
