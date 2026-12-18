@@ -152,7 +152,7 @@ def verified_incomplete_user(app):
         app,
         kyc=True,
         verified=True,
-        full_name=None,
+        full_name="",
         profile_completed=False,
     )
 
@@ -576,7 +576,7 @@ class TestCanonicalFieldEditability:
         with app.app_context():
             profile = get_profile_by_user(verified_incomplete_user.public_id)
             assert profile.verification_status == "verified"
-            assert profile.full_name is None
+            assert profile.full_name == ""
             assert profile.profile_completed is False
 
         response = client.post(
