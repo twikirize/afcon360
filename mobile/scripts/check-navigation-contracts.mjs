@@ -396,6 +396,8 @@ if (!tabBarSource.includes("navigateOnReselect")) {
 
 const riderTransportContracts = [
   [ridesSource, '"/api/mobile/v1/activity"', "Dashboard Rides must load the authenticated rider feed."],
+  [ridesSource, 'tripCount === 0', "Dashboard Rides must use plain-language empty-state copy instead of displaying a zero count."],
+  [ridesSource, 'activeSearch ? "No trips match your search" : "No trips yet"', "Dashboard Rides must distinguish an empty feed from an empty search in plain language."],
   [ridesSource, 'title="My Trips"', "Dashboard Rides must use the PWA My Trips destination title."],
   [ridesSource, '<SectionTitle>Upcoming</SectionTitle>', "Dashboard Rides must separate upcoming trips."],
   [ridesSource, '<SectionTitle>Past</SectionTitle>', "Dashboard Rides must separate past trips."],

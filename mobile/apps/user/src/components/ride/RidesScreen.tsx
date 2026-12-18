@@ -190,7 +190,9 @@ export function RidesScreen() {
   if (!user) return <SignInScreen />;
 
   const tripCount = filteredItems.length;
-  const tripCountLabel = tripCount === 1 ? "1 trip" : tripCount + " trips";
+  const tripCountLabel = tripCount === 0
+    ? (activeSearch ? "No trips match your search" : "No trips yet")
+    : `${tripCount} ${tripCount === 1 ? "trip" : "trips"}${activeSearch ? " matching your search" : ""}`;
 
   return (
     <AppScreen>
@@ -204,7 +206,7 @@ export function RidesScreen() {
         <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
             <Text style={styles.countText}>
-              {activeSearch ? tripCountLabel + " matching your search" : tripCountLabel}
+              {tripCountLabel}
             </Text>
             {loading ? <Text style={styles.mutedText}>Updating your trips…</Text> : null}
           </View>
@@ -272,7 +274,7 @@ export function RidesScreen() {
       {!loading && !error && filteredItems.length === 0 ? (
         <Panel>
           <EmptyState
-            title={activeSearch ? "No trips match your search" : "No trips yet"}
+            title={activeSearch ? "No matching trips" : "Your ride history starts here"}
             description={activeSearch
               ? "Try a different route, destination or booking reference."
               : "Your ride requests and confirmed bookings will appear here."}
