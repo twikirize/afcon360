@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -674,3 +675,485 @@ def test_native_rating_submit_delegates_to_canonical_resource(client, monkeypatc
     assert captured["reference"] == "TR2612107VB8QK"
     assert captured["user"] is user
     assert captured["json"]["felt_safe"] is True
+
+
+class _EventFirstQuery:
+    def __init__(self, row, existing_by_key=None):
+        self.row = row
+        self.existing_by_key = existing_by_key
+        self.filters = None
+
+    def filter_by(self, **kwargs):
+        self.filters = kwargs
+        return self
+
+    def first(self):
+        if self.filters and "group_booking_id" in self.filters:
+            return self.existing_by_key
+        if self.filters and "registration_ref" in self.filters:
+            return self.row
+        return None
+
+
+def _event_purchase_fakes(monkeypatch, request, existing_by_key=None):
+    from app.events import native_event_service, services
+    from app.events.models import EventRegistration
+
+    event = SimpleNamespace(id=71, public_id="EVT-PUBLIC-71")
+    ticket = SimpleNamespace(id=19, price=Decimal("50000"), currency="UGX")
+    registration = SimpleNamespace(
+        registration_ref="REG-PUBLIC-71",
+        ticket_type_id=ticket.id,
+        event_id=event.id,
+        booked_by_user_id=9801,
+        group_booking_id="native-event-purchase-9801-001",
+    )
+    monkeypatch.setattr(
+        native_event_service.NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        native_event_service.NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        native_event_service.NativeEventService,
+        "_serialize_registration",
+        staticmethod(lambda _registration: {"registration_reference": "REG-PUBLIC-71"}),
+    )
+    monkeypatch.setattr(
+        services.EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_id: None),
+    )
+    query_override = _EventFirstQuery(
+        registration, existing_by_key=existing_by_key
+    )
+    own_query_descriptor = EventRegistration.__dict__.get("query")
+    if own_query_descriptor is None:
+        original_query_descriptor = next(
+            base.__dict__["query"]
+            for base in EventRegistration.__mro__
+            if "query" in base.__dict__
+        )
+
+    class _StaticQueryDescriptor:
+        def __get__(self, instance, owner):
+            return query_override
+
+    type.__setattr__(
+        EventRegistration, "query", _StaticQueryDescriptor()
+    )
+
+    def restore_query_descriptor():
+        if own_query_descriptor is None:
+            type.__delattr__(EventRegistration, "query")
+        else:
+            type.__setattr__(
+                EventRegistration, "query", own_query_descriptor
+            )
+
+    request.addfinalizer(restore_query_descriptor)
+    return event, ticket, registration
+
+
+def test_event_purchase_key_is_closed_after_wallet_refund(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+    from app.wallet.models.transaction import TransactionStatus
+
+    requested = []
+
+    class FakeTransactionRepository:
+        def get_by_client_request_id(self, client_request_id):
+            requested.append(client_request_id)
+            return SimpleNamespace(status=TransactionStatus.COMPLETED)
+
+    class FakeWallet:
+        def __init__(self):
+            self.tx_repo = FakeTransactionRepository()
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+
+    assert EventPaymentService._purchase_was_compensated(
+        9801, "TKT-STABLE-PURCHASE-KEY"
+    ) is True
+    assert requested == [
+        "EVT-PAY-REFUND-TKT-STABLE-PURCHASE-KEY-9801"
+    ]
+
+
+def test_event_purchase_key_is_not_closed_without_completed_refund(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    class FakeTransactionRepository:
+        def get_by_client_request_id(self, client_request_id):
+            return None
+
+    class FakeWallet:
+        def __init__(self):
+            self.tx_repo = FakeTransactionRepository()
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+
+    assert EventPaymentService._purchase_was_compensated(
+        9801, "TKT-STABLE-PURCHASE-KEY"
+    ) is False
+
+
+def test_event_ticket_refund_reuses_idempotent_wallet_credit(monkeypatch):
+    from app.audit.comprehensive_audit import AuditService
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    deposit_calls = []
+
+    class FakeWallet:
+        account_repo = SimpleNamespace(
+            get_by_user_id=lambda user_id, currency: SimpleNamespace(id="WALLET-9801")
+        )
+
+        def deposit(self, **kwargs):
+            deposit_calls.append(kwargs)
+            return {"status": "success", "transaction_id": "REFUND-TXN-9801"}
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+    monkeypatch.setattr(
+        AuditService, "financial", staticmethod(lambda **kwargs: None)
+    )
+
+    service = EventPaymentService()
+    for _ in range(2):
+        result = service._refund_payment(
+            user_id=9801,
+            amount=Decimal("50000"),
+            currency="UGX",
+            original_payment_ref="WALLET-PAYMENT-9801",
+            reason="Registration failed",
+            audit_transaction_id="TKT-STABLE-PURCHASE-KEY",
+        )
+        assert result["success"] is True
+
+    assert len(deposit_calls) == 2
+    assert deposit_calls[0]["client_request_id"] == (
+        "EVT-PAY-REFUND-TKT-STABLE-PURCHASE-KEY-9801"
+    )
+    assert deposit_calls[1]["client_request_id"] == deposit_calls[0]["client_request_id"]
+
+
+def test_event_mobile_money_purchase_debits_wallet_after_provider_deposit(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    calls = []
+
+    class FakeWallet:
+        account_repo = SimpleNamespace(
+            get_by_user_id=lambda user_id, currency: SimpleNamespace(id="WALLET-9801")
+        )
+
+    class FakeMobileMoneyService:
+        def __init__(self, operator, country):
+            calls.append(("provider", operator, country))
+
+        def process_deposit(self, user_id, amount, currency, phone, idempotency_key):
+            calls.append((
+                "deposit",
+                user_id,
+                amount,
+                currency,
+                phone,
+                idempotency_key,
+            ))
+            return {
+                "success": True,
+                "provider_reference": "MM-PROVIDER-9801",
+            }
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+    monkeypatch.setattr(
+        payment_service, "MobileMoneyService", FakeMobileMoneyService
+    )
+
+    service = EventPaymentService()
+
+    def settle_from_wallet(
+        user_id,
+        amount,
+        currency,
+        audit_transaction_id,
+        payment_method="wallet",
+        payment_provider="afcon360_wallet",
+    ):
+        calls.append((
+            "settle",
+            user_id,
+            amount,
+            currency,
+            audit_transaction_id,
+            payment_method,
+            payment_provider,
+        ))
+        return {
+            "success": True,
+            "payment_reference": "WALLET-DEBIT-9801",
+            "amount": float(amount),
+        }
+
+    monkeypatch.setattr(service, "_process_wallet_payment", settle_from_wallet)
+    result = service._process_mobile_money_payment(
+        9801,
+        Decimal("50000"),
+        "UGX",
+        "mtn",
+        "+256700000001",
+        "TKT-STABLE-PURCHASE-KEY",
+    )
+
+    assert result["success"] is True
+    assert result["payment_reference"] == "WALLET-DEBIT-9801"
+    assert result["mobile_money_provider_reference"] == "MM-PROVIDER-9801"
+    assert calls == [
+        ("provider", "mtn", "UG"),
+        (
+            "deposit",
+            9801,
+            Decimal("50000"),
+            "UGX",
+            "+256700000001",
+            "TKT-STABLE-PURCHASE-KEY",
+        ),
+        (
+            "settle",
+            9801,
+            Decimal("50000"),
+            "UGX",
+            "TKT-STABLE-PURCHASE-KEY",
+            "mobile_money",
+            "mtn_UG",
+        ),
+    ]
+
+
+def test_mobile_paid_event_wallet_purchase_uses_event_payment_service(
+    client, monkeypatch, request
+):
+    from app.events.payment_service import EventPaymentService
+
+    user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
+    _authenticated_mobile_user(monkeypatch, user)
+    event, ticket, _registration = _event_purchase_fakes(monkeypatch, request)
+    captured = {}
+
+    def purchase(self, **kwargs):
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "registrations": [{"registration_ref": "REG-PUBLIC-71"}],
+        }
+
+    monkeypatch.setattr(EventPaymentService, "process_ticket_purchase", purchase)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "wallet",
+            "idempotency_key": "native-event-purchase-9801-001",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 201, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["success"] is True
+    assert body["data"]["registration_reference"] == "REG-PUBLIC-71"
+    assert captured["user_id"] == user.id
+    assert captured["event_id"] == event.id
+    assert captured["ticket_type_id"] == ticket.id
+    assert captured["quantity"] == 1
+    assert captured["payment_method"] == "wallet"
+    assert captured["group_booking_id"] == "native-event-purchase-9801-001"
+    assert captured["idempotency_key"] == "native-event-purchase-9801-001"
+
+
+def test_mobile_paid_event_purchase_rejects_missing_idempotency_key(client, monkeypatch):
+    user = SimpleNamespace(id=9802, public_id="USER-PUBLIC-9802")
+    _authenticated_mobile_user(monkeypatch, user)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={"ticket_token": "signed-ticket-token", "payment_method": "wallet"},
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "idempotency_key_required"
+
+
+def test_mobile_paid_event_purchase_rejects_unknown_payment_method(client, monkeypatch):
+    user = SimpleNamespace(id=9803, public_id="USER-PUBLIC-9803")
+    _authenticated_mobile_user(monkeypatch, user)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "cash",
+            "idempotency_key": "native-event-purchase-9803-001",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "unsupported_payment_method"
+
+
+def test_mobile_destination_suggestions_are_owner_scoped_and_not_cacheable(
+    client, monkeypatch
+):
+    from app.transport.services import destination_suggestion_service
+
+    user = SimpleNamespace(id=9804)
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    def suggestions(**kwargs):
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "state": "available",
+            "suggestions": [{
+                "label": "Entebbe Airport",
+                "latitude": 0.0464,
+                "longitude": 32.4435,
+                "reason": "frequent",
+                "trip_count": 3,
+            }],
+            "groups": {"frequent": "available"},
+        }
+
+    monkeypatch.setattr(
+        destination_suggestion_service,
+        "get_destination_suggestions",
+        suggestions,
+    )
+    response = client.get(
+        "/api/mobile/v1/transport/destination-suggestions?lat=0.3136&lon=32.5811",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["suggestions"][0]["label"] == "Entebbe Airport"
+    assert captured["user_id"] == user.id
+    assert captured["anchor"] == {"latitude": 0.3136, "longitude": 32.5811}
+    assert response.headers["Cache-Control"] == "private, no-store, max-age=0"
+    vary_headers = {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
+    assert "authorization" in vary_headers
+
+
+def test_mobile_destination_suggestions_reject_invalid_coordinate_pair(
+    client, monkeypatch
+):
+    user = SimpleNamespace(id=9805)
+    _authenticated_mobile_user(monkeypatch, user)
+    from app.transport.services import destination_suggestion_service
+
+    monkeypatch.setattr(
+        destination_suggestion_service,
+        "get_destination_suggestions",
+        lambda **_kwargs: (_ for _ in ()).throw(
+            AssertionError("Invalid coordinates must be rejected before service access")
+        ),
+    )
+    response = client.get(
+        "/api/mobile/v1/transport/destination-suggestions?lat=95&lon=32.5",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "invalid_coordinates"
+
+
+def test_mobile_paid_event_mobile_money_purchase_uses_event_payment_service(
+    client, monkeypatch, request
+):
+    from app.events.payment_service import EventPaymentService
+
+    user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
+    _authenticated_mobile_user(monkeypatch, user)
+    event, ticket, _registration = _event_purchase_fakes(monkeypatch, request)
+    captured = {}
+
+    def purchase(self, **kwargs):
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "registrations": [{"registration_ref": "REG-PUBLIC-71"}],
+        }
+
+    monkeypatch.setattr(EventPaymentService, "process_ticket_purchase", purchase)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "mobile_money",
+            "mobile_money_operator": "MTN",
+            "mobile_money_phone": "+256700000006",
+            "idempotency_key": "native-event-purchase-9801-001",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 201, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["success"] is True
+    assert body["data"]["registration_reference"] == "REG-PUBLIC-71"
+    assert captured["user_id"] == user.id
+    assert captured["event_id"] == event.id
+    assert captured["ticket_type_id"] == ticket.id
+    assert captured["quantity"] == 1
+    assert captured["payment_method"] == "mobile_money"
+    assert captured["mobile_money_operator"] == "mtn"
+    assert captured["mobile_money_phone"] == "+256700000006"
+    assert captured["group_booking_id"] == "native-event-purchase-9801-001"
+    assert captured["idempotency_key"] == "native-event-purchase-9801-001"
+
+
+def test_mobile_paid_event_purchase_retry_returns_existing_ticket_without_recharging(
+    client, monkeypatch, request
+):
+    from app.events.payment_service import EventPaymentService
+
+    existing = SimpleNamespace(
+        registration_ref="REG-PUBLIC-71",
+        registration_reference="REG-PUBLIC-71",
+        ticket_type_id=19,
+        event_id=71,
+        booked_by_user_id=9801,
+        group_booking_id="native-event-purchase-9801-001",
+    )
+    user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
+    _authenticated_mobile_user(monkeypatch, user)
+    _event_purchase_fakes(monkeypatch, request, existing_by_key=existing)
+
+    def must_not_charge(self, **kwargs):
+        raise AssertionError("A retry with the same idempotency key must not charge again")
+
+    monkeypatch.setattr(EventPaymentService, "process_ticket_purchase", must_not_charge)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-71/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "wallet",
+            "idempotency_key": "native-event-purchase-9801-001",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["data"]["registration_reference"] == "REG-PUBLIC-71"
+

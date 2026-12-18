@@ -883,6 +883,87 @@ def mobile_ride_options():
     return RideOptionsResource().post()
 
 
+@mobile_api_bp.get("/transport/destination-suggestions")
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_destination_suggestions():
+    """Aggregate destination ideas for the rider's own booking screen.
+
+    Contract:
+        GET /api/mobile/v1/transport/destination-suggestions[?lat=&lon=]
+        - Bearer user required; the frequent group is that account's own
+          booking history and is never derived from a client-supplied id.
+        - lat/lon optional. Omitting them removes the popular group (no
+          anchor means no "near me"); sending a non-finite or out-of-range
+          pair is a client bug and returns 400 INVALID_COORDINATES.
+        - 200: {success, state, suggestions[{label, latitude, longitude,
+          reason, trip_count?}], groups, computed_at, window}. ``reason`` is
+          ``frequent`` (this rider, count included) or ``popular`` (>=3 trips
+          from >=3 distinct riders within 25 km and 7 days; no count, no
+          identifiers). ``state`` is ``available`` or ``insufficient_data``;
+          an empty list is a truthful answer, never a fabricated shortlist.
+    """
+    from app.core.validators import validate_coordinates
+    from app.utils.exceptions import ValidationError
+
+    from app.transport.services.destination_suggestion_service import (
+        get_destination_suggestions,
+    )
+
+    def _number(value):
+        # Same discipline as GET /geo/api/reverse: bool and junk are
+        # rejected, never coerced, so "0" and false cannot masquerade as
+        # a coordinate.
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            number = float(value)
+        elif isinstance(value, str) and value.strip():
+            try:
+                number = float(value.strip())
+            except (TypeError, ValueError):
+                return None
+        else:
+            return None
+        if number != number or number in (float("inf"), float("-inf")):
+            return None
+        return number
+
+    raw_lat = request.args.get("lat")
+    raw_lon = request.args.get("lon")
+    if (raw_lat is None) != (raw_lon is None):
+        return _error("invalid_coordinates",
+                      "lat and lon must be supplied together.", 400)
+
+    anchor = None
+    if raw_lat is not None:
+        latitude = _number(raw_lat)
+        longitude = _number(raw_lon)
+        if latitude is None or longitude is None:
+            return _error("invalid_coordinates",
+                          "lat and lon must be finite numbers.", 400)
+        try:
+            validate_coordinates(latitude, longitude)
+        except ValidationError:
+            return _error("invalid_coordinates",
+                          "lat and lon are outside the valid range.", 400)
+        anchor = {"latitude": latitude, "longitude": longitude}
+
+    user = g._afcon360_mobile_auth_context["user"]
+    try:
+        payload = get_destination_suggestions(user_id=user.id, anchor=anchor)
+    except Exception:
+        logger.exception("Could not aggregate rider destination suggestions")
+        return _error(
+            "destination_suggestions_unavailable",
+            "AFCON360 could not load destination suggestions right now.", 503)
+
+    response = jsonify(payload)
+    # The frequent group is account data: never cache it anywhere shared.
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
 @mobile_api_bp.post("/transport/payment-methods/options")
 @_bearer_required("user")
 def mobile_payment_method_options():
@@ -2004,6 +2085,196 @@ def _resolve_driver_notification_ref(value: str, user_id: int):
         return None
 
 
+
+
+def _user_notification_ref(user_id: int, notification_id: int) -> str:
+    """Return an opaque, user-bound reference for a User inbox notification."""
+    return _driver_notification_ref(user_id, notification_id)
+
+
+def _resolve_user_notification_ref(value: str, user_id: int):
+    """Resolve only references signed for the authenticated User account."""
+    return _resolve_driver_notification_ref(value, user_id)
+
+
+def _mobile_user_notification_unread_counts(user_id: int) -> dict[str, int]:
+    """Return unread counts by module, excluding soft-deleted records."""
+    from sqlalchemy import func
+    from app.notifications.models import Notification
+
+    rows = (
+        db.session.query(Notification.module, func.count(Notification.id))
+        .filter(
+            Notification.user_id == user_id,
+            Notification.is_read.is_(False),
+            Notification.is_deleted.is_(False),
+        )
+        .group_by(Notification.module)
+        .all()
+    )
+    return {(module or "system"): int(count) for module, count in rows}
+
+
+def _safe_native_notification_link(value) -> str | None:
+    """Expose only same-site relative paths; native routing never opens arbitrary URLs."""
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if (
+        not candidate.startswith("/")
+        or candidate.startswith("//")
+        or "\\" in candidate
+        or any(char in candidate for char in ("\r", "\n", "\x00"))
+    ):
+        return None
+    return candidate[:512]
+
+@mobile_api_bp.get("/notifications")
+@_bearer_required("user")
+def mobile_user_notifications():
+    """List the authenticated User's shared, module-aware notification inbox.
+
+    The PWA and native client use the same Notification rows. The native API
+    deliberately uses bearer auth and opaque notification references; it
+    never accepts a user id from the request or returns internal row ids.
+    """
+    from app.notifications.models import Notification, NotificationModule
+
+    user = g._afcon360_mobile_auth_context["user"]
+    try:
+        limit = min(max(int(request.args.get("limit", 30)), 1), 50)
+        offset = max(int(request.args.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        return _error("invalid_pagination", "Use a positive limit and non-negative offset.", 400)
+
+    module = str(request.args.get("module") or "").strip().lower()
+    valid_modules = {item.value for item in NotificationModule}
+    if module and module not in valid_modules:
+        return _error("invalid_notification_module", "That notification module is not supported.", 400)
+
+    unread_only = str(request.args.get("unread_only") or "").strip().lower() in {"1", "true", "yes"}
+    query = Notification.query.filter(
+        Notification.user_id == user.id,
+        Notification.is_deleted.is_(False),
+    )
+    if module:
+        query = query.filter(Notification.module == module)
+    if unread_only:
+        query = query.filter(Notification.is_read.is_(False))
+
+    total = query.count()
+    rows = (
+        query.order_by(Notification.created_at.desc(), Notification.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    items = [
+        {
+            "notification_ref": _user_notification_ref(int(user.id), int(row.id)),
+            "type": row.type,
+            "module": row.module or "system",
+            "module_label": row.module_label,
+            "module_icon": row.module_icon,
+            "module_color": row.module_color,
+            "subject": row.subject or str(row.type or "Notification").replace("_", " ").title(),
+            "body": (row.body or "")[:1600],
+            "priority": row.priority,
+            "status": str(getattr(row.status, "value", row.status)),
+            "is_read": bool(row.is_read),
+            "is_important": bool(row.is_important),
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "read_at": row.read_at.isoformat() if row.read_at else None,
+            "link": _safe_native_notification_link(getattr(row, "link", None)),
+        }
+        for row in rows
+    ]
+    unread_by_module = _mobile_user_notification_unread_counts(int(user.id))
+    response = jsonify({
+        "success": True,
+        "data": {
+            "items": items,
+            "count": len(items),
+            "total": total,
+            "unread_count": sum(unread_by_module.values()),
+            "unread_by_module": unread_by_module,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(items) < total,
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+@mobile_api_bp.post("/notifications/<string:notification_ref>/read")
+@_bearer_required("user")
+def mobile_user_notification_read(notification_ref):
+    """Mark one notification read, scoped to the authenticated User."""
+    from app.notifications.models import Notification
+
+    user = g._afcon360_mobile_auth_context["user"]
+    notification_id = _resolve_user_notification_ref(notification_ref, int(user.id))
+    if notification_id is None:
+        return _error("notification_not_found", "This notification was not found.", 404)
+
+    notification = Notification.query.filter(
+        Notification.id == notification_id,
+        Notification.user_id == user.id,
+        Notification.is_deleted.is_(False),
+    ).first()
+    if notification is None:
+        return _error("notification_not_found", "This notification was not found.", 404)
+
+    if not notification.is_read:
+        notification.mark_read()
+        db.session.commit()
+
+    unread_by_module = _mobile_user_notification_unread_counts(int(user.id))
+    response = jsonify({
+        "success": True,
+        "data": {
+            "unread_count": sum(unread_by_module.values()),
+            "unread_by_module": unread_by_module,
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+@mobile_api_bp.post("/notifications/read-all")
+@_bearer_required("user")
+def mobile_user_notifications_read_all():
+    """Mark every non-deleted notification for this authenticated User as read."""
+    from app.notifications.models import Notification
+
+    user = g._afcon360_mobile_auth_context["user"]
+    rows = Notification.query.filter(
+        Notification.user_id == user.id,
+        Notification.is_read.is_(False),
+        Notification.is_deleted.is_(False),
+    ).all()
+    for row in rows:
+        row.mark_read()
+    if rows:
+        db.session.commit()
+
+    response = jsonify({
+        "success": True,
+        "data": {
+            "marked": len(rows),
+            "unread_count": 0,
+            "unread_by_module": {},
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+
 @mobile_api_bp.get("/driver/map-config")
 @_bearer_required("driver")
 def mobile_driver_map_config():
@@ -2765,6 +3036,137 @@ def mobile_event_register_free_ticket(event_public_id):
         db.session.rollback()
         logger.exception("Native event free-ticket registration failed")
         return _error("event_registration_unavailable", "AFCON360 could not complete this registration. Check your tickets before trying again.", 503)
+
+
+@mobile_api_bp.post("/events/<string:event_public_id>/purchase")
+@limiter.limit("5 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_purchase_ticket(event_public_id):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.payment_service import EventPaymentService
+    from app.events.models import EventRegistration
+
+    data = request.get_json(silent=True) or {}
+    ticket_token = str(data.get("ticket_token") or "").strip()
+    payment_method = str(data.get("payment_method") or "wallet").strip().lower()
+    mobile_money_operator = str(data.get("mobile_money_operator") or "").strip().lower()
+    mobile_money_phone = str(data.get("mobile_money_phone") or "").strip()
+    idempotency_key = str(data.get("idempotency_key") or "").strip()
+
+    if not ticket_token:
+        return _error("ticket_selection_required", "Select a ticket type before purchasing.", 400)
+    if not idempotency_key or len(idempotency_key) > 100:
+        return _error(
+            "idempotency_key_required",
+            "Provide a unique purchase request key of no more than 100 characters.",
+            400,
+        )
+    if payment_method not in {"wallet", "mobile_money"}:
+        return _error(
+            "unsupported_payment_method",
+            "Choose Wallet or Mobile Money for this ticket purchase.",
+            400,
+        )
+    if payment_method == "mobile_money" and (
+        not mobile_money_operator or not mobile_money_phone
+    ):
+        return _error(
+            "mobile_money_details_required",
+            "Mobile money operator and phone number are required.",
+            400,
+        )
+
+    user = _native_events_user()
+    try:
+        event = NativeEventService._get_public_event(event_public_id)
+        ticket = NativeEventService._load_ticket_token(event, ticket_token)
+        price = Decimal(str(ticket.price or "0"))
+        if price <= Decimal("0"):
+            return _error(
+                "not_a_paid_ticket",
+                "This ticket is free. Use the registrations endpoint instead.",
+                409,
+            )
+
+        # A retry with the same owner-scoped key returns the completed ticket,
+        # rather than asking the payment provider or wallet to charge again.
+        existing = EventRegistration.query.filter_by(
+            event_id=event.id,
+            booked_by_user_id=user.id,
+            group_booking_id=idempotency_key,
+        ).first()
+        if existing is not None:
+            if int(existing.ticket_type_id) != int(ticket.id):
+                return _error(
+                    "idempotency_key_conflict",
+                    "This purchase key was already used for a different ticket selection.",
+                    409,
+                )
+            return jsonify({
+                "success": True,
+                "data": NativeEventService._serialize_registration(existing),
+            }), 200
+
+        # Keep event payment policy, mobile-money validation, seat reservation,
+        # settlement and ticket creation in the canonical payment service.
+        result = EventPaymentService().process_ticket_purchase(
+            user_id=int(user.id),
+            event_id=int(event.id),
+            ticket_type_id=int(ticket.id),
+            quantity=1,
+            payment_method=payment_method,
+            mobile_money_operator=mobile_money_operator or None,
+            mobile_money_phone=mobile_money_phone or None,
+            create_primary_for_payer=True,
+            group_booking_id=idempotency_key,
+            idempotency_key=idempotency_key,
+        )
+        if not result.get("success"):
+            message = str(result.get("error") or "AFCON360 could not complete this purchase.")
+            code = (
+                "already_registered"
+                if "already registered" in message.lower()
+                else "ticket_purchase_failed"
+            )
+            return _error(code, message, 409)
+
+        registrations = result.get("registrations") or []
+        if len(registrations) != 1 or not registrations[0].get("registration_ref"):
+            logger.error(
+                "Event payment service returned an unexpected paid-ticket result for user %s",
+                user.public_id,
+            )
+            return _error(
+                "ticket_registration_unverified",
+                "AFCON360 could not verify the ticket registration. Contact support before trying again.",
+                503,
+            )
+
+        registration = EventRegistration.query.filter_by(
+            registration_ref=registrations[0]["registration_ref"],
+            event_id=event.id,
+            booked_by_user_id=user.id,
+        ).first()
+        if registration is None:
+            return _error(
+                "ticket_registration_unverified",
+                "The registration was created but could not be verified for this account. Contact support.",
+                503,
+            )
+        return jsonify({
+            "success": True,
+            "data": NativeEventService._serialize_registration(registration),
+        }), 201
+    except NativeEventError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native event paid-ticket purchase failed")
+        return _error(
+            "event_purchase_unavailable",
+            "AFCON360 could not complete this purchase. Check your ticket status before retrying.",
+            503,
+        )
 
 
 # ---------------------------------------------------------------------------
