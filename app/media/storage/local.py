@@ -27,7 +27,7 @@ class LocalStorageBackend(StorageBackend):
             "MEDIA_LOCAL_PATH", "/tmp/afcon360_media"
         )
         base_path = Path(configured_path).expanduser()
-        base_path.mkdir(parents=True, exist_ok=True)
+        base_path.mkdir(mode=0o700, parents=True, exist_ok=True)
         resolved = base_path.resolve(strict=True)
         if resolved == Path(resolved.anchor):
             raise ValueError("The local media root cannot be the filesystem root.")
@@ -240,7 +240,7 @@ class LocalStorageBackend(StorageBackend):
                 os.close(parent_fd)
         else:
             root = self._get_base_path()
-            parent_path, leaf_path = self._fallback_parent_path(
+            _, leaf_path = self._fallback_parent_path(
                 root, components, create=create_parents
             )
             if leaf_path.is_symlink():
@@ -291,7 +291,10 @@ class LocalStorageBackend(StorageBackend):
                     raise ValueError("Local media files cannot be symlinks.")
                 if not stat.S_ISREG(entry.st_mode):
                     raise ValueError("Only regular local media files can be deleted.")
-                os.unlink(leaf_name, dir_fd=parent_fd)
+                try:
+                    os.unlink(leaf_name, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
             finally:
                 os.close(parent_fd)
             return True
@@ -331,6 +334,8 @@ class LocalStorageBackend(StorageBackend):
                     else:
                         if stat.S_ISLNK(entry.st_mode):
                             raise ValueError("Local media files cannot be symlinks.")
+                        if not stat.S_ISREG(entry.st_mode):
+                            raise ValueError("Local media objects must be regular files.")
                 finally:
                     os.close(parent_fd)
         else:
@@ -340,8 +345,11 @@ class LocalStorageBackend(StorageBackend):
                 )
             except FileNotFoundError:
                 leaf_path = None
-            if leaf_path is not None and leaf_path.is_symlink():
-                raise ValueError("Local media files cannot be symlinks.")
+            if leaf_path is not None:
+                if leaf_path.is_symlink():
+                    raise ValueError("Local media files cannot be symlinks.")
+                if leaf_path.exists() and not leaf_path.is_file():
+                    raise ValueError("Local media objects must be regular files.")
 
         from flask import current_app
 
