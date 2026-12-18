@@ -6,6 +6,8 @@ import re
 import shutil
 import stat
 
+from werkzeug.utils import secure_filename
+
 from app.media.storage import StorageBackend
 
 
@@ -55,18 +57,27 @@ class LocalStorageBackend(StorageBackend):
             raise ValueError("Invalid local media storage key.")
 
         supplied_parts = storage_key.split("/")
+        if len(supplied_parts) > 32:
+            raise ValueError("Local media storage key contains too many components.")
+
+        # Werkzeug's filename sanitizer is applied to each path segment (not
+        # the full nested key). Reject rather than silently changing a stored
+        # key, so legitimate existing keys remain stable.
+        safe_parts = tuple(secure_filename(part) for part in supplied_parts)
         if (
-            len(supplied_parts) > 32
-            or any(not part or part in {".", ".."} for part in supplied_parts)
+            any(not part or part in {".", ".."} for part in supplied_parts)
             or any(
-                not self._KEY_COMPONENT.fullmatch(part) or part.endswith(".")
-                for part in supplied_parts
+                not safe
+                or safe != original
+                or not self._KEY_COMPONENT.fullmatch(safe)
+                or safe.endswith(".")
+                for original, safe in zip(supplied_parts, safe_parts)
             )
         ):
             raise ValueError("Local media storage key contains an unsafe path component.")
 
         reserved_names = {"CON", "PRN", "AUX", "NUL"}
-        for component in supplied_parts:
+        for component in safe_parts:
             device_name = component.split(".", 1)[0].upper()
             if (
                 device_name in reserved_names
@@ -81,7 +92,7 @@ class LocalStorageBackend(StorageBackend):
         base_path = self._get_base_path()
         try:
             canonical_path = os.path.normpath(
-                os.path.realpath(os.path.join(base_path, storage_key))
+                os.path.realpath(os.path.join(base_path, "/".join(safe_parts)))
             )
             common_path = os.path.commonpath((base_path, canonical_path))
         except (OSError, ValueError) as exc:
