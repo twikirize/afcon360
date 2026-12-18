@@ -1,5 +1,6 @@
 # app/media/service.py
 
+import re
 import uuid as uuid_lib
 from sqlalchemy import or_
 from app.extensions import db
@@ -18,6 +19,51 @@ class MediaService:
         'exterior', 'living_area', 'bedroom', 'bathroom',
         'kitchen', 'amenity', 'other'
     })
+    _STORAGE_MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$", re.ASCII)
+    _STORAGE_FILENAME_PATTERN = re.compile(
+        r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$", re.ASCII
+    )
+
+    @classmethod
+    def validate_storage_identity(cls, module: str, entity_id: str) -> tuple[str, str]:
+        """
+        Canonicalize the two request-derived namespace components used in
+        object keys. Media entity IDs are public UUIDs; never allow arbitrary
+        route/form strings to become filesystem or object-storage path parts.
+        """
+        from werkzeug.utils import secure_filename
+
+        if not isinstance(module, str):
+            raise ValueError("Invalid media module.")
+        safe_module = secure_filename(module)
+        if (
+            not safe_module
+            or safe_module != module
+            or cls._STORAGE_MODULE_PATTERN.fullmatch(safe_module) is None
+            or module not in current_app.config.get("MEDIA_MODULE_CONFIG", {})
+        ):
+            raise ValueError("Invalid media module.")
+
+        if not isinstance(entity_id, str):
+            raise ValueError("Media entity_id must be a public UUID.")
+        try:
+            canonical_entity_id = str(uuid_lib.UUID(entity_id))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError("Media entity_id must be a public UUID.") from exc
+        if canonical_entity_id != entity_id:
+            raise ValueError("Media entity_id must use canonical UUID format.")
+
+        return safe_module, canonical_entity_id
+
+    @classmethod
+    def validate_storage_filename(cls, filename: str) -> str:
+        """Return a path-safe ASCII filename for the storage-key namespace."""
+        from werkzeug.utils import secure_filename
+
+        safe_filename = secure_filename(filename or "")[:255] or "upload"
+        if cls._STORAGE_FILENAME_PATTERN.fullmatch(safe_filename) is None:
+            raise ValueError("Filename contains unsupported path characters.")
+        return safe_filename
 
     @classmethod
     def validate_photo_category(cls, category: str) -> str:
@@ -117,7 +163,7 @@ class MediaService:
         from app.media.tasks import process_media_task
 
         category = cls.validate_photo_category(category)
-
+        module, entity_id = cls.validate_storage_identity(module, entity_id)
         module_config = cls._get_module_config(module)
 
         # 1. Validate file
@@ -129,7 +175,9 @@ class MediaService:
         actual_mime_type = sniff_type(file.read(32)) or (file.content_type or 'application/octet-stream').split(';')[0]
         file.seek(0)
         media_type = 'document' if actual_mime_type == 'application/pdf' else 'photo'
-        safe_filename = secure_filename(getattr(file, 'filename', '') or '')[:255] or 'upload'
+        safe_filename = cls.validate_storage_filename(
+            getattr(file, 'filename', '') or ''
+        )
 
         # 2. Check quota
         if file.content_length is not None:
@@ -207,7 +255,8 @@ class MediaService:
 
         # 10. Save raw file to storage
         backend = get_storage_backend()
-        raw_key = f"{module}/{entity_id}/raw/{sha256[:16]}_{safe_filename}"
+        storage_entity_id = uuid_lib.UUID(entity_id).hex
+        raw_key = f"{module}/{storage_entity_id}/raw/{sha256[:16]}_{safe_filename}"
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
 
