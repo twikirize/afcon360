@@ -502,27 +502,28 @@ class TestCanonicalFieldEditability:
             assert profile.profile_completed is True
             assert profile.verification_status == "verified"
 
-    def test_verified_profile_allows_full_name_on_initial_completion_transition(
-        self, app, kyc_user
+    def test_verified_incomplete_profile_can_complete_through_real_route(
+        self, app, client, kyc_user
     ):
-        """The first profile-completion write may set full_name and flip
-        profile_completed False -> True in one transaction, without unlocking
-        any later verified identity edits."""
+        """POST /complete-profile writes full_name and profile_completed=True
+        together. A profile already verified by KYC must be allowed to finish
+        this one initial completion transaction."""
+        _session_login(client, kyc_user)
         with app.app_context():
             profile = get_profile_by_user(kyc_user.public_id)
             assert profile.verification_status == "verified"
-            assert profile.profile_completed is True
-
-            # Model an account whose KYC is already verified but whose initial
-            # profile-completion step has not yet been finalized.
             profile.profile_completed = False
             db.session.commit()
 
-            profile.full_name = "First Completion Name"
-            profile.profile_completed = True
-            db.session.commit()
-            db.session.refresh(profile)
+        response = client.post(
+            "/complete-profile",
+            data={"full_name": "First Completion Name"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
 
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
             assert profile.full_name == "First Completion Name"
             assert profile.profile_completed is True
             assert profile.verification_status == "verified"
