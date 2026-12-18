@@ -5,6 +5,7 @@ import re
 import shutil
 import stat
 
+from werkzeug.security import safe_join
 from werkzeug.utils import secure_filename
 
 from app.media.storage import StorageBackend
@@ -96,11 +97,10 @@ class LocalStorageBackend(StorageBackend):
 
         base_path = self._get_base_path()
         try:
-            full_path = os.path.normpath(
-                os.path.realpath(
-                    os.path.join(base_path, "/".join(safe_parts))
-                )
-            )
+            safe_path = safe_join(base_path, *safe_parts)
+            if safe_path is None:
+                raise ValueError("Local media storage key is not a safe relative path.")
+            full_path = os.path.normpath(os.path.realpath(safe_path))
         except (OSError, ValueError) as exc:
             raise ValueError("Local media storage key could not be safely resolved.") from exc
 
