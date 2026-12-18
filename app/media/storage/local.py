@@ -112,8 +112,19 @@ class LocalStorageBackend(StorageBackend):
         if not self._CANONICAL_PATH.fullmatch(full_path):
             raise ValueError("Resolved local media path contains unsafe characters.")
 
-        root_prefix = base_path.rstrip(os.sep) + os.sep
-        if not full_path.startswith(root_prefix):
+        # Match the canonical safe-root guard used by CodeQL's
+        # py/path-injection guidance, then strengthen it with a separator
+        # boundary and commonpath check to reject sibling-prefix paths.
+        if not full_path.startswith(base_path):
+            raise ValueError("Local media storage key resolves outside the media root.")
+        root_prefix = base_path + os.sep
+        try:
+            contained_root = os.path.commonpath((base_path, full_path))
+        except ValueError as exc:
+            raise ValueError(
+                "Local media storage key resolves outside the media root."
+            ) from exc
+        if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
 
         return base_path, full_path
