@@ -5,9 +5,12 @@ const screen = read("../apps/user/app/(service)/stays.tsx");
 const filters = read("../apps/user/src/components/StaysFilters.tsx");
 const card = read("../apps/user/src/components/PropertyCard.tsx");
 const client = read("../packages/core/src/accommodation/accommodation-client.ts");
-const accountScopeReset = screen.match(
-  /useEffect\\(\\(\\) => \\{([\\s\\S]*?)\\}, \\[user\\?\\.public_id\\]\\);/
-)?.[1] ?? "";
+const accountResetStart = screen.indexOf("// Clear every account-scoped value immediately");
+const accountResetEnd = screen.indexOf("}, [user?.public_id]);", accountResetStart);
+const accountScopeReset =
+  accountResetStart >= 0 && accountResetEnd > accountResetStart
+    ? screen.slice(accountResetStart, accountResetEnd)
+    : "";
 const accountScopeResetComplete = [
   "setBookings([]);",
   "setBookingsError(null);",
