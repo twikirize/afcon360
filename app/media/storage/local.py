@@ -186,7 +186,7 @@ class LocalStorageBackend(StorageBackend):
                 ) is None
             ):
                 raise ValueError("Local media filename is not safe.")
-            return directory_fd, components[-1]
+            return directory_fd, safe_leaf
         except Exception:
             os.close(directory_fd)
             raise
