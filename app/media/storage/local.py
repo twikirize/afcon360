@@ -97,7 +97,10 @@ class LocalStorageBackend(StorageBackend):
 
         base_path = self._get_base_path()
         try:
-            safe_path = safe_join(base_path, *safe_parts)
+            # Pass the original untrusted key directly through Werkzeug's
+            # path-containment guard. The per-component checks above enforce
+            # the stricter filename policy for this storage namespace.
+            safe_path = safe_join(base_path, storage_key)
             if safe_path is None:
                 raise ValueError("Local media storage key is not a safe relative path.")
             full_path = os.path.normpath(os.path.realpath(safe_path))
