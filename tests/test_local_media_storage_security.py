@@ -48,6 +48,11 @@ def test_local_storage_round_trip_allows_nested_media_keys(local_backend):
         "C:\\Windows\\win.ini",
         "\\\\server\\share\\secret.txt",
         "folder\\..\\outside.txt",
+        "folder//outside.txt",
+        "folder/./outside.txt",
+        "folder/%2e%2e/outside.txt",
+        "C:relative/path.txt",
+        "NUL/device.txt",
         "",
         "   ",
         None,
@@ -96,10 +101,20 @@ def test_local_storage_rejects_symlink_to_path_outside_media_root(local_backend,
     with pytest.raises(ValueError):
         backend.get_url("external/secret.txt")
 
+    with pytest.raises(ValueError):
+        backend.save(
+            io.BytesIO(b"must not write outside"),
+            "external/new-file.txt",
+            "text/plain",
+        )
+
+    with pytest.raises(ValueError):
+        backend.delete("external/secret.txt")
+
     assert external_file.read_text(encoding="utf-8") == "outside media root"
 
 
-def test_local_storage_resolves_internal_symlink_to_contained_target(local_backend):
+def test_local_storage_rejects_internal_symlink_components(local_backend):
     backend, media_root = local_backend
     target_dir = media_root / "real"
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -112,8 +127,16 @@ def test_local_storage_resolves_internal_symlink_to_contained_target(local_backe
     except (OSError, NotImplementedError):
         pytest.skip("Symlink creation is not available on this platform.")
 
-    with backend.get_raw("alias/document.txt") as stored_file:
-        assert stored_file.read() == b"valid media"
+    with pytest.raises(ValueError):
+        backend.get_raw("alias/document.txt")
+
+    with pytest.raises(ValueError):
+        backend.exists("alias/document.txt")
+
+    with pytest.raises(ValueError):
+        backend.get_url("alias/document.txt")
+
+    assert target_file.read_bytes() == b"valid media"
 
 
 def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, tmp_path):
@@ -130,6 +153,15 @@ def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, 
 
     with pytest.raises(ValueError):
         backend.get_raw("document.txt")
+
+    with pytest.raises(ValueError):
+        backend.exists("document.txt")
+
+    with pytest.raises(ValueError):
+        backend.get_url("document.txt")
+
+    with pytest.raises(ValueError):
+        backend.delete("document.txt")
 
     with pytest.raises(ValueError):
         backend.save(io.BytesIO(b"overwrite attempt"), "document.txt", "text/plain")
