@@ -1,6 +1,7 @@
 """Security contracts for filesystem-backed media storage."""
 
 import io
+import uuid
 
 import pytest
 
@@ -16,6 +17,40 @@ def local_backend(app, tmp_path):
             MEDIA_LOCAL_URL_PREFIX="/api/media/files",
         )
         yield LocalStorageBackend(), media_root
+
+
+def test_media_storage_key_builder_accepts_only_canonical_namespace(app):
+    from app.media.service import MediaService
+
+    with app.app_context():
+        module = next(iter(app.config["MEDIA_MODULE_CONFIG"]))
+        entity_id = str(uuid.uuid4())
+
+        validated_module, validated_entity_id = (
+            MediaService.validate_storage_identity(module, entity_id)
+        )
+        assert validated_module == module
+        assert validated_entity_id == entity_id
+
+        with pytest.raises(ValueError, match="Invalid media module"):
+            MediaService.validate_storage_identity("../escape", entity_id)
+
+        with pytest.raises(ValueError, match="public UUID"):
+            MediaService.validate_storage_identity(module, "../escape")
+
+
+def test_media_storage_filename_builder_returns_safe_ascii_name(app):
+    from app.media.service import MediaService
+
+    with app.app_context():
+        safe_filename = MediaService.validate_storage_filename(
+            "../../private evidence?.pdf"
+        )
+        assert safe_filename
+        assert "/" not in safe_filename
+        assert "\\" not in safe_filename
+        assert safe_filename.isascii()
+        assert safe_filename == MediaService.validate_storage_filename(safe_filename)
 
 
 def test_local_storage_round_trip_allows_nested_media_keys(local_backend):
