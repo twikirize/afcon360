@@ -477,6 +477,31 @@ class TestCanonicalFieldEditability:
             assert profile.full_name == "Canonical Identity User"
             assert profile.nationality == "UG"
 
+    def test_verified_profile_allows_initial_complete_profile_transition(
+        self, app, client, base_user
+    ):
+        """A verified but incomplete profile may set its name exactly once
+        while transitioning profile_completed from False to True."""
+        with app.app_context():
+            profile = get_profile_by_user(base_user.public_id)
+            profile.verification_status = "verified"
+            profile.profile_completed = False
+            db.session.commit()
+
+        _session_login(client, base_user)
+        response = client.post(
+            "/complete-profile",
+            data={"full_name": "First Completion Name"},
+            follow_redirects=False,
+        )
+
+        assert response.status_code == 302
+        with app.app_context():
+            profile = get_profile_by_user(base_user.public_id)
+            assert profile.full_name == "First Completion Name"
+            assert profile.profile_completed is True
+            assert profile.verification_status == "verified"
+
     def test_missing_unverified_field_not_trapped(self, app, client, base_user):
         """A profile missing a contact field (city/address) can still complete
         it once - the field stays editable until it is provided."""
