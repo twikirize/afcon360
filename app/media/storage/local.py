@@ -15,9 +15,9 @@ class LocalStorageBackend(StorageBackend):
     """
     Filesystem storage for local development.
 
-    Stored keys are untrusted. Each path segment is sanitized, then the full
-    path is resolved through symlinks and checked against the private media
-    root before it is passed to a filesystem operation.
+    Stored keys are untrusted database values. Sanitize their filename
+    components, use Werkzeug's safe_join to keep them relative to the media
+    root, and resolve symlinks before every filesystem access.
     """
 
     _KEY_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
@@ -38,22 +38,18 @@ class LocalStorageBackend(StorageBackend):
         if not self._CANONICAL_PATH.fullmatch(base_path):
             raise ValueError("The configured local media root contains unsafe characters.")
 
-        # The media root contains private KYC and identity files. Restrict
-        # traversal through the root itself, including pre-existing roots.
+        # KYC and identity documents are private even when served through the
+        # authenticated media route.
         try:
             os.chmod(base_path, 0o700)
         except OSError:
-            # A read-only or externally-managed media root must still be
-            # validated; filesystem permissions remain deployment-managed.
+            # Read-only / externally-managed roots remain subject to deployment
+            # permissions, but path validation is still enforced below.
             pass
         return base_path
 
-    def _validated_path(self, storage_key: str) -> tuple[str, str]:
-        """
-        Return (media_root, canonical_file_path) after validating both the key
-        segments and the symlink-resolved full path. Keep the checked absolute
-        path intact for the filesystem operation; do not split it again.
-        """
+    def _validate_storage_key(self, storage_key: str) -> tuple[str, ...]:
+        """Validate all storage-key components without constructing a path."""
         if (
             not isinstance(storage_key, str)
             or not storage_key
@@ -69,22 +65,23 @@ class LocalStorageBackend(StorageBackend):
         if len(supplied_parts) > 32:
             raise ValueError("Local media storage key contains too many components.")
 
-        safe_parts = tuple(secure_filename(part) for part in supplied_parts)
-        if (
-            any(not part or part in {".", ".."} for part in supplied_parts)
-            or any(
-                not safe
-                or safe != original
-                or not self._KEY_COMPONENT.fullmatch(safe)
-                or safe.endswith(".")
-                for original, safe in zip(supplied_parts, safe_parts)
-            )
-        ):
-            raise ValueError("Local media storage key contains an unsafe path component.")
-
+        safe_parts = []
         reserved_names = {"CON", "PRN", "AUX", "NUL"}
-        for component in safe_parts:
-            device_name = component.split(".", 1)[0].upper()
+        for component in supplied_parts:
+            safe_component = secure_filename(component)
+            if (
+                not component
+                or component in {".", ".."}
+                or not safe_component
+                or safe_component != component
+                or not self._KEY_COMPONENT.fullmatch(safe_component)
+                or safe_component.endswith(".")
+            ):
+                raise ValueError(
+                    "Local media storage key contains an unsafe path component."
+                )
+
+            device_name = safe_component.split(".", 1)[0].upper()
             if (
                 device_name in reserved_names
                 or (
@@ -94,40 +91,9 @@ class LocalStorageBackend(StorageBackend):
                 )
             ):
                 raise ValueError("Local media storage key uses a reserved device name.")
+            safe_parts.append(safe_component)
 
-        base_path = self._get_base_path()
-        try:
-            # Pass the original untrusted key directly through Werkzeug's
-            # path-containment guard. The per-component checks above enforce
-            # the stricter filename policy for this storage namespace.
-            safe_path = safe_join(base_path, storage_key)
-            if safe_path is None:
-                raise ValueError("Local media storage key is not a safe relative path.")
-            full_path = os.path.normpath(os.path.realpath(safe_path))
-        except (OSError, ValueError) as exc:
-            raise ValueError("Local media storage key could not be safely resolved.") from exc
-
-        # CodeQL's path-injection guard is intentionally applied to the
-        # normalized real path before this exact value reaches open/stat/unlink.
-        if not self._CANONICAL_PATH.fullmatch(full_path):
-            raise ValueError("Resolved local media path contains unsafe characters.")
-
-        # Match the canonical safe-root guard used by CodeQL's
-        # py/path-injection guidance, then strengthen it with a separator
-        # boundary and commonpath check to reject sibling-prefix paths.
-        if not full_path.startswith(base_path):
-            raise ValueError("Local media storage key resolves outside the media root.")
-        root_prefix = base_path + os.sep
-        try:
-            contained_root = os.path.commonpath((base_path, full_path))
-        except ValueError as exc:
-            raise ValueError(
-                "Local media storage key resolves outside the media root."
-            ) from exc
-        if contained_root != base_path or not full_path.startswith(root_prefix):
-            raise ValueError("Local media storage key resolves outside the media root.")
-
-        return base_path, full_path
+        return tuple(safe_parts)
 
     @staticmethod
     def _require_regular_file(file_descriptor: int) -> None:
@@ -139,7 +105,14 @@ class LocalStorageBackend(StorageBackend):
             raise
 
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
-        base_path, full_path = self._validated_path(storage_key)
+        self._validate_storage_key(storage_key)
+        base_path = self._get_base_path()
+        safe_path = safe_join(base_path, storage_key)
+        if safe_path is None:
+            raise ValueError("Local media storage key is not a safe relative path.")
+        full_path = os.path.normpath(os.path.realpath(safe_path))
+
+        # Keep the root-containment proof next to the filesystem operation.
         if not full_path.startswith(base_path):
             raise ValueError("Local media storage key resolves outside the media root.")
         root_prefix = base_path + os.sep
@@ -151,11 +124,14 @@ class LocalStorageBackend(StorageBackend):
             ) from exc
         if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
+
         os.makedirs(os.path.dirname(full_path), mode=0o700, exist_ok=True)
 
-        # Resolve again after creating the parent directory. The root is
-        # private (0700), and O_NOFOLLOW prevents following a final symlink.
-        base_path, full_path = self._validated_path(storage_key)
+        # Re-resolve after directory creation before opening the file.
+        safe_path = safe_join(base_path, storage_key)
+        if safe_path is None:
+            raise ValueError("Local media storage key is not a safe relative path.")
+        full_path = os.path.normpath(os.path.realpath(safe_path))
         if not full_path.startswith(base_path):
             raise ValueError("Local media storage key resolves outside the media root.")
         root_prefix = base_path + os.sep
@@ -167,6 +143,7 @@ class LocalStorageBackend(StorageBackend):
             ) from exc
         if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
+
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         file_descriptor = os.open(full_path, flags, 0o600)
@@ -176,13 +153,17 @@ class LocalStorageBackend(StorageBackend):
 
         from flask import current_app
 
-        base_path = self._get_base_path()
         relative_path = os.path.relpath(full_path, base_path)
         prefix = current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
         return f"{prefix}/{relative_path.replace(os.sep, '/')}"
 
     def delete(self, storage_key: str) -> bool:
-        base_path, full_path = self._validated_path(storage_key)
+        self._validate_storage_key(storage_key)
+        base_path = self._get_base_path()
+        safe_path = safe_join(base_path, storage_key)
+        if safe_path is None:
+            raise ValueError("Local media storage key is not a safe relative path.")
+        full_path = os.path.normpath(os.path.realpath(safe_path))
         if not full_path.startswith(base_path):
             raise ValueError("Local media storage key resolves outside the media root.")
         root_prefix = base_path + os.sep
@@ -194,6 +175,7 @@ class LocalStorageBackend(StorageBackend):
             ) from exc
         if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
+
         try:
             entry = os.stat(full_path, follow_symlinks=False)
         except FileNotFoundError:
@@ -209,7 +191,12 @@ class LocalStorageBackend(StorageBackend):
         return True
 
     def get_url(self, storage_key: str, expires_in: int = None) -> str:
-        base_path, full_path = self._validated_path(storage_key)
+        self._validate_storage_key(storage_key)
+        base_path = self._get_base_path()
+        safe_path = safe_join(base_path, storage_key)
+        if safe_path is None:
+            raise ValueError("Local media storage key is not a safe relative path.")
+        full_path = os.path.normpath(os.path.realpath(safe_path))
         if not full_path.startswith(base_path):
             raise ValueError("Local media storage key resolves outside the media root.")
         root_prefix = base_path + os.sep
@@ -221,6 +208,7 @@ class LocalStorageBackend(StorageBackend):
             ) from exc
         if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
+
         from flask import current_app
 
         relative_path = os.path.relpath(full_path, base_path)
@@ -228,7 +216,12 @@ class LocalStorageBackend(StorageBackend):
         return f"{prefix}/{relative_path.replace(os.sep, '/')}"
 
     def exists(self, storage_key: str) -> bool:
-        base_path, full_path = self._validated_path(storage_key)
+        self._validate_storage_key(storage_key)
+        base_path = self._get_base_path()
+        safe_path = safe_join(base_path, storage_key)
+        if safe_path is None:
+            raise ValueError("Local media storage key is not a safe relative path.")
+        full_path = os.path.normpath(os.path.realpath(safe_path))
         if not full_path.startswith(base_path):
             raise ValueError("Local media storage key resolves outside the media root.")
         root_prefix = base_path + os.sep
@@ -240,6 +233,7 @@ class LocalStorageBackend(StorageBackend):
             ) from exc
         if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
+
         try:
             entry = os.stat(full_path, follow_symlinks=False)
         except FileNotFoundError:
@@ -249,7 +243,12 @@ class LocalStorageBackend(StorageBackend):
         return stat.S_ISREG(entry.st_mode)
 
     def get_raw(self, storage_key: str):
-        base_path, full_path = self._validated_path(storage_key)
+        self._validate_storage_key(storage_key)
+        base_path = self._get_base_path()
+        safe_path = safe_join(base_path, storage_key)
+        if safe_path is None:
+            raise ValueError("Local media storage key is not a safe relative path.")
+        full_path = os.path.normpath(os.path.realpath(safe_path))
         if not full_path.startswith(base_path):
             raise ValueError("Local media storage key resolves outside the media root.")
         root_prefix = base_path + os.sep
@@ -261,6 +260,7 @@ class LocalStorageBackend(StorageBackend):
             ) from exc
         if contained_root != base_path or not full_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
+
         flags = os.O_RDONLY
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         file_descriptor = os.open(full_path, flags)
