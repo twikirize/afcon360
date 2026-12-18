@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -6,6 +5,18 @@ const screen = read("../apps/user/app/(service)/stays.tsx");
 const filters = read("../apps/user/src/components/StaysFilters.tsx");
 const card = read("../apps/user/src/components/PropertyCard.tsx");
 const client = read("../packages/core/src/accommodation/accommodation-client.ts");
+const accountScopeReset = screen.match(
+  /useEffect\\(\\(\\) => \\{([\\s\\S]*?)\\}, \\[user\\?\\.public_id\\]\\);/
+)?.[1] ?? "";
+const accountScopeResetComplete = [
+  "setBookings([]);",
+  "setBookingsError(null);",
+  "setWishlist([]);",
+  "setSelectedBookingDetail(null);",
+  "setQuote(null);",
+  'setPin("");',
+  'setSpecialRequests("");',
+].every((snippet) => accountScopeReset.includes(snippet));
 
 const checks = [
   ["Workspace Stays loads full property details", /accommodationClient\.getProperty\(property\.public_id\)/.test(screen)],
@@ -15,7 +26,7 @@ const checks = [
   ["Booking history supports the API limit/offset contract", /listBookings\(50, offset\)/.test(screen) && /loadBookings\(bookingOffset, true\)/.test(screen)],
   ["Wallet PIN entry is masked", /secureTextEntry/.test(screen) && /secureTextEntry\s*\/>/.test(screen)],
   ["Quote expiry is checked before booking submission", /quote\.expires_at/.test(screen) && /Request a fresh quote/.test(screen)],
-  ["Account changes clear private booking, wishlist and payment state", /setBookings\(\[\]\);[\s\S]*setWishlist\(\[\]\);[\s\S]*setSelectedBookingDetail\(null\);[\s\S]*setQuote\(null\);[\s\S]*setPin\("");[\s\S]*setSpecialRequests\("");[\s\S]*\[user\?\.public_id\]/.test(screen)],
+  ["Account changes clear private booking, wishlist and payment state", accountScopeResetComplete],
   ["Property-type filters use canonical lower-case API values", /property\.property_type\s*\|\|\s*""\)\.toLowerCase/.test(filters) && /PROPERTY_TYPE_LABELS/.test(filters)],
   ["No amenity filter is offered without API amenity data", !/AMENITIES|selectedAmenities|toggleAmenity/.test(filters) && /does not return amenity data/.test(filters)],
   ["Property cards expose server verification status", /property\.verified/.test(card) && /✓ Verified/.test(card)],
