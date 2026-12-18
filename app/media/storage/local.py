@@ -203,11 +203,14 @@ class LocalStorageBackend(StorageBackend):
         """
         Portable fallback for systems without POSIX directory descriptors.
 
-        Each component is sanitized immediately before it is joined. Symlinks
-        and resolved paths outside the media root are rejected.
+        Resolve and prove containment before every filesystem operation. The
+        final returned path is the normalized path that passed the boundary
+        check, not a path reconstructed later from the original key.
         """
         base_path = self._get_base_path()
+        root_prefix = base_path.rstrip(os.sep) + os.sep
         current = base_path
+
         for component in components[:-1]:
             safe_component = secure_filename(component)
             if (
@@ -220,19 +223,44 @@ class LocalStorageBackend(StorageBackend):
                 raise ValueError("Local media directory name is not safe.")
 
             candidate = os.path.join(current, component)
+            resolved_candidate = os.path.normpath(os.path.realpath(candidate))
+            try:
+                candidate_is_contained = (
+                    os.path.commonpath((base_path, resolved_candidate)) == base_path
+                )
+            except ValueError:
+                candidate_is_contained = False
+            if (
+                not candidate_is_contained
+                or not resolved_candidate.startswith(root_prefix)
+            ):
+                raise ValueError("Local media storage key resolves outside the media root.")
+
+            # Do not inspect or create the candidate until its canonical path
+            # is proven below the trusted media root.
             if self._is_link_or_junction(candidate):
                 raise ValueError("Local media directories cannot be symlinks or junctions.")
             if create_parents:
-                os.makedirs(candidate, mode=0o700, exist_ok=True)
+                try:
+                    os.mkdir(candidate, mode=0o700)
+                except FileExistsError:
+                    pass
             elif not os.path.isdir(candidate):
                 raise FileNotFoundError(candidate)
+
             if self._is_link_or_junction(candidate):
                 raise ValueError("Local media directories cannot be symlinks or junctions.")
             if not os.path.isdir(candidate):
                 raise ValueError("Local media parent path is not a directory.")
 
-            current = os.path.realpath(candidate)
-            if os.path.commonpath((base_path, current)) != base_path:
+            current = os.path.normpath(os.path.realpath(candidate))
+            try:
+                current_is_contained = (
+                    os.path.commonpath((base_path, current)) == base_path
+                )
+            except ValueError:
+                current_is_contained = False
+            if not current_is_contained or not current.startswith(root_prefix):
                 raise ValueError("Local media storage key resolves outside the media root.")
 
         safe_leaf = secure_filename(components[-1])
@@ -244,18 +272,37 @@ class LocalStorageBackend(StorageBackend):
             ) is None
         ):
             raise ValueError("Local media filename is not safe.")
+
         full_path = os.path.join(current, components[-1])
+        resolved_path = os.path.normpath(os.path.realpath(full_path))
+        try:
+            path_is_contained = (
+                os.path.commonpath((base_path, resolved_path)) == base_path
+            )
+        except ValueError:
+            path_is_contained = False
+        if not path_is_contained or not resolved_path.startswith(root_prefix):
+            raise ValueError("Local media storage key resolves outside the media root.")
+
         if self._is_link_or_junction(full_path):
             raise ValueError("Local media files cannot be symlinks or junctions.")
+        return resolved_path
 
-        resolved_path = os.path.realpath(full_path)
-        root_prefix = base_path.rstrip(os.sep) + os.sep
-        if (
-            os.path.commonpath((base_path, resolved_path)) != base_path
-            or not resolved_path.startswith(root_prefix)
-        ):
+    @staticmethod
+    def _require_fallback_path_within_root(base_path: str, full_path: str) -> str:
+        """
+        Re-prove containment immediately before a portable-fallback file sink.
+        """
+        root_path = os.path.normpath(os.path.realpath(base_path))
+        canonical_path = os.path.normpath(os.path.realpath(full_path))
+        root_prefix = root_path.rstrip(os.sep) + os.sep
+        try:
+            contained = os.path.commonpath((root_path, canonical_path)) == root_path
+        except ValueError:
+            contained = False
+        if not contained or not canonical_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
-        return full_path
+        return canonical_path
 
     @staticmethod
     def _require_regular_file(file_descriptor: int) -> None:
@@ -296,9 +343,11 @@ class LocalStorageBackend(StorageBackend):
             finally:
                 os.close(parent_fd)
         else:
+            base_path = self._get_base_path()
             full_path = self._fallback_path(
                 components, create_parents=True
             )
+            full_path = self._require_fallback_path_within_root(base_path, full_path)
             file_descriptor = os.open(full_path, flags, 0o600)
 
         self._require_regular_file(file_descriptor)
@@ -347,9 +396,11 @@ class LocalStorageBackend(StorageBackend):
             return True
 
         try:
+            base_path = self._get_base_path()
             full_path = self._fallback_path(
                 components, create_parents=False
             )
+            full_path = self._require_fallback_path_within_root(base_path, full_path)
         except FileNotFoundError:
             return True
         if not os.path.isfile(full_path):
@@ -396,9 +447,11 @@ class LocalStorageBackend(StorageBackend):
                 os.close(parent_fd)
 
         try:
+            base_path = self._get_base_path()
             full_path = self._fallback_path(
                 components, create_parents=False
             )
+            full_path = self._require_fallback_path_within_root(base_path, full_path)
         except FileNotFoundError:
             return False
         if os.path.islink(full_path):
@@ -434,9 +487,11 @@ class LocalStorageBackend(StorageBackend):
             finally:
                 os.close(parent_fd)
         else:
+            base_path = self._get_base_path()
             full_path = self._fallback_path(
                 components, create_parents=False
             )
+            full_path = self._require_fallback_path_within_root(base_path, full_path)
             file_descriptor = os.open(full_path, flags)
 
         self._require_regular_file(file_descriptor)
