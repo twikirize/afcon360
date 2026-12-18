@@ -502,7 +502,7 @@ def enforce_immutable_after_verification(mapper, connection, target):
             hist = state.attrs[field].history
             if hist.has_changes():
                 # Allow full_name change during profile completion
-                if field == "full_name" and target.profile_completed is False:
+                if field == "full_name" and (target.profile_completed is False or profile_completing):
                     # Allow the change during initial profile completion
                     continue
 
