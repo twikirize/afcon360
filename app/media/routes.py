@@ -1,7 +1,7 @@
 # app/media/routes.py
 
 import uuid as uuid_lib
-from flask import Blueprint, request, jsonify, current_app, send_from_directory, abort
+from flask import Blueprint, request, jsonify, current_app, send_file, abort
 from flask_login import login_required, current_user
 from app.extensions import limiter, db
 
@@ -23,6 +23,15 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
     return bool(prop and AccommodationIdentityService.can_manage_property(
         user, prop.owner_user_id, prop.owner_org_id
     ))
+
+
+def _is_media_entity_owner(entity_id: str, user) -> bool:
+    """Return whether an authenticated account owns the requested media entity."""
+    return bool(
+        getattr(user, "is_authenticated", False)
+        and getattr(user, "public_id", None)
+        and str(user.public_id) == str(entity_id)
+    )
 
 
 @media_bp.route('/upload/<module>', methods=['POST'])
@@ -120,7 +129,22 @@ def status(media_public_id: str):
 def get_entity_media(module: str, entity_id: str):
     """Get all media for a module entity."""
     from app.media.service import MediaService
+
+    module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(module)
+    if not module_config:
+        abort(404)
+
+    is_owner = _is_media_entity_owner(entity_id, current_user)
+    if not module_config.get('is_public', True) and not is_owner:
+        # Private entities (notably KYC) are not discoverable through the
+        # generic gallery API. Case reviewers use the case-scoped evidence route.
+        abort(404)
+
     items = MediaService.get_for_entity(module, entity_id)
+    if not is_owner:
+        # A public module may still contain individually private media rows.
+        items = [item for item in items if getattr(item, 'is_public', True)]
+
     return jsonify([{
         'media_id': m.public_id,
         'media_type': m.media_type,
@@ -355,28 +379,53 @@ def retry_failed_media():
 @media_bp.route('/files/<path:filename>', methods=['GET'])
 def serve_local_file(filename: str):
     """
-    Serve local dev media files with correct MIME type detection and PDF inline support.
-    In production (OCI), files are served directly from object storage.
-    Only active when STORAGE_TYPE=local.
+    Serve local media through the hardened storage backend.
+
+    Public module files remain anonymously readable. Private module files are
+    owner-only here; privileged correction reviewers use the separate,
+    case-scoped evidence endpoint rather than this generic file URL.
     """
-    from flask import current_app
     if current_app.config.get('STORAGE_TYPE') != 'local':
         abort(404)
-    base = current_app.config.get('MEDIA_LOCAL_PATH', '/tmp/afcon360_media')
-    
-    # Determine explicit mimetype for PDFs and common file types to prevent browser rendering issues
-    mimetype = None
-    if filename.lower().endswith('.pdf'):
-        mimetype = 'application/pdf'
-    elif filename.lower().endswith(('.jpg', '.jpeg')):
-        mimetype = 'image/jpeg'
-    elif filename.lower().endswith('.png'):
-        mimetype = 'image/png'
 
-    response = send_from_directory(base, filename, mimetype=mimetype)
-    # Ensure inline viewing headers for documents and images
-    if filename.lower().endswith(('.pdf', '.jpg', '.jpeg', '.png')):
+    components = filename.split('/')
+    if len(components) < 2 or not components[0] or components[0] == 'chunks':
+        abort(404)
+
+    module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(components[0])
+    if module_config and not module_config.get('is_public', True):
+        if len(components) < 3 or not getattr(current_user, 'is_authenticated', False):
+            abort(404)
+        try:
+            owner_public_id = str(uuid_lib.UUID(components[1]))
+        except (ValueError, TypeError, AttributeError):
+            abort(404)
+        if not _is_media_entity_owner(owner_public_id, current_user):
+            abort(404)
+
+    from app.media.storage import get_storage_backend
+    try:
+        stored_file = get_storage_backend().get_raw(filename)
+    except (FileNotFoundError, OSError, ValueError):
+        abort(404)
+
+    lower_name = components[-1].lower()
+    mimetype = None
+    if lower_name.endswith('.pdf'):
+        mimetype = 'application/pdf'
+    elif lower_name.endswith(('.jpg', '.jpeg')):
+        mimetype = 'image/jpeg'
+    elif lower_name.endswith('.png'):
+        mimetype = 'image/png'
+    elif lower_name.endswith('.webp'):
+        mimetype = 'image/webp'
+
+    response = send_file(stored_file, mimetype=mimetype, conditional=False, max_age=0)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if lower_name.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
         response.headers['Content-Disposition'] = 'inline'
+    if module_config and not module_config.get('is_public', True):
+        response.headers['Cache-Control'] = 'private, no-store'
     return response
 
 
@@ -751,8 +800,12 @@ def presign(module: str):
         module, entity_id = MediaService.validate_storage_identity(module, entity_id)
         safe_filename = MediaService.validate_storage_filename(filename)
         category = MediaService.validate_photo_category(category)
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.warning(
+            "Rejected invalid pre-signed media upload request for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid media upload details.'}), 400
 
     if not _can_manage_entity_media(module, entity_id, current_user):
         return jsonify({'error': 'You are not allowed to manage this property media'}), 403

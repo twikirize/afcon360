@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 from app.media.storage.local import LocalStorageBackend
+from tests.conftest import _login_client
 
 
 @pytest.fixture
@@ -15,6 +16,7 @@ def local_backend(app, tmp_path):
         app.config.update(
             MEDIA_LOCAL_PATH=str(media_root),
             MEDIA_LOCAL_URL_PREFIX="/api/media/files",
+            STORAGE_TYPE="local",
         )
         yield LocalStorageBackend(), media_root
 
@@ -294,3 +296,83 @@ def test_local_storage_does_not_follow_a_final_component_symlink(local_backend, 
         backend.save(io.BytesIO(b"overwrite attempt"), "document.txt", "text/plain")
 
     assert external_file.read_text(encoding="utf-8") == "external"
+
+
+
+def test_presign_validation_error_does_not_expose_exception_details(authenticated_client):
+    response = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": "../private",
+            "filename": "identity-document.pdf",
+            "content_type": "application/pdf",
+            "total_size": 1024,
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Invalid media upload details."}
+    assert "../private" not in response.get_data(as_text=True)
+    assert "public UUID" not in response.get_data(as_text=True)
+
+
+def test_private_kyc_entity_media_listing_is_owner_only(authenticated_client, test_user):
+    target_public_id = str(uuid.uuid4())
+    denied = authenticated_client.get(
+        f"/api/media/entity/kyc/{target_public_id}"
+    )
+    assert denied.status_code == 404
+
+    from app.extensions import db
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        own_public_id = owner.public_id
+
+    own = authenticated_client.get(
+        f"/api/media/entity/kyc/{own_public_id}"
+    )
+    assert own.status_code == 200
+    assert own.get_json() == []
+
+
+def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
+    local_backend, client, test_user
+):
+    backend, _ = local_backend
+    from app.extensions import db
+    from app.identity.models.user import User
+
+    with client.application.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = owner.public_id
+        other_user = User(
+            username=f"media_other_{uuid.uuid4().hex[:8]}",
+            email=f"media_other_{uuid.uuid4().hex[:8]}@test.example.com",
+            is_active=True,
+        )
+        other_user.set_password("TestPass123!")
+        db.session.add(other_user)
+        db.session.commit()
+
+    storage_key = (
+        f"kyc/{uuid.UUID(owner_public_id).hex}/raw/private-identity-document.pdf"
+    )
+    backend.save(
+        io.BytesIO(b"private identity evidence"),
+        storage_key,
+        "application/pdf",
+    )
+    url = f"/api/media/files/{storage_key}"
+
+    # Anonymous and unrelated authenticated accounts cannot use the generic
+    # local file route to bypass the case-scoped KYC evidence viewer.
+    assert client.get(url).status_code == 404
+    _login_client(client, other_user)
+    assert client.get(url).status_code == 404
+
+    _login_client(client, test_user)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.data == b"private identity evidence"
+    assert "no-store" in response.headers.get("Cache-Control", "")

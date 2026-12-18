@@ -604,8 +604,14 @@ class IdentityCorrectionService:
         if len(reason) < 8:
             raise ValueError("A reason is required when rejecting a correction.")
         case_id = _case_id_for_row(rows[0]) if rows else None
-        if not case_id or any(row.status not in OPEN_STATUSES for row in rows):
-            raise ValueError("This case is no longer awaiting review.")
+        if (
+            not case_id
+            or any(_case_id_for_row(row) != case_id for row in rows)
+            or any(row.user_profile_id != rows[0].user_profile_id for row in rows)
+            or len({row.status for row in rows}) != 1
+            or any(row.status not in OPEN_STATUSES for row in rows)
+        ):
+            raise ValueError("This action requires one consistent open correction case.")
         now = datetime.now(timezone.utc)
         for row in rows:
             row.status = "rejected"
@@ -631,8 +637,10 @@ class IdentityCorrectionService:
             raise PermissionError("The person who initiated a correction cannot approve or apply it.")
         if not actor_roles.intersection({"super_admin", "compliance_officer"}):
             raise PermissionError("Only Super Admin or Compliance Officer can authorize an identity correction.")
-        if any(row.status not in OPEN_STATUSES for row in rows):
-            raise ValueError("This case is no longer awaiting approval.")
+        if any(row.status != "pending" for row in rows):
+            raise ValueError(
+                "A correction case must be pending after any requested clarification before it can be applied."
+            )
         approval_reason = (approval_reason or "").strip()
         if len(approval_reason) < 8:
             raise ValueError("An approval justification is required.")

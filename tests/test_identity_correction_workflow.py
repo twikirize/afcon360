@@ -190,3 +190,80 @@ def test_customer_cannot_open_correction_when_profile_is_not_verified(app, clien
     response = client.get("/profile/identity-corrections", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/profile/edit")
+
+
+
+def test_correction_cannot_be_applied_while_customer_clarification_is_pending(app, test_user):
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        actor = User.query.filter_by(public_id=public_id).first()
+        profile = db.session.get(UserProfile, profile_id)
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={"date_of_birth": "1991-03-12"},
+            reason="The customer identified an incorrect year of birth.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference=evidence_reference,
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        reviewer = SimpleNamespace(id=987656, role_names=["compliance_officer"])
+        IdentityCorrectionService.request_clarification(
+            rows,
+            actor=reviewer,
+            message="Please provide an additional explanation of the date discrepancy.",
+        )
+
+        approver = SimpleNamespace(id=987657, role_names=["super_admin"])
+        with pytest.raises(ValueError, match="pending after any requested clarification"):
+            IdentityCorrectionService.apply_case(
+                rows,
+                actor=approver,
+                approval_reason="The submitted record supports the corrected date.",
+            )
+
+        db.session.expire_all()
+        unchanged_profile = db.session.get(UserProfile, profile_id)
+        refreshed_rows = IdentityCorrectionService.get_case(unchanged_profile, case_id)
+        assert unchanged_profile.date_of_birth == date(1992, 3, 12)
+        assert unchanged_profile.verification_status == "verified"
+        assert {row.status for row in refreshed_rows} == {"clarification"}
+
+
+def test_reject_case_refuses_rows_from_multiple_correction_cases(app, test_user):
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        actor = User.query.filter_by(public_id=public_id).first()
+        profile = db.session.get(UserProfile, profile_id)
+
+        first_case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={"date_of_birth": "1991-03-12"},
+            reason="The customer identified an incorrect year of birth.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference=evidence_reference,
+        )
+        second_case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={"full_name": "Amina Nabirye"},
+            reason="The customer supplied a corrected legal name from official evidence.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference=evidence_reference,
+        )
+        first_rows = IdentityCorrectionService.get_case(profile, first_case_id)
+        second_rows = IdentityCorrectionService.get_case(profile, second_case_id)
+        reviewer = SimpleNamespace(id=987658, role_names=["compliance_officer"])
+
+        with pytest.raises(ValueError, match="one consistent open correction case"):
+            IdentityCorrectionService.reject_case(
+                first_rows + second_rows,
+                actor=reviewer,
+                reason="The supporting evidence does not substantiate the changes.",
+            )
+
+        assert {row.status for row in first_rows + second_rows} == {"pending"}
