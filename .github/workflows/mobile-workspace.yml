@@ -1323,7 +1323,8 @@ jobs:
           cat mobile-e2e-evidence/user-e2e-build-info.txt
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
-        # This updates only a PR/branch-scoped test channel, never user-facing Preview or Production.
+        # This task explicitly forbids OTA publication; the disposable APK is built from the PR source bundle.
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'feat/native-user-accommodation-parity-20261218' }}
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
