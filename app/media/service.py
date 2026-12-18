@@ -60,6 +60,8 @@ class MediaService:
         """Return a path-safe ASCII filename for the storage-key namespace."""
         from werkzeug.utils import secure_filename
 
+        if filename is not None and not isinstance(filename, str):
+            raise ValueError("Filename must be text.")
         safe_filename = secure_filename(filename or "")[:255] or "upload"
         if cls._STORAGE_FILENAME_PATTERN.fullmatch(safe_filename) is None:
             raise ValueError("Filename contains unsupported path characters.")
@@ -157,7 +159,6 @@ class MediaService:
         from app.media.models import Media
         from app.media.validators import UploadValidator
         from app.media.validators import sniff_type
-        from werkzeug.utils import secure_filename
         from app.media.processors.image import ImageProcessor
         from app.media.storage import get_storage_backend
         from app.media.tasks import process_media_task
