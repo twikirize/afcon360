@@ -397,6 +397,16 @@ class TestCanonicalDisplay:
         # the generic completion handler can touch the verified identity.
         get_response = client.get("/complete-profile", follow_redirects=False)
         assert get_response.status_code == 302
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == "Canonical Identity User"
+            assert profile.profile_completed is True
+
+            # Reproduce the stale flag again before a crafted POST. The route
+            # must repair completion but must never accept the submitted name.
+            profile.profile_completed = False
+            db.session.commit()
+
         post_response = client.post(
             "/complete-profile",
             data={"full_name": "Attempted Completion Override"},
@@ -413,6 +423,7 @@ class TestCanonicalDisplay:
             profile = get_profile_by_user(kyc_user.public_id)
             assert profile.full_name == "Canonical Identity User"
             assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
 
     def test_profile_contact_status_uses_canonical_user_flags(self, app, client, base_user):
         """The User row, not lagging UserProfile mirrors, owns contact status."""

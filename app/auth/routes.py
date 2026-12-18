@@ -1742,6 +1742,13 @@ def complete_profile():
         and (profile.full_name or "").strip()
     )
     if verified_name_captured:
+        # The required name is already persisted and verified. Repair a stale
+        # completion flag without changing any identity field, so navigation
+        # and feature gates reflect the complete profile.
+        if not profile.profile_completed:
+            profile.profile_completed = True
+            db.session.commit()
+
         session.pop("profile_incomplete", None)
         flash(
             "Your verified identity details are locked. Use the correction "
