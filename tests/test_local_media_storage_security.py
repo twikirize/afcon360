@@ -341,17 +341,18 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
 ):
     backend, _ = local_backend
     anonymous_client = app.test_client()
-    other_client = app.test_client()
     owner_client = authenticated_client
     from app.extensions import db
     from app.identity.models.user import User
+    from tests.conftest import _login_client
 
     with app.app_context():
         owner = db.session.merge(test_user)
-        owner_public_id = owner.public_id
+        owner_public_id = str(owner.public_id)
         other_user = User(
             username=f"media_other_{uuid.uuid4().hex[:8]}",
             email=f"media_other_{uuid.uuid4().hex[:8]}@test.example.com",
+            is_verified=True,
             is_active=True,
         )
         other_user.set_password("TestPass123!")
@@ -375,26 +376,30 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
         stored.close()
     url = f"/api/media/files/{storage_key}"
 
-    # Keep these identities in separate browser sessions so the owner access
-    # assertion does not depend on mutating one client's login state.
+    # Anonymous access is denied.
     assert anonymous_client.get(url).status_code == 404
-    _login_client(other_client, other_user)
-    # Prove the non-owner session is actually authenticated; otherwise a 404
-    # from the private-file route would also pass for an anonymous client.
-    assert other_client.get(
-        f'/api/media/entity/kyc/{other_public_id}'
-    ).status_code == 200
-    assert other_client.get(url).status_code == 404
 
-    # The owner can also see their KYC entity through the private listing.
+    # The standard authenticated client proves the owner can list and fetch
+    # the private KYC object before switching the session to another account.
     assert owner_client.get(
         f"/api/media/entity/kyc/{owner_public_id}"
     ).status_code == 200
+
+    # Reuse the fixture-backed client and change only its login identity. This
+    # avoids a second manually-created test client whose cookie session was not
+    # being restored consistently by this application's test configuration.
+    _login_client(owner_client, other_user)
+    assert owner_client.get(
+        f"/api/media/entity/kyc/{other_public_id}"
+    ).status_code == 200
+    assert owner_client.get(url).status_code == 404
+
+    # Restore the owner and prove the authorized private download is cache-safe.
+    _login_client(owner_client, test_user)
     response = owner_client.get(url)
     assert response.status_code == 200
     assert response.data == b"private identity evidence"
     assert "no-store" in response.headers.get("Cache-Control", "")
-
 
 
 def test_media_status_never_exposes_raw_processing_exception_details(
