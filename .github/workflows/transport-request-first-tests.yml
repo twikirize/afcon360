@@ -512,9 +512,8 @@ jobs:
               tests/auth/test_mobile_driver_core_parity_api.py
               tests/auth/test_mobile_wallet_api.py
               tests/transport/test_supply00_override.py
-              # Verified profile completion: initial full_name write is allowed
-              # only during False -> True completion; later verified identity
-              # writes must remain locked.
+              # Profile completion: first completion creates a valid profile row;
+              # stale completion flags must never unlock verified identity fields.
               tests/test_canonical_identity_center.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py

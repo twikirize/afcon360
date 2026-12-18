@@ -54,6 +54,7 @@ def _make_user(
     verified=False,
     full_name="Canonical Identity User",
     profile_completed=True,
+    create_profile=True,
 ):
     """Create a committed User + UserProfile mirroring registration.
 
@@ -79,17 +80,18 @@ def _make_user(
         db.session.add(user)
         db.session.flush()
         db.session.add(UserRole(user_id=user.id, role_id=user_role.id))
-        db.session.add(
-            UserProfile(
-                user_id=user.public_id,
-                full_name=full_name,
-                date_of_birth=dt.date(1990, 1, 15),
-                nationality="UG",
-                id_type="national_id",
-                id_number="NID-CID-001",
-                profile_completed=profile_completed,
+        if create_profile:
+            db.session.add(
+                UserProfile(
+                    user_id=user.public_id,
+                    full_name=full_name,
+                    date_of_birth=dt.date(1990, 1, 15),
+                    nationality="UG",
+                    id_type="national_id",
+                    id_number="NID-CID-001",
+                    profile_completed=profile_completed,
+                )
             )
-        )
 
         if kyc or phone_only:
             from datetime import datetime, timezone
@@ -146,15 +148,9 @@ def kyc_user(app):
 
 
 @pytest.fixture
-def verified_incomplete_user(app):
-    """Verified by KYC, but missing the first captured profile name."""
-    return _make_user(
-        app,
-        kyc=True,
-        verified=True,
-        full_name=None,
-        profile_completed=False,
-    )
+def unprofiled_user(app):
+    """A registered user whose profile row is created by first completion."""
+    return _make_user(app, create_profile=False)
 
 
 @pytest.fixture
@@ -397,12 +393,21 @@ class TestCanonicalDisplay:
             profile.profile_completed = False
             db.session.commit()
 
-        response = client.get("/complete-profile", follow_redirects=False)
-        assert response.status_code == 302
-        if "profile.identity_corrections" in app.view_functions:
-            assert response.headers["Location"].endswith("/profile/identity-corrections")
-        else:
-            assert response.headers["Location"].endswith("/profile/edit")
+        # Both the form display and a crafted POST must be redirected before
+        # the generic completion handler can touch the verified identity.
+        get_response = client.get("/complete-profile", follow_redirects=False)
+        assert get_response.status_code == 302
+        post_response = client.post(
+            "/complete-profile",
+            data={"full_name": "Attempted Completion Override"},
+            follow_redirects=False,
+        )
+        assert post_response.status_code == 302
+        for response in (get_response, post_response):
+            if "profile.identity_corrections" in app.view_functions:
+                assert response.headers["Location"].endswith("/profile/identity-corrections")
+            else:
+                assert response.headers["Location"].endswith("/profile/edit")
 
         with app.app_context():
             profile = get_profile_by_user(kyc_user.public_id)
@@ -566,18 +571,13 @@ class TestCanonicalFieldEditability:
             assert profile.full_name == "Canonical Identity User"
             assert profile.nationality == "UG"
 
-    def test_verified_incomplete_profile_can_complete_through_real_route(
-        self, app, client, verified_incomplete_user
+    def test_profile_completion_creates_missing_profile_through_real_route(
+        self, app, client, unprofiled_user
     ):
-        """POST /complete-profile writes full_name and profile_completed=True
-        together. A profile already verified by KYC must be allowed to finish
-        this one initial completion transaction."""
-        _session_login(client, verified_incomplete_user)
+        """Initial completion creates a valid profile row with the submitted name."""
+        _session_login(client, unprofiled_user)
         with app.app_context():
-            profile = get_profile_by_user(verified_incomplete_user.public_id)
-            assert profile.verification_status == "verified"
-            assert profile.full_name is None
-            assert profile.profile_completed is False
+            assert get_profile_by_user(unprofiled_user.public_id) is None
 
         response = client.post(
             "/complete-profile",
@@ -585,12 +585,14 @@ class TestCanonicalFieldEditability:
             follow_redirects=False,
         )
         assert response.status_code == 302
+        assert response.headers["Location"].endswith("/user/dashboard")
 
         with app.app_context():
-            profile = get_profile_by_user(verified_incomplete_user.public_id)
+            profile = get_profile_by_user(unprofiled_user.public_id)
+            assert profile is not None
             assert profile.full_name == "First Completion Name"
             assert profile.profile_completed is True
-            assert profile.verification_status == "verified"
+            assert profile.verification_status == "pending"
 
     def test_verified_completed_profile_rejects_direct_identity_mutations(
         self, app, kyc_user
@@ -621,60 +623,24 @@ class TestCanonicalFieldEditability:
             assert profile.verification_status == "verified"
             assert profile.profile_completed is True
 
-    def test_verified_profile_allows_only_first_completion_name(
-        self, app, verified_incomplete_user
-    ):
-        """A verified account may set its name during the first completion
-        transition, but the completed identity remains immutable afterwards."""
-        with app.app_context():
-            profile = get_profile_by_user(verified_incomplete_user.public_id)
-            assert profile.verification_status == "verified"
-            assert profile.full_name is None
-            assert profile.profile_completed is False
-
-            profile.full_name = "First Completion Name"
-            profile.profile_completed = True
-            db.session.commit()
-
-            profile = get_profile_by_user(verified_incomplete_user.public_id)
-            assert profile.full_name == "First Completion Name"
-            assert profile.profile_completed is True
-
-            # The exception is deliberately one-time: a later name edit must
-            # still be rejected by the verified-profile immutability hook.
-            profile.full_name = "Later Name Override"
-            with pytest.raises(ValueError, match="full_name cannot be changed after verification"):
-                db.session.commit()
-            db.session.rollback()
-
-            profile = get_profile_by_user(verified_incomplete_user.public_id)
-            assert profile.full_name == "First Completion Name"
-
-            # Other protected identity fields never receive the completion
-            # allowance.
-            profile.date_of_birth = dt.date(1991, 2, 3)
-            with pytest.raises(ValueError, match="date_of_birth cannot be changed after verification"):
-                db.session.commit()
-            db.session.rollback()
-
-            profile = get_profile_by_user(verified_incomplete_user.public_id)
-            assert profile.date_of_birth == dt.date(1990, 1, 15)
-
-    def test_verified_incomplete_profile_cannot_overwrite_captured_name(
+    def test_verified_profile_completion_transition_does_not_unlock_captured_name(
         self, app, kyc_user
     ):
-        """A stale incomplete flag must not unlock a name that KYC already captured."""
+        """A stale completion flag never permits a verified name replacement."""
         with app.app_context():
             profile = get_profile_by_user(kyc_user.public_id)
             original_name = profile.full_name
             assert original_name == "Canonical Identity User"
             assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
 
+            # Legacy incomplete state is allowed to be corrected, but it must
+            # not create an exception to the verified identity lock.
             profile.profile_completed = False
             db.session.commit()
 
             profile = get_profile_by_user(kyc_user.public_id)
-            profile.full_name = "Attempted Replacement Name"
+            profile.full_name = "Attempted Completion Override"
             profile.profile_completed = True
             with pytest.raises(
                 ValueError,
@@ -686,6 +652,7 @@ class TestCanonicalFieldEditability:
             profile = get_profile_by_user(kyc_user.public_id)
             assert profile.full_name == original_name
             assert profile.verification_status == "verified"
+            assert profile.profile_completed is False
 
     def test_missing_unverified_field_not_trapped(self, app, client, base_user):
         """A profile missing a contact field (city/address) can still complete

@@ -491,30 +491,12 @@ def enforce_immutable_after_verification(mapper, connection, target):
     if target.verification_status == "verified":
         state = db.inspect(target)
 
-        # Check if this is a profile completion (profile_completed changing from False to True)
-        profile_completing = False
-        if hasattr(target, "profile_completed"):
-            hist_profile_completed = db.inspect(target).attrs["profile_completed"].history
-            if hist_profile_completed.has_changes() and hist_profile_completed.deleted == [False] and hist_profile_completed.added == [True]:
-                profile_completing = True
-
+        # UserProfile.full_name is NOT NULL and has a non-empty CHECK constraint,
+        # so a persisted verified profile cannot have an uncaptured name. Profile
+        # completion flags must never create an exception to verified identity locks.
         for field in IMMUTABLE_AFTER_VERIFICATION:
             hist = state.attrs[field].history
             if hist.has_changes():
-                # Allow only the first capture of a missing name during
-                # the False -> True profile-completion transition. A verified
-                # name that is already present stays immutable even if a stale
-                # profile_completed flag is False.
-                previous_name_is_blank = bool(hist.deleted) and (
-                    hist.deleted[0] is None or not str(hist.deleted[0]).strip()
-                )
-                if (
-                    field == "full_name"
-                    and profile_completing
-                    and previous_name_is_blank
-                ):
-                    continue
-
                 # Log audit attempt
                 connection.execute(
                     UserProfileAudit.__table__.insert().values(  # type: ignore[attr-defined]
