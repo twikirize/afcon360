@@ -346,7 +346,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     from app.extensions import db
     from app.identity.models.user import User
 
-    with client.application.app_context():
+    with app.app_context():
         owner = db.session.merge(test_user)
         owner_public_id = owner.public_id
         other_user = User(
