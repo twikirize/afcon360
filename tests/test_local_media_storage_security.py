@@ -363,6 +363,12 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
         storage_key,
         "application/pdf",
     )
+    assert backend.exists(storage_key)
+    stored = backend.get_raw(storage_key)
+    try:
+        assert stored.read() == b"private identity evidence"
+    finally:
+        stored.close()
     url = f"/api/media/files/{storage_key}"
 
     # Anonymous and unrelated authenticated accounts cannot use the generic
@@ -414,3 +420,171 @@ def test_generic_kyc_upload_paths_cannot_target_another_account(authenticated_cl
     assert upload.status_code == 403
     assert presign.status_code == 403
     assert chunk_init.status_code == 403
+
+
+
+def test_private_media_owner_check_normalizes_uuid_representations():
+    from types import SimpleNamespace
+    from app.media.routes import _is_media_entity_owner
+
+    canonical_id = str(uuid.uuid4())
+    legacy_hex_id = uuid.UUID(canonical_id).hex
+    owner = SimpleNamespace(is_authenticated=True, public_id=canonical_id)
+
+    assert _is_media_entity_owner(canonical_id, owner)
+    assert _is_media_entity_owner(legacy_hex_id, owner)
+    assert not _is_media_entity_owner(str(uuid.uuid4()), owner)
+    assert not _is_media_entity_owner(canonical_id, SimpleNamespace(is_authenticated=False, public_id=canonical_id))
+
+
+
+def test_media_health_does_not_expose_database_exception_details(authenticated_client, monkeypatch):
+    from app.extensions import db
+
+    session_class = db.session.session_factory.class_
+    original_execute = session_class.execute
+    secret_detail = "INTERNAL_DB_ENDPOINT_AND_STACK_DETAILS"
+
+    def fail_health_probe_only(self, statement, *args, **kwargs):
+        if "anon_1" in str(statement):
+            raise RuntimeError(secret_detail)
+        return original_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(session_class, "execute", fail_health_probe_only)
+    response = authenticated_client.get("/api/media/health")
+
+    assert response.status_code == 200
+    assert response.get_json()["database"]["healthy"] is False
+    assert response.get_json()["database"]["error"] == "Database connectivity check failed."
+    assert secret_detail not in response.get_data(as_text=True)
+
+
+def test_chunk_upload_init_does_not_expose_quota_exception_details(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.media.utils.quota_manager import QuotaManager
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = owner.public_id
+
+    secret_detail = "INTERNAL_QUOTA_QUERY_DETAILS"
+
+    def fail_quota(cls, user_id, file_size, module=None):
+        raise ValueError(secret_detail)
+
+    monkeypatch.setattr(QuotaManager, "enforce_quota", classmethod(fail_quota))
+    response = authenticated_client.post(
+        "/api/media/upload/chunk/init",
+        json={
+            "module": "kyc",
+            "entity_id": owner_public_id,
+            "filename": "identity.pdf",
+            "content_type": "application/pdf",
+            "total_size": 1024,
+            "total_chunks": 1,
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Storage quota exceeded."}
+    assert secret_detail not in response.get_data(as_text=True)
+
+
+def test_presigned_upload_does_not_expose_quota_exception_details(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.media.utils.quota_manager import QuotaManager
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = owner.public_id
+
+    secret_detail = "INTERNAL_PRESIGN_QUOTA_QUERY_DETAILS"
+
+    def fail_quota(cls, user_id, file_size, module=None):
+        raise ValueError(secret_detail)
+
+    monkeypatch.setattr(QuotaManager, "enforce_quota", classmethod(fail_quota))
+    response = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": owner_public_id,
+            "filename": "identity.pdf",
+            "content_type": "application/pdf",
+            "total_size": 1024,
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Storage quota exceeded."}
+    assert secret_detail not in response.get_data(as_text=True)
+
+
+def test_chunk_upload_completion_does_not_expose_validation_exception_details(
+    authenticated_client, test_user, local_backend, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    from hashlib import sha256
+    from app.extensions import db
+    from app.media.models import MediaUploadSession, MediaUploadChunk
+    from app.media.service import MediaService
+
+    backend, _ = local_backend
+    chunk_payload = b"identity-evidence-content"
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        upload_id = str(uuid.uuid4())
+        upload_session = MediaUploadSession(
+            public_id=upload_id,
+            module="kyc",
+            entity_id=owner.public_id,
+            filename="identity.pdf",
+            content_type="application/pdf",
+            total_size=len(chunk_payload),
+            total_chunks=1,
+            uploaded_by=owner.id,
+            status="uploading",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        db.session.add(upload_session)
+        db.session.flush()
+
+        storage_key = f"chunks/{uuid.UUID(upload_id).hex}/0"
+        backend.save(
+            io.BytesIO(chunk_payload),
+            storage_key,
+            "application/pdf",
+        )
+        db.session.add(MediaUploadChunk(
+            session_id=upload_session.id,
+            chunk_index=0,
+            storage_key=storage_key,
+            file_size=len(chunk_payload),
+            sha256_hash=sha256(chunk_payload).hexdigest(),
+        ))
+        db.session.commit()
+
+    secret_detail = "INTERNAL_MEDIA_VALIDATION_PATH_DETAILS"
+
+    def fail_upload(cls, **kwargs):
+        raise ValueError(secret_detail)
+
+    monkeypatch.setattr(MediaService, "upload_photo", classmethod(fail_upload))
+    response = authenticated_client.post(
+        f"/api/media/upload/chunk/{upload_id}/complete"
+    )
+
+    assert response.status_code == 400
+    assert response.get_json() == {
+        "error": "The uploaded file failed validation."
+    }
+    assert secret_detail not in response.get_data(as_text=True)
+    with authenticated_client.application.app_context():
+        refreshed = db.session.query(MediaUploadSession).filter_by(
+            public_id=upload_id
+        ).one()
+        assert refreshed.status == "uploading"

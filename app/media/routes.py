@@ -31,11 +31,15 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
 
 def _is_media_entity_owner(entity_id: str, user) -> bool:
     """Return whether an authenticated account owns the requested media entity."""
-    return bool(
-        getattr(user, "is_authenticated", False)
-        and getattr(user, "public_id", None)
-        and str(user.public_id) == str(entity_id)
-    )
+    if not getattr(user, "is_authenticated", False):
+        return False
+    public_id = getattr(user, "public_id", None)
+    if not public_id:
+        return False
+    try:
+        return uuid_lib.UUID(str(public_id)) == uuid_lib.UUID(str(entity_id))
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 @media_bp.route('/upload/<module>', methods=['POST'])
@@ -255,9 +259,10 @@ def media_health():
         db.session.execute(select(literal(1)))
         db_healthy = True
         db_error = None
-    except Exception as e:
+    except Exception:
+        current_app.logger.exception("Media health database connectivity check failed")
         db_healthy = False
-        db_error = str(e)
+        db_error = "Database connectivity check failed."
 
     counts = {}
     for status_name in ['pending', 'processing', 'ready', 'failed']:
@@ -483,8 +488,12 @@ def init_chunked_upload():
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
     try:
         QuotaManager.enforce_quota(current_user.id, total_size, module)
-    except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Media upload quota rejected for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Storage quota exceeded.'}), 400
 
     upload_id = str(uuid_lib.uuid4())
     upload_session = MediaUploadSession(
@@ -753,7 +762,11 @@ def complete_chunked_upload(upload_id: str):
             current.status = 'uploading'
             current.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
             db.session.commit()
-        return jsonify({'error': str(exc)}), 400
+        current_app.logger.info(
+            "Chunked media upload failed validation for session %s",
+            upload_id,
+        )
+        return jsonify({'error': 'The uploaded file failed validation.'}), 400
     except Exception as exc:
         current_app.logger.exception("Chunked upload completion failed: %s", exc)
         db.session.rollback()
@@ -825,10 +838,18 @@ def presign(module: str):
     try:
         from app.media.utils.quota_manager import QuotaManager
         QuotaManager.enforce_quota(current_user.id, total_size, module)
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Pre-signed media upload quota rejected for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Storage quota exceeded.'}), 400
     except Exception:
-        pass
+        current_app.logger.exception(
+            "Pre-signed media upload quota check failed for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Upload could not be authorized at this time.'}), 503
 
     backend = get_storage_backend()
     try:
