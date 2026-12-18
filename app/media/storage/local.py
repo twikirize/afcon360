@@ -97,13 +97,12 @@ class LocalStorageBackend(StorageBackend):
         if common_path != base_path or not canonical_path.startswith(root_prefix):
             raise ValueError("Local media storage key resolves outside the media root.")
 
-        relative_path = os.path.relpath(canonical_path, base_path)
-        if (
-            relative_path in {"", ".", ".."}
-            or relative_path.startswith(".." + os.sep)
-            or os.path.isabs(relative_path)
-        ):
-            raise ValueError("Local media storage key is not a contained relative path.")
+        # Slice only after proving the canonical path begins with the
+        # root plus a directory separator. This preserves the containment
+        # proof when converting the absolute path into safe path components.
+        relative_path = canonical_path[len(root_prefix):]
+        if not relative_path:
+            raise ValueError("Local media storage key must identify a file below the media root.")
 
         resolved_parts = tuple(relative_path.split(os.sep))
         if (
