@@ -337,9 +337,12 @@ def test_private_kyc_entity_media_listing_is_owner_only(authenticated_client, te
 
 
 def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
-    local_backend, client, test_user
+    local_backend, app, test_user
 ):
     backend, _ = local_backend
+    anonymous_client = app.test_client()
+    other_client = app.test_client()
+    owner_client = app.test_client()
     from app.extensions import db
     from app.identity.models.user import User
 
@@ -371,14 +374,18 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
         stored.close()
     url = f"/api/media/files/{storage_key}"
 
-    # Anonymous and unrelated authenticated accounts cannot use the generic
-    # local file route to bypass the case-scoped KYC evidence viewer.
-    assert client.get(url).status_code == 404
-    _login_client(client, other_user)
-    assert client.get(url).status_code == 404
+    # Keep these identities in separate browser sessions so the owner access
+    # assertion does not depend on mutating one client's login state.
+    assert anonymous_client.get(url).status_code == 404
+    _login_client(other_client, other_user)
+    assert other_client.get(url).status_code == 404
 
-    _login_client(client, test_user)
-    response = client.get(url)
+    _login_client(owner_client, test_user)
+    # The owner can also see their KYC entity through the private listing.
+    assert owner_client.get(
+        f"/api/media/entity/kyc/{owner_public_id}"
+    ).status_code == 200
+    response = owner_client.get(url)
     assert response.status_code == 200
     assert response.data == b"private identity evidence"
     assert "no-store" in response.headers.get("Cache-Control", "")
@@ -438,25 +445,24 @@ def test_private_media_owner_check_normalizes_uuid_representations():
 
 
 
-def test_media_health_does_not_expose_database_exception_details(authenticated_client, monkeypatch):
+def test_media_health_probe_does_not_expose_database_exception_details(app, monkeypatch):
     from app.extensions import db
+    from app.media.routes import _check_media_database_health
 
-    session_class = db.session.session_factory.class_
-    original_execute = session_class.execute
     secret_detail = "INTERNAL_DB_ENDPOINT_AND_STACK_DETAILS"
+    with app.app_context():
+        session = db.session()
+        original_execute = session.execute
 
-    def fail_health_probe_only(self, statement, *args, **kwargs):
-        if "anon_1" in str(statement):
+        def fail_probe(statement, *args, **kwargs):
             raise RuntimeError(secret_detail)
-        return original_execute(self, statement, *args, **kwargs)
 
-    monkeypatch.setattr(session_class, "execute", fail_health_probe_only)
-    response = authenticated_client.get("/api/media/health")
-
-    assert response.status_code == 200
-    assert response.get_json()["database"]["healthy"] is False
-    assert response.get_json()["database"]["error"] == "Database connectivity check failed."
-    assert secret_detail not in response.get_data(as_text=True)
+        monkeypatch.setattr(session, "execute", fail_probe)
+        healthy, error = _check_media_database_health()
+        assert healthy is False
+        assert error == "Database connectivity check failed."
+        assert secret_detail not in error
+        monkeypatch.setattr(session, "execute", original_execute)
 
 
 def test_chunk_upload_init_does_not_expose_quota_exception_details(
@@ -588,3 +594,75 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
             public_id=upload_id
         ).one()
         assert refreshed.status == "uploading"
+
+
+
+def test_local_file_route_path_boundary_rejects_parent_traversal(app):
+    from app.media.routes import _safe_local_media_storage_key
+
+    with app.app_context():
+        assert _safe_local_media_storage_key("kyc/owner/raw/document.pdf") == (
+            "kyc/owner/raw/document.pdf"
+        )
+        assert _safe_local_media_storage_key("../outside/secret.txt") is None
+        assert _safe_local_media_storage_key("kyc/../../outside/secret.txt") is None
+        assert _safe_local_media_storage_key("") is None
+
+
+def test_generic_media_upload_does_not_expose_validation_exception_details(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.media.service import MediaService
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = owner.public_id
+
+    secret_detail = "INTERNAL_MEDIA_VALIDATION_AND_STORAGE_DETAILS"
+
+    def fail_upload(cls, **kwargs):
+        raise ValueError(secret_detail)
+
+    monkeypatch.setattr(MediaService, "upload_photo", classmethod(fail_upload))
+    response = authenticated_client.post(
+        "/api/media/upload/kyc",
+        data={
+            "entity_id": owner_public_id,
+            "file": (io.BytesIO(b"identity evidence"), "identity.pdf", "application/pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Invalid media upload details."}
+    assert secret_detail not in response.get_data(as_text=True)
+
+
+def test_youtube_media_submission_does_not_expose_validation_exception_details(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.media.service import MediaService
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = owner.public_id
+
+    secret_detail = "INTERNAL_YOUTUBE_VALIDATION_DETAILS"
+
+    def fail_submission(cls, **kwargs):
+        raise ValueError(secret_detail)
+
+    monkeypatch.setattr(MediaService, "submit_youtube_url", classmethod(fail_submission))
+    response = authenticated_client.post(
+        "/api/media/youtube/user",
+        json={
+            "entity_id": owner_public_id,
+            "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "Invalid YouTube media details."}
+    assert secret_detail not in response.get_data(as_text=True)

@@ -1,8 +1,10 @@
 # app/media/routes.py
 
+import os
 import uuid as uuid_lib
 from flask import Blueprint, request, jsonify, current_app, send_file, abort
 from flask_login import login_required, current_user
+from werkzeug.utils import safe_join
 from app.extensions import limiter, db
 
 media_bp = Blueprint('media', __name__, url_prefix='/api/media')
@@ -42,6 +44,44 @@ def _is_media_entity_owner(entity_id: str, user) -> bool:
         return False
 
 
+def _safe_local_media_storage_key(filename: str):
+    """Return a root-relative key only after Werkzeug proves path containment."""
+    if not isinstance(filename, str) or not filename:
+        return None
+    configured_root = current_app.config.get(
+        'MEDIA_LOCAL_PATH', '/tmp/afcon360_media'
+    )
+    try:
+        root = os.path.realpath(
+            os.path.expanduser(os.fspath(configured_root))
+        )
+        candidate = safe_join(root, filename)
+        if candidate is None:
+            return None
+        relative = os.path.relpath(candidate, root)
+    except (OSError, TypeError, ValueError):
+        return None
+    if relative in {"", "."} or relative == os.pardir or relative.startswith(
+        os.pardir + os.sep
+    ):
+        return None
+    return relative.replace(os.sep, "/")
+
+
+def _check_media_database_health():
+    """Probe database availability without returning driver exception details."""
+    from sqlalchemy import literal, select
+
+    try:
+        db.session.execute(select(literal(1)))
+        return True, None
+    except Exception:
+        current_app.logger.exception(
+            "Media health database connectivity check failed"
+        )
+        return False, "Database connectivity check failed."
+
+
 @media_bp.route('/upload/<module>', methods=['POST'])
 @login_required
 @limiter.limit("50 per minute")
@@ -79,8 +119,12 @@ def upload(module: str):
             category=category,
         )
         return jsonify(result), 202
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Media upload rejected by validation for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid media upload details.'}), 400
     except Exception as e:
         current_app.logger.exception(f"Media upload error: {e}")
         return jsonify({'error': 'Upload failed. Please try again.'}), 500
@@ -107,8 +151,12 @@ def submit_youtube(module: str):
             caption=data.get('caption')
         )
         return jsonify(result), 201
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "YouTube media submission rejected by validation for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid YouTube media details.'}), 400
 
 
 @media_bp.route('/status/<media_public_id>', methods=['GET'])
@@ -251,18 +299,11 @@ def media_health():
     Health check endpoint for media system.
     Returns system status, queue health, and processing metrics.
     """
-    from sqlalchemy import func, literal, select
+    from sqlalchemy import func, select
     from datetime import datetime, timezone
     from app.media.models import Media
 
-    try:
-        db.session.execute(select(literal(1)))
-        db_healthy = True
-        db_error = None
-    except Exception:
-        current_app.logger.exception("Media health database connectivity check failed")
-        db_healthy = False
-        db_error = "Database connectivity check failed."
+    db_healthy, db_error = _check_media_database_health()
 
     counts = {}
     for status_name in ['pending', 'processing', 'ready', 'failed']:
@@ -397,7 +438,10 @@ def serve_local_file(filename: str):
     if current_app.config.get('STORAGE_TYPE') != 'local':
         abort(404)
 
-    components = filename.split('/')
+    storage_key = _safe_local_media_storage_key(filename)
+    if not storage_key:
+        abort(404)
+    components = storage_key.split('/')
     if len(components) < 2 or not components[0] or components[0] == 'chunks':
         abort(404)
 
@@ -414,7 +458,7 @@ def serve_local_file(filename: str):
 
     from app.media.storage import get_storage_backend
     try:
-        stored_file = get_storage_backend().get_raw(filename)
+        stored_file = get_storage_backend().get_raw(storage_key)
     except (FileNotFoundError, OSError, ValueError):
         abort(404)
 
