@@ -245,6 +245,15 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
     void loadWishlist();
   }, [loadProperties, loadBookings, loadWishlist]);
 
+  // Do not retain private booking detail, quote tokens or transaction PINs
+  // when the authenticated account changes or signs out.
+  useEffect(() => {
+    setSelectedBookingDetail(null);
+    setBookingDetailError(null);
+    setQuote(null);
+    setPin("");
+  }, [user?.public_id]);
+
   // Client-side filtering
   const filteredProperties = useMemo(() => {
     let result = properties;
@@ -658,9 +667,9 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
           <View style={styles.detailSection}>
             <Text style={styles.roomTypesTitle}>Property policies</Text>
             {selectedProperty.cancellation_policy ? <Text style={styles.roomDetails}>Cancellation: {String(selectedProperty.cancellation_policy).replace(/_/g, " ")}</Text> : null}
-            <Text style={styles.roomDetails}>Pets: {selectedProperty.allow_pets ? "Allowed" : "Not permitted / not specified"}</Text>
-            <Text style={styles.roomDetails}>Smoking: {selectedProperty.allow_smoking ? "Allowed" : "Not permitted / not specified"}</Text>
-            <Text style={styles.roomDetails}>Events: {selectedProperty.allow_events ? "Allowed" : "Not permitted / not specified"}</Text>
+            <Text style={styles.roomDetails}>Pets: {selectedProperty.allow_pets ? "Allowed" : "Not allowed"}</Text>
+            <Text style={styles.roomDetails}>Smoking: {selectedProperty.allow_smoking ? "Allowed" : "Not allowed"}</Text>
+            <Text style={styles.roomDetails}>Events: {selectedProperty.allow_events ? "Allowed" : "Not allowed"}</Text>
           </View>
           <Text style={styles.sectionHint}>The current mobile property API returns the main image only. A full gallery and amenity list require a separate backend API extension.</Text>
           {selectedProperty.room_types.length ? (
@@ -719,7 +728,7 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
             <Text style={styles.quoteExpiry}>Quote expires {new Date(quote.expires_at).toLocaleString()}.</Text>
             <Text style={styles.sectionHint}>Wallet is the only payment method currently supported by the native accommodation booking API. Other PWA payment methods and payment timings require a separate backend integration.</Text>
           </View>
-          <Field label="Transaction PIN" value={pin} onChangeText={setPin} placeholder="Enter your Wallet PIN" keyboardType="numeric" />
+          <Field label="Transaction PIN" value={pin} onChangeText={setPin} placeholder="Enter your Wallet PIN" keyboardType="numeric" secureTextEntry />
           <Field label="Special requests (optional)" value={specialRequests} onChangeText={setSpecialRequests} placeholder="Share arrival or accessibility requests" />
           <ActionButton
             label={busy ? "Confirming booking…" : quote.wallet_payment_available ? "Review and pay from Wallet" : "Wallet payment unavailable"}
