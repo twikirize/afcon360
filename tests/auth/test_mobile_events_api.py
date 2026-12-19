@@ -978,6 +978,10 @@ def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypat
                     registration_ref="ER-GROUP-GUEST-1",
                     full_name="Guest One",
                     email="guest1@example.test",
+                    phone="",
+                    nationality="",
+                    id_type=None,
+                    id_number="",
                 ),
                 SimpleNamespace(
                     group_index=2,
@@ -988,6 +992,10 @@ def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypat
                     registration_ref="ER-GROUP-GUEST-2",
                     full_name="Guest Two",
                     email="guest2@example.test",
+                    phone="",
+                    nationality="",
+                    id_type=None,
+                    id_number="",
                 ),
             ])
             return {"success": True}
@@ -1286,7 +1294,7 @@ def test_native_paid_ticket_cancellation_does_not_claim_or_attempt_a_refund(monk
 
 def test_native_third_party_free_registration_creates_guest_only_and_replays_safely(monkeypatch):
     from app.events import payment_service
-    from app.events.native_event_service import NativeEventService
+    from app.events.native_event_service import NativeEventError, NativeEventService
     from app.events.models import Event, EventRegistration
     from app.events.services import EventService
 
@@ -1383,6 +1391,10 @@ def test_native_third_party_free_registration_creates_guest_only_and_replays_saf
                 registration_ref="ER-THIRD-PARTY-950",
                 full_name="Guest Attendee",
                 email="guest@example.test",
+                phone="",
+                nationality="",
+                id_type="passport",
+                id_number="P1234567",
             ))
             return {"success": True}
 
@@ -1410,6 +1422,23 @@ def test_native_third_party_free_registration_creates_guest_only_and_replays_saf
     assert first["registrations"][0]["attendee_name"] == "Guest Attendee"
     assert replay["already_processed"] is True
     assert replay["booker_registered"] is False
+    assert len(purchase_calls) == 1
+
+    with pytest.raises(NativeEventError) as conflict:
+        NativeEventService.register_free_ticket(
+            user,
+            event_public_id=event.public_id,
+            ticket_token="signed-third-party-ticket-951",
+            group_attendees=[{
+                "name": "Guest Attendee",
+                "email": "guest@example.test",
+                "id_type": "national_id",
+                "id_number": "UG-ALT-950",
+            }],
+            group_booking_id=booking_id,
+            include_booker=False,
+        )
+    assert conflict.value.code == "group_booking_key_conflict"
     assert len(purchase_calls) == 1
 
 
