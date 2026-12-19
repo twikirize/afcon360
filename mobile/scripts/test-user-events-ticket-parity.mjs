@@ -26,6 +26,11 @@ const checks = [
     screen.includes("Boolean(result.has_more)") &&
       screen.includes("Load more events") &&
       screen.includes("events.length")],
+  ["Ticket history can filter by server-derived upcoming and past event phase",
+    screen.includes('"all" | "upcoming" | "past"') &&
+      screen.includes('ticket.event_phase === "upcoming"') &&
+      screen.includes('ticket.event_phase === "past"') &&
+      screen.includes("All tickets")],
   ["Public event images and venue timezone are displayed when supplied",
     screen.includes("event.image_url") &&
       screen.includes("selectedEvent.image_url") &&
