@@ -344,3 +344,164 @@ def test_privileged_identity_correction_requires_current_totp_not_backup_code(
         '/', method='POST', data={'mfa_code': '123456'}
     ):
         assert profile_routes._identity_correction_require_step_up(actor, 'test-case') is None
+
+
+def test_unverified_customer_can_edit_identity_fields_before_verification(
+    app, client, test_user
+):
+    """The normal profile editor remains available until verification is complete."""
+    with app.app_context():
+        attached_user = db.session.merge(test_user)
+        profile = UserProfile(
+            user_id=attached_user.public_id,
+            full_name="Original Pending Name",
+            date_of_birth=date(1992, 3, 12),
+            gender="female",
+            nationality="UG",
+            verification_status="pending",
+            profile_completed=False,
+        )
+        db.session.add(profile)
+        db.session.commit()
+        profile_id = profile.id
+
+    _login_client(client, test_user)
+    response = client.post(
+        "/profile/edit",
+        data={
+            "full_name": "Corrected Pending Name",
+            "date_of_birth": "1991-03-12",
+            "nationality": "KE",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+
+    with app.app_context():
+        updated = db.session.get(UserProfile, profile_id)
+        assert updated.full_name == "Corrected Pending Name"
+        assert updated.date_of_birth == date(1991, 3, 12)
+        assert updated.nationality == "KE"
+        assert updated.verification_status == "pending"
+
+
+@pytest.mark.parametrize("complete_transition", [False, True])
+def test_verified_identity_remains_immutable_when_completion_flag_is_stale_or_completing(
+    app, test_user, complete_transition
+):
+    """Neither False profile_completed nor its False-to-True transition unlocks a verified name."""
+    _, profile_id, _ = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        profile.profile_completed = False
+        db.session.commit()
+
+        profile.full_name = "Attempted Unapproved Identity Change"
+        if complete_transition:
+            profile.profile_completed = True
+
+        with pytest.raises(ValueError, match="full_name cannot be changed after verification"):
+            db.session.commit()
+
+        db.session.rollback()
+        unchanged = db.session.get(UserProfile, profile_id)
+        assert unchanged.full_name == "Nabirye Amina"
+        assert unchanged.verification_status == "verified"
+        assert unchanged.profile_completed is False
+
+
+def test_verified_profile_without_a_captured_name_cannot_use_generic_completion(
+    app, client, test_user
+):
+    """Even a verified profile with a blank-looking name is routed to the appeal path."""
+    _attach_verified_profile(app, test_user, full_name=" ")
+    with app.app_context():
+        profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
+        profile.profile_completed = False
+        db.session.commit()
+
+    _login_client(client, test_user)
+    response = client.post(
+        "/complete-profile",
+        data={"full_name": "Attempted Generic Completion Override"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/profile/identity-corrections")
+
+    with app.app_context():
+        profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
+        assert profile.full_name == " "
+        assert profile.verification_status == "verified"
+        assert profile.profile_completed is False
+
+
+def test_system_admin_can_initiate_a_correction_case_for_a_verified_profile(
+    app, test_user
+):
+    """An authorised System Admin can open a case without applying the change."""
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        # A persisted requester id is required by the existing request table.
+        actor = SimpleNamespace(
+            id=int(test_user.id),
+            role_names=["admin"],
+            public_id="system-admin-context",
+        )
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=actor,
+            proposed_values={"full_name": "Amina Nabirye"},
+            reason="The customer supplied corrected legal-name evidence for review.",
+            source="system_admin",
+            evidence=[],
+            external_evidence_reference=evidence_reference,
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        assert len(rows) == 1
+        assert rows[0].requested_by_user_id == actor.id
+        assert rows[0].status == "pending"
+        assert any(
+            event.get("source") == "system_admin"
+            for event in (rows[0].audit_trail or [])
+            if isinstance(event, dict)
+        )
+
+
+def test_system_admin_queue_exposes_only_cases_the_admin_initiated(
+    app, monkeypatch
+):
+    """Ordinary admins cannot browse correction cases initiated by other staff."""
+    from flask import g
+    from app.profile import routes as profile_routes
+
+    actor = SimpleNamespace(id=800001, role_names=["admin"])
+    own_case = {
+        "case_id": "own-case",
+        "rows": [SimpleNamespace(requested_by_user_id=actor.id)],
+    }
+    another_case = {
+        "case_id": "another-admin-case",
+        "rows": [SimpleNamespace(requested_by_user_id=800002)],
+    }
+
+    from app.profile.services.identity_correction_service import IdentityCorrectionService
+    monkeypatch.setattr(
+        IdentityCorrectionService,
+        "open_cases",
+        staticmethod(lambda: [own_case, another_case]),
+    )
+    monkeypatch.setattr(profile_routes, "_identity_correction_roles", lambda _actor: {"admin"})
+    monkeypatch.setattr(profile_routes, "_identity_correction_can_review", lambda _actor: False)
+    monkeypatch.setattr(
+        profile_routes,
+        "render_template",
+        lambda _template, **context: context,
+    )
+
+    with app.test_request_context("/profile/staff-identity-corrections"):
+        g.fresh_user = actor
+        result = profile_routes.staff_identity_corrections()
+
+    assert [case["case_id"] for case in result["cases"]] == ["own-case"]
