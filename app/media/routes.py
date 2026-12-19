@@ -521,8 +521,12 @@ def serve_local_file(filename: str):
         except (ValueError, TypeError, AttributeError):
             abort(404)
         is_entity_owner = _is_media_entity_owner(owner_public_id, current_user)
+        # KYC evidence is intentionally excluded from this generic uploader
+        # exception. A staff uploader must use the case-scoped identity evidence
+        # route; only the affected account owner may use this generic file URL.
         is_uploader = bool(
             media_record
+            and media_record.module != "kyc"
             and media_record.uploaded_by == getattr(current_user, 'id', None)
         )
         can_manage_accommodation = bool(
