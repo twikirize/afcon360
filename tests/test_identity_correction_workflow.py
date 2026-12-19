@@ -78,6 +78,39 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
         assert {row.status for row in rows} == {"pending"}
 
 
+@pytest.mark.parametrize(
+    ("field_name", "proposed_value"),
+    [
+        ("id_type", "passport"),
+        ("id_number", "NEW-IDENTITY-NUMBER"),
+    ],
+)
+def test_kyc_document_identifiers_cannot_use_profile_correction_workflow(
+    app, test_user, field_name, proposed_value
+):
+    """Document identifiers must be replaced and re-verified through KYC."""
+    public_id, profile_id, evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+    with app.app_context():
+        actor = User.query.filter_by(public_id=public_id).first()
+        profile = db.session.get(UserProfile, profile_id)
+        with pytest.raises(
+            ValueError,
+            match=f"{field_name} is not an eligible identity field",
+        ):
+            IdentityCorrectionService.create_case(
+                profile=profile,
+                actor=actor,
+                proposed_values={field_name: proposed_value},
+                reason="This document identifier must use the KYC replacement process.",
+                source="customer",
+                evidence=[],
+                external_evidence_reference=evidence_reference,
+            )
+        db.session.rollback()
+
+
 def test_requester_cannot_approve_own_identity_correction(app, test_user):
     public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
