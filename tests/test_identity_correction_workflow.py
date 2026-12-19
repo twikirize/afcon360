@@ -437,18 +437,20 @@ def test_verified_stale_incomplete_profile_shows_correction_banner(
 
 
 def test_system_admin_can_initiate_a_correction_case_for_a_verified_profile(
-    app, test_user
+    app, test_user, test_admin
 ):
-    """An authorised System Admin can open a case without applying the change."""
-    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
+    """A distinct persisted System Admin can open a case without applying the change."""
+    _, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
         profile = db.session.get(UserProfile, profile_id)
-        # A persisted requester id is required by the existing request table.
+        # Use a real persisted administrator identity so requested_by_user_id
+        # is not accidentally the affected customer account id.
         actor = SimpleNamespace(
-            id=int(test_user.id),
+            id=int(test_admin.id),
             role_names=["admin"],
-            public_id="system-admin-context",
+            public_id=test_admin.public_id,
         )
+        assert actor.id != test_user.id
         case_id = IdentityCorrectionService.create_case(
             profile=profile,
             actor=actor,
