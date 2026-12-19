@@ -722,7 +722,7 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
     assert captured["ticket_token"] == "signed-free-ticket-910"
     assert captured["group_attendees"] == attendees
     assert captured["group_booking_id"] == "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1"
-    assert "include_booker" not in captured
+    assert captured["include_booker"] is None
     assert response.get_json()["data"]["booker_registered"] is False
 def test_native_free_group_registration_rejects_non_list_attendees(client, monkeypatch):
     user = SimpleNamespace(id=911, public_id="native-event-user-911")
