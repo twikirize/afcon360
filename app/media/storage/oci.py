@@ -24,23 +24,57 @@ class OCIStorageBackend(StorageBackend):
             config=BotoConfig(signature_version='s3')
         )
 
+    @staticmethod
+    def _visibility_acl(storage_key: str) -> str:
+        """Resolve object ACL from the first namespace component, failing closed."""
+        from flask import current_app
+
+        module = storage_key.split('/', 1)[0]
+        if module == "chunks":
+            return "private"
+        module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(module)
+        if not module_config:
+            raise ValueError("Unknown media module for object-storage key.")
+        return "public-read" if module_config.get('is_public', False) else "private"
+
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
         from flask import current_app
         client = self._get_client()
         bucket = current_app.config['OCI_BUCKET_NAME']
+        acl = self._visibility_acl(storage_key)
         client.upload_fileobj(
             file_obj,
             bucket,
             storage_key,
             ExtraArgs={
                 'ContentType': content_type,
-                'ACL': 'public-read'  # Accommodation photos are public
+                'ACL': acl,
             }
         )
         cdn_base = current_app.config.get('CDN_BASE_URL', '')
         if cdn_base:
             return f"{cdn_base}/{storage_key}"
         return f"{current_app.config['OCI_ENDPOINT_URL']}/{bucket}/{storage_key}"
+
+    def promote_upload(self, staging_key: str, final_key: str, content_type: str):
+        """Server-side copy a privately staged object after a clean virus scan."""
+        from flask import current_app
+
+        client = self._get_client()
+        bucket = current_app.config['OCI_BUCKET_NAME']
+        acl = self._visibility_acl(final_key)
+        client.copy_object(
+            Bucket=bucket,
+            CopySource={'Bucket': bucket, 'Key': staging_key},
+            Key=final_key,
+            ContentType=content_type,
+            MetadataDirective='REPLACE',
+            ACL=acl,
+        )
+        cdn_base = current_app.config.get('CDN_BASE_URL', '')
+        if cdn_base:
+            return f"{cdn_base}/{final_key}"
+        return f"{current_app.config['OCI_ENDPOINT_URL']}/{bucket}/{final_key}"
 
     def delete(self, storage_key: str) -> bool:
         from flask import current_app
@@ -92,11 +126,11 @@ class OCIStorageBackend(StorageBackend):
         client = self._get_client()
         bucket = current_app.config['OCI_BUCKET_NAME']
 
-        # Private modules (e.g. kyc) must upload with restricted ACL.
-        is_public = current_app.config['MEDIA_MODULE_CONFIG'].get(
-            storage_key.split('/', 1)[0], {}
-        ).get('is_public', True)
-        acl = 'public-read' if is_public else 'private'
+        # Every direct upload begins private, including public modules.
+        # Confirmation performs ClamAV scanning and a server-side promotion
+        # before the object receives its final module visibility.
+        self._visibility_acl(storage_key)  # validate the module namespace
+        acl = 'private'
 
         # Prefer presigned POST (handles fields + ACL in one signed form).
         try:
