@@ -376,7 +376,7 @@ If `cash` is globally enabled but the property does not accept it, cash is hidde
 
 ## 5. Events Payment Flow
 
-**Adopted ownership decision:** Events creates and owns the ticket-purchase obligation. Wallet owns the invoice, payment choice, transaction PIN authorization, payment collection, provider verification, settlement, refunds, and the authoritative payment result. Events does not process money.
+**Adopted ownership decision:** Events creates the ticket-purchase obligation and defines the ticket's fulfilment rules. Wallet owns the invoice and the complete financial lifecycle: payment-method availability and selection, transaction PIN/payer authorization, collection, provider verification, reconciliation, ledger settlement and refunds. Wallet reports the reconciled payment state and amounts to Events. Events interprets that result under its own event/ticket policy and decides whether to hold, confirm, issue, withhold, cancel or revoke a ticket. Wallet never makes ticket-entitlement decisions or issues Event tickets.
 
 ### 5.1 Events Domain Records
 
@@ -395,7 +395,7 @@ Constants:
 - `PAYMENT_STATUS_PENDING = "pending"`
 - `PAYMENT_STATUS_PAID = "paid"`
 
-Events remains authoritative for event and ticket definitions, ticket eligibility, attendee details, ticket inventory/holds, registration records, and access-pass issuance. Wallet remains authoritative for whether an invoice has been paid.
+Events remains authoritative for event and ticket definitions, ticket eligibility, attendee details, ticket inventory/holds, registration records, ticket entitlement rules and access-pass issuance. Wallet remains authoritative for the financial facts: which amount has been collected and reconciled, which amount remains outstanding, and the resulting invoice/payment state.
 
 ### 5.2 Ownership Boundaries
 
@@ -403,7 +403,8 @@ Events remains authoritative for event and ticket definitions, ticket eligibilit
 - Event, ticket type, published price, event currency, attendee and registration rules.
 - Ticket availability and any temporary inventory hold needed while payment is pending.
 - Creation of a Wallet invoice using a stable event/ticket reference, the authenticated payer, the server-calculated amount/currency, and an idempotency key.
-- Finalizing or failing the registration in response to Wallet's verified invoice result.
+- Defining ticket fulfilment rules, including whether the event requires full payment or explicitly permits a deposit/partial-payment threshold.
+- Interpreting Wallet's verified invoice state and deciding whether to keep a reservation pending, confirm registration, issue/withhold a ticket, or cancel/revoke access under the event's rules.
 - Ticket number, QR/access credential, cancellation eligibility and event-side registration history.
 
 **Wallet owns:**
@@ -411,21 +412,22 @@ Events remains authoritative for event and ticket definitions, ticket eligibilit
 - Which payment methods are actually available for the invoice's amount, currency, country and service policy.
 - The payer's choice among Wallet balance, Mobile Money, card or another method only when Wallet has implemented and enabled that method for marketplace collection.
 - Transaction PIN prompts and verification, Wallet balance/funds checks, provider initiation, provider credentials, callbacks, signature verification, reconciliation, canonical transactions, ledger entries, settlement and refunds.
-- The authoritative result communicated to Events: pending, paid, failed, cancelled or refunded.
+- The authoritative financial result communicated to Events, including invoice state, amount/currency received and reconciled, outstanding balance, and canonical payment/refund references. Relevant invoice states include `pending`, `due` (unpaid and payable), `partially_paid`, `paid`, `failed`, `cancelled`, `refunded` and `partially_refunded`; a failed or pending payment attempt must not be confused with a fully failed or paid invoice.
 
-Events must not call `WalletService.withdraw()`, `WalletService.deposit()`, `MobileMoneyService`, or a card/provider SDK to collect an Event payment. Events must not receive, validate, log or store the Wallet transaction PIN. A provider's accepted initiation request is not proof of payment.
+Events must not call `WalletService.withdraw()`, `WalletService.deposit()`, `WalletService.transfer()`, `MobileMoneyService`, or a card/provider SDK to collect or refund an Event payment. It must not move money directly, receive/validate/log/store the Wallet transaction PIN, reconcile provider callbacks, or declare an invoice paid. Those are Wallet responsibilities. A provider's accepted initiation request is not proof of payment. Wallet reports financial state; it does not decide Event registration or ticket entitlement.
 
 ### 5.3 Adopted Paid-Ticket Flow
 
 1. **Quote and reserve:** Events validates the event and ticket, calculates the price and currency on the server, and applies its inventory/hold rules.
 2. **Create obligation:** Events asks Wallet to create an idempotent invoice for the payer and the Event ticket purchase. Invoice creation does not debit money and does not create a paid registration.
 3. **Choose and authorize payment:** Wallet presents only methods it can currently collect for those invoice terms. The payer chooses an available method within Wallet checkout. Wallet handles any transaction PIN or provider authorization. Events does not choose the payment rail or handle credentials.
-4. **Collect and verify:** Wallet performs the Wallet-balance debit or supported provider collection. Provider acceptance or a pending callback leaves the invoice pending. Wallet verifies the final provider result and posts the canonical transaction/ledger entries before reporting paid.
-5. **Complete registration:** Events finalizes the ticket registration only after receiving or retrieving Wallet's authoritative `paid` result for the matching invoice, payer, amount, currency and service reference. A pending or failed result must not produce a paid ticket or usable access credential.
-6. **Refund/cancel:** Events applies its event/ticket cancellation rules and requests the applicable Wallet refund. Events updates its registration projection from Wallet's confirmed refund result; it never creates a compensating financial transaction itself.
+4. **Collect and reconcile:** Wallet performs the selected Wallet-balance or supported provider collection, verifies provider callbacks/status, reconciles attempts and posts canonical Wallet transactions, ledger entries and invoice allocations. A provider acceptance or pending callback is not settled money.
+5. **Report the financial outcome:** Wallet reports the invoice state and reconciled totals to Events: `paid` when the full obligation is satisfied; `partially_paid` with the amount received and outstanding balance when only part is satisfied; and `pending`, `due`, `failed` or `cancelled` when it is not fully paid. It also reports refund states and references. Wallet does not decide what ticket status follows.
+6. **Apply Event ticket policy:** Events matches the result to the correct payer, event, ticket, amount, currency and service reference, then applies its own rules. If full payment is required, a pending, due, failed or partially paid invoice does not qualify for a paid ticket. If the event explicitly allows a deposit, instalment or partial-payment threshold, Events may confirm the permitted entitlement only when its configured rule is satisfied. Otherwise it keeps the registration/reservation pending or cancels/releases it. Events alone issues or withholds the ticket/access credential.
+7. **Refund/cancel:** Events applies its event/ticket cancellation and entitlement rules, then requests a refund through Wallet. Wallet executes and reconciles the financial refund and reports `refunded` or `partially_refunded` with amounts. Events then updates, cancels or revokes the ticket/registration under its own rules; Events never makes a compensating deposit or withdrawal itself.
 7. **Free ticket:** A genuinely free registration has no payment obligation and remains an Events-only registration flow.
 
-A repeated request must resolve to the same invoice/purchase intent. Reusing an idempotency key with different payer, event, ticket, amount or currency must be rejected. Concurrent retries must not create duplicate charges or registrations.
+A repeated request must resolve to the same invoice/purchase intent. Reusing an idempotency key with different payer, event, ticket, amount or currency must be rejected. Concurrent retries must not create duplicate charges or registrations. Wallet's reconciled invoice state is the financial source of truth; Events' ticket/registration state is a separate domain decision derived from that state and the event's published payment rules.
 
 ### 5.4 Existing Implementation and Migration Status
 
