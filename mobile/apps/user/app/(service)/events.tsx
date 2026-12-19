@@ -460,12 +460,12 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       router.push("/login" as never);
       return;
     }
-    if (Number(ticket.price) > 0) {
-      setPurchaseTicket(ticket);
-      return;
-    }
     if (!ticket.is_available_now || selectedEvent.registration.state !== "open") {
       setError("This ticket is not currently available for registration. Refresh the event details and try again.");
+      return;
+    }
+    if (Number(ticket.price) > 0) {
+      setPurchaseTicket(ticket);
       return;
     }
 
@@ -859,11 +859,27 @@ If you do not already have a ticket for this event, your registration will be in
         </Panel>
       ) : null}
 
-      {purchaseTicket && selectedEvent && (
+      {purchaseTicket && selectedEvent && user?.public_id && (
         <TicketPurchase
+          key={`${selectedEvent.public_id}:${purchaseTicket.ticket_token}`}
           event={selectedEvent}
           ticket={purchaseTicket}
           onClose={() => setPurchaseTicket(null)}
+          onSetBusy={setBusy}
+          onPurchase={(registration) => {
+            const ownerPublicId = user.public_id;
+            setPurchaseTicket(null);
+            if (activeOwnerRef.current !== ownerPublicId) return;
+            setNotice(`Your paid ticket is confirmed. Reference: ${registration.registration_reference}.`);
+            setError(null);
+            setAccessPass(null);
+            setVisibleTicket(null);
+            setRegistrations(current => [
+              registration,
+              ...current.filter(item => item.registration_reference !== registration.registration_reference),
+            ]);
+            void loadRegistrations();
+          }}
         />
       )}
 
