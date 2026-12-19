@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from flask import current_app, request
 
@@ -249,7 +249,7 @@ class NativeAccommodationService:
             q = q.filter(Property.amenities.any(
                 PropertyAmenity.amenity.has(or_(
                     Amenity.code.in_(amenity_codes),
-                    Amenity.name.in_(amenity_codes),
+                    func.lower(Amenity.name).in_(amenity_codes),
                 ))
             ))
 
@@ -261,11 +261,11 @@ class NativeAccommodationService:
         elif sort == "newest":
             q = q.order_by(Property.created_at.desc())
         elif sort in ("rating", "rating_desc"):
-            q = q.order_by(Property.overall_rating.desc(), Property.title.asc())
+            q = q.order_by(Property.overall_rating.desc().nullslast(), Property.title.asc())
         else:
             q = q.order_by(
                 Property.is_featured.desc(),
-                Property.overall_rating.desc(),
+                Property.overall_rating.desc().nullslast(),
                 Property.title.asc(),
             )
 
