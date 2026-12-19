@@ -709,6 +709,7 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
             "ticket_token": "signed-free-ticket-910",
             "group_attendees": attendees,
             "group_booking_id": "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1",
+            "include_booker": False,
         },
         headers={"Authorization": "Bearer native-events-test-token"},
     )
@@ -719,6 +720,7 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
     assert captured["ticket_token"] == "signed-free-ticket-910"
     assert captured["group_attendees"] == attendees
     assert captured["group_booking_id"] == "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1"
+    assert captured["include_booker"] is False
     assert response.get_json()["data"]["booker_registered"] is True
 
 
@@ -1251,3 +1253,125 @@ def test_native_paid_ticket_cancellation_does_not_claim_or_attempt_a_refund(monk
 
     assert exc_info.value.code == "paid_cancellation_unavailable"
     assert exc_info.value.status_code == 409
+
+
+def test_native_third_party_free_registration_creates_guest_only_and_replays_safely(monkeypatch):
+    from app.events import payment_service
+    from app.events.native_event_service import NativeEventService
+    from app.events.models import Event, EventRegistration
+    from app.events.services import EventService
+
+    user = SimpleNamespace(id=950, public_id="native-event-user-950", email="booker@example.test")
+    event = SimpleNamespace(id=951, public_id="event-public-951", status="published")
+    ticket = SimpleNamespace(id=952, price=Decimal("0.00"))
+    booking_id = "b7bca155-4d64-4baf-8ee7-b9c743e72a11"
+    attendees = [{"name": "Guest Attendee", "email": "guest@example.test"}]
+    rows = []
+    purchase_calls = []
+
+    class RegistrationQuery:
+        def __init__(self, filters):
+            self.filters = filters
+
+        def order_by(self, *_args):
+            return self
+
+        def all(self):
+            return [
+                row for row in rows
+                if all(getattr(row, key, None) == value for key, value in self.filters.items())
+            ]
+
+        def first(self):
+            matches = self.all()
+            return matches[0] if matches else None
+
+    class RegistrationQueryFactory:
+        def filter_by(self, **filters):
+            return RegistrationQuery(filters)
+
+    class EventLockQuery:
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return event
+
+    class EventQueryFactory:
+        def filter_by(self, **_filters):
+            return EventLockQuery()
+
+    monkeypatch.setattr(EventRegistration, "query", RegistrationQueryFactory(), raising=False)
+    monkeypatch.setattr(Event, "query", EventQueryFactory(), raising=False)
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_id: None),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_serialize_registration",
+        staticmethod(lambda row, viewer_user_id=None: {
+            "registration_reference": row.registration_ref,
+            "attendee_name": row.full_name,
+        }),
+    )
+
+    class FakeEventPaymentService:
+        def process_ticket_purchase(self, **kwargs):
+            purchase_calls.append(kwargs)
+            assert kwargs["user_id"] == user.id
+            assert kwargs["quantity"] == 1
+            assert kwargs["create_primary_for_payer"] is False
+            assert kwargs["group_booking_id"] == booking_id
+            assert kwargs["group_attendees"][0]["email"] == "guest@example.test"
+            rows.append(SimpleNamespace(
+                event_id=event.id,
+                booked_by_user_id=user.id,
+                group_booking_id=booking_id,
+                group_index=1,
+                user_id=None,
+                ticket_type_id=ticket.id,
+                status="confirmed",
+                payment_status="free",
+                registration_ref="ER-THIRD-PARTY-950",
+                full_name="Guest Attendee",
+                email="guest@example.test",
+            ))
+            return {"success": True}
+
+    monkeypatch.setattr(payment_service, "EventPaymentService", FakeEventPaymentService)
+
+    first = NativeEventService.register_free_ticket(
+        user,
+        event_public_id=event.public_id,
+        ticket_token="signed-third-party-ticket-951",
+        group_attendees=attendees,
+        group_booking_id=booking_id,
+        include_booker=False,
+    )
+    replay = NativeEventService.register_free_ticket(
+        user,
+        event_public_id=event.public_id,
+        ticket_token="signed-third-party-ticket-951",
+        group_attendees=attendees,
+        group_booking_id=booking_id,
+        include_booker=False,
+    )
+
+    assert first["booker_registered"] is False
+    assert len(first["registrations"]) == 1
+    assert first["registrations"][0]["attendee_name"] == "Guest Attendee"
+    assert replay["already_processed"] is True
+    assert replay["booker_registered"] is False
+    assert len(purchase_calls) == 1
