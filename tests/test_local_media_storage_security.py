@@ -664,6 +664,111 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
 
 
 
+
+
+def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch):
+    """OCI objects are private during direct upload; final ACL follows module policy."""
+    from app.media.storage.oci import OCIStorageBackend
+
+    class FakeOCIClient:
+        def __init__(self):
+            self.uploads = []
+            self.presigned_posts = []
+            self.presigned_puts = []
+            self.copies = []
+
+        def upload_fileobj(self, file_obj, bucket, key, ExtraArgs):
+            self.uploads.append((bucket, key, ExtraArgs.copy()))
+
+        def generate_presigned_post(self, **kwargs):
+            self.presigned_posts.append(kwargs)
+            return {"url": "https://object.example.test", "fields": kwargs["Fields"]}
+
+        def generate_presigned_url(self, operation, Params, ExpiresIn):
+            self.presigned_puts.append((operation, Params.copy(), ExpiresIn))
+            return "https://object.example.test/presigned-put"
+
+        def copy_object(self, **kwargs):
+            self.copies.append(kwargs)
+
+    client = FakeOCIClient()
+    backend = OCIStorageBackend()
+    monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+    with app.app_context():
+        app.config["OCI_BUCKET_NAME"] = "test-bucket"
+        app.config["OCI_ENDPOINT_URL"] = "https://object.example.test"
+        app.config["CDN_BASE_URL"] = ""
+
+        public_module = next(
+            name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
+            if config.get("is_public", False)
+        )
+
+        backend.save(
+            io.BytesIO(b"private identity evidence"),
+            f"kyc/{uuid.uuid4().hex}/raw/evidence.pdf",
+            "application/pdf",
+        )
+        backend.save(
+            io.BytesIO(b"public photo"),
+            f"{public_module}/{uuid.uuid4().hex}/raw/photo.webp",
+            "image/webp",
+        )
+
+        assert client.uploads[0][2]["ACL"] == "private"
+        assert client.uploads[1][2]["ACL"] == "public-read"
+
+        staging_key = f"{public_module}/{uuid.uuid4().hex}/staging/scan-first.pdf"
+        presigned = backend.create_presigned_upload(
+            staging_key, "application/pdf"
+        )
+        assert presigned["method"] == "POST"
+        assert client.presigned_posts[0]["Fields"]["acl"] == "private"
+        assert {"acl": "private"} in client.presigned_posts[0]["Conditions"]
+
+        # The final public URL is not granted until after a server-side copy
+        # following a clean ClamAV verdict.
+        final_key = f"{public_module}/{uuid.uuid4().hex}/raw/approved.pdf"
+        backend.promote_upload(staging_key, final_key, "application/pdf")
+        assert client.copies[-1]["ACL"] == "public-read"
+        assert client.copies[-1]["CopySource"]["Key"] == staging_key
+        assert client.copies[-1]["Key"] == final_key
+
+        private_staging = f"kyc/{uuid.uuid4().hex}/staging/private.pdf"
+        private_final = f"kyc/{uuid.uuid4().hex}/raw/approved.pdf"
+        backend.promote_upload(private_staging, private_final, "application/pdf")
+        assert client.copies[-1]["ACL"] == "private"
+
+
+def test_oci_presigned_put_fallback_is_also_private(app, monkeypatch):
+    """If POST signing is unavailable, the PUT signature still requires private ACL."""
+    from app.media.storage.oci import OCIStorageBackend
+
+    class FakeOCIClient:
+        def generate_presigned_post(self, **_kwargs):
+            raise NotImplementedError("POST signing unsupported")
+
+        def generate_presigned_url(self, operation, Params, ExpiresIn):
+            self.params = (operation, Params.copy(), ExpiresIn)
+            return "https://object.example.test/presigned-put"
+
+    client = FakeOCIClient()
+    backend = OCIStorageBackend()
+    monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+    with app.app_context():
+        app.config["OCI_BUCKET_NAME"] = "test-bucket"
+        app.config["OCI_ENDPOINT_URL"] = "https://object.example.test"
+        staging_key = f"kyc/{uuid.uuid4().hex}/staging/evidence.pdf"
+        target = backend.create_presigned_upload(staging_key, "application/pdf")
+
+    assert target["method"] == "PUT"
+    assert client.params[0] == "put_object"
+    assert client.params[1]["ACL"] == "private"
+    assert target["headers"]["x-amz-acl"] == "private"
+
+
 def test_private_media_file_in_public_module_is_not_publicly_served(
     app, local_backend, test_user, test_admin
 ):
@@ -980,9 +1085,19 @@ def test_presigned_upload_is_scanned_before_processing(
     assert response.status_code == 202
     assert scanner_calls == [(b"direct object upload", "evidence.pdf")]
     assert len(queued) == 1
+    staging_key = f"kyc/{uuid.UUID(test_user.public_id).hex}/staging/evidence.pdf"
+    final_key = (
+        f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/"
+        f"{uuid.UUID(media_public_id).hex}_evidence.pdf"
+    )
+    assert backend.promoted == [
+        (staging_key, final_key, "application/pdf")
+    ]
+    assert backend.deleted == [staging_key]
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "pending"
+        assert media.storage_key == final_key
 
 
 def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
@@ -1015,6 +1130,8 @@ def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
 
     assert response.status_code == 503
     assert not queued
+    assert backend.promoted == []
+    assert backend.deleted == []
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "uploading"
@@ -1051,9 +1168,9 @@ def test_presigned_upload_rejects_and_removes_infected_object(
 
     assert response.status_code == 400
     assert not queued
-    assert backend.deleted == [
-        f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/evidence.pdf"
-    ]
+    staging_key = f"kyc/{uuid.UUID(test_user.public_id).hex}/staging/evidence.pdf"
+    assert backend.promoted == []
+    assert backend.deleted == [staging_key]
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "failed"
