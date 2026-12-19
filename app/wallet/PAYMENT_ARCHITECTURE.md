@@ -386,7 +386,7 @@ If `cash` is globally enabled but the property does not accept it, cash is hidde
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `payment_status` | VARCHAR(30) | Events-side projection such as `free`, `pending`, `paid`, `failed`, or `refunded` |
+| `payment_status` | VARCHAR(30) | Events-side projection of Wallet outcome such as `free`, `pending`, `due`, `partially_paid`, `paid`, `failed`, `refunded`, or `partially_refunded` |
 | `wallet_txn_id` | VARCHAR(255) | Reference to the canonical Wallet transaction when one exists |
 | `registration_fee` | FLOAT | Legacy/domain display field; it is not a Wallet ledger or settlement authority |
 
@@ -425,7 +425,7 @@ Events must not call `WalletService.withdraw()`, `WalletService.deposit()`, `Wal
 5. **Report the financial outcome:** Wallet reports the invoice state and reconciled totals to Events: `paid` when the full obligation is satisfied; `partially_paid` with the amount received and outstanding balance when only part is satisfied; and `pending`, `due`, `failed` or `cancelled` when it is not fully paid. It also reports refund states and references. Wallet does not decide what ticket status follows.
 6. **Apply Event ticket policy:** Events matches the result to the correct payer, event, ticket, amount, currency and service reference, then applies its own rules. If full payment is required, a pending, due, failed or partially paid invoice does not qualify for a paid ticket. If the event explicitly allows a deposit, instalment or partial-payment threshold, Events may confirm the permitted entitlement only when its configured rule is satisfied. Otherwise it keeps the registration/reservation pending or cancels/releases it. Events alone issues or withholds the ticket/access credential.
 7. **Refund/cancel:** Events applies its event/ticket cancellation and entitlement rules, then requests a refund through Wallet. Wallet executes and reconciles the financial refund and reports `refunded` or `partially_refunded` with amounts. Events then updates, cancels or revokes the ticket/registration under its own rules; Events never makes a compensating deposit or withdrawal itself.
-7. **Free ticket:** A genuinely free registration has no payment obligation and remains an Events-only registration flow.
+8. **Free ticket:** A genuinely free registration has no payment obligation and remains an Events-only registration flow.
 
 A repeated request must resolve to the same invoice/purchase intent. Reusing an idempotency key with different payer, event, ticket, amount or currency must be rejected. Concurrent retries must not create duplicate charges or registrations. Wallet's reconciled invoice state is the financial source of truth; Events' ticket/registration state is a separate domain decision derived from that state and the event's published payment rules.
 
