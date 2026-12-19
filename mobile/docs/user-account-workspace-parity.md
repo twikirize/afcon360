@@ -66,3 +66,8 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 - Any required backend contract correction is a separate PR against backend `main`; this branch remains native-client-only.
 - No APK publication, OTA publication, production deployment, PR merge or store action is included.
 - The authenticated Android device journey remains a release gate; passing static checks/CI alone is not device acceptance.
+
+
+## Android E2E bundle provenance
+
+The reusable User E2E APK cache is valid only when both the native Android fingerprint and the source fingerprint of the embedded User JavaScript bundle match the current checkout. A JavaScript-only navigation change therefore invalidates the cached APK and triggers a fresh local CI APK build; the test must not depend on EAS Update or emulator DNS to obtain the PR's tab tree. The authenticated journey checks that Dashboard is visible on the first Home screen and fails closed if an older embedded bundle still exposes Activity. A missing Dashboard label must never be replaced with a positional tap into the legacy tab slot.
