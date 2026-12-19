@@ -26,6 +26,7 @@ import { TicketPurchase } from "../../src/components/events/TicketPurchase";
 import type { WalletAccount } from "@afcon360/mobile-core";
 import { walletClient } from "../../src/services/api";
 import { useAuth } from "../../src/auth/AuthProvider";
+import { userOfflineRepository } from "../../src/offline/repositories";
 
 const palette = {
   ...basePalette,
