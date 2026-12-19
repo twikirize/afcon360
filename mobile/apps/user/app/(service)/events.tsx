@@ -73,6 +73,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [events, setEvents] = useState<NativeEventSummary[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<NativeEventDetail | null>(null);
   const [registrations, setRegistrations] = useState<NativeEventRegistration[]>([]);
+  const [ticketHistoryFilter, setTicketHistoryFilter] = useState<"all" | "upcoming" | "past">("all");
   const [registrationsOwner, setRegistrationsOwner] = useState<string | null>(user?.public_id ?? null);
   const [visibleTicket, setVisibleTicket] = useState<string | null>(null);
   const [query, setQuery] = useState(routeQuery);
@@ -488,6 +489,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   };
 
   const ticketHistoryMatchesAccount = Boolean(user?.public_id) && registrationsOwner === user?.public_id;
+  const ticketHistoryItems = registrations.filter(ticket => {
+    if (ticketHistoryFilter === "all") return true;
+    if (ticketHistoryFilter === "upcoming") {
+      return ticket.event_phase === "upcoming" || ticket.event_phase === "in_progress";
+    }
+    return ticket.event_phase === "past";
+  });
 
   const ticketHistoryPanel = user ? (
     <Panel>
@@ -497,9 +505,31 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           Saved ticket history · not live-verified. QR access and cancellation are disabled until you reconnect.
         </Text>
       ) : null}
+      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+        {(["all", "upcoming", "past"] as const).map(filter => (
+          <Pressable
+            key={filter}
+            accessibilityRole="button"
+            accessibilityState={{ selected: ticketHistoryFilter === filter }}
+            onPress={() => setTicketHistoryFilter(filter)}
+            style={{
+              borderWidth: 1,
+              borderColor: ticketHistoryFilter === filter ? palette.green : palette.border,
+              backgroundColor: ticketHistoryFilter === filter ? palette.greenSoft : palette.surface,
+              borderRadius: 999,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+            }}
+          >
+            <Text style={{ color: ticketHistoryFilter === filter ? palette.greenDark : palette.muted, fontWeight: "800", fontSize: 12 }}>
+              {filter === "all" ? "All tickets" : filter === "upcoming" ? "Upcoming" : "Past"}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
       {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>{registrationsError}</Text> : null}
       {registrationsLoading || !ticketHistoryMatchesAccount ? <ActivityIndicator color={palette.green} /> : null}
-      {!registrationsLoading && ticketHistoryMatchesAccount && registrations.length ? registrations.map((ticket) => (
+      {!registrationsLoading && ticketHistoryMatchesAccount && ticketHistoryItems.length ? ticketHistoryItems.map((ticket) => (
         <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
           {ticket.event.image_url ? (
             <Image source={{ uri: ticket.event.image_url }} style={{ width: "100%", height: 112, borderRadius: 12 }} resizeMode="cover" />
@@ -559,7 +589,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           ) : null}
         </View>
       )) : registrationsError || registrationsLoading || !ticketHistoryMatchesAccount ? null : (
-        <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
+        <Text style={{ color: palette.muted }}>
+          {registrations.length
+            ? ticketHistoryFilter === "upcoming" ? "You have no upcoming event tickets."
+              : ticketHistoryFilter === "past" ? "You have no past event tickets."
+                : "No event registrations yet."
+            : "Your confirmed event tickets will appear here."}
+        </Text>
       )}
       <ActionButton
         label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"}
