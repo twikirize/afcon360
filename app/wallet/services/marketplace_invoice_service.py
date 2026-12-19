@@ -1722,6 +1722,11 @@ class MarketplaceInvoiceService:
                 or tx_metadata.get("escrow_account_id") != str(escrow.id)
                 or tx_metadata.get("escrow_service_type") != invoice.service_code
                 or tx_metadata.get("refund_idempotency_key") != key
+                or tx_metadata.get("refund_reason") != str(reason or "")[:255]
+                or tx_metadata.get("original_transaction_id")
+                != (str(original_transaction_id) if original_transaction_id else None)
+                or int(tx_metadata.get("refund_initiated_by_user_id") or 0)
+                != int(initiated_by_user_id)
             ):
                 raise MarketplaceInvoiceError(
                     "refund_idempotency_conflict",
@@ -1912,6 +1917,11 @@ class MarketplaceInvoiceService:
             or tx_metadata.get("escrow_account_id") != str(escrow.id)
             or tx_metadata.get("escrow_service_type") != invoice.service_code
             or tx_metadata.get("refund_idempotency_key") != key
+            or tx_metadata.get("refund_reason") != str(reason or "")[:255]
+            or tx_metadata.get("original_transaction_id")
+            != (str(original_transaction_id) if original_transaction_id else None)
+            or int(tx_metadata.get("refund_initiated_by_user_id") or 0)
+            != int(initiated_by_user_id)
         ):
             raise MarketplaceInvoiceError(
                 "refund_unverified",
