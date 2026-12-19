@@ -333,6 +333,9 @@ def test_native_access_pass_rejects_cancelled_or_unpaid_registration(monkeypatch
         def filter(self, *_args):
             return self
 
+        def with_for_update(self):
+            return self
+
         def first(self):
             return SimpleNamespace(
                 event_id=101,
@@ -709,7 +712,6 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
             "ticket_token": "signed-free-ticket-910",
             "group_attendees": attendees,
             "group_booking_id": "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1",
-            "include_booker": False,
         },
         headers={"Authorization": "Bearer native-events-test-token"},
     )
@@ -720,10 +722,8 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
     assert captured["ticket_token"] == "signed-free-ticket-910"
     assert captured["group_attendees"] == attendees
     assert captured["group_booking_id"] == "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1"
-    assert captured["include_booker"] is False
-    assert response.get_json()["data"]["booker_registered"] is True
-
-
+    assert "include_booker" not in captured
+    assert response.get_json()["data"]["booker_registered"] is False
 def test_native_free_group_registration_rejects_non_list_attendees(client, monkeypatch):
     user = SimpleNamespace(id=911, public_id="native-event-user-911")
     _authenticated_mobile_user(monkeypatch, user)
@@ -760,6 +760,9 @@ def test_native_access_pass_rejects_ticket_for_cancelled_event(monkeypatch):
             return self
 
         def filter(self, *_args):
+            return self
+
+        def with_for_update(self):
             return self
 
         def first(self):
@@ -1157,6 +1160,9 @@ def test_native_access_pass_issues_qr_only_for_owner_confirmed_paid_registration
             return self
 
         def filter(self, *_args):
+            return self
+
+        def with_for_update(self):
             return self
 
         def first(self):
