@@ -220,10 +220,13 @@ jobs:
           python -m py_compile scripts/ops/send_smtp_test_email.py
           python -m py_compile scripts/ops/restore_oci_backup_to_test_db.py
 
-      - name: Compile Python modules changed by the transport feature
+      - name: Compile Python modules changed by the transport and media features
         run: >-
           python -m compileall -q
           app/transport
+          app/media
+          tests/test_local_media_storage_security.py
+          tests/test_virus_scanner.py
           app/auth/mobile_api.py
           app/wallet
           app/geo
@@ -462,7 +465,7 @@ jobs:
           rehearse_upgrade "afcon360_rehearsal_from_test_test" "1796880548"
           rehearse_upgrade "afcon360_rehearsal_from_local_test" "20261115100000"
 
-      - name: PR identity and private-media contract preflight
+      - name: PR private-media security preflight
         if: >-
           github.event_name != 'workflow_dispatch' ||
           inputs.test_scope != 'full_suite'
@@ -470,17 +473,15 @@ jobs:
           TEST_ISOLATION_TIMINGS: "1"
         run: |
           mkdir -p artifacts
-          if [[ -f tests/test_identity_correction_workflow.py &&
-                -f tests/test_local_media_storage_security.py &&
+          if [[ -f tests/test_local_media_storage_security.py &&
                 -f tests/test_virus_scanner.py ]]; then
             python -m pytest -q --continue-on-collection-errors \
               --timeout=120 --timeout-method=signal \
-              --junitxml=artifacts/identity-media-preflight.xml \
-              tests/test_identity_correction_workflow.py \
+              --junitxml=artifacts/media-security-preflight.xml \
               tests/test_local_media_storage_security.py \
               tests/test_virus_scanner.py
           else
-            echo "Identity/media preflight files are not present in this PR; skipping."
+            echo "Media security preflight files are not present in this PR; skipping."
           fi
 
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
