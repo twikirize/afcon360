@@ -1461,6 +1461,46 @@ class MarketplaceInvoiceService:
         }
 
     @classmethod
+    def _validated_collection_amount(
+        cls,
+        invoice: MarketplaceInvoice,
+        requested_amount: Optional[Any] = None,
+    ) -> Decimal:
+        """Validate the Wallet collection amount against the invoice's service policy.
+
+        The service module owns whether partial/deposit payment is permitted and
+        records that decision in invoice_metadata.collection_policy. Wallet
+        enforces that explicit instruction but never decides ticket eligibility.
+        """
+        outstanding = invoice.outstanding_amount
+        amount = outstanding if requested_amount is None else _money(requested_amount)
+        if amount > outstanding:
+            raise MarketplaceInvoiceError(
+                "amount_exceeds_outstanding",
+                "The requested payment exceeds the invoice's outstanding balance.",
+            )
+        if amount < outstanding:
+            metadata = (
+                invoice.invoice_metadata
+                if isinstance(invoice.invoice_metadata, dict)
+                else {}
+            )
+            policy = metadata.get("collection_policy")
+            policy = policy if isinstance(policy, dict) else {}
+            if policy.get("allow_partial_payment") is not True:
+                raise MarketplaceInvoiceError(
+                    "partial_payment_not_allowed",
+                    "This invoice requires full payment.",
+                )
+            minimum = policy.get("minimum_payment_amount")
+            if minimum is not None and amount < _money(minimum):
+                raise MarketplaceInvoiceError(
+                    "partial_payment_below_minimum",
+                    "The requested payment is below the service's minimum permitted instalment.",
+                )
+        return amount
+
+    @classmethod
     def collect_now_with_wallet_balance(
         cls,
         *,
@@ -1468,6 +1508,7 @@ class MarketplaceInvoiceService:
         payer_user_id: int,
         pin: str,
         idempotency_key: str,
+        amount: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Collect a pay-now marketplace invoice from Wallet balance with payer PIN.
 
@@ -1517,8 +1558,53 @@ class MarketplaceInvoiceService:
                 "This invoice cannot be paid in its current state.",
             )
 
-        outstanding = invoice.outstanding_amount
-        if outstanding <= Decimal("0"):
+        # Reconcile an existing idempotency key before re-evaluating the
+        # current outstanding balance. A successful partial payment changes
+        # that balance, but its original request must still replay safely.
+        existing_attempt = MarketplacePaymentAttempt.query.filter_by(
+            invoice_id=invoice.id,
+            idempotency_key=key,
+        ).first()
+        if existing_attempt is not None:
+            if str(existing_attempt.payment_method or "").lower() != "wallet":
+                raise MarketplaceInvoiceError(
+                    "attempt_idempotency_conflict",
+                    "This idempotency key belongs to a different payment method.",
+                )
+            if amount is not None and _money(amount) != Decimal(
+                str(existing_attempt.amount)
+            ).quantize(_MONEY_QUANTUM):
+                raise MarketplaceInvoiceError(
+                    "attempt_idempotency_conflict",
+                    "This idempotency key was already used with a different amount.",
+                )
+            if existing_attempt.status == "succeeded":
+                attempt_metadata = (
+                    existing_attempt.attempt_metadata
+                    if isinstance(existing_attempt.attempt_metadata, dict)
+                    else {}
+                )
+                current_invoice = cls.get_invoice(invoice.id)
+                return {
+                    "invoice_id": str(current_invoice.id),
+                    "attempt_id": str(existing_attempt.id),
+                    "status": current_invoice.status,
+                    "transaction_id": attempt_metadata.get("canonical_transaction_id"),
+                    "already_processed": True,
+                    "outstanding_amount": str(current_invoice.outstanding_amount),
+                }
+            if existing_attempt.status != "created":
+                raise MarketplaceInvoiceError(
+                    "attempt_not_retriable",
+                    "This payment attempt has already failed or closed. Start a new attempt with a new idempotency key.",
+                )
+            collection_amount = Decimal(str(existing_attempt.amount)).quantize(
+                _MONEY_QUANTUM
+            )
+        else:
+            collection_amount = cls._validated_collection_amount(invoice, amount)
+
+        if collection_amount <= Decimal("0"):
             raise MarketplaceInvoiceError(
                 "invoice_no_outstanding_balance",
                 "This invoice has no remaining amount to collect.",
@@ -1526,7 +1612,7 @@ class MarketplaceInvoiceService:
         cls._method_config(
             "wallet",
             currency=invoice.currency,
-            amount=outstanding,
+            amount=collection_amount,
             settlement_timing=invoice.settlement_timing,
             service_country_code=invoice.service_country_code,
         )
@@ -1564,7 +1650,7 @@ class MarketplaceInvoiceService:
         }
         attempt = cls.create_payment_attempt(
             invoice_id=invoice.id,
-            amount=outstanding,
+            amount=collection_amount,
             currency=invoice.currency,
             payment_method="wallet",
             provider_name="afcon360",
@@ -1611,7 +1697,7 @@ class MarketplaceInvoiceService:
             result = wallet_service.transfer(
                 from_account_id=str(account.id),
                 to_account_id=str(escrow.id),
-                amount=outstanding,
+                amount=collection_amount,
                 currency=invoice.currency,
                 client_request_id=transfer_request_id,
                 note=f"Marketplace invoice {invoice.service_reference}",
