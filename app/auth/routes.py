@@ -1717,10 +1717,49 @@ def select_organization():
 @auth_bp.route("/complete-profile", methods=["GET", "POST"], endpoint="complete_profile")
 @login_required
 def complete_profile():
-    """Complete user profile to unlock features."""
-    from flask import session, render_template, redirect, url_for, request, flash
-    from app.profile.models import UserProfile
+    """Complete an unverified/missing profile, or route verified identities to correction."""
+    from flask import (
+        current_app,
+        session,
+        render_template,
+        redirect,
+        url_for,
+        request,
+        flash,
+    )
+    from app.profile.models import UserProfile, get_profile_by_user
     from app.extensions import db
+
+    user = current_user
+    profile = get_profile_by_user(user.public_id)
+
+    # A verified name is already captured and must never be overwritten by the
+    # generic completion form, even if an old session/profile flag says
+    # "incomplete". Send the user to the audited correction workflow instead.
+    verified_name_captured = bool(
+        profile
+        and profile.verification_status == "verified"
+        and (profile.full_name or "").strip()
+    )
+    if verified_name_captured:
+        # The required name is already persisted and verified. Repair a stale
+        # completion flag without changing any identity field, so navigation
+        # and feature gates reflect the complete profile.
+        if not profile.profile_completed:
+            profile.profile_completed = True
+            db.session.commit()
+
+        session.pop("profile_incomplete", None)
+        flash(
+            "Your verified identity details are locked. Use the correction "
+            "request process to ask for a change.",
+            "info",
+        )
+        if "profile.identity_corrections" in current_app.view_functions:
+            return redirect(url_for("profile.identity_corrections"))
+        # PR #269 supplies the correction endpoint. Until it is merged,
+        # take users to the profile editor rather than an unsafe edit form.
+        return redirect(url_for("profile.edit_profile"))
 
     if request.method == "POST":
         full_name = request.form.get("full_name", "").strip()
@@ -1730,11 +1769,8 @@ def complete_profile():
             flash("Full name is required.", "danger")
             return render_template("kyc/complete_profile.html")
 
-        # Update user profile using public_id
-        user = current_user
-        profile = get_profile_by_user(user.public_id)
         if not profile:
-            # Create a new profile if it doesn't exist
+            # Create a new profile if it doesn't exist.
             profile = UserProfile(user_id=user.public_id)
             db.session.add(profile)
 
@@ -1743,27 +1779,22 @@ def complete_profile():
             profile.phone_number = phone_number
         profile.profile_completed = True
 
-        # Update KYC level to Tier 2 (Verified Booker)
-        # First, ensure we have the user object from the database
+        # Update the legacy KYC-level mirror only; canonical KYC qualification
+        # is still derived from verification records and documents.
         from app.identity.models.user import User
+
         db_user = User.query.filter_by(id=user.id).first()
-        if db_user:
-            # LEGACY FIELD USAGE: Direct assignment to User.kyc_level.
-            # The canonical KYC tier is calculated via calculate_kyc_tier() from
-            # verifications and documents. This field may drift out of sync.
-            if hasattr(db_user, 'kyc_level'):
-                db_user.kyc_level = 2
-            else:
-                # If kyc_level attribute doesn't exist, we need to add it
-                # For now, we'll skip this, but in a real implementation, we'd need to handle it
-                pass
-            db.session.commit()
+        if db_user and hasattr(db_user, "kyc_level"):
+            db_user.kyc_level = 2
 
         db.session.commit()
 
-        # Clear the incomplete flag
         session.pop("profile_incomplete", None)
-        flash("Profile completed successfully! You've been upgraded to KYC Tier 2 and can now access booking features.", "success")
+        flash(
+            "Profile completed successfully! You've been upgraded to KYC Tier 2 "
+            "and can now access booking features.",
+            "success",
+        )
         return redirect(url_for("user.dashboard"))
 
     return render_template("kyc/complete_profile.html")

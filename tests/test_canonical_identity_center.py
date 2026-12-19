@@ -45,7 +45,17 @@ _TIER2_SCOPE = {
 }
 
 
-def _make_user(app, *, kyc=False, phone_only=False, driver=False, verified=False):
+def _make_user(
+    app,
+    *,
+    kyc=False,
+    phone_only=False,
+    driver=False,
+    verified=False,
+    full_name="Canonical Identity User",
+    profile_completed=True,
+    create_profile=True,
+):
     """Create a committed User + UserProfile mirroring registration.
 
     kyc=True     -> canonical tier 2 (phone + National ID + selfie) and
@@ -70,17 +80,18 @@ def _make_user(app, *, kyc=False, phone_only=False, driver=False, verified=False
         db.session.add(user)
         db.session.flush()
         db.session.add(UserRole(user_id=user.id, role_id=user_role.id))
-        db.session.add(
-            UserProfile(
-                user_id=user.public_id,
-                full_name="Canonical Identity User",
-                date_of_birth=dt.date(1990, 1, 15),
-                nationality="UG",
-                id_type="national_id",
-                id_number="NID-CID-001",
-                profile_completed=True,
+        if create_profile:
+            db.session.add(
+                UserProfile(
+                    user_id=user.public_id,
+                    full_name=full_name,
+                    date_of_birth=dt.date(1990, 1, 15),
+                    nationality="UG",
+                    id_type="national_id",
+                    id_number="NID-CID-001",
+                    profile_completed=profile_completed,
+                )
             )
-        )
 
         if kyc or phone_only:
             from datetime import datetime, timezone
@@ -134,6 +145,12 @@ def base_user(app):
 @pytest.fixture
 def kyc_user(app):
     return _make_user(app, kyc=True, verified=True)
+
+
+@pytest.fixture
+def unprofiled_user(app):
+    """A registered user whose profile row is created by first completion."""
+    return _make_user(app, create_profile=False)
 
 
 @pytest.fixture
@@ -346,6 +363,68 @@ class TestCanonicalDisplay:
         assert resp.status_code == 200
         assert "Canonical Identity User" in _body(resp)
 
+    def test_verified_incomplete_banner_offers_correction_review(self, app, client, kyc_user):
+        """A verified, already-named account must not be prompted to re-enter identity."""
+        _session_login(client, kyc_user)
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.profile_completed = False
+            db.session.commit()
+
+        with client.session_transaction() as sess:
+            sess["profile_incomplete"] = True
+
+        response = client.get("/profile/edit")
+        assert response.status_code == 200
+        body = _body(response)
+        assert "Your verified identity is protected." in body
+        assert "Review / Request Correction" in body
+        assert "Complete Profile" not in body
+
+    def test_complete_profile_redirects_verified_captured_name_to_correction_entry(
+        self, app, client, kyc_user
+    ):
+        """The completion URL must not expose a second edit path for a captured name."""
+        _session_login(client, kyc_user)
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.verification_status == "verified"
+            assert (profile.full_name or "").strip()
+            profile.profile_completed = False
+            db.session.commit()
+
+        # Both the form display and a crafted POST must be redirected before
+        # the generic completion handler can touch the verified identity.
+        get_response = client.get("/complete-profile", follow_redirects=False)
+        assert get_response.status_code == 302
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == "Canonical Identity User"
+            assert profile.profile_completed is True
+
+            # Reproduce the stale flag again before a crafted POST. The route
+            # must repair completion but must never accept the submitted name.
+            profile.profile_completed = False
+            db.session.commit()
+
+        post_response = client.post(
+            "/complete-profile",
+            data={"full_name": "Attempted Completion Override"},
+            follow_redirects=False,
+        )
+        assert post_response.status_code == 302
+        for response in (get_response, post_response):
+            if "profile.identity_corrections" in app.view_functions:
+                assert response.headers["Location"].endswith("/profile/identity-corrections")
+            else:
+                assert response.headers["Location"].endswith("/profile/edit")
+
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == "Canonical Identity User"
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
     def test_profile_contact_status_uses_canonical_user_flags(self, app, client, base_user):
         """The User row, not lagging UserProfile mirrors, owns contact status."""
         _session_login(client, base_user)
@@ -357,7 +436,7 @@ class TestCanonicalDisplay:
             profile.email_verified = False
             profile.phone_verified = False
             user.email_verified = True
-            user.email_verified_at = None
+            user.email_verified_at = dt.datetime.now(dt.timezone.utc)
             user.phone = "+256700000002"
             user.phone_verified = True
             user.phone_verified_at = None
@@ -407,15 +486,15 @@ class TestCanonicalDisplay:
         assert f'href="{verify_phone_url}"' in body
         assert 'readonly aria-disabled="true"' not in body
 
-    def test_verified_email_boolean_blocks_profile_editor_change_without_timestamp(
+    def test_verified_email_timestamp_blocks_change_even_when_boolean_is_false(
         self, app, client, base_user
     ):
-        """The canonical verified flag enforces immutability even without its timestamp."""
+        """The canonical verification timestamp locks email even if its mirror flag is stale."""
         _session_login(client, base_user)
         with app.app_context():
             user = User.query.filter_by(public_id=base_user.public_id).one()
-            user.email_verified = True
-            user.email_verified_at = None
+            user.email_verified = False
+            user.email_verified_at = dt.datetime.now(dt.timezone.utc)
             original_email = user.email
             db.session.commit()
 
@@ -429,6 +508,29 @@ class TestCanonicalDisplay:
             user = User.query.filter_by(public_id=base_user.public_id).one()
             assert user.email == original_email
 
+    def test_stale_email_verified_boolean_does_not_lock_without_timestamp(
+        self, app, client, base_user
+    ):
+        """The derived Boolean alone cannot lock an address without canonical verification."""
+        _session_login(client, base_user)
+        with app.app_context():
+            user = User.query.filter_by(public_id=base_user.public_id).one()
+            user.email_verified = True
+            user.email_verified_at = None
+            db.session.commit()
+
+        response = client.post(
+            "/profile/edit",
+            data={"email": "replacement@example.com"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
+        with app.app_context():
+            user = User.query.filter_by(public_id=base_user.public_id).one()
+            assert user.email == "replacement@example.com"
+            assert user.email_verified is False
+            assert user.email_verified_at is None
+
     def test_driver_step1_prefills_canonical_identity(self, app, client, kyc_user):
         """Driver onboarding Step 1 prefills and locks the canonical name and
         National ID from UserProfile - it never asks to retype them."""
@@ -436,9 +538,12 @@ class TestCanonicalDisplay:
         resp = client.get("/onboarding/driver/step/1")
         assert resp.status_code == 200
         body = _body(resp)
-        assert 'value="Canonical Identity User"' in body
-        assert 'value="NID-CID-001"' in body
-        assert "readonly" in body
+        assert '<div class="ob-readonly-value">Canonical Identity User</div>' in body
+        assert '<div class="ob-readonly-value">1990-01-15</div>' in body
+        assert '<div class="ob-readonly-value">UG</div>' in body
+        assert body.count('class="ob-readonly-value"') == 3
+        assert "National ID verification is handled once through the KYC process." in body
+        assert "NID-CID-001" not in body
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +581,89 @@ class TestCanonicalFieldEditability:
             profile = get_profile_by_user(kyc_user.public_id)
             assert profile.full_name == "Canonical Identity User"
             assert profile.nationality == "UG"
+
+    def test_profile_completion_creates_missing_profile_through_real_route(
+        self, app, client, unprofiled_user
+    ):
+        """Initial completion creates a valid profile row with the submitted name."""
+        _session_login(client, unprofiled_user)
+        with app.app_context():
+            assert get_profile_by_user(unprofiled_user.public_id) is None
+
+        response = client.post(
+            "/complete-profile",
+            data={"full_name": "First Completion Name"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
+        assert response.headers["Location"].endswith("/user/dashboard")
+
+        with app.app_context():
+            profile = get_profile_by_user(unprofiled_user.public_id)
+            assert profile is not None
+            assert profile.full_name == "First Completion Name"
+            assert profile.profile_completed is True
+            assert profile.verification_status == "pending"
+
+    def test_verified_completed_profile_rejects_direct_identity_mutations(
+        self, app, kyc_user
+    ):
+        """Once completion is finalized, direct ORM writes cannot change
+        verified name or date of birth; corrections must use the appeal flow."""
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            original_name = profile.full_name
+            original_date_of_birth = profile.date_of_birth
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
+            profile.full_name = "Unauthorized Name Change"
+            with pytest.raises(ValueError, match="full_name cannot be changed after verification"):
+                db.session.flush()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.date_of_birth = dt.date(2001, 2, 3)
+            with pytest.raises(ValueError, match="date_of_birth cannot be changed after verification"):
+                db.session.flush()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == original_name
+            assert profile.date_of_birth == original_date_of_birth
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
+    def test_verified_profile_completion_transition_does_not_unlock_captured_name(
+        self, app, kyc_user
+    ):
+        """A stale completion flag never permits a verified name replacement."""
+        with app.app_context():
+            profile = get_profile_by_user(kyc_user.public_id)
+            original_name = profile.full_name
+            assert original_name == "Canonical Identity User"
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is True
+
+            # Legacy incomplete state is allowed to be corrected, but it must
+            # not create an exception to the verified identity lock.
+            profile.profile_completed = False
+            db.session.commit()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            profile.full_name = "Attempted Completion Override"
+            profile.profile_completed = True
+            with pytest.raises(
+                ValueError,
+                match="full_name cannot be changed after verification",
+            ):
+                db.session.commit()
+            db.session.rollback()
+
+            profile = get_profile_by_user(kyc_user.public_id)
+            assert profile.full_name == original_name
+            assert profile.verification_status == "verified"
+            assert profile.profile_completed is False
 
     def test_missing_unverified_field_not_trapped(self, app, client, base_user):
         """A profile missing a contact field (city/address) can still complete
@@ -525,11 +713,9 @@ class TestIdentitySecurityBoundary:
             assert actor.city == "Hacked-City"
             assert target.city is None or target.city != "Hacked-City"
 
-    def test_driver_wizard_does_not_change_canonical_identity(self, app, client, base_user):
-        """Driver onboarding consumes identity but never writes it: after the
-        wizard (entering the Driver Workspace as participation) the canonical
-        UserProfile identity is byte-for-byte unchanged."""
-        _session_login(client, base_user)
+    def test_driver_wizard_does_not_change_canonical_identity(self, app, client, kyc_user):
+        """Eligible driver onboarding consumes identity but never writes it."""
+        _session_login(client, kyc_user)
 
         assert client.get("/onboarding/driver/step/1").status_code == 200
         assert client.post(
@@ -564,11 +750,12 @@ class TestIdentitySecurityBoundary:
             follow_redirects=False,
         )
         assert r3.status_code == 302
-        # Participation: step 3 enters the Driver Workspace (no KYC gate)
+        # This verified profile satisfies identity eligibility. The separate
+        # go-live capability remains responsible for operational KYC controls.
         assert "/transport/driver-dashboard" in r3.headers.get("Location", "")
 
         with app.app_context():
-            profile = get_profile_by_user(base_user.public_id)
+            profile = get_profile_by_user(kyc_user.public_id)
             assert profile.full_name == "Canonical Identity User"
             assert profile.nationality == "UG"
             assert profile.id_type == "national_id"
