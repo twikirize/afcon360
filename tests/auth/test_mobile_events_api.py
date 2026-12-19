@@ -1204,6 +1204,61 @@ def test_native_access_pass_issues_qr_only_for_owner_confirmed_paid_registration
     assert result["qr_code"] == "qr:stored-qr-token:ER-PAID-920"
     assert result["timezone_name"] == "Africa/Kampala"
 
+def test_native_access_pass_rejects_published_event_without_dates(monkeypatch):
+    from datetime import date
+    from app.extensions import db
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.services import EventService
+
+    user = SimpleNamespace(id=924, public_id="native-event-user-924")
+    registration = SimpleNamespace(
+        event_id=9240,
+        registration_ref="ER-UNDATED-924",
+        ticket_number="TKT-UNDATED-924",
+        status="confirmed",
+        payment_status="paid",
+        qr_token="must-not-be-issued",
+    )
+
+    class FakeQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def filter(self, *_args):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return registration
+
+    event = SimpleNamespace(
+        status="published",
+        is_deleted=False,
+        name="Undated Published Event",
+        start_date=None,
+        end_date=None,
+        timezone_name="Africa/Kampala",
+        local_today=lambda: date.today(),
+    )
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery())
+    monkeypatch.setattr(EventService, "_get_event_model_class", staticmethod(lambda: object))
+    monkeypatch.setattr(db.session, "get", lambda _model, _identity: event)
+    monkeypatch.setattr(
+        EventService,
+        "_generate_qr_code",
+        staticmethod(lambda *_args: pytest.fail("An undated event must not issue an access pass")),
+    )
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.get_access_pass(user, registration.registration_ref)
+
+    assert exc_info.value.code == "access_pass_unavailable"
+    assert exc_info.value.status_code == 409
+
+
 def test_native_group_booker_cannot_cancel_another_attendees_free_ticket(monkeypatch):
     from app.events.models import EventRegistration
     from app.events.native_event_service import NativeEventError, NativeEventService
