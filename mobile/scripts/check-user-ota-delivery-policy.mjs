@@ -85,7 +85,7 @@ const checks = [
     workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
       workflow.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease"),
     "The disposable APK build must be conditional on the compatible APK cache being unavailable."
-  ]
+  ],
   [
     workflow.includes("group: afcon360-user-e2e-shared-channel") &&
       workflow.includes("cancel-in-progress: false"),
