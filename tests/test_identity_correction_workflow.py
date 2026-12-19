@@ -473,27 +473,50 @@ def test_verified_stale_incomplete_profile_shows_correction_banner(
         assert profile.profile_completed is False
 
 
-def test_system_admin_can_initiate_a_correction_case_for_a_verified_profile(
-    app, test_user, test_admin
+
+@pytest.mark.parametrize(
+    ("role_name", "source", "field_name", "proposed_value"),
+    [
+        ("admin", "system_admin", "full_name", "Amina Nabirye"),
+        ("compliance_officer", "compliance", "date_of_birth", "1991-03-12"),
+        ("super_admin", "super_admin", "nationality", "KE"),
+    ],
+)
+def test_authorized_staff_roles_can_initiate_verified_identity_corrections(
+    app, test_user, role_name, source, field_name, proposed_value
 ):
-    """A distinct persisted System Admin can open a case without applying the change."""
-    _, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
+    """Real persisted Admin, Compliance and Super Admin roles can open independent cases."""
+    import uuid
+    from app.identity.models.user import UserRole
+    from app.identity.models.roles_permission import get_or_create_role
+
+    public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
         profile = db.session.get(UserProfile, profile_id)
-        # Use a real persisted administrator identity so requested_by_user_id
-        # is not accidentally the affected customer account id.
-        actor = SimpleNamespace(
-            id=int(test_admin.id),
-            role_names=["admin"],
-            public_id=test_admin.public_id,
+        role = get_or_create_role(role_name, commit=False)
+        uid = uuid.uuid4().hex[:12]
+        actor = User(
+            username=f"identity_{role_name}_{uid}",
+            email=f"identity_{role_name}_{uid}@test.example.com",
+            is_verified=True,
+            is_active=True,
         )
+        actor.set_password("TestPass123!")
+        db.session.add(actor)
+        db.session.flush()
+        db.session.add(UserRole(user_id=actor.id, role_id=role.id))
+        db.session.flush()
+
+        assert role_name in actor.role_names
         assert actor.id != test_user.id
+        assert actor.public_id != public_id
+
         case_id = IdentityCorrectionService.create_case(
             profile=profile,
             actor=actor,
-            proposed_values={"full_name": "Amina Nabirye"},
-            reason="The customer supplied corrected legal-name evidence for review.",
-            source="system_admin",
+            proposed_values={field_name: proposed_value},
+            reason="The affected customer supplied evidence supporting this correction.",
+            source=source,
             evidence=[],
             external_evidence_reference=evidence_reference,
         )
@@ -501,11 +524,8 @@ def test_system_admin_can_initiate_a_correction_case_for_a_verified_profile(
         assert len(rows) == 1
         assert rows[0].requested_by_user_id == actor.id
         assert rows[0].status == "pending"
-        assert any(
-            event.get("source") == "system_admin"
-            for event in (rows[0].audit_trail or [])
-            if isinstance(event, dict)
-        )
+        assert rows[0].field_name == field_name
+        assert rows[0].audit_trail[0]["source"] == source
 
 
 def test_system_admin_queue_exposes_only_cases_the_admin_initiated(
