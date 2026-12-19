@@ -213,7 +213,16 @@ class NativeEventService:
         return ticket
 
     @classmethod
-    def register_free_ticket(cls, user, *, event_public_id, ticket_token):
+    def register_free_ticket(
+        cls,
+        user,
+        *,
+        event_public_id,
+        ticket_token,
+        group_attendees=None,
+        group_booking_id=None,
+        group_label=None,
+    ):
         event = cls._get_public_event(event_public_id)
         ticket = cls._load_ticket_token(event, ticket_token)
 
@@ -231,6 +240,179 @@ class NativeEventService:
             )
 
         from app.events.payment_service import EventPaymentService
+        from app.events.models import EventRegistration
+
+        # The inline group path mirrors the PWA attendee form, but is limited
+        # to free tickets. The authenticated User is always the booker and the
+        # primary attendee; client-supplied user IDs are never accepted.
+        attendees = group_attendees or []
+        normalized_attendees = []
+        group_id = None
+        normalized_group_label = None
+        if attendees:
+            if not isinstance(attendees, list) or len(attendees) > 24:
+                raise NativeEventError(
+                    "invalid_group_attendees",
+                    "A group can include up to 24 additional attendees plus you.",
+                    400,
+                )
+            try:
+                import uuid
+                group_id = str(uuid.UUID(str(group_booking_id or "")))
+            except (TypeError, ValueError, AttributeError):
+                raise NativeEventError(
+                    "group_booking_id_required",
+                    "A valid group booking reference is required.",
+                    400,
+                )
+
+            if group_label is not None:
+                normalized_group_label = str(group_label).strip()[:100] or None
+
+            seen_emails = set()
+            for index, attendee in enumerate(attendees, start=1):
+                if not isinstance(attendee, dict):
+                    raise NativeEventError(
+                        "invalid_group_attendee",
+                        f"Attendee {index} is not valid.",
+                        400,
+                    )
+                name = str(attendee.get("name") or attendee.get("full_name") or "").strip()
+                email = str(attendee.get("email") or "").strip().lower()
+                phone = str(attendee.get("phone") or "").strip()
+                nationality = str(attendee.get("nationality") or "").strip()
+
+                if not name or not email:
+                    raise NativeEventError(
+                        "group_attendee_details_required",
+                        f"Attendee {index} must include a name and email address.",
+                        400,
+                    )
+                if len(name) > 255 or len(email) > 255 or len(phone) > 50 or len(nationality) > 64:
+                    raise NativeEventError(
+                        "group_attendee_details_invalid",
+                        f"Attendee {index} details exceed the allowed length.",
+                        400,
+                    )
+                if email in seen_emails:
+                    raise NativeEventError(
+                        "duplicate_group_attendee",
+                        "Each attendee in a group must use a different email address.",
+                        409,
+                    )
+                seen_emails.add(email)
+                normalized_attendees.append({
+                    "name": name,
+                    "email": email,
+                    "phone": phone,
+                    "nationality": nationality,
+                    "group_index": index,
+                })
+        elif group_booking_id:
+            raise NativeEventError(
+                "group_attendees_required",
+                "Add at least one additional attendee for a group booking.",
+                400,
+            )
+
+        if normalized_attendees:
+            # Make a repeated request with the same group key idempotent. It
+            # may return only the exact group already created by this booker;
+            # conflicting reuse must not silently mix attendees or ticket types.
+            existing_group = EventRegistration.query.filter_by(
+                event_id=event.id,
+                booked_by_user_id=int(user.id),
+                group_booking_id=group_id,
+            ).order_by(EventRegistration.group_index.asc()).all()
+            if existing_group:
+                primary = next(
+                    (
+                        row for row in existing_group
+                        if row.group_index == 0 and row.user_id == int(user.id)
+                    ),
+                    None,
+                )
+                existing_guests = {
+                    (str(row.full_name or "").strip().casefold(), str(row.email or "").strip().lower())
+                    for row in existing_group
+                    if row.group_index not in (None, 0)
+                }
+                expected_guests = {
+                    (row["name"].casefold(), row["email"])
+                    for row in normalized_attendees
+                }
+                same_request = (
+                    primary is not None
+                    and len(existing_group) == len(normalized_attendees) + 1
+                    and existing_guests == expected_guests
+                    and all(
+                        row.ticket_type_id == int(ticket.id)
+                        and row.status == "confirmed"
+                        and row.payment_status == "free"
+                        for row in existing_group
+                    )
+                )
+                if not same_request:
+                    raise NativeEventError(
+                        "group_booking_key_conflict",
+                        "This group reference has already been used for a different or no-longer-active registration.",
+                        409,
+                    )
+                return {
+                    "group_booking_id": group_id,
+                    "registrations": [cls._serialize_registration(row) for row in existing_group],
+                    "already_processed": True,
+                }
+
+            result = EventPaymentService().process_ticket_purchase(
+                user_id=int(user.id),
+                event_id=int(event.id),
+                ticket_type_id=int(ticket.id),
+                quantity=1,
+                payment_method="wallet",
+                group_attendees=normalized_attendees,
+                create_primary_for_payer=True,
+                group_booking_id=group_id,
+                group_label=normalized_group_label,
+            )
+            if not result.get("success"):
+                message = str(result.get("error") or "AFCON360 could not complete this group registration.")
+                code = "already_registered" if "already registered" in message.lower() else "group_registration_failed"
+                raise NativeEventError(code, message, 409)
+
+            registrations = EventRegistration.query.filter_by(
+                event_id=event.id,
+                booked_by_user_id=int(user.id),
+                group_booking_id=group_id,
+            ).order_by(EventRegistration.group_index.asc()).all()
+            if (
+                len(registrations) != len(normalized_attendees) + 1
+                or not registrations
+                or registrations[0].group_index != 0
+                or registrations[0].user_id != int(user.id)
+                or any(
+                    row.ticket_type_id != int(ticket.id)
+                    or row.status != "confirmed"
+                    or row.payment_status != "free"
+                    for row in registrations
+                )
+            ):
+                current_app.logger.error(
+                    "Native event group registration could not be verified for user %s",
+                    user.public_id,
+                )
+                raise NativeEventError(
+                    "group_registration_unverified",
+                    "AFCON360 could not verify every ticket in this group. Contact support before retrying.",
+                    503,
+                )
+
+            return {
+                "group_booking_id": group_id,
+                "registrations": [cls._serialize_registration(row) for row in registrations],
+                "already_processed": False,
+            }
+
         result = EventPaymentService().process_ticket_purchase(
             user_id=int(user.id),
             event_id=int(event.id),
@@ -246,17 +428,27 @@ class NativeEventService:
 
         registrations = result.get("registrations") or []
         if len(registrations) != 1 or not registrations[0].get("registration_ref"):
-            current_app.logger.error("Event registration service returned an unexpected free-ticket result for user %s", user.public_id)
-            raise NativeEventError("ticket_registration_unverified", "AFCON360 could not verify the ticket registration. Contact support before trying again.", 503)
+            current_app.logger.error(
+                "Event registration service returned an unexpected free-ticket result for user %s",
+                user.public_id,
+            )
+            raise NativeEventError(
+                "ticket_registration_unverified",
+                "AFCON360 could not verify the ticket registration. Contact support before trying again.",
+                503,
+            )
 
-        from app.events.models import EventRegistration
         registration = EventRegistration.query.filter_by(
             registration_ref=registrations[0]["registration_ref"],
             event_id=event.id,
             booked_by_user_id=user.id,
         ).first()
         if registration is None:
-            raise NativeEventError("ticket_registration_unverified", "The registration was created but could not be verified for this account. Contact support.", 503)
+            raise NativeEventError(
+                "ticket_registration_unverified",
+                "The registration was created but could not be verified for this account. Contact support.",
+                503,
+            )
         return cls._serialize_registration(registration)
 
     @staticmethod
