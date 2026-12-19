@@ -103,6 +103,8 @@ class NativeAccommodationService:
 
     @classmethod
     def _public_property(cls, prop, include_description=False):
+        from app.accommodation.models.property import PropertyAmenity
+
         room_types = [
             {
                 "room_token": cls._room_type_token(prop, room),
@@ -119,6 +121,17 @@ class NativeAccommodationService:
             for room in (prop.room_types or [])
             if room.is_active
         ]
+        images = list(prop.gallery_images or [])
+        amenities = [
+            {
+                "code": item.amenity.code,
+                "name": item.amenity.name,
+                "category": item.amenity.category,
+                "icon": item.amenity.icon,
+            }
+            for item in (prop.amenities or [])
+            if getattr(item, "amenity", None) and item.amenity.is_active
+        ]
         data = {
             "public_id": str(prop.public_id),
             "title": prop.title,
@@ -133,6 +146,13 @@ class NativeAccommodationService:
             "starting_price": str(prop.base_price_per_night),
             "max_guests": int(prop.max_guests or 1),
             "main_image": prop.main_image,
+            "images": images,
+            "amenities": amenities,
+            "check_in_time": prop.check_in_time,
+            "check_out_time": prop.check_out_time,
+            "timezone": prop.timezone_name,
+            "min_stay_nights": int(prop.min_stay_nights or 1),
+            "max_stay_nights": int(prop.max_stay_nights) if prop.max_stay_nights is not None else None,
             "rating": float(prop.overall_rating or 0),
             "review_count": int(prop.total_reviews or 0),
             "featured": bool(prop.is_featured),
@@ -157,7 +177,7 @@ class NativeAccommodationService:
             is_publicly_visible=True,
             is_deleted=False,
         ).first()
-        if prop is None or not prop.can_be_booked():
+        if prop is None or not prop.is_publicly_viewable():
             raise NativeAccommodationError(
                 "property_unavailable",
                 "This property is not currently available for public booking.",
@@ -166,8 +186,14 @@ class NativeAccommodationService:
         return prop
 
     @classmethod
-    def list_properties(cls, *, query=None, city=None, country=None, limit=20, offset=0):
-        from app.accommodation.models.property import Property
+    def list_properties(
+        cls, *, query=None, city=None, country=None, property_type=None,
+        listing_type=None, min_price=None, max_price=None, min_rating=None,
+        sort_by="relevance", check_in=None, check_out=None, num_guests=1,
+        rooms_requested=1, amenities=None, limit=20, offset=0,
+    ):
+        from app.accommodation.models.property import Property, Amenity, PropertyAmenity
+        from app.accommodation.models.room import RoomType
 
         limit = max(1, min(int(limit or 20), 50))
         offset = max(0, int(offset or 0))
@@ -177,28 +203,143 @@ class NativeAccommodationService:
             Property.is_publicly_visible.is_(True),
             Property.status.in_(("active", "published")),
             Property.is_deleted.is_(False),
+            Property.room_types.any(RoomType.is_active.is_(True)),
         )
         if city:
             q = q.filter(Property.city.ilike(f"%{str(city).strip()[:100]}%"))
         if country:
             q = q.filter(Property.country.ilike(str(country).strip()[:2]))
+        if property_type:
+            q = q.filter(Property.property_type == str(property_type).strip().lower()[:50])
+        if listing_type:
+            q = q.filter(Property.listing_type == str(listing_type).strip().lower()[:50])
+        if min_price not in (None, ""):
+            try:
+                q = q.filter(Property.base_price_per_night >= Decimal(str(min_price)))
+            except Exception as exc:
+                raise NativeAccommodationError("search_filter_invalid", "Minimum price must be a valid amount.", 400) from exc
+        if max_price not in (None, ""):
+            try:
+                q = q.filter(Property.base_price_per_night <= Decimal(str(max_price)))
+            except Exception as exc:
+                raise NativeAccommodationError("search_filter_invalid", "Maximum price must be a valid amount.", 400) from exc
+        if min_rating not in (None, ""):
+            try:
+                rating = float(min_rating)
+                if not 0 <= rating <= 5:
+                    raise ValueError("rating range")
+                q = q.filter(Property.overall_rating >= rating)
+            except (TypeError, ValueError) as exc:
+                raise NativeAccommodationError("search_filter_invalid", "Minimum rating must be between 0 and 5.", 400) from exc
         if query:
             term = f"%{str(query).strip()[:100]}%"
             q = q.filter(or_(
                 Property.title.ilike(term),
                 Property.summary.ilike(term),
+                Property.description.ilike(term),
                 Property.city.ilike(term),
                 Property.country.ilike(term),
             ))
-        q = q.order_by(Property.is_featured.desc(), Property.overall_rating.desc(), Property.title.asc())
-        rows = q.offset(offset).limit(limit + 1).all()
-        has_more = len(rows) > limit
-        rows = rows[:limit]
+        amenity_codes = [
+            str(item).strip().lower()[:50]
+            for item in (amenities or [])
+            if str(item).strip()
+        ]
+        if amenity_codes:
+            q = q.filter(Property.amenities.any(
+                PropertyAmenity.amenity.has(or_(
+                    Amenity.code.in_(amenity_codes),
+                    Amenity.name.in_(amenity_codes),
+                ))
+            ))
+
+        sort = str(sort_by or "relevance").strip().lower()
+        if sort in ("price_asc", "price_low"):
+            q = q.order_by(Property.base_price_per_night.asc(), Property.title.asc())
+        elif sort in ("price_desc", "price_high"):
+            q = q.order_by(Property.base_price_per_night.desc(), Property.title.asc())
+        elif sort == "newest":
+            q = q.order_by(Property.created_at.desc())
+        elif sort in ("rating", "rating_desc"):
+            q = q.order_by(Property.overall_rating.desc(), Property.title.asc())
+        else:
+            q = q.order_by(
+                Property.is_featured.desc(),
+                Property.overall_rating.desc(),
+                Property.title.asc(),
+            )
+
+        dates_requested = bool(check_in or check_out)
+        if dates_requested:
+            if not check_in or not check_out:
+                raise NativeAccommodationError("booking_dates_required", "Both check-in and check-out dates are required for availability search.", 400)
+            start_date, end_date = cls._parse_dates(check_in, check_out)
+            try:
+                guests = int(num_guests or 1)
+                rooms = int(rooms_requested or 1)
+            except (TypeError, ValueError) as exc:
+                raise NativeAccommodationError("search_filter_invalid", "Guest and room counts must be whole numbers.", 400) from exc
+            if not 1 <= guests <= 32 or not 1 <= rooms <= 10:
+                raise NativeAccommodationError("search_filter_invalid", "Choose 1–32 guests and 1–10 rooms.", 400)
+
+            from app.accommodation.services.availability_service import AvailabilityService
+            matches = []
+            scanned = 0
+            batch_size = 100
+            # Date-filtered pagination is applied after the authoritative
+            # availability service, not before it, so pages contain eligible stays.
+            while len(matches) <= limit:
+                batch = q.offset(scanned).limit(batch_size).all()
+                if not batch:
+                    break
+                scanned += len(batch)
+                for prop in batch:
+                    try:
+                        if prop.local_today() > start_date:
+                            continue
+                    except (AttributeError, ValueError):
+                        # Unknown property-local calendar cannot safely promise availability.
+                        continue
+                    availability = AvailabilityService.get_room_type_availability(
+                        prop.id, start_date, end_date,
+                        num_guests=guests, num_rooms=rooms,
+                    )
+                    if any(
+                        item.get("is_available") and item.get("can_accommodate_guests")
+                        for item in availability.get("room_types", [])
+                    ):
+                        matches.append(prop)
+                        if len(matches) > limit:
+                            break
+            page_items = matches[offset:offset + limit + 1]
+            has_more = len(page_items) > limit
+            rows = page_items[:limit]
+        else:
+            rows = q.offset(offset).limit(limit + 1).all()
+            has_more = len(rows) > limit
+            rows = rows[:limit]
+
         return {
-            "items": [cls._public_property(item) for item in rows if item.can_be_booked()],
+            "items": [cls._public_property(item) for item in rows],
             "limit": limit,
             "offset": offset,
             "has_more": has_more,
+            "filters": {
+                "q": query or None,
+                "city": city or None,
+                "country": country or None,
+                "property_type": property_type or None,
+                "listing_type": listing_type or None,
+                "min_price": str(min_price) if min_price not in (None, "") else None,
+                "max_price": str(max_price) if max_price not in (None, "") else None,
+                "min_rating": float(min_rating) if min_rating not in (None, "") else None,
+                "sort_by": sort,
+                "check_in": str(check_in) if check_in else None,
+                "check_out": str(check_out) if check_out else None,
+                "num_guests": int(num_guests or 1),
+                "rooms_requested": int(rooms_requested or 1),
+                "amenities": amenity_codes,
+            },
         }
 
     @classmethod
@@ -566,15 +707,82 @@ class NativeAccommodationService:
 
     @staticmethod
     def _serialize_booking(booking):
+        from app.accommodation.services.guest_dashboard_service import GuestDashboardService
+
         prop = booking.accommodation_property
+        try:
+            property_today = prop.local_today() if prop else None
+        except (AttributeError, ValueError):
+            property_today = None
+        try:
+            guest_state = GuestDashboardService._enrich(booking, None, property_today)
+        except Exception:
+            guest_state = {}
+        registrations = []
+        try:
+            registrations = [
+                {
+                    "guest_name": row.guest_name,
+                    "guest_email": row.guest_email,
+                    "guest_phone": row.guest_phone,
+                    "relationship_type": row.relationship_type,
+                    "age": row.age,
+                    "status": row.status,
+                    "is_verified": bool(row.is_verified),
+                    "is_active": bool(row.is_active),
+                }
+                for row in (booking.guest_registrations or [])
+                if row.is_active
+            ]
+        except Exception:
+            registrations = []
+        special_requests = []
+        try:
+            special_requests = [
+                {
+                    "request_type": row.request_type,
+                    "request_text": row.request_text,
+                    "status": row.status,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in (booking.special_requests_list or [])
+            ]
+        except Exception:
+            special_requests = []
+        images = list(prop.gallery_images or []) if prop else []
+        amenities = [
+            {
+                "code": item.amenity.code,
+                "name": item.amenity.name,
+                "category": item.amenity.category,
+                "icon": item.amenity.icon,
+            }
+            for item in (prop.amenities or [])
+            if getattr(item, "amenity", None) and item.amenity.is_active
+        ] if prop else []
+        try:
+            cancellation_quote = booking.get_cancellation_quote()
+        except Exception:
+            cancellation_quote = None
+        amount_due = guest_state.get("amount_due")
+        if amount_due is None:
+            amount_due = max(0, float(booking.amount_due or 0))
         return {
             "booking_reference": booking.booking_reference,
             "property": {
                 "public_id": str(prop.public_id) if prop else None,
                 "title": prop.title if prop else None,
+                "summary": prop.summary if prop else None,
                 "city": prop.city if prop else None,
                 "country": prop.country if prop else None,
+                "address": prop.full_address if prop else None,
                 "image": prop.main_image if prop else None,
+                "images": images,
+                "amenities": amenities,
+                "check_in_time": prop.check_in_time if prop else None,
+                "check_out_time": prop.check_out_time if prop else None,
+                "timezone": prop.timezone_name if prop else None,
+                "cancellation_policy": prop.cancellation_policy if prop else None,
             },
             "check_in": booking.check_in.isoformat() if booking.check_in else None,
             "check_out": booking.check_out.isoformat() if booking.check_out else None,
@@ -582,26 +790,66 @@ class NativeAccommodationService:
             "num_guests": int(booking.num_guests or 1),
             "rooms_requested": int(booking.rooms_requested or 1),
             "amount": str(booking.total_amount),
+            "amount_paid": str(booking.amount_paid or 0),
+            "amount_due": str(amount_due),
+            "deposit_amount": str(booking.deposit_amount or 0),
             "currency": str(booking.currency or "USD").upper(),
             "payment_status": str(getattr(booking.payment_status, "value", booking.payment_status)).lower(),
-            "status": str(getattr(booking.status, "value", booking.status)).lower(),
             "payment_method": booking.payment_method,
-            "cancellation_policy": (booking.policy_snapshot or {}).get("cancellation_policy"),
+            "payment_timing": booking.payment_timing,
+            "status": str(getattr(booking.status, "value", booking.status)).lower(),
+            "booking_type": booking.booking_type,
+            "primary_guest": {
+                "name": booking.primary_guest_name,
+                "email": booking.primary_guest_email,
+                "phone": booking.primary_guest_phone,
+            },
+            "booked_by": {
+                "name": booking.booked_by_name_snapshot,
+                "email": booking.booked_by_email_snapshot,
+            },
+            "cancellation_policy": (booking.policy_snapshot or {}).get("cancellation_policy") or (prop.cancellation_policy if prop else None),
+            "cancellation": {
+                "allowed": bool(cancellation_quote and cancellation_quote.get("allowed")),
+                "message": cancellation_quote.get("message") if cancellation_quote else None,
+                "refund": str(cancellation_quote.get("refund")) if cancellation_quote and cancellation_quote.get("refund") is not None else None,
+                "phase": cancellation_quote.get("phase") if cancellation_quote else None,
+            },
+            "guest_state": {
+                "is_current": bool(guest_state.get("is_current")),
+                "is_upcoming": bool(guest_state.get("is_upcoming")),
+                "is_past": bool(guest_state.get("is_past")),
+                "can_pay": bool(guest_state.get("can_pay")),
+                "can_check_in": bool(guest_state.get("can_check_in")),
+                "can_check_out": bool(guest_state.get("can_check_out")),
+                "can_review": bool(guest_state.get("can_review")),
+                "can_amend": bool(guest_state.get("can_amend")),
+                "can_cancel": bool(guest_state.get("can_cancel")),
+                "registration_needed": bool(guest_state.get("registration_needed")),
+                "is_third_party": bool(guest_state.get("is_third_party")),
+            },
+            "guest_registrations": registrations,
+            "special_requests": special_requests,
             "created_at": booking.created_at.isoformat() if booking.created_at else None,
         }
 
     @classmethod
     def list_bookings(cls, user, *, limit=20, offset=0):
         from app.accommodation.services.booking_service import BookingService
+        page_size = max(1, min(int(limit or 20), 50))
+        page_offset = max(0, int(offset or 0))
         rows = BookingService.get_user_bookings(
             int(user.id),
-            limit=max(1, min(int(limit or 20), 50)),
-            offset=max(0, int(offset or 0)),
+            limit=page_size + 1,
+            offset=page_offset,
         )
+        has_more = len(rows) > page_size
+        rows = rows[:page_size]
         return {
             "items": [cls._serialize_booking(item) for item in rows],
-            "limit": max(1, min(int(limit or 20), 50)),
-            "offset": max(0, int(offset or 0)),
+            "limit": page_size,
+            "offset": page_offset,
+            "has_more": has_more,
         }
 
     @classmethod
