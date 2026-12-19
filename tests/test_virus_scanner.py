@@ -238,6 +238,54 @@ class TestVirusScannerExtensionSanitization:
             pass
 
 
+
+    @patch('app.media.utils.virus_scanner.VirusScanner.is_clamav_daemon_responding', return_value=True)
+    @patch('app.media.utils.virus_scanner.VirusScanner.scan_with_clamav', return_value=(True, ""))
+    def test_temp_file_cleanup_failure_rejects_upload(self, mock_scan, mock_responding):
+        """A clean AV result is not accepted when sensitive temp-file cleanup fails."""
+        import os
+        import tempfile
+
+        original_unlink = os.unlink
+        original_named_temp = tempfile.NamedTemporaryFile
+        created_paths = []
+
+        def tracking_temp(*args, **kwargs):
+            temp_file = original_named_temp(*args, **kwargs)
+            created_paths.append(temp_file.name)
+            return temp_file
+
+        try:
+            with patch('tempfile.NamedTemporaryFile', side_effect=tracking_temp):
+                with patch('app.media.utils.virus_scanner.os.unlink', side_effect=PermissionError("cleanup denied")):
+                    with pytest.raises(RuntimeError, match="cleanup failed; upload rejected"):
+                        VirusScanner.scan(BytesIO(b"clean content"), "clean.pdf")
+        finally:
+            for path in created_paths:
+                try:
+                    original_unlink(path)
+                except FileNotFoundError:
+                    pass
+
+    @patch('app.media.utils.virus_scanner.VirusScanner.is_clamav_daemon_responding', return_value=False)
+    def test_temp_extension_is_ascii_and_path_safe(self, mock_responding):
+        """Non-ASCII/control characters in a supplied name cannot enter temp suffix."""
+        import tempfile
+
+        original_named_temp = tempfile.NamedTemporaryFile
+        suffixes = []
+
+        def tracking_temp(*args, **kwargs):
+            suffixes.append(kwargs.get("suffix"))
+            return original_named_temp(*args, **kwargs)
+
+        with patch('tempfile.NamedTemporaryFile', side_effect=tracking_temp):
+            with pytest.raises(RuntimeError, match="daemon not available"):
+                VirusScanner.scan(BytesIO(b"test"), "../../upload.\\u202epdf")
+
+        assert suffixes == [".pdf"]
+
+
 class TestVirusScannerEICAR:
     """Tests for EICAR test file detection (via ClamAV, not signatures)."""
 
