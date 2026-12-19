@@ -67,11 +67,14 @@ const checks = [
   ["Free-ticket cancellation requires live server eligibility",
     screen.includes("ticket.can_cancel && registrationsLive") &&
       screen.includes("eventClient.cancelRegistration(ticket.registration_reference)")],
-  ["Account transitions clear ticket and QR state",
+  ["Account transitions clear ticket and QR state and discard late attendee writes",
     screen.includes("setRegistrationsOwner(null)") &&
       screen.includes("setAccessPass(null)") &&
       screen.includes("setVisibleTicket(null)") &&
+      screen.includes("activeOwnerRef.current !== ownerPublicId") &&
       screen.includes("[user?.public_id, isOffline]")],
+  ["Opening another event clears unfinished group attendee details",
+    /const openEvent[\\s\\S]*?setGroupTicket\\(null\\)[\\s\\S]*?setGroupAttendees\\(\\[\\]\\)[\\s\\S]*?setGroupBookingId\\(null\\)/.test(screen)],
 ];
 
 let failed = false;
