@@ -449,6 +449,8 @@ class EventPaymentService:
         rejecting reuse of that key for a different ticket/amount/event.
         Ordinary PWA callers retain the existing reference-based behavior.
         """
+        import hashlib
+
         try:
             wallet_service = WalletService()
             account = wallet_service.account_repo.get_by_user_id(user_id, currency)
