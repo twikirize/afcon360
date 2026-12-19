@@ -3060,15 +3060,26 @@ def mobile_event_detail(event_public_id):
 @_bearer_required("user")
 def mobile_event_register_free_ticket(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
+
     data = request.get_json(silent=True) or {}
-    token = str(data.get("ticket_token") or "")
+    token = str(data.get("ticket_token") or "").strip()
     if not token:
         return _error("ticket_selection_required", "Select a ticket type before registering.", 400)
+
+    attendees = data.get("group_attendees")
+    if attendees is not None and not isinstance(attendees, list):
+        return _error("invalid_group_attendees", "Group attendees must be supplied as a list.", 400)
+    group_booking_id = data.get("group_booking_id")
+    group_label = data.get("group_label")
+
     try:
         result = NativeEventService.register_free_ticket(
             _native_events_user(),
             event_public_id=event_public_id,
             ticket_token=token,
+            group_attendees=attendees,
+            group_booking_id=group_booking_id,
+            group_label=group_label,
         )
         return jsonify({"success": True, "data": result}), 201
     except NativeEventError as exc:
