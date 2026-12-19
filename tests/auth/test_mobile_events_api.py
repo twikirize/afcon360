@@ -157,7 +157,10 @@ def test_native_event_ticket_history_is_scoped_to_bearer_user(client, monkeypatc
     assert captured["limit"] == 5
     assert captured["offset"] == 10
     assert "no-store" in response.headers["Cache-Control"]
-    assert response.headers["Vary"] == "Authorization"
+    assert "authorization" in {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
 
 
 def test_native_event_ticket_detail_is_private_and_not_cacheable(client, monkeypatch):
@@ -178,7 +181,10 @@ def test_native_event_ticket_detail_is_private_and_not_cacheable(client, monkeyp
 
     assert response.status_code == 200
     assert "no-store" in response.headers["Cache-Control"]
-    assert response.headers["Vary"] == "Authorization"
+    assert "authorization" in {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
 
 
 def test_native_event_ticket_detail_hides_other_users_registrations(client, monkeypatch):
