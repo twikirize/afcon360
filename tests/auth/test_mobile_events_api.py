@@ -841,6 +841,7 @@ def test_native_registration_history_serializer_omits_qr_and_scopes_free_cancell
     assert other["can_cancel"] is False
     assert own["event"]["timezone_name"] == "Africa/Kampala"
     assert own["event"]["image_url"] == "https://cdn.example.test/fan-fest.jpg"
+    assert own["event_phase"] == "undated"
 
 
 def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypatch):
@@ -1074,3 +1075,42 @@ def test_native_access_pass_rejects_non_entry_eligible_registration(
         NativeEventService.get_access_pass(user, registration.registration_ref)
 
     assert exc_info.value.code == "access_pass_unavailable"
+
+
+def test_native_event_phase_uses_the_venue_local_calendar_day():
+    from datetime import date
+    from app.events.native_event_service import NativeEventService
+
+    today = date(2026, 12, 19)
+    venue_today = lambda: today
+
+    assert NativeEventService._event_phase(SimpleNamespace(
+        status="published",
+        start_date=date(2026, 12, 20),
+        end_date=date(2026, 12, 21),
+        local_today=venue_today,
+    )) == "upcoming"
+    assert NativeEventService._event_phase(SimpleNamespace(
+        status="published",
+        start_date=date(2026, 12, 19),
+        end_date=date(2026, 12, 20),
+        local_today=venue_today,
+    )) == "in_progress"
+    assert NativeEventService._event_phase(SimpleNamespace(
+        status="published",
+        start_date=date(2026, 12, 18),
+        end_date=date(2026, 12, 18),
+        local_today=venue_today,
+    )) == "past"
+    assert NativeEventService._event_phase(SimpleNamespace(
+        status="completed",
+        start_date=date(2026, 12, 20),
+        end_date=date(2026, 12, 21),
+        local_today=venue_today,
+    )) == "past"
+    assert NativeEventService._event_phase(SimpleNamespace(
+        status="cancelled",
+        start_date=date(2026, 12, 20),
+        end_date=date(2026, 12, 21),
+        local_today=venue_today,
+    )) == "cancelled"
