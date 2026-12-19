@@ -3068,11 +3068,8 @@ def mobile_event_register_free_ticket(event_public_id):
     group_attendees = data.get("group_attendees")
     group_booking_id = data.get("group_booking_id")
     group_label = data.get("group_label")
-    include_booker = data.get("include_booker")
     if group_attendees is not None and not isinstance(group_attendees, list):
         return _error("invalid_group_attendees", "Group attendees must be supplied as a list.", 400)
-    if include_booker is not None and not isinstance(include_booker, bool):
-        return _error("invalid_booker_attendance", "include_booker must be a boolean.", 400)
 
     try:
         result = NativeEventService.register_free_ticket(
@@ -3082,7 +3079,6 @@ def mobile_event_register_free_ticket(event_public_id):
             group_attendees=group_attendees,
             group_booking_id=group_booking_id,
             group_label=group_label,
-            include_booker=include_booker,
         )
         return jsonify({"success": True, "data": result}), 201
     except NativeEventError as exc:
