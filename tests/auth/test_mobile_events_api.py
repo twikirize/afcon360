@@ -1504,3 +1504,97 @@ def test_mobile_paid_event_purchase_rejects_missing_transaction_pin_before_servi
 
     assert response.status_code == 403
     assert response.get_json()["code"] == "transaction_pin_required"
+
+
+def test_native_paid_purchase_status_accepts_expired_signed_selection_for_reconciliation(monkeypatch):
+    from app.events import native_event_service
+    from app.events.models import Event, EventRegistration, TicketType
+    from app.events.native_event_service import NativeEventService
+    from app.wallet import services as wallet_services
+
+    owner = SimpleNamespace(id=970, public_id="native-paid-owner-970")
+    event = SimpleNamespace(
+        id=971,
+        public_id="event-public-971",
+        currency="UGX",
+        is_deleted=True,
+    )
+    ticket = SimpleNamespace(
+        id=972,
+        event_id=event.id,
+        price=Decimal("25000.00"),
+        is_active=False,
+    )
+    serializer_calls = []
+    ticket_filters = {}
+
+    class ExpiredSelectionSerializer:
+        def loads(self, token, **kwargs):
+            serializer_calls.append((token, kwargs))
+            assert kwargs == {}, "Status lookup must verify the signature without checkout max_age"
+            return {
+                "event_public_id": event.public_id,
+                "ticket_type_id": ticket.id,
+            }
+
+    class EventQuery:
+        def filter_by(self, **filters):
+            assert filters == {"public_id": event.public_id}
+            return self
+
+        def first(self):
+            return event
+
+    class TicketQuery:
+        def filter_by(self, **filters):
+            ticket_filters.update(filters)
+            return self
+
+        def first(self):
+            return ticket
+
+    class EmptyRegistrationQuery:
+        def filter_by(self, **_filters):
+            return self
+
+        def first(self):
+            return None
+
+    class FakeWallet:
+        class Repository:
+            def get_by_client_request_id(self, request_id):
+                assert request_id == "native-event-status-key"
+                return None
+
+        tx_repo = Repository()
+
+    monkeypatch.setattr(Event, "query", EventQuery(), raising=False)
+    monkeypatch.setattr(TicketType, "query", TicketQuery(), raising=False)
+    monkeypatch.setattr(EventRegistration, "query", EmptyRegistrationQuery(), raising=False)
+    monkeypatch.setattr(
+        NativeEventService,
+        "_serializer",
+        staticmethod(lambda: ExpiredSelectionSerializer()),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_native_purchase_keys",
+        classmethod(lambda _cls, _owner_id, _event, _ticket, _key: {
+            "idempotency_key": "native-event-status-key",
+            "wallet_client_request_id": "native-event-status-key",
+            "purchase_payload_fingerprint": "fingerprint-970",
+            "audit_transaction_id": "TKT-STATUS-970",
+        }),
+    )
+    monkeypatch.setattr(wallet_services.wallet_service, "WalletService", FakeWallet, raising=False)
+
+    result = NativeEventService.get_paid_ticket_purchase_status(
+        owner,
+        event_public_id=event.public_id,
+        ticket_token="signed-but-expired-selection",
+        idempotency_key="native-event-status-key",
+    )
+
+    assert result["status"] == "not_found"
+    assert serializer_calls == [("signed-but-expired-selection", {})]
+    assert ticket_filters == {"id": ticket.id, "event_id": event.id}
