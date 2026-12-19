@@ -994,5 +994,3 @@ class RiderLocationPromptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
-# Regression coverage includes Android OTA DNS readiness and stale Dashboard bundle rejection.

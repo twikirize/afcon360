@@ -202,16 +202,39 @@ const checks = [
   ["Disposable authenticated-journey APK is gated behind strict TypeScript and Android/iOS bundle exports", /user-authenticated-journey:[\s\S]*?needs: \[classify-user-changes, mobile-typecheck, user-prebuild-tests\]/.test(read("../.github/workflows/mobile-workspace.yml")) && /name: Bundle User app for Android and iOS/.test(read("../.github/workflows/mobile-workspace.yml"))],
   ["Compatible preview updates are also published to the release-like user-development channel", /Publish compatible bundle to release-like User preview OTA channel/.test(read("../.github/workflows/mobile-workspace.yml")) && /AFCON360_UPDATE_CHANNEL: "user-development"/.test(read("../.github/workflows/mobile-workspace.yml"))],
 
-  ["E2E OTA channel is isolated per PR/ref and is never the user-facing preview channel", (() => {
+  ["E2E OTA channel is CI-only and maps to a PR/ref-specific branch", (() => {
     const appConfig = read("apps/user/app.config.ts");
     const workflow = read("../.github/workflows/mobile-workspace.yml");
-    return appConfig.includes("AFCON360_USER_E2E_UPDATE_CHANNEL")
-      && /isE2EBuild\s*\?\s*e2eUpdateChannel/.test(appConfig)
-      && appConfig.includes("^afcon360-user-e2e(?:-(?:pr-[0-9]+|ref-[a-f0-9]{10}))?$")
-      && workflow.includes('LANE="pr-$PR_NUMBER"')
-      && workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"')
-      && workflow.includes('channel:edit "$CHANNEL" --branch "$CHANNEL"')
-      && workflow.includes('--branch "$CHANNEL"');
+    const channelStart = workflow.indexOf("      - name: Resolve isolated User E2E update channel");
+    const channelEnd = workflow.indexOf("      - name: Prepare User APK cache directory", channelStart);
+    const publishStart = workflow.indexOf("      - name: Publish current JavaScript bundle to isolated User E2E OTA channel");
+    const publishEnd = workflow.indexOf("      - name: Upload verified APK for independent Android compatibility matrix", publishStart);
+    const journeyStart = workflow.indexOf("  user-authenticated-journey:");
+    const journeyEnd = workflow.indexOf("  user-android-version-compatibility:", journeyStart);
+    const channelSetup = channelStart >= 0 && channelEnd > channelStart
+      ? workflow.slice(channelStart, channelEnd) : "";
+    const publish = publishStart >= 0 && publishEnd > publishStart
+      ? workflow.slice(publishStart, publishEnd) : "";
+    const journey = journeyStart >= 0 && journeyEnd > journeyStart
+      ? workflow.slice(journeyStart, journeyEnd) : "";
+
+    return (
+      appConfig.includes('process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim() || "afcon360-user-e2e"') &&
+      /const updateChannel = isE2EBuild\s*\?\s*e2eUpdateChannel/.test(appConfig) &&
+      channelSetup.includes('LANE="pr-$PR_NUMBER"') &&
+      channelSetup.includes('LANE="ref-$REF_HASH"') &&
+      channelSetup.includes('CHANNEL="afcon360-user-e2e"') &&
+      channelSetup.includes('BRANCH="afcon360-user-e2e-$LANE"') &&
+      channelSetup.includes('echo "AFCON360_USER_E2E_UPDATE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"') &&
+      publish.includes('channel:edit "$CHANNEL" --branch "$BRANCH" --non-interactive') &&
+      publish.includes('npx --yes eas-cli@latest update') &&
+      publish.includes('--branch "$BRANCH"') &&
+      publish.includes('AFCON360_E2E_BUILD: "true"') &&
+      publish.includes('AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}') &&
+      !publish.includes('AFCON360_UPDATE_CHANNEL: "preview"') &&
+      journey.includes("group: afcon360-user-e2e-shared-channel") &&
+      journey.includes("cancel-in-progress: false")
+    );
   })()],
   ["E2E startup waits briefly for the isolated OTA bundle", /fallbackToCacheTimeout: isE2EBuild \? 30_000 : 0/.test(read("apps/user/app.config.ts"))],
   ["Preview APK retains its user-facing preview channel", /"apk-share"[\s\S]*?"channel": "preview"[\s\S]*?"buildType": "apk"/.test(read("apps/user/eas.json"))],
