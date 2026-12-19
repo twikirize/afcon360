@@ -1604,3 +1604,134 @@ def test_native_paid_purchase_status_accepts_expired_signed_selection_for_reconc
     assert result["status"] == "not_found"
     assert serializer_calls == [("signed-but-expired-selection", {})]
     assert ticket_filters == {"id": ticket.id, "event_id": event.id}
+
+
+def test_native_paid_ticket_valid_pin_authorizes_server_payment_without_forwarding_pin(monkeypatch):
+    from app.events import payment_service
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventService
+    from app.events.services import EventService
+    from app.extensions import db
+    from app.identity.models.user import User
+
+    owner = SimpleNamespace(id=980, public_id="native-paid-owner-980")
+    event = SimpleNamespace(
+        id=981,
+        public_id="event-public-981",
+        currency="UGX",
+    )
+    ticket = SimpleNamespace(id=982, price=Decimal("25000.00"))
+    registration = SimpleNamespace(
+        registration_ref="ER-NATIVE-PAID-980",
+        ticket_number="TKT-NATIVE-PAID-980",
+        status="confirmed",
+        payment_status="paid",
+    )
+    verification_calls = []
+    payment_calls = []
+
+    class LockedUser:
+        transaction_pin_hash = "configured-pin-hash"
+
+        def verify_transaction_pin(self, pin, session=None):
+            verification_calls.append((pin, session))
+            return True
+
+    class UserQuery:
+        def filter_by(self, **filters):
+            assert filters == {"id": owner.id}
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return LockedUser()
+
+    class RegistrationQuery:
+        def __init__(self, filters):
+            self.filters = filters
+
+        def first(self):
+            if "ticket_type_id" in self.filters:
+                return registration
+            return None
+
+    class RegistrationQueryFactory:
+        def filter_by(self, **filters):
+            return RegistrationQuery(filters)
+
+    monkeypatch.setattr(User, "query", UserQuery(), raising=False)
+    monkeypatch.setattr(EventRegistration, "query", RegistrationQueryFactory(), raising=False)
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_id: None),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "get_paid_ticket_payment_methods",
+        classmethod(lambda _cls, _user, **_kwargs: {
+            "payment_methods": [{
+                "code": "wallet",
+                "status": "ready",
+                "status_message": "Ready",
+            }]
+        }),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_serialize_registration",
+        staticmethod(lambda _registration, viewer_user_id=None: {
+            "registration_reference": registration.registration_ref,
+            "status": registration.status,
+            "payment_status": registration.payment_status,
+        }),
+    )
+    monkeypatch.setattr(db.session, "commit", lambda: None)
+
+    def capture_payment(self, **kwargs):
+        payment_calls.append(kwargs)
+        return {
+            "success": True,
+            "already_processed": False,
+            "registrations": [{"registration_ref": registration.registration_ref}],
+        }
+
+    monkeypatch.setattr(
+        payment_service.EventPaymentService,
+        "process_ticket_purchase",
+        capture_payment,
+    )
+
+    result = NativeEventService.purchase_paid_ticket(
+        owner,
+        event_public_id=event.public_id,
+        ticket_token="signed-paid-ticket-982",
+        payment_method="wallet",
+        transaction_pin="2468",
+        idempotency_key="native-paid-valid-980",
+    )
+
+    assert result["status"] == "completed"
+    assert result["registration"]["registration_reference"] == registration.registration_ref
+    assert verification_calls == [("2468", db.session)]
+    assert len(payment_calls) == 1
+    assert payment_calls[0]["user_id"] == owner.id
+    assert payment_calls[0]["event_id"] == event.id
+    assert payment_calls[0]["ticket_type_id"] == ticket.id
+    assert payment_calls[0]["payment_method"] == "wallet"
+    assert payment_calls[0]["wallet_client_request_id"].startswith("NATIVE-EVENT-")
+    assert payment_calls[0]["purchase_payload_fingerprint"]
+    assert "transaction_pin" not in payment_calls[0]
+    assert "pin" not in payment_calls[0]
