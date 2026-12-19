@@ -3179,23 +3179,97 @@ def _native_accommodation_user():
     return g._afcon360_mobile_auth_context["user"]
 
 
+@mobile_api_bp.get("/accommodation/destinations")
+@limiter.limit("30 per minute", key_func=get_remote_address)
+def mobile_accommodation_destinations():
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    try:
+        result = MobileAccommodationGuestService.list_destinations(
+            query=request.args.get("q"),
+            limit=request.args.get("limit", 12, type=int),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation destination suggestions failed")
+        return _error("accommodation_destinations_unavailable", "Destinations are temporarily unavailable.", 503)
+
+
 @mobile_api_bp.get("/accommodation/properties")
 @limiter.limit("30 per minute", key_func=get_remote_address)
 def mobile_accommodation_properties():
-    from app.accommodation.services.native_booking_service import NativeAccommodationService
+    from app.accommodation.services.native_booking_service import (
+        NativeAccommodationError,
+        NativeAccommodationService,
+    )
     try:
         result = NativeAccommodationService.list_properties(
             query=request.args.get("q"),
             city=request.args.get("city"),
             country=request.args.get("country"),
+            property_type=request.args.get("property_type"),
+            listing_type=request.args.get("listing_type"),
+            min_price=request.args.get("min_price"),
+            max_price=request.args.get("max_price"),
+            min_rating=request.args.get("min_rating"),
+            sort_by=request.args.get("sort_by", "relevance"),
+            check_in=request.args.get("check_in"),
+            check_out=request.args.get("check_out"),
+            num_guests=request.args.get("num_guests", 1, type=int),
+            rooms_requested=request.args.get("rooms_requested", 1, type=int),
+            amenities=request.args.getlist("amenity"),
             limit=request.args.get("limit", 20, type=int),
             offset=request.args.get("offset", 0, type=int),
         )
         return jsonify({"success": True, "data": result}), 200
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
     except Exception:
         db.session.rollback()
         logger.exception("Native accommodation property search failed")
         return _error("accommodation_search_unavailable", "Accommodation search is temporarily unavailable.", 503)
+
+
+@mobile_api_bp.get("/accommodation/properties/<string:property_public_id>/availability")
+@limiter.limit("30 per minute", key_func=get_remote_address)
+def mobile_accommodation_availability(property_public_id):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.get_availability(
+            property_public_id,
+            check_in=request.args.get("check_in"),
+            check_out=request.args.get("check_out"),
+            num_guests=request.args.get("num_guests", 1, type=int),
+            rooms_requested=request.args.get("rooms_requested", 1, type=int),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation availability lookup failed")
+        return _error("accommodation_availability_unavailable", "Availability is temporarily unavailable.", 503)
+
+
+@mobile_api_bp.get("/accommodation/properties/<string:property_public_id>/payment-options")
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_payment_options(property_public_id):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.get_payment_options(
+            property_public_id,
+            amount=request.args.get("amount", "0"),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation payment option lookup failed")
+        return _error("accommodation_payment_options_unavailable", "Payment options are temporarily unavailable.", 503)
 
 
 @mobile_api_bp.get("/accommodation/properties/<string:property_public_id>")
@@ -3282,6 +3356,20 @@ def mobile_accommodation_create_booking():
         )
 
 
+@mobile_api_bp.get("/accommodation/dashboard")
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_dashboard():
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    try:
+        result = MobileAccommodationGuestService.get_dashboard(_native_accommodation_user())
+        return jsonify({"success": True, "data": result}), 200
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation guest dashboard failed")
+        return _error("accommodation_dashboard_unavailable", "Your accommodation dashboard could not be loaded.", 503)
+
+
 @mobile_api_bp.get("/accommodation/bookings")
 @limiter.limit("30 per minute", key_func=get_remote_address)
 @_bearer_required("user")
@@ -3317,6 +3405,180 @@ def mobile_accommodation_booking(booking_reference):
         db.session.rollback()
         logger.exception("Native accommodation booking detail failed")
         return _error("booking_detail_unavailable", "This booking could not be loaded.", 503)
+
+
+@mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/amendments")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_create_amendment(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.create_amendment(
+            _native_accommodation_user(),
+            booking_reference,
+            request.get_json(silent=True) or {},
+        )
+        return jsonify({"success": True, "data": result}), 201
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation amendment request failed")
+        return _error("accommodation_amendment_unavailable", "Your amendment request could not be submitted.", 503)
+
+
+@mobile_api_bp.post("/accommodation/complaints")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_create_complaint():
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.create_complaint(
+            _native_accommodation_user(),
+            request.get_json(silent=True) or {},
+        )
+        return jsonify({"success": True, "data": result}), 201
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation complaint submission failed")
+        return _error("accommodation_complaint_unavailable", "Your complaint could not be submitted.", 503)
+
+
+@mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/reviews")
+@limiter.limit("5 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_submit_review(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.submit_review(
+            _native_accommodation_user(),
+            booking_reference,
+            request.get_json(silent=True) or {},
+        )
+        return jsonify({"success": True, "data": result}), 201
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation review submission failed")
+        return _error("accommodation_review_unavailable", "Your review could not be submitted.", 503)
+
+
+@mobile_api_bp.route("/accommodation/bookings/<string:booking_reference>/registrations", methods=["GET", "POST"])
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_registrations(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        if request.method == "GET":
+            result = MobileAccommodationGuestService.list_registrations(
+                _native_accommodation_user(), booking_reference
+            )
+            return jsonify({"success": True, "data": result}), 200
+        result = MobileAccommodationGuestService.create_registration(
+            _native_accommodation_user(),
+            booking_reference,
+            request.get_json(silent=True) or {},
+        )
+        return jsonify({"success": True, "data": result}), 201
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation guest registration failed")
+        return _error("accommodation_registration_unavailable", "Guest registration could not be completed.", 503)
+
+
+@mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/check-in")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_self_checkin(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.transition_stay(
+            _native_accommodation_user(),
+            booking_reference,
+            action="check_in",
+            ip_address=request.remote_addr,
+            user_agent=request.headers.get("User-Agent"),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation guest self check-in failed")
+        return _error("accommodation_checkin_unavailable", "Check-in could not be completed.", 503)
+
+
+@mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/check-out")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_self_checkout(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.transition_stay(
+            _native_accommodation_user(),
+            booking_reference,
+            action="check_out",
+            ip_address=request.remote_addr,
+            user_agent=request.headers.get("User-Agent"),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation guest self check-out failed")
+        return _error("accommodation_checkout_unavailable", "Check-out could not be completed.", 503)
+
+
+@mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/special-requests")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_special_request(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.add_special_request(
+            _native_accommodation_user(),
+            booking_reference,
+            request.get_json(silent=True) or {},
+        )
+        return jsonify({"success": True, "data": result}), 201
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation special request failed")
+        return _error("accommodation_special_request_unavailable", "Your request could not be submitted.", 503)
+
+
+@mobile_api_bp.get("/accommodation/bookings/<string:booking_reference>/guest-pass")
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_accommodation_guest_pass(booking_reference):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+    from app.accommodation.services.native_booking_service import NativeAccommodationError
+    try:
+        result = MobileAccommodationGuestService.get_guest_pass(
+            _native_accommodation_user(), booking_reference
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeAccommodationError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native accommodation guest pass failed")
+        return _error("accommodation_guest_pass_unavailable", "Your guest pass could not be loaded.", 503)
 
 
 @mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/cancel")
