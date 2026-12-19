@@ -886,7 +886,7 @@ def _create_presigned_kyc_media(app, user, *, uploader=None):
             entity_id=attached_user.public_id,
             uploaded_by=attached_uploader.id,
             media_type="document",
-            storage_key=f"kyc/{uuid.UUID(attached_user.public_id).hex}/raw/evidence.pdf",
+            storage_key=f"kyc/{uuid.UUID(attached_user.public_id).hex}/staging/evidence.pdf",
             storage_backend="s3",
             original_filename="evidence.pdf",
             file_size=23,
@@ -904,12 +904,17 @@ class _FakeObjectStorage:
     def __init__(self, payload=b"private evidence"):
         self.payload = payload
         self.deleted = []
+        self.promoted = []
 
     def exists(self, _key):
         return True
 
     def get_raw(self, _key):
         return io.BytesIO(self.payload)
+
+    def promote_upload(self, staging_key, final_key, content_type):
+        self.promoted.append((staging_key, final_key, content_type))
+        return final_key
 
     def delete(self, key):
         self.deleted.append(key)
