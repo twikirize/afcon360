@@ -143,6 +143,19 @@ def visible_text() -> str:
     return tree_text(dump_tree())
 
 
+def require_current_dashboard_tab(home_text: str) -> None:
+    """Reject a cached embedded bundle that predates the PR's Dashboard tabs."""
+    if "Dashboard" in home_text:
+        return
+    visible_legacy_tab = "Activity" if "Activity" in home_text else "Dashboard label absent"
+    raise AssertionError(
+        "Stale embedded JavaScript bundle detected before the authenticated journey: "
+        "the PR requires a visible Dashboard tab, but the launched APK shows "
+        f"{visible_legacy_tab}. The current-source E2E APK must be rebuilt or its "
+        "compatible update loaded; refusing to continue with positional tab taps."
+    )
+
+
 def resumed_activity_from_dump(activity_dump: str) -> str:
     """Return Android's currently resumed Activity across old and new API formats."""
     lines = activity_dump.splitlines()
@@ -669,24 +682,31 @@ def tap_text(
             # no clickable ancestor detected (common with React Native tab bars).
             # Calculate tap coordinates based on tab label and screen width.
             if allow_tab_bar:
-                tab_order = ["Home", "Dashboard", "Explore", "Wallet", "Account"]
-                if value in tab_order:
-                    tab_index = tab_order.index(value)
-                    # Each tab is 1/5 of screen width; tap center of tab.
-                    tab_center_x = int(screen_width * (tab_index + 0.5) / len(tab_order))
-                    tab_center_y = int((tab_bar_top_y + system_navigation_top_y) / 2)
-                    print(
-                        "ANDROID_TAP_TARGET (tab bar fallback): "
-                        + json.dumps({
-                            "label": value,
-                            "tab_index": tab_index,
-                            "center": [tab_center_x, tab_center_y],
-                        }, sort_keys=True),
-                        flush=True,
-                    )
-                    run_adb("shell", "input", "tap", str(tab_center_x), str(tab_center_y))
-                    time.sleep(0.7)
-                    return
+                if value == "Dashboard" and not matches:
+                    # Never map a missing Dashboard label onto the old Activity
+                    # slot by position: that hides a stale embedded JS/OTA failure.
+                    last_diagnostics = [
+                        "Dashboard tab label is absent; refusing positional fallback because it could tap the legacy Activity tab from a stale embedded bundle"
+                    ]
+                else:
+                    tab_order = ["Home", "Dashboard", "Explore", "Wallet", "Account"]
+                    if value in tab_order:
+                        tab_index = tab_order.index(value)
+                        # Each tab is 1/5 of screen width; tap center of tab.
+                        tab_center_x = int(screen_width * (tab_index + 0.5) / len(tab_order))
+                        tab_center_y = int((tab_bar_top_y + system_navigation_top_y) / 2)
+                        print(
+                            "ANDROID_TAP_TARGET (tab bar fallback): "
+                            + json.dumps({
+                                "label": value,
+                                "tab_index": tab_index,
+                                "center": [tab_center_x, tab_center_y],
+                            }, sort_keys=True),
+                            flush=True,
+                        )
+                        run_adb("shell", "input", "tap", str(tab_center_x), str(tab_center_y))
+                        time.sleep(0.7)
+                        return
 
             last_diagnostics = [
                 f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
@@ -1544,7 +1564,13 @@ def main() -> None:
     # journey answers that sheet on screen; see resolve_android_location_prompt.
     run_adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
-    wait_for_text("Make every", "THE WORLD, OPEN TO YOU", timeout=45, label="signed-out curated Pamoja Home")
+    initial_home_text = wait_for_text(
+        "Make every",
+        "THE WORLD, OPEN TO YOU",
+        timeout=45,
+        label="signed-out curated Pamoja Home",
+    )
+    require_current_dashboard_tab(initial_home_text)
 
     # A signed-out user can browse the public Wallet page. Authentication is
     # deliberately requested from the Account tab, not forced at app launch.

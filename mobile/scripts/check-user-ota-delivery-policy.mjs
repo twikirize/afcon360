@@ -15,6 +15,10 @@ const appConfig = fs.readFileSync(
   path.join(mobileRoot, "apps/user/app.config.ts"),
   "utf8"
 );
+const journeySource = fs.readFileSync(
+  path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
+  "utf8"
+);
 
 const channelEnvLine = "AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}";
 
@@ -33,8 +37,12 @@ const checks = [
     "Pull requests must use the native-fingerprint cache decision instead of forcing an APK build."
   ],
   [
-    workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"),
-    "The APK cache key must include both the isolated E2E channel and native fingerprint."
+    workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT-js-$JS_FINGERPRINT") &&
+      workflow.includes("js_fingerprint=$JS_FINGERPRINT") &&
+      workflow.includes("js_bundle_fingerprint=$USER_APK_JS_FINGERPRINT") &&
+      workflow.includes('CACHED_JS_FINGERPRINT') &&
+      workflow.includes('!= "$USER_APK_JS_FINGERPRINT"'),
+    "The APK cache key and metadata must include the embedded JS source fingerprint so JS-only changes cannot reuse a stale tab tree."
   ],
   [
     workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
@@ -72,6 +80,11 @@ const checks = [
     workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
       workflow.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease"),
     "The disposable APK build must be conditional on the compatible APK cache being unavailable."
+  ],
+  [
+    journeySource.includes("require_current_dashboard_tab(initial_home_text)") &&
+      journeySource.includes("refusing positional fallback because it could tap the legacy Activity tab"),
+    "The authenticated journey must reject a stale embedded Activity bundle before any Dashboard coordinate fallback."
   ],
   [
     workflow.includes("group: afcon360-user-mobile-" + "$" + "{{ github.event.pull_request.number || github.ref }}") &&

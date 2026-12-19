@@ -51,6 +51,48 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class DashboardBundleGateTests(unittest.TestCase):
+    def test_current_pr_bundle_must_expose_dashboard_tab(self) -> None:
+        journey.require_current_dashboard_tab(
+            "THE WORLD, OPEN TO YOU\\nDashboard\\nExplore\\nWallet\\nAccount"
+        )
+
+    def test_stale_embedded_activity_bundle_is_rejected(self) -> None:
+        with self.assertRaisesRegex(
+            AssertionError,
+            "Stale embedded JavaScript bundle detected.*Activity",
+        ):
+            journey.require_current_dashboard_tab(
+                "THE WORLD, OPEN TO YOU\\nHome\\nActivity\\nExplore\\nWallet\\nAccount"
+            )
+
+    def test_missing_dashboard_never_uses_old_activity_tab_position(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.View" content-desc="Home" clickable="true" '
+            'enabled="true" bounds="[95,2180][231,2295]" />'
+            '<node class="android.view.View" content-desc="Activity" clickable="true" '
+            'enabled="true" bounds="[294,2180][446,2295]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(journey, "run_adb", return_value="Physical size: 1080x2400") as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                AssertionError,
+                "Dashboard tab label is absent; refusing positional fallback",
+            ):
+                journey.tap_text("Dashboard", timeout=1, allow_tab_bar=True)
+
+        self.assertFalse(
+            any(call.args[1:3] == ("input", "tap") for call in adb.call_args_list),
+            "A missing Dashboard label must never tap the legacy Activity slot by coordinates.",
+        )
+
+
 class LauncherAnrRecoveryTests(unittest.TestCase):
     def test_resumed_activity_parser_supports_current_android_format(self) -> None:
         dump = (
