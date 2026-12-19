@@ -1668,6 +1668,16 @@ def staff_identity_correction_evidence(case_id, media_id):
     ):
         abort(404)
 
+    _log_identity_correction(
+        "evidence_access_authorized",
+        case_id,
+        actor,
+        {
+            "media_id": media.public_id,
+            "target_public_id": case["target_user"].public_id,
+        },
+    )
+
     backend = get_storage_backend()
     if current_app.config.get("STORAGE_TYPE") == "local":
         try:
