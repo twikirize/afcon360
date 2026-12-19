@@ -521,10 +521,6 @@ class EventPaymentService:
                 if reused is not None:
                     return reused
 
-            balance = wallet_service.ledger_repo.get_balance(account.id, currency)
-            if balance < amount:
-                return {"success": False, "error": "Insufficient wallet balance"}
-
             payment_reference = (
                 f"WALLET-{uuid.uuid4().hex[:12].upper()}"
                 if not wallet_client_request_id
@@ -537,6 +533,35 @@ class EventPaymentService:
             }
             if wallet_client_request_id:
                 wallet_metadata["purchase_payload_fingerprint"] = purchase_payload_fingerprint
+
+                # Reserve the owner-scoped key in Wallet's existing UNIQUE
+                # client_request_id ledger before balance checks. A failed
+                # attempt therefore still binds the key to this exact payload,
+                # while WalletService.withdraw later reuses the same row under
+                # its account lock to perform the atomic debit.
+                from app.wallet.models.transaction import TransactionType
+                reserved = wallet_service.tx_repo.get_or_create(
+                    client_request_id=client_request_id,
+                    tx_type=TransactionType.WITHDRAW,
+                    amount=amount,
+                    currency=currency,
+                    user_id=int(user_id),
+                    metadata=wallet_metadata,
+                )
+                db.session.commit()
+                reserved_result = existing_native_result(reserved)
+                if reserved_result is not None:
+                    return reserved_result
+
+            balance = wallet_service.ledger_repo.get_balance(account.id, currency)
+            if balance < amount:
+                if wallet_client_request_id:
+                    reserved = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
+                    if reserved is not None:
+                        from app.wallet.models.transaction import TransactionStatus
+                        reserved.status = TransactionStatus.FAILED
+                        db.session.commit()
+                return {"success": False, "error": "Insufficient wallet balance"}
 
             AuditService.financial(
                 transaction_id=audit_transaction_id,
