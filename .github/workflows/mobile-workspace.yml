@@ -937,7 +937,7 @@ jobs:
           USER_APK_CACHE_MATCHED_KEY: ${{ steps.user-apk-cache.outputs.cache-matched-key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
-          # Only an explicit operator override can bypass the native-fingerprint cache decision.
+          # Default: honor native-fingerprint cache reuse. This Stays-only PR exception builds a disposable APK from current source because its E2E OTA publisher is disabled.
           FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/native-user-accommodation-parity-20261218') }}
         run: |
           set -euo pipefail
