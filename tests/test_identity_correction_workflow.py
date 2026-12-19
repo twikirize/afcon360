@@ -429,6 +429,15 @@ def test_verified_profile_without_a_captured_name_cannot_use_generic_completion(
     assert response.status_code == 302
     assert response.headers["Location"].endswith("/profile/identity-corrections")
 
+    # A stale incomplete-session banner must still identify this as a verified
+    # profile and offer the appeal entry point, even when the name is blank-looking.
+    with client.session_transaction() as user_session:
+        user_session["profile_incomplete"] = True
+    banner_response = client.get("/profile/edit")
+    assert banner_response.status_code == 200
+    assert b"Your verified identity is protected." in banner_response.data
+    assert b"Review / Request Correction" in banner_response.data
+
     with app.app_context():
         profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
         assert profile.full_name == " "
