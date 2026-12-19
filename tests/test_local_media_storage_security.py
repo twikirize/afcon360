@@ -11,14 +11,20 @@ from tests.conftest import _login_client
 
 @pytest.fixture
 def local_backend(app, tmp_path):
+    media_root = tmp_path / "media"
     with app.app_context():
-        media_root = tmp_path / "media"
         app.config.update(
             MEDIA_LOCAL_PATH=str(media_root),
             MEDIA_LOCAL_URL_PREFIX="/api/media/files",
             STORAGE_TYPE="local",
         )
-        yield LocalStorageBackend(), media_root
+        backend = LocalStorageBackend()
+
+    # Do not hold an application context across HTTP requests. Flask-Login
+    # caches current_user on app-context g; retaining this context would let
+    # the anonymous file request leak into the subsequent authenticated
+    # owner request and make the security test fail with a false 401.
+    yield backend, media_root
 
 
 def test_media_storage_key_builder_accepts_only_canonical_namespace(app):
