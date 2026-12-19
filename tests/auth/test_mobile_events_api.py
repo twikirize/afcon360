@@ -78,7 +78,6 @@ def test_native_free_ticket_registration_uses_bearer_user_and_signed_ticket(clie
         return {
             "registration_reference": "ER-AFCONFEST-0000903",
             "ticket_number": "TKT-AFCONFEST-0000903",
-            "qr_code": "data:image/png;base64,AA==",
             "status": "confirmed",
             "payment_status": "free",
         }
@@ -95,6 +94,7 @@ def test_native_free_ticket_registration_uses_bearer_user_and_signed_ticket(clie
     assert captured["event_public_id"] == "event-public-903"
     assert captured["ticket_token"] == "signed-free-ticket-903"
     assert response.get_json()["data"]["payment_status"] == "free"
+    assert "qr_code" not in response.get_json()["data"]
 
 
 def test_native_event_registration_rejects_missing_ticket_selection(client, monkeypatch):
@@ -209,3 +209,63 @@ def test_native_event_service_rejects_paid_tickets_before_payment_processing(mon
 
     assert exc_info.value.code == "paid_ticket_checkout_unavailable"
     assert exc_info.value.status_code == 409
+
+
+def test_native_event_access_pass_is_owner_scoped_and_never_cacheable(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+
+    user = SimpleNamespace(id=908, public_id="native-event-user-908")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    def access_pass(owner, reference):
+        captured["owner"] = owner
+        captured["reference"] = reference
+        return {
+            "registration_reference": reference,
+            "ticket_number": "TKT-EVENT-908",
+            "status": "valid",
+            "qr_code": "data:image/png;base64,AA==",
+        }
+
+    monkeypatch.setattr(NativeEventService, "get_access_pass", access_pass)
+    response = client.get(
+        "/api/mobile/v1/events/registrations/ER-EVENT-908/access-pass",
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert captured["owner"] is user
+    assert captured["reference"] == "ER-EVENT-908"
+    assert response.get_json()["data"]["status"] == "valid"
+    assert "no-store" in response.headers["Cache-Control"]
+    assert response.headers["Vary"] == "Authorization"
+
+
+def test_native_event_cancellation_is_owner_scoped(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+
+    user = SimpleNamespace(id=909, public_id="native-event-user-909")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    def cancel(owner, reference):
+        captured["owner"] = owner
+        captured["reference"] = reference
+        return {
+            "registration_reference": reference,
+            "status": "cancelled",
+            "refund_status": "not_applicable",
+            "message": "Your free ticket registration has been cancelled.",
+        }
+
+    monkeypatch.setattr(NativeEventService, "cancel_registration", cancel)
+    response = client.post(
+        "/api/mobile/v1/events/registrations/ER-EVENT-909/cancel",
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert captured["owner"] is user
+    assert captured["reference"] == "ER-EVENT-909"
+    assert response.get_json()["data"]["refund_status"] == "not_applicable"
