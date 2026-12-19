@@ -610,8 +610,13 @@ class NativeEventService:
             )
 
         event = db.session.get(EventService._get_event_model_class(), registration.event_id)
-        if event is None or bool(getattr(event, "is_deleted", False)):
-            raise NativeEventError("access_pass_unavailable", "The event is no longer available.", 409)
+        event_status = str(getattr(getattr(event, "status", None), "value", getattr(event, "status", ""))).lower()
+        if (
+            event is None
+            or bool(getattr(event, "is_deleted", False))
+            or event_status not in {"published", "active"}
+        ):
+            raise NativeEventError("access_pass_unavailable", "The event is no longer available for entry.", 409)
 
         from app.events.constants import EventStatus
         event_status = str(getattr(event, "status", "") or "").lower()
@@ -631,7 +636,8 @@ class NativeEventService:
                 503,
             ) from exc
 
-        if event.end_date and today > event.end_date:
+        last_event_day = event.end_date or event.start_date
+        if last_event_day and today > last_event_day:
             raise NativeEventError(
                 "access_pass_expired",
                 "This event has ended; its entry pass is no longer available.",
@@ -716,7 +722,13 @@ class NativeEventService:
             db.session.rollback()
             raise
 
-        EventService.invalidate_registration_availability(event)
+        try:
+            EventService.invalidate_registration_availability(event)
+        except Exception:
+            current_app.logger.warning(
+                "Could not invalidate event availability cache after native ticket cancellation",
+                exc_info=True,
+            )
         return {
             "registration_reference": registration.registration_ref,
             "status": "cancelled",
