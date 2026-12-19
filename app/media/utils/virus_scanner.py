@@ -21,16 +21,6 @@ class VirusScanner:
     No silent fallback to weak signature checks.
     """
 
-    # Known malicious patterns (basic signature check) - ONLY used for logging/alerting
-    # EICAR standard test file (68 bytes)
-    MALICIOUS_SIGNATURES = [
-        b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*",
-        b'<script',
-        b'<?php',
-        b'<%eval',
-        b'<%execute',
-    ]
-
     @classmethod
     def is_clamav_daemon_responding(cls) -> bool:
         """
@@ -91,14 +81,20 @@ class VirusScanner:
         """
         tmp_path = None
         try:
-            # Sanitize extension: only allow alphanumeric + dot, max 10 chars
-            ext = os.path.splitext(filename)[1]
-            safe_ext = "".join(c for c in ext if c.isalnum() or c == ".")[:10]
+            # Keep user-controlled filename data out of the temp path. The
+            # extension is optional metadata for the scanner, not authority.
+            ext = os.path.splitext(filename or "")[1]
+            allowed_extension_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789."
+            safe_ext = "".join(c for c in ext if c in allowed_extension_chars)[:10]
 
             with tempfile.NamedTemporaryFile(delete=False, suffix=safe_ext) as tmp:
                 tmp_path = tmp.name
                 file_obj.seek(0)
-                tmp.write(file_obj.read())
+                while True:
+                    chunk = file_obj.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    tmp.write(chunk)
 
             file_obj.seek(0)
 
@@ -118,5 +114,10 @@ class VirusScanner:
             if tmp_path:
                 try:
                     os.unlink(tmp_path)
-                except OSError:
+                except FileNotFoundError:
                     pass
+                except OSError as cleanup_error:
+                    logger.exception("Failed to remove temporary ClamAV scan file")
+                    raise RuntimeError(
+                        "Temporary virus-scan file cleanup failed; upload rejected."
+                    ) from cleanup_error
