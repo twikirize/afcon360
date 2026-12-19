@@ -517,6 +517,7 @@ class MobileAccommodationGuestService:
                 age=age,
                 date_of_birth=date_of_birth,
                 nationality=fields["nationality"],
+                guest_user_id=int(user.id) if str(data.get("relationship_type") or "adult").strip().lower() == "primary" else None,
             )
         except ValueError as exc:
             raise NativeAccommodationError("registration_not_created", str(exc), 409) from exc
