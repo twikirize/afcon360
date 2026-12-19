@@ -345,6 +345,27 @@ class NativeEventService:
             )
 
         if normalized_attendees:
+            # Serialise free group submissions for this event while checking
+            # and creating the group. The event row exists even when no row
+            # yet exists for a new group UUID, so locking it closes the
+            # concurrent same-key "both saw no registrations" race without a
+            # new schema object or weakening the existing inventory locks.
+            from app.events.models import Event
+            from app.events.constants import EventStatus
+
+            locked_event = Event.query.filter_by(
+                id=int(event.id),
+                status=EventStatus.PUBLISHED.value,
+                is_deleted=False,
+            ).with_for_update().first()
+            if locked_event is None:
+                raise NativeEventError(
+                    "event_unavailable",
+                    "This event is no longer accepting registrations.",
+                    409,
+                )
+            event = locked_event
+
             # Make a repeated request with the same group key idempotent. It
             # may return only the exact group already created by this booker;
             # conflicting reuse must not silently mix attendees or ticket types.
