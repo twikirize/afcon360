@@ -711,3 +711,48 @@ def test_native_free_group_registration_rejects_non_list_attendees(client, monke
 
     assert response.status_code == 400
     assert response.get_json()["code"] == "invalid_group_attendees"
+
+
+def test_native_access_pass_rejects_ticket_for_cancelled_event(monkeypatch):
+    from datetime import date
+    from app.extensions import db
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventError, NativeEventService
+
+    registration = SimpleNamespace(
+        event_id=9160,
+        status="confirmed",
+        payment_status="free",
+        registration_ref="ER-CANCELLED-EVENT-916",
+        ticket_number="TKT-CANCELLED-EVENT-916",
+        qr_token="still-stored-but-not-valid",
+    )
+
+    class FakeQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def filter(self, *_args):
+            return self
+
+        def first(self):
+            return registration
+
+    event = SimpleNamespace(
+        public_id="event-public-916",
+        status="cancelled",
+        is_deleted=False,
+        end_date=date(2026, 12, 24),
+        local_today=lambda: date(2026, 12, 19),
+    )
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery())
+    monkeypatch.setattr(db.session, "get", lambda _model, _identity: event)
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.get_access_pass(
+            SimpleNamespace(id=916),
+            "ER-CANCELLED-EVENT-916",
+        )
+
+    assert exc_info.value.code == "access_pass_unavailable"
+    assert exc_info.value.status_code == 409
