@@ -657,20 +657,19 @@ class NativeEventService:
             )
 
         event = db.session.get(EventService._get_event_model_class(), registration.event_id)
-        event_status = str(getattr(getattr(event, "status", None), "value", getattr(event, "status", ""))).lower()
+        from app.events.constants import EventStatus
+
+        raw_event_status = getattr(event, "status", None)
+        event_status = str(getattr(raw_event_status, "value", raw_event_status) or "").lower()
+        published_status = str(EventStatus.PUBLISHED.value).lower()
         if (
             event is None
             or bool(getattr(event, "is_deleted", False))
-            or event_status not in {"published", "active"}
+            or event_status != published_status
         ):
-            raise NativeEventError("access_pass_unavailable", "The event is no longer available for entry.", 409)
-
-        from app.events.constants import EventStatus
-        event_status = str(getattr(event, "status", "") or "").lower()
-        if event_status != EventStatus.PUBLISHED.value:
             raise NativeEventError(
                 "access_pass_unavailable",
-                "This event is paused, cancelled, or otherwise not accepting entry passes.",
+                "The event is no longer available for entry.",
                 409,
             )
 
