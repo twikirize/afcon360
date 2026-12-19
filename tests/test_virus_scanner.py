@@ -268,8 +268,8 @@ class TestVirusScannerExtensionSanitization:
                     pass
 
     @patch('app.media.utils.virus_scanner.VirusScanner.is_clamav_daemon_responding', return_value=False)
-    def test_temp_extension_is_ascii_and_path_safe(self, mock_responding):
-        """Non-ASCII/control characters in a supplied name cannot enter temp suffix."""
+    def test_temp_suffix_is_constant_and_ignores_untrusted_filename(self, mock_responding):
+        """A user-controlled filename must not contribute any part of the temp path."""
         import tempfile
 
         original_named_temp = tempfile.NamedTemporaryFile
@@ -279,12 +279,14 @@ class TestVirusScannerExtensionSanitization:
             suffixes.append(kwargs.get("suffix"))
             return original_named_temp(*args, **kwargs)
 
-        with patch('tempfile.NamedTemporaryFile', side_effect=tracking_temp):
+        with patch("tempfile.NamedTemporaryFile", side_effect=tracking_temp):
             with pytest.raises(RuntimeError, match="daemon not available"):
-                VirusScanner.scan(BytesIO(b"test"), "../../upload." + chr(0x202E) + "pdf")
+                VirusScanner.scan(
+                    BytesIO(b"test"),
+                    "../../upload." + chr(0x202E) + "pdf",
+                )
 
-        assert suffixes == [".pdf"]
-
+        assert suffixes == [".upload"]
 
 
     def test_scan_supports_non_seekable_object_storage_stream(self, monkeypatch):
