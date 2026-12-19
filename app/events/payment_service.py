@@ -44,8 +44,6 @@ class EventPaymentService:
         group_label: Optional[str] = None,
         unit_price_override: Optional[Decimal] = None,
         idempotency_key: Optional[str] = None,
-        wallet_client_request_id: Optional[str] = None,
-        purchase_payload_fingerprint: Optional[str] = None,
     ) -> Dict:
         """
         Process ticket purchase with payment integration.
@@ -200,12 +198,7 @@ class EventPaymentService:
 
                 if payment_method == "wallet":
                     payment_result = self._process_wallet_payment(
-                        user_id,
-                        total_price,
-                        event.currency,
-                        audit_transaction_id,
-                        wallet_client_request_id=wallet_client_request_id,
-                        purchase_payload_fingerprint=purchase_payload_fingerprint,
+                        user_id, total_price, event.currency, audit_transaction_id
                     )
                 elif payment_method == "mobile_money":
                     if not mobile_money_operator or not mobile_money_phone:
@@ -219,48 +212,6 @@ class EventPaymentService:
 
             if not payment_result.get("success"):
                 return payment_result
-
-            # A second concurrent native request can reach this point after
-            # the first request completed the Wallet debit but before its
-            # registration commit became visible. It must never reserve a
-            # second seat or create a second registration. Return the existing
-            # confirmed registration if it is already committed; otherwise
-            # expose reconciliation-required and let the first request finish.
-            if wallet_client_request_id and payment_result.get("already_processed"):
-                from app.events.models import EventRegistration
-
-                existing_rows = EventRegistration.query.filter_by(
-                    event_id=event_id,
-                    booked_by_user_id=int(user_id),
-                    group_booking_id=group_booking_id,
-                ).order_by(EventRegistration.group_index.asc()).all()
-                confirmed_rows = [
-                    row for row in existing_rows
-                    if int(row.ticket_type_id) == int(ticket_type_id)
-                    and str(row.status or "").lower() == "confirmed"
-                    and str(row.payment_status or "").lower() == "paid"
-                ]
-                if len(confirmed_rows) == expected_registrations:
-                    return {
-                        "success": True,
-                        "already_processed": True,
-                        "payment_reference": payment_result.get("payment_reference"),
-                        "audit_transaction_id": audit_transaction_id,
-                        "amount": float(total_price),
-                        "currency": str(event.currency or "USD").upper(),
-                        "registrations": [
-                            {"registration_ref": row.registration_ref}
-                            for row in confirmed_rows
-                        ],
-                    }
-                return {
-                    "success": False,
-                    "code": "purchase_reconciliation_required",
-                    "error": (
-                        "This purchase key already has a completed Wallet debit, "
-                        "but its ticket registration is not yet confirmed. Do not pay again."
-                    ),
-                }
 
             # Atomic capacity reservation BEFORE creating registrations so we
             # never oversell. Mirrors the reserve-then-pay invariant; on
@@ -479,133 +430,19 @@ class EventPaymentService:
         audit_transaction_id: str,
         payment_method: str = "wallet",
         payment_provider: str = "afcon360_wallet",
-        wallet_client_request_id: Optional[str] = None,
-        purchase_payload_fingerprint: Optional[str] = None,
     ) -> Dict:
-        """Process Wallet payment, with DB-enforced native purchase idempotency.
-
-        Native Events supplies a client_request_id derived only from the
-        authenticated owner and purchase-intent key. The immutable Wallet
-        transaction stores a fingerprint of the full server-derived payload.
-        This makes concurrent/retried requests share one unique debit while
-        rejecting reuse of that key for a different ticket/amount/event.
-        Ordinary PWA callers retain the existing reference-based behavior.
-        """
-        import hashlib
-
+        """Process payment using wallet system."""
         try:
             wallet_service = WalletService()
             account = wallet_service.account_repo.get_by_user_id(user_id, currency)
             if not account:
                 return {"success": False, "error": f"No wallet found for {currency}"}
 
-            client_request_id = (
-                wallet_client_request_id
-                or f"EVT-PAY-{audit_transaction_id}-{user_id}"
-            )
-            if wallet_client_request_id and not purchase_payload_fingerprint:
-                return {
-                    "success": False,
-                    "code": "idempotency_payload_required",
-                    "error": "A purchase payload fingerprint is required for native payment retries.",
-                }
-
-            def existing_native_result(transaction, *, retry_pending=False):
-                if transaction is None or not wallet_client_request_id:
-                    return None
-                metadata = transaction.tx_metadata or {}
-                if (
-                    int(transaction.user_id or 0) != int(user_id)
-                    or Decimal(str(transaction.amount)) != Decimal(str(amount))
-                    or str(transaction.currency or "").upper() != str(currency).upper()
-                    or metadata.get("purchase_payload_fingerprint") != purchase_payload_fingerprint
-                ):
-                    return {
-                        "success": False,
-                        "code": "idempotency_key_conflict",
-                        "error": "This purchase key was already used for a different event, ticket, amount, or payment intent.",
-                    }
-
-                transaction_status = str(
-                    getattr(transaction.status, "value", transaction.status) or ""
-                ).lower()
-                payment_reference = metadata.get("payment_reference") or metadata.get("reference") or (
-                    f"WALLET-{str(transaction.id).replace('-', '')[:12].upper()}"
-                )
-                if transaction_status == "completed":
-                    return {
-                        "success": True,
-                        "payment_reference": payment_reference,
-                        "amount": float(amount),
-                        "already_processed": True,
-                    }
-                if transaction_status == "pending":
-                    if retry_pending:
-                        return None
-                    return {
-                        "success": False,
-                        "code": "purchase_pending",
-                        "status": "pending",
-                        "error": "This Wallet payment is still being finalised. Check its status before trying another payment.",
-                    }
-                if transaction_status == "cancelled":
-                    return {
-                        "success": False,
-                        "code": "purchase_key_closed",
-                        "error": "This purchase intent has been closed. Start a new purchase with a new key.",
-                    }
-                # A failed Wallet transaction can safely be retried with the
-                # same key: WalletService performs the debit atomically and
-                # the same unique transaction row is reused.
-                return None
-
-            if wallet_client_request_id:
-                existing = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
-                reused = existing_native_result(existing, retry_pending=True)
-                if reused is not None:
-                    return reused
-
-            payment_reference = (
-                f"WALLET-{uuid.uuid4().hex[:12].upper()}"
-                if not wallet_client_request_id
-                else f"WALLET-{hashlib.sha256(wallet_client_request_id.encode('utf-8')).hexdigest()[:12].upper()}"
-            )
-            wallet_metadata = {
-                "event_ticket_purchase": True,
-                "reference": payment_reference,
-                "audit_transaction_id": audit_transaction_id,
-            }
-            if wallet_client_request_id:
-                wallet_metadata["purchase_payload_fingerprint"] = purchase_payload_fingerprint
-
-                # Reserve the owner-scoped key in Wallet's existing UNIQUE
-                # client_request_id ledger before balance checks. A failed
-                # attempt therefore still binds the key to this exact payload,
-                # while WalletService.withdraw later reuses the same row under
-                # its account lock to perform the atomic debit.
-                from app.wallet.models.transaction import TransactionType
-                reserved = wallet_service.tx_repo.get_or_create(
-                    client_request_id=client_request_id,
-                    tx_type=TransactionType.WITHDRAW,
-                    amount=amount,
-                    currency=currency,
-                    user_id=int(user_id),
-                    metadata=wallet_metadata,
-                )
-                db.session.commit()
-                reserved_result = existing_native_result(reserved, retry_pending=True)
-                if reserved_result is not None:
-                    return reserved_result
-
             balance = wallet_service.ledger_repo.get_balance(account.id, currency)
             if balance < amount:
-                if wallet_client_request_id:
-                    reserved = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
-                    if reserved is not None:
-                        from app.wallet.models.transaction import TransactionStatus
-                        reserved.status = TransactionStatus.FAILED
-                        db.session.commit()
                 return {"success": False, "error": "Insufficient wallet balance"}
+
+            payment_reference = f"WALLET-{uuid.uuid4().hex[:12].upper()}"
 
             AuditService.financial(
                 transaction_id=audit_transaction_id,
@@ -621,79 +458,20 @@ class EventPaymentService:
                 user_agent=request.user_agent.string if request else None,
                 metadata={
                     "payment_reference": payment_reference,
-                    "purpose": "event_ticket_purchase",
-                },
+                    "purpose": "event_ticket_purchase"
+                }
             )
 
-            try:
-                debit_result = wallet_service.withdraw(
-                    account_id=str(account.id),
-                    amount=amount,
-                    currency=currency,
-                    client_request_id=client_request_id,
-                    payment_method=payment_method,
-                    payment_provider=payment_provider,
-                    metadata=wallet_metadata,
-                )
-            except Exception as exc:
-                debit_result = {"status": "failed", "error": str(exc)}
-
-            # Re-read after the account-row lock and unique client_request_id
-            # have resolved any concurrent request using the same intent.
-            if wallet_client_request_id:
-                existing_after = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
-                if (
-                    existing_after is not None
-                    and str(getattr(existing_after.status, "value", existing_after.status)).lower() == "pending"
-                    and debit_result.get("status") != "success"
-                ):
-                    from app.wallet.models.transaction import TransactionStatus
-                    existing_after.status = TransactionStatus.FAILED
-                    db.session.commit()
-                    existing_after = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
-                reused_after = existing_native_result(existing_after)
-                if reused_after is not None:
-                    if reused_after.get("success"):
-                        # The post-debit lookup confirms that the durable
-                        # transaction is completed. Preserve WalletService's
-                        # own result to distinguish the first debit from a
-                        # concurrent/replayed request that found it already
-                        # completed before entering withdraw().
-                        reused_after["already_processed"] = bool(
-                            debit_result.get("already_processed")
-                        )
-                        new_balance = wallet_service.ledger_repo.get_balance(account.id, currency)
-                        AuditService.financial(
-                            transaction_id=audit_transaction_id,
-                            transaction_type=TransactionType.PAYMENT,
-                            amount=amount,
-                            currency=currency,
-                            status="completed",
-                            from_user_id=user_id,
-                            from_balance_before=float(balance),
-                            from_balance_after=float(new_balance),
-                            payment_method=payment_method,
-                            payment_provider=payment_provider,
-                            ip_address=request.remote_addr if request else None,
-                            user_agent=request.user_agent.string if request else None,
-                            metadata={"payment_reference": reused_after["payment_reference"]},
-                        )
-                    elif reused_after.get("code") != "purchase_pending":
-                        AuditService.financial(
-                            transaction_id=audit_transaction_id,
-                            transaction_type=TransactionType.PAYMENT,
-                            amount=amount,
-                            currency=currency,
-                            status="failed",
-                            from_user_id=user_id,
-                            from_balance_before=float(balance),
-                            payment_method=payment_method,
-                            payment_provider=payment_provider,
-                            ip_address=request.remote_addr if request else None,
-                            user_agent=request.user_agent.string if request else None,
-                            metadata={"error": reused_after.get("error")},
-                        )
-                    return reused_after
+            client_request_id = f"EVT-PAY-{audit_transaction_id}-{user_id}"
+            debit_result = wallet_service.withdraw(
+                account_id=str(account.id),
+                amount=amount,
+                currency=currency,
+                client_request_id=client_request_id,
+                payment_method=payment_method,
+                payment_provider=payment_provider,
+                metadata={"event_ticket_purchase": True, "reference": payment_reference, "audit_transaction_id": audit_transaction_id}
+            )
 
             if debit_result.get("status") != "success":
                 AuditService.financial(
@@ -708,9 +486,9 @@ class EventPaymentService:
                     payment_provider=payment_provider,
                     ip_address=request.remote_addr if request else None,
                     user_agent=request.user_agent.string if request else None,
-                    metadata={"error": debit_result.get("error")},
+                    metadata={"error": debit_result.get("error")}
                 )
-                return {"success": False, "error": debit_result.get("error") or "Wallet payment failed"}
+                return {"success": False, "error": debit_result.get("error")}
 
             new_balance = wallet_service.ledger_repo.get_balance(account.id, currency)
             AuditService.financial(
@@ -726,18 +504,17 @@ class EventPaymentService:
                 payment_provider=payment_provider,
                 ip_address=request.remote_addr if request else None,
                 user_agent=request.user_agent.string if request else None,
-                metadata={"payment_reference": payment_reference},
+                metadata={"payment_reference": payment_reference}
             )
 
             return {
                 "success": True,
                 "payment_reference": payment_reference,
-                "amount": float(amount),
-                "already_processed": bool(debit_result.get("already_processed")),
+                "amount": float(amount)
             }
 
         except Exception as e:
-            logger.error("Wallet payment error: %s", e)
+            logger.error(f"Wallet payment error: {e}")
             return {"success": False, "error": str(e)}
 
     def _process_mobile_money_payment(
