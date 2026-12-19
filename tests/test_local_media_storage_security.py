@@ -718,6 +718,15 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
 
         assert client.uploads[0][2]["ACL"] == "private"
         assert client.uploads[1][2]["ACL"] == "public-read"
+        private_item_key = (
+            f"{public_module}/{uuid.uuid4().hex}/private/raw/private-evidence.pdf"
+        )
+        backend.save(
+            io.BytesIO(b"individually private evidence"),
+            private_item_key,
+            "application/pdf",
+        )
+        assert client.uploads[2][2]["ACL"] == "private"
 
         staging_key = f"{public_module}/{uuid.uuid4().hex}/staging/scan-first.pdf"
         presigned = backend.create_presigned_upload(
@@ -734,6 +743,13 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
         assert client.copies[-1]["ACL"] == "public-read"
         assert client.copies[-1]["CopySource"]["Key"] == staging_key
         assert client.copies[-1]["Key"] == final_key
+
+        private_item_final = (
+            f"{public_module}/{uuid.uuid4().hex}/private/"
+            f"{uuid.uuid4().hex}_approved.pdf"
+        )
+        backend.promote_upload(staging_key, private_item_final, "application/pdf")
+        assert client.copies[-1]["ACL"] == "private"
 
         private_staging = f"kyc/{uuid.uuid4().hex}/staging/private.pdf"
         private_final = f"kyc/{uuid.uuid4().hex}/raw/approved.pdf"
