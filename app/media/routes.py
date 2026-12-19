@@ -940,8 +940,11 @@ def presign(module: str):
         (data.get('content_type', 'application/octet-stream') or "")
         .split(";")[0].strip().lower()
     )
+    raw_total_size = data.get('total_size', 0)
+    if isinstance(raw_total_size, bool):
+        return jsonify({'error': 'total_size must be a positive integer'}), 400
     try:
-        total_size = int(data.get('total_size', 0))
+        total_size = int(raw_total_size)
     except (TypeError, ValueError):
         return jsonify({'error': 'total_size must be a positive integer'}), 400
     category = data.get('category', 'other')
