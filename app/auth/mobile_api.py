@@ -3099,131 +3099,18 @@ def mobile_event_register_free_ticket(event_public_id):
         return _error("event_registration_unavailable", "AFCON360 could not complete this registration. Check your tickets before trying again.", 503)
 
 
-@mobile_api_bp.post("/events/<string:event_public_id>/payment-methods")
-@limiter.limit("20 per minute", key_func=get_remote_address)
-@_bearer_required("user")
-def mobile_event_payment_methods(event_public_id):
-    from app.events.native_event_service import NativeEventError, NativeEventService
-
-    data = request.get_json(silent=True) or {}
-    ticket_token = str(data.get("ticket_token") or "").strip()
-    if not ticket_token:
-        return _error("ticket_selection_required", "Select a ticket type before checking payment options.", 400)
-    try:
-        result = NativeEventService.get_paid_ticket_payment_methods(
-            _native_events_user(),
-            event_public_id=event_public_id,
-            ticket_token=ticket_token,
-        )
-        response = jsonify({"success": True, "data": result})
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        response.headers["Vary"] = "Authorization"
-        return response, 200
-    except NativeEventError as exc:
-        return _error(exc.code, exc.message, exc.status_code)
-    except Exception:
-        db.session.rollback()
-        logger.exception("Native Events payment readiness check failed")
-        return _error("payment_readiness_unavailable", "Events payment readiness could not be verified.", 503)
-
-
 @mobile_api_bp.post("/events/<string:event_public_id>/purchase")
 @limiter.limit("5 per minute", key_func=get_remote_address)
 @_bearer_required("user")
 def mobile_event_purchase_ticket(event_public_id):
-    from app.events.native_event_service import NativeEventError, NativeEventService
-
-    data = request.get_json(silent=True) or {}
-    ticket_token = str(data.get("ticket_token") or "").strip()
-    payment_method = str(data.get("payment_method") or "").strip().lower()
-    transaction_pin = data.get("transaction_pin")
-    idempotency_key = str(data.get("idempotency_key") or "").strip()
-
-    if not ticket_token:
-        return _error("ticket_selection_required", "Select a ticket type before purchasing.", 400)
-    if not idempotency_key or len(idempotency_key) > 100:
-        return _error(
-            "idempotency_key_required",
-            "Provide a unique purchase request key of no more than 100 characters.",
-            400,
-        )
-    if payment_method not in {"wallet", "mobile_money"}:
-        return _error(
-            "unsupported_payment_method",
-            "Choose Pamoja Wallet for native paid ticket purchases.",
-            400,
-        )
-    if payment_method == "mobile_money":
-        return _error(
-            "payment_method_unavailable",
-            "Only Pamoja Wallet is currently available for native paid tickets. No Mobile Money collection was started.",
-            409,
-        )
-    if not isinstance(transaction_pin, str) or not transaction_pin:
-        return _error(
-            "transaction_pin_required",
-            "Enter your Transaction PIN to authorise this Wallet payment.",
-            403,
-        )
-
-    user = _native_events_user()
-    try:
-        result = NativeEventService.purchase_paid_ticket(
-            user,
-            event_public_id=event_public_id,
-            ticket_token=ticket_token,
-            payment_method=payment_method,
-            transaction_pin=transaction_pin,
-            idempotency_key=idempotency_key,
-        )
-        response = jsonify({"success": True, "data": result})
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        response.headers["Vary"] = "Authorization"
-        return response, 200
-    except NativeEventError as exc:
-        return _error(exc.code, exc.message, exc.status_code)
-    except Exception:
-        db.session.rollback()
-        logger.exception("Native Events Wallet ticket purchase failed for user %s", getattr(user, "public_id", "unknown"))
-        return _error(
-            "ticket_purchase_unavailable",
-            "The Wallet ticket purchase could not be verified. Check purchase status before trying again.",
-            503,
-        )
-
-
-@mobile_api_bp.post("/events/<string:event_public_id>/purchase-status")
-@limiter.limit("20 per minute", key_func=get_remote_address)
-@_bearer_required("user")
-def mobile_event_purchase_status(event_public_id):
-    from app.events.native_event_service import NativeEventError, NativeEventService
-
-    data = request.get_json(silent=True) or {}
-    ticket_token = str(data.get("ticket_token") or "").strip()
-    idempotency_key = str(data.get("idempotency_key") or "").strip()
-    if not ticket_token or not idempotency_key:
-        return _error(
-            "purchase_reference_required",
-            "The ticket selection and original purchase request key are required.",
-            400,
-        )
-    try:
-        result = NativeEventService.get_paid_ticket_purchase_status(
-            _native_events_user(),
-            event_public_id=event_public_id,
-            ticket_token=ticket_token,
-            idempotency_key=idempotency_key,
-        )
-        response = jsonify({"success": True, "data": result})
-        response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        response.headers["Vary"] = "Authorization"
-        return response, 200
-    except NativeEventError as exc:
-        return _error(exc.code, exc.message, exc.status_code)
-    except Exception:
-        db.session.rollback()
-        logger.exception("Native Events purchase status lookup failed")
-        return _error("purchase_status_unavailable", "The purchase status could not be verified.", 503)
+    # Deliberately fail closed. Events may create the ticket obligation, but
+    # Wallet must own invoice checkout, PIN authorization, collection and
+    # settlement. No PIN is read here and no payment service is invoked.
+    return _error(
+        "paid_ticket_checkout_unavailable",
+        "Paid Events checkout is unavailable until Wallet-owned invoice authorization and settlement are enabled. No PIN was collected and no Wallet debit was attempted.",
+        409,
+    )
 
 
 # ---------------------------------------------------------------------------
