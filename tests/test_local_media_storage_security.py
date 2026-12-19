@@ -898,21 +898,21 @@ def test_oci_presigned_put_fallback_is_also_private(app, monkeypatch):
 def test_private_media_file_in_public_module_is_not_publicly_served(
     app, client, local_backend, test_user, test_admin
 ):
-    """Per-item privacy must be enforced even when its module is public."""
+    """Per-item privacy is enforced for anonymous, unrelated and owner accounts."""
     from app.media.models import Media
-    from tests.conftest import _login_client
 
     backend, _media_root = local_backend
     with app.app_context():
+        owner = db.session.merge(test_user)
+        uploader = db.session.merge(test_user)
+        owner_public_id = owner.public_id
         public_module = next(
             name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
             if config.get("is_public", True) and name not in {"kyc", "accommodation"}
         )
-        owner = db.session.merge(test_user)
-        uploader = db.session.merge(test_user)
         media_public_id = str(uuid.uuid4())
         media_hex = uuid.UUID(media_public_id).hex
-        entity_hex = uuid.UUID(owner.public_id).hex
+        entity_hex = uuid.UUID(owner_public_id).hex
         storage_key = (
             f"{public_module}/{entity_hex}/private/raw/"
             "private-evidence.pdf"
@@ -922,11 +922,15 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
             f"{media_hex}_original.pdf"
         )
         backend.save(io.BytesIO(b"private evidence"), storage_key, "application/pdf")
-        backend.save(io.BytesIO(b"private processed evidence"), variant_key, "application/pdf")
+        backend.save(
+            io.BytesIO(b"private processed evidence"),
+            variant_key,
+            "application/pdf",
+        )
         media = Media(
             public_id=media_public_id,
             module=public_module,
-            entity_id=owner.public_id,
+            entity_id=owner_public_id,
             uploaded_by=uploader.id,
             media_type="document",
             storage_key=storage_key,
@@ -940,26 +944,32 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
         )
         db.session.add(media)
         db.session.commit()
-        owner_public_id = owner.public_id
-        key = storage_key
+        other_public_id = db.session.merge(test_admin).public_id
 
-    anonymous_response = client.get(f"/api/media/files/{key}")
+    anonymous_response = client.get(f"/api/media/files/{storage_key}")
     assert anonymous_response.status_code == 404
 
-    _login_client(client, test_admin)
-    other_user_response = client.get(f"/api/media/files/{key}")
-    assert other_user_response.status_code == 404
+    other_client = app.test_client()
+    with other_client.session_transaction() as session:
+        session["_user_id"] = other_public_id
+        session["_fresh"] = True
+    other_response = other_client.get(f"/api/media/files/{storage_key}")
+    assert other_response.status_code == 404
 
-    _login_client(client, test_user)
-    owner_response = client.get(f"/api/media/files/{key}")
+    owner_client = app.test_client()
+    with owner_client.session_transaction() as session:
+        session["_user_id"] = owner_public_id
+        session["_fresh"] = True
+    owner_response = owner_client.get(f"/api/media/files/{storage_key}")
     assert owner_response.status_code == 200
     assert owner_response.data == b"private evidence"
     assert owner_response.headers.get("Cache-Control") == "private, no-store"
 
-    variant_response = client.get(f"/api/media/files/{variant_key}")
+    variant_response = owner_client.get(f"/api/media/files/{variant_key}")
     assert variant_response.status_code == 200
     assert variant_response.data == b"private processed evidence"
     assert variant_response.headers.get("Cache-Control") == "private, no-store"
+
 
 
 def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
