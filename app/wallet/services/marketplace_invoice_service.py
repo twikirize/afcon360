@@ -167,25 +167,41 @@ class MarketplaceInvoiceService:
             return True
 
     @staticmethod
-    def _get_transport_escrow_account(currency: str):
-        """Resolve a configured Transport escrow account; never create one at checkout."""
+    def _get_service_escrow_account(service_code: str, currency: str):
+        """Resolve an explicitly configured service escrow; never create one at checkout."""
         from app.wallet.models.ledger import AccountModel, AccountType
 
+        code = str(service_code or "").strip().lower()
+        supported_services = {"transport", "accommodation", "events", "tourism"}
+        if code not in supported_services:
+            raise MarketplaceInvoiceError(
+                "service_escrow_unsupported",
+                "Wallet marketplace settlement is not configured for this service.",
+            )
+
+        normalized_currency = _currency(currency)
         account = AccountModel.query.filter(
             AccountModel.platform_account.is_(True),
             AccountModel.owner_type == "platform",
             AccountModel.account_type == AccountType.ESCROW.value,
-            AccountModel.currency == currency,
+            AccountModel.currency == normalized_currency,
             AccountModel.status == "active",
             AccountModel.is_frozen.is_(False),
-            AccountModel.extra_data.contains({"service_type": "transport"}),
+            AccountModel.extra_data.contains({"service_type": code}),
         ).first()
         if account is None:
             raise MarketplaceInvoiceError(
-                "transport_escrow_unavailable",
-                "Transport Wallet escrow is not configured for this currency. Payment remains pending.",
+                "service_escrow_unavailable",
+                f"Wallet {code} escrow is not configured for {normalized_currency}. Payment remains pending.",
             )
         return account
+
+    @staticmethod
+    def _get_transport_escrow_account(currency: str):
+        """Backward-compatible Transport escrow resolver."""
+        return MarketplaceInvoiceService._get_service_escrow_account(
+            "transport", currency
+        )
 
     @classmethod
     def list_available_methods(
@@ -239,23 +255,30 @@ class MarketplaceInvoiceService:
                     payer_user_id, normalized_currency
                 ):
                     continue
-                if method_id == "wallet" and cls._wallet_requires_transaction_pin(
-                    payer_user_id
-                ):
-                    # There is no rider pre-authorization UI for an end-of-trip
-                    # transfer in this increment. Don't offer a method that
-                    # Wallet would later reject because the account requires PIN.
-                    continue
+                requires_transaction_pin = False
+                if method_id == "wallet":
+                    requires_transaction_pin = cls._wallet_requires_transaction_pin(
+                        payer_user_id
+                    )
+                    if timing == "pay_on_completion" and requires_transaction_pin:
+                        # Deferred Transport collection has no payer-present PIN
+                        # step. Do not offer a path that would bypass the PIN.
+                        continue
 
                 category = {
                     "cash": "offline",
                     "wallet": "digital",
                 }.get(method_id, "digital")
                 description = (
-                    f"Pay from your {normalized_currency} Wallet balance at trip end. "
-                    "No automatic currency conversion is performed."
+                    (
+                        f"Pay now from your {normalized_currency} Wallet balance. "
+                        "Wallet will request your transaction PIN."
+                        if timing in {"pay_now", "deposit", "pay_on_arrival"}
+                        else f"Pay from your {normalized_currency} Wallet balance after service completion."
+                    )
+                    + " No automatic currency conversion is performed."
                     if method_id == "wallet"
-                    else f"Pay the driver directly in {normalized_currency} after the trip."
+                    else f"Pay the provider directly in {normalized_currency}."
                 )
                 available.append({
                     "code": method_id,
@@ -264,6 +287,7 @@ class MarketplaceInvoiceService:
                     "category": category,
                     "gateway": config.provider_name if config.provider_name != "afcon360" else None,
                     "description": description,
+                    "requires_transaction_pin": requires_transaction_pin,
                     "metadata": {
                         "currency": normalized_currency,
                         "settlement_timing": timing,
@@ -319,7 +343,7 @@ class MarketplaceInvoiceService:
         payer_user_id: int,
         amount: Decimal,
         currency: str,
-        payment_method: str,
+        payment_method: Optional[str],
         settlement_timing: str,
         service_country_code: Optional[str],
         payer_country_code: Optional[str],
@@ -330,7 +354,10 @@ class MarketplaceInvoiceService:
             and int(invoice.payer_user_id) == int(payer_user_id)
             and Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM) == amount
             and str(invoice.currency).upper() == currency
-            and str(invoice.payment_method).lower() == payment_method
+            and (
+                payment_method is None
+                or str(invoice.payment_method).lower() == payment_method
+            )
             and str(invoice.settlement_timing).lower() == settlement_timing
             and invoice.service_country_code == service_country_code
             and invoice.payer_country_code == payer_country_code
@@ -346,7 +373,7 @@ class MarketplaceInvoiceService:
         payer_user_id: int,
         amount: Any,
         currency: str,
-        payment_method: str,
+        payment_method: Optional[str] = None,
         settlement_timing: str = "pay_on_completion",
         service_country_code: Optional[str] = None,
         payer_country_code: Optional[str] = None,
@@ -357,7 +384,7 @@ class MarketplaceInvoiceService:
         key = str(idempotency_key or "").strip()
         code = str(service_code or "").strip().lower()
         reference = str(service_reference or "").strip()
-        method = str(payment_method or "").strip().lower()
+        method = str(payment_method or "").strip().lower() or None
         timing = str(settlement_timing or "").strip().lower()
         normalized_currency = _currency(currency)
         normalized_amount = _money(amount)
@@ -400,25 +427,30 @@ class MarketplaceInvoiceService:
                 )
             return existing
 
-        cls._method_config(
-            method,
-            currency=normalized_currency,
-            amount=normalized_amount,
-            settlement_timing=timing,
-            service_country_code=service_country,
-        )
-        if method == "wallet" and not cls._wallet_account_available(
-            payer_user_id, normalized_currency
-        ):
-            raise MarketplaceInvoiceError(
-                "wallet_account_missing",
-                "A Wallet account in the quoted currency is required for this payment method.",
+        if method is not None:
+            cls._method_config(
+                method,
+                currency=normalized_currency,
+                amount=normalized_amount,
+                settlement_timing=timing,
+                service_country_code=service_country,
             )
-        if method == "wallet" and cls._wallet_requires_transaction_pin(payer_user_id):
-            raise MarketplaceInvoiceError(
-                "wallet_pin_authorization_unavailable",
-                "Wallet payment with a configured transaction PIN needs rider pre-authorization, which is not yet available. Choose another available method.",
-            )
+            if method == "wallet" and not cls._wallet_account_available(
+                payer_user_id, normalized_currency
+            ):
+                raise MarketplaceInvoiceError(
+                    "wallet_account_missing",
+                    "A Wallet account in the quoted currency is required for this payment method.",
+                )
+            if (
+                method == "wallet"
+                and timing == "pay_on_completion"
+                and cls._wallet_requires_transaction_pin(payer_user_id)
+            ):
+                raise MarketplaceInvoiceError(
+                    "wallet_pin_authorization_unavailable",
+                    "Wallet requires payer-present PIN authorization for this payment timing.",
+                )
 
         now = datetime.now(timezone.utc)
         invoice_id = uuid.uuid4()
@@ -430,7 +462,7 @@ class MarketplaceInvoiceService:
             payer_user_id=int(payer_user_id),
             amount=normalized_amount,
             currency=normalized_currency,
-            payment_method=method,
+            payment_method=method or "unselected",
             settlement_timing=timing,
             service_country_code=service_country,
             payer_country_code=payer_country,
