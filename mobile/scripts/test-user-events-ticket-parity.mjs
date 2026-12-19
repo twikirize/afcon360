@@ -55,15 +55,23 @@ const checks = [
     screen.includes("groupOwnerRef.current !== currentOwner") &&
       screen.includes("setGroupAttendees([])") &&
       screen.includes("setGroupBookingId(null)")],
-  ["Paid checkout is informational only and cannot collect or submit a PIN",
-    purchase.includes("Paid ticket purchase unavailable") &&
-      purchase.includes("No payment has been attempted") &&
-      !purchase.includes("<TextInput") &&
-      !purchase.includes("secureTextEntry") &&
-      !purchase.includes("eventClient.purchaseTicket") &&
-      !purchase.includes("/api/mobile/v1/transport/payment-methods/options")],
-  ["Native Event client no longer exposes the unsafe paid-purchase method",
-    !client.includes("purchaseTicket") && !client.includes("NativeEventPurchaseInput")],
+  ["Paid checkout uses Events-owned readiness and offers Wallet only",
+    purchase.includes("getPaidTicketPaymentMethods") &&
+      purchase.includes('method.code === "wallet"') &&
+      purchase.includes("Mobile Money is unavailable")],
+  ["Transaction PIN uses the shared secure Wallet field and is submitted to Events",
+    purchase.includes("<WalletField") &&
+      purchase.includes("secureTextEntry") &&
+      purchase.includes("transactionPin: pin") &&
+      client.includes("transaction_pin: input.transactionPin")],
+  ["Purchase retries reuse one intent key and resolve status before another attempt",
+    purchase.includes("Crypto.randomUUID()") &&
+      purchase.includes("getPaidTicketPurchaseStatus") &&
+      client.includes("/purchase-status")],
+  ["Native client uses the Events payment-readiness and paid-purchase APIs",
+    client.includes("/payment-methods") &&
+      client.includes("/purchase") &&
+      client.includes("/purchase-status")],
   ["Native client exposes on-demand access-pass and cancellation requests",
     client.includes("/access-pass") && client.includes("/cancel")],
   ["Offline ticket history strips legacy QR credentials before persistence",
