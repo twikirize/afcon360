@@ -884,8 +884,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 autoCapitalize="words"
                 style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
               />
-              {groupRegistrationMode === "third_party" ? (
-                <View style={{ gap: 7, paddingTop: 4 }}>
+              <View style={{ gap: 7, paddingTop: 4 }}>
                   <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>
                     Identification (optional)
                   </Text>
@@ -932,8 +931,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                     autoCapitalize="characters"
                     style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
                   />
-                </View>
-              ) : null}
+              </View>
               {groupRegistrationMode === "group" && groupAttendees.length > 1 ? (
                 <ActionButton
                   label={`Remove attendee ${index + 1}`}
