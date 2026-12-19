@@ -469,6 +469,11 @@ def test_native_free_group_registration_reuses_existing_group_reference_without_
                 return list(rows)
             return []
 
+        def first(self):
+            if self.filters.get("group_booking_id") == group_id:
+                return rows[0] if rows else None
+            return None
+
     monkeypatch.setattr(EventRegistration, "query", FakeQuery())
 
     class FakePaymentService:
@@ -524,8 +529,10 @@ def test_native_free_group_registration_reuses_existing_group_reference_without_
     )
 
     assert len(first["registrations"]) == 2
+    assert first["booker_registered"] is True
     assert first["already_processed"] is False
     assert len(second["registrations"]) == 2
+    assert second["booker_registered"] is True
     assert second["already_processed"] is True
     assert state["payment_calls"] == 1
 
