@@ -939,11 +939,16 @@ class NativeEventService:
         ticket_token,
         idempotency_key,
     ):
-        from app.events.models import EventRegistration
-        from app.wallet.models.transaction import TransactionStatus
+        from app.events.models import EventRegistration, Event
         from app.wallet.services.wallet_service import WalletService
+        from app.events.payment_service import EventPaymentService
 
-        event = cls._get_public_event(event_public_id)
+        event = Event.query.filter_by(
+            public_id=str(event_public_id),
+            is_deleted=False,
+        ).first()
+        if event is None:
+            raise NativeEventError("event_not_found", "This event is not available.", 404)
         ticket = cls._load_ticket_token(event, ticket_token)
         keys = cls._native_purchase_keys(user.id, event, ticket, idempotency_key)
 
@@ -970,6 +975,7 @@ class NativeEventService:
                 "message": "The registration exists but is not confirmed as paid. Contact support before retrying.",
             }
 
+        amount = Decimal(str(ticket.price or "0"))
         transaction = WalletService().tx_repo.get_by_client_request_id(
             keys["wallet_client_request_id"]
         )
@@ -994,7 +1000,7 @@ class NativeEventService:
 
         status = str(getattr(transaction.status, "value", transaction.status) or "").lower()
         audit_id = keys["audit_transaction_id"]
-        if cls._purchase_was_compensated(int(user.id), audit_id):
+        if EventPaymentService._purchase_was_compensated(int(user.id), audit_id):
             refund = WalletService().tx_repo.get_by_client_request_id(
                 f"EVT-PAY-REFUND-{audit_id}-{int(user.id)}"
             )
