@@ -21,8 +21,10 @@ class VirusScanner:
     """
 
     # Known malicious patterns (basic signature check)
+    # EICAR standard test file (68 bytes)
+    # Note: In Python source, \P is not a valid escape so we use the raw bytes
     MALICIOUS_SIGNATURES = [
-        b'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*',
+        b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*",
         b'<script',
         b'<?php',
         b'<%eval',
@@ -30,8 +32,28 @@ class VirusScanner:
     ]
 
     @classmethod
+    def is_clamav_daemon_responding(cls) -> bool:
+        """
+        Check if ClamAV daemon is actually responding (not just executable present).
+        Uses clamdscan --ping which tests daemon connectivity.
+        """
+        try:
+            result = subprocess.run(
+                ['clamdscan', '--ping'],
+                capture_output=True,
+                timeout=5
+            )
+            # clamdscan --ping returns 0 if daemon responds, non-zero otherwise
+            return result.returncode == 0
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return False
+
+    @classmethod
     def is_clamav_available(cls) -> bool:
-        """Check if ClamAV daemon is running."""
+        """
+        Check if ClamAV is available (executable exists).
+        For actual daemon health, use is_clamav_daemon_responding().
+        """
         try:
             result = subprocess.run(
                 ['clamdscan', '--version'],
@@ -47,6 +69,7 @@ class VirusScanner:
         """
         Scan file using ClamAV daemon.
         Returns (is_clean, threat_name).
+        Raises on daemon errors so caller can decide on fallback.
         """
         try:
             result = subprocess.run(
@@ -67,15 +90,16 @@ class VirusScanner:
                     return False, threat
                 return False, "Unknown threat"
             else:
-                logger.warning(f"ClamAV scan error: {result.stderr}")
-                return True, ""  # Fail open on error
+                # Daemon error (connection refused, etc.) - raise to trigger fallback
+                logger.warning(f"ClamAV daemon error (return code {result.returncode}): {result.stderr}")
+                raise RuntimeError(f"ClamAV daemon error: {result.stderr}")
 
         except subprocess.TimeoutExpired:
             logger.error("ClamAV scan timed out")
-            return True, ""  # Fail open on timeout
+            raise RuntimeError("ClamAV scan timed out")
         except Exception as e:
             logger.error(f"ClamAV scan failed: {e}")
-            return True, ""  # Fail open on error
+            raise
 
     @classmethod
     def scan_with_signatures(cls, file_obj) -> Tuple[bool, str]:
@@ -98,37 +122,47 @@ class VirusScanner:
 
         except Exception as e:
             logger.error(f"Signature scan failed: {e}")
-            return True, ""  # Fail open on error
+            raise
 
     @classmethod
     def scan(cls, file_obj, filename: str = "upload") -> Tuple[bool, str]:
         """
         Main scan entry point.
-        Tries ClamAV first, falls back to signature check.
+        Tries ClamAV first, falls back to signature check on ANY ClamAV failure.
         Returns (is_clean, threat_name).
+        Never fails open silently.
         """
         # Write to temp file for ClamAV
-        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(filename)[1]) as tmp:
-            file_obj.seek(0)
-            tmp.write(file_obj.read())
-            tmp_path = tmp.name
-
+        # Sanitize extension: only allow alphanumeric + dot, max 10 chars
+        ext = os.path.splitext(filename)[1]
+        safe_ext = "".join(c for c in ext if c.isalnum() or c == ".")[:10]
+        tmp_path = None
         try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=safe_ext) as tmp:
+                file_obj.seek(0)
+                tmp.write(file_obj.read())
+                tmp_path = tmp.name
+
             file_obj.seek(0)
 
-            # Try ClamAV first
-            if cls.is_clamav_available():
-                is_clean, threat = cls.scan_with_clamav(tmp_path)
-                if not is_clean:
-                    return False, threat
-                return True, ""
+            # Try ClamAV first - only if daemon is actually responding
+            if cls.is_clamav_daemon_responding():
+                try:
+                    is_clean, threat = cls.scan_with_clamav(tmp_path)
+                    return is_clean, threat
+                except RuntimeError as e:
+                    # ClamAV daemon failed - fall through to signature fallback
+                    logger.warning(f"ClamAV scan failed, falling back to signatures: {e}")
+            else:
+                logger.info("ClamAV daemon not responding, using signature fallback")
 
             # Fallback to signature check
             return cls.scan_with_signatures(file_obj)
 
         finally:
             # Clean up temp file
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass

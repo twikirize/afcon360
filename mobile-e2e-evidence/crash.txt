@@ -1,0 +1,1203 @@
+﻿--------- beginning of crash
+E/AndroidRuntime( 1336): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 1336): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 1336): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 1336): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 1336): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 1336): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 1336): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 1336): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 1336): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 1336): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 1336): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 1336): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 1336): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 1336): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 1336): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 2466): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 2466): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 2466): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 2466): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 2466): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 2466): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 2466): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 2466): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 2466): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 2466): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 2466): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 2466): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 2466): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 2466): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 2466): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 4127): FATAL EXCEPTION: main
+E/AndroidRuntime( 4127): Process: com.google.android.projection.gearhead:projection, PID: 4127
+E/AndroidRuntime( 4127): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4056): FATAL EXCEPTION: main
+E/AndroidRuntime( 4056): Process: com.nttdocomo.android.homezozo, PID: 4056
+E/AndroidRuntime( 4056): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4056): FATAL EXCEPTION: launcher-loader
+E/AndroidRuntime( 4056): Process: com.nttdocomo.android.homezozo, PID: 4056
+E/AndroidRuntime( 4056): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3880): FATAL EXCEPTION: main
+E/AndroidRuntime( 3880): Process: com.sonymobile.nfc.clfstate, PID: 3880
+E/AndroidRuntime( 3880): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4260): FATAL EXCEPTION: pool-3-thread-1
+E/AndroidRuntime( 4260): Process: com.nttdocomo.android.applicationmanager, PID: 4260
+E/AndroidRuntime( 4260): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3322): FATAL EXCEPTION: main
+E/AndroidRuntime( 3322): Process: com.google.android.gms, PID: 3322
+E/AndroidRuntime( 3322): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3477): FATAL EXCEPTION: main
+E/AndroidRuntime( 3477): Process: com.nttdocomo.android.mascot, PID: 3477
+E/AndroidRuntime( 3477): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4308): FATAL EXCEPTION: main
+E/AndroidRuntime( 4308): Process: com.nttdocomo.android.msg, PID: 4308
+E/AndroidRuntime( 4308): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3738): FATAL EXCEPTION: AsyncTask #1
+E/AndroidRuntime( 3738): Process: com.google.android.providers.media.module, PID: 3738
+E/AndroidRuntime( 3738): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3322): FATAL EXCEPTION: highpool[5]
+E/AndroidRuntime( 3322): Process: com.google.android.gms, PID: 3322
+E/AndroidRuntime( 3322): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3659): FATAL EXCEPTION: main
+E/AndroidRuntime( 3659): Process: com.google.android.inputmethod.latin, PID: 3659
+E/AndroidRuntime( 3659): java.lang.RuntimeException: Adding window failed
+E/AndroidRuntime( 3659): 	at android.view.ViewRootImpl.setView(ViewRootImpl.java:1267)
+E/AndroidRuntime( 3659): 	at android.view.WindowManagerGlobal.addView(WindowManagerGlobal.java:400)
+E/AndroidRuntime( 3659): 	at android.view.WindowManagerImpl.addView(WindowManagerImpl.java:148)
+E/AndroidRuntime( 3659): 	at android.app.Dialog.show(Dialog.java:352)
+E/AndroidRuntime( 3659): 	at android.inputmethodservice.SoftInputWindow.show(SoftInputWindow.java:170)
+E/AndroidRuntime( 3659): 	at android.inputmethodservice.SoftInputWindow.setToken(SoftInputWindow.java:102)
+E/AndroidRuntime( 3659): 	at android.inputmethodservice.InputMethodService$InputMethodImpl.attachToken(InputMethodService.java:740)
+E/AndroidRuntime( 3659): 	at pbj.attachToken(PG:32)
+E/AndroidRuntime( 3659): 	at android.inputmethodservice.InputMethodService$InputMethodImpl.initializeInternal(InputMethodService.java:709)
+E/AndroidRuntime( 3659): 	at android.inputmethodservice.IInputMethodWrapper.executeMessage(IInputMethodWrapper.java:180)
+E/AndroidRuntime( 3659): 	at com.android.internal.os.HandlerCaller$MyHandler.handleMessage(HandlerCaller.java:44)
+E/AndroidRuntime( 3659): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 3659): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 3659): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 3659): 	at android.app.ActivityThread.main(ActivityThread.java:7941)
+E/AndroidRuntime( 3659): 	at java.lang.reflect.Method.invoke(Native Method)
+E/AndroidRuntime( 3659): 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:569)
+E/AndroidRuntime( 3659): 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1015)
+E/AndroidRuntime( 3659): Caused by: android.os.DeadObjectException
+E/AndroidRuntime( 3659): 	at android.os.BinderProxy.transactNative(Native Method)
+E/AndroidRuntime( 3659): 	at android.os.BinderProxy.transact(BinderProxy.java:584)
+E/AndroidRuntime( 3659): 	at android.view.IWindowSession$Stub$Proxy.addToDisplayAsUser(IWindowSession.java:1315)
+E/AndroidRuntime( 3659): 	at android.view.ViewRootImpl.setView(ViewRootImpl.java:1252)
+E/AndroidRuntime( 3659): 	... 17 more
+E/AndroidRuntime( 3322): FATAL EXCEPTION: highpool[2]
+E/AndroidRuntime( 3322): Process: com.google.android.gms, PID: 3322
+E/AndroidRuntime( 3322): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3659): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime( 3659): Process: com.google.android.inputmethod.latin, PID: 3659
+E/AndroidRuntime( 3659): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4755): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 4755): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 4755): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 4755): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 4755): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 4755): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 4755): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 4755): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 4755): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 4755): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 4755): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 4755): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 4755): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 4755): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 4755): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 5489): FATAL EXCEPTION: main
+E/AndroidRuntime( 5489): Process: com.mediatek.ims, PID: 5489
+E/AndroidRuntime( 5489): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6765): FATAL EXCEPTION: main
+E/AndroidRuntime( 6765): Process: com.nttdocomo.android.mascot:persistent, PID: 6765
+E/AndroidRuntime( 6765): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5235): FATAL EXCEPTION: NetworkService
+E/AndroidRuntime( 5235): Process: com.android.phone, PID: 5235
+E/AndroidRuntime( 5235): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5562): FATAL EXCEPTION: main
+E/AndroidRuntime( 5562): Process: com.google.android.gms, PID: 5562
+E/AndroidRuntime( 5562): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6695): FATAL EXCEPTION: main
+E/AndroidRuntime( 6695): Process: com.android.imsserviceentitlement, PID: 6695
+E/AndroidRuntime( 6695): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5810): FATAL EXCEPTION: main
+E/AndroidRuntime( 5810): Process: com.nttdocomo.android.mascot, PID: 5810
+E/AndroidRuntime( 5810): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6339): FATAL EXCEPTION: main
+E/AndroidRuntime( 6339): Process: com.nttdocomo.android.applicationmanager, PID: 6339
+E/AndroidRuntime( 6339): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5919): FATAL EXCEPTION: worker
+E/AndroidRuntime( 5919): Process: com.sonyericsson.devicemonitor, PID: 5919
+E/AndroidRuntime( 5919): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5562): FATAL EXCEPTION: FlpThread
+E/AndroidRuntime( 5562): Process: com.google.android.gms, PID: 5562
+E/AndroidRuntime( 5562): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6740): FATAL EXCEPTION: main
+E/AndroidRuntime( 6740): Process: com.nttdocomo.android.remotelock, PID: 6740
+E/AndroidRuntime( 6740): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5562): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime( 5562): Process: com.google.android.gms, PID: 5562
+E/AndroidRuntime( 5562): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6717): FATAL EXCEPTION: main
+E/AndroidRuntime( 6717): Process: android.process.acore, PID: 6717
+E/AndroidRuntime( 6717): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5562): FATAL EXCEPTION: highpool[6]
+E/AndroidRuntime( 5562): Process: com.google.android.gms, PID: 5562
+E/AndroidRuntime( 5562): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6802): FATAL EXCEPTION: main
+E/AndroidRuntime( 6802): PID: 6802
+E/AndroidRuntime( 6802): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5562): FATAL EXCEPTION: highpool[4]
+E/AndroidRuntime( 5562): Process: com.google.android.gms, PID: 5562
+E/AndroidRuntime( 5562): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5792): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 5792): Process: com.google.android.googlequicksearchbox:interactor, PID: 5792
+E/AndroidRuntime( 5792): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5562): FATAL EXCEPTION: highpool[0]
+E/AndroidRuntime( 5562): Process: com.google.android.gms, PID: 5562
+E/AndroidRuntime( 5562): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6652): FATAL EXCEPTION: main
+E/AndroidRuntime( 6652): Process: com.nttdocomo.android.devicehelp, PID: 6652
+E/AndroidRuntime( 6652): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7033): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 7033): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 7033): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 7033): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 7033): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 7033): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 7033): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 7033): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 7033): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 7033): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 7033): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 7033): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 7033): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 7033): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 7033): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 8437): FATAL EXCEPTION: Thread-4
+E/AndroidRuntime( 8437): Process: com.nttdocomo.android.homezozo, PID: 8437
+E/AndroidRuntime( 8437): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8437): FATAL EXCEPTION: main
+E/AndroidRuntime( 8437): Process: com.nttdocomo.android.homezozo, PID: 8437
+E/AndroidRuntime( 8437): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8241): FATAL EXCEPTION: worker
+E/AndroidRuntime( 8241): Process: com.sonyericsson.devicemonitor, PID: 8241
+E/AndroidRuntime( 8241): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8600): FATAL EXCEPTION: main
+E/AndroidRuntime( 8600): Process: com.nttdocomo.android.applicationmanager, PID: 8600
+E/AndroidRuntime( 8600): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8654): FATAL EXCEPTION: pool-5-thread-1
+E/AndroidRuntime( 8654): Process: com.google.android.projection.gearhead:shared, PID: 8654
+E/AndroidRuntime( 8654): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8844): FATAL EXCEPTION: main
+E/AndroidRuntime( 8844): PID: 8844
+E/AndroidRuntime( 8844): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7862): FATAL EXCEPTION: main
+E/AndroidRuntime( 7862): Process: com.nttdocomo.android.idmanager, PID: 7862
+E/AndroidRuntime( 7862): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9109): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 9109): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 9109): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 9109): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 9109): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 9109): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 9109): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 9109): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 9109): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 9109): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 9109): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 9109): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 9109): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 9109): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 9109): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(10938): FATAL EXCEPTION: main
+E/AndroidRuntime(10938): Process: com.google.android.googlequicksearchbox:googleapp, PID: 10938
+E/AndroidRuntime(10938): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9845): FATAL EXCEPTION: main
+E/AndroidRuntime( 9845): Process: com.mediatek.ims, PID: 9845
+E/AndroidRuntime( 9845): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9920): FATAL EXCEPTION: main
+E/AndroidRuntime( 9920): Process: com.google.android.gms, PID: 9920
+E/AndroidRuntime( 9920): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10164): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(10164): Process: com.google.android.googlequicksearchbox:interactor, PID: 10164
+E/AndroidRuntime(10164): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9920): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime( 9920): Process: com.google.android.gms, PID: 9920
+E/AndroidRuntime( 9920): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(11012): FATAL EXCEPTION: main
+E/AndroidRuntime(11012): Process: com.android.localtransport, PID: 11012
+E/AndroidRuntime(11012): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9591): FATAL EXCEPTION: main
+E/AndroidRuntime( 9591): Process: com.android.phone, PID: 9591
+E/AndroidRuntime( 9591): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10899): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(10899): Process: com.google.android.projection.gearhead:shared, PID: 10899
+E/AndroidRuntime(10899): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9920): FATAL EXCEPTION: lowpool[6]
+E/AndroidRuntime( 9920): Process: com.google.android.gms, PID: 9920
+E/AndroidRuntime( 9920): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10526): FATAL EXCEPTION: main
+E/AndroidRuntime(10526): Process: com.nttdocomo.android.homezozo, PID: 10526
+E/AndroidRuntime(10526): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9920): FATAL EXCEPTION: lowpool[2]
+E/AndroidRuntime( 9920): Process: com.google.android.gms, PID: 9920
+E/AndroidRuntime( 9920): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10776): FATAL EXCEPTION: main
+E/AndroidRuntime(10776): Process: com.nttdocomo.android.applicationmanager, PID: 10776
+E/AndroidRuntime(10776): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9920): FATAL EXCEPTION: lowpool[5]
+E/AndroidRuntime( 9920): Process: com.google.android.gms, PID: 9920
+E/AndroidRuntime( 9920): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10776): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(10776): Process: com.nttdocomo.android.applicationmanager, PID: 10776
+E/AndroidRuntime(10776): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(11291): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(11291): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(11291): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(11291): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(11291): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(11291): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(11291): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(11291): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(11291): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(11291): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(11291): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(11291): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(11291): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(11291): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(11291): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(12498): FATAL EXCEPTION: worker
+E/AndroidRuntime(12498): Process: com.sonyericsson.devicemonitor, PID: 12498
+E/AndroidRuntime(12498): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(11785): FATAL EXCEPTION: main
+E/AndroidRuntime(11785): Process: com.android.phone, PID: 11785
+E/AndroidRuntime(11785): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(13332): FATAL EXCEPTION: main
+E/AndroidRuntime(13332): PID: 13332
+E/AndroidRuntime(13332): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12955): FATAL EXCEPTION: main
+E/AndroidRuntime(12955): Process: com.nttdocomo.android.applicationmanager, PID: 12955
+E/AndroidRuntime(12955): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12116): FATAL EXCEPTION: main
+E/AndroidRuntime(12116): Process: com.google.android.gms, PID: 12116
+E/AndroidRuntime(12116): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(13167): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(13167): Process: com.google.android.projection.gearhead:shared, PID: 13167
+E/AndroidRuntime(13167): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12381): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(12381): Process: com.google.android.googlequicksearchbox:interactor, PID: 12381
+E/AndroidRuntime(12381): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12116): FATAL EXCEPTION: FlpThread
+E/AndroidRuntime(12116): Process: com.google.android.gms, PID: 12116
+E/AndroidRuntime(12116): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12040): FATAL EXCEPTION: ImsConfigThread-0
+E/AndroidRuntime(12040): Process: com.mediatek.ims, PID: 12040
+E/AndroidRuntime(12040): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(13209): FATAL EXCEPTION: main
+E/AndroidRuntime(13209): Process: com.nttdocomo.android.devicehelp, PID: 13209
+E/AndroidRuntime(13209): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12116): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime(12116): Process: com.google.android.gms, PID: 12116
+E/AndroidRuntime(12116): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12671): FATAL EXCEPTION: main
+E/AndroidRuntime(12671): Process: com.nttdocomo.android.mascot, PID: 12671
+E/AndroidRuntime(12671): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(11481): FATAL EXCEPTION: NotificationPlayer-RingtonePlayer
+E/AndroidRuntime(11481): Process: com.android.systemui, PID: 11481
+E/AndroidRuntime(11481): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(12366): FATAL EXCEPTION: fg
+E/AndroidRuntime(12366): Process: com.google.android.providers.media.module, PID: 12366
+E/AndroidRuntime(12366): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(13586): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(13586): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(13586): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(13586): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(13586): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(13586): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(13586): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(13586): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(13586): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(13586): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(13586): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(13586): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(13586): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(13586): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(13586): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(15043): FATAL EXCEPTION: main
+E/AndroidRuntime(15043): Process: com.nttdocomo.android.homezozo, PID: 15043
+E/AndroidRuntime(15043): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14061): FATAL EXCEPTION: main
+E/AndroidRuntime(14061): Process: com.android.phone, PID: 14061
+E/AndroidRuntime(14061): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(15390): FATAL EXCEPTION: main
+E/AndroidRuntime(15390): Process: com.android.localtransport, PID: 15390
+E/AndroidRuntime(15390): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(15340): FATAL EXCEPTION: main
+E/AndroidRuntime(15340): Process: com.nttdocomo.android.applicationmanager, PID: 15340
+E/AndroidRuntime(15340): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(15181): FATAL EXCEPTION: main
+E/AndroidRuntime(15181): Process: com.google.android.googlequicksearchbox:googleapp, PID: 15181
+E/AndroidRuntime(15181): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14326): FATAL EXCEPTION: MwiServiceHandlerThread
+E/AndroidRuntime(14326): Process: com.mediatek.ims, PID: 14326
+E/AndroidRuntime(14326): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14955): FATAL EXCEPTION: main
+E/AndroidRuntime(14955): Process: android.process.media, PID: 14955
+E/AndroidRuntime(14955): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: main
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(15270): FATAL EXCEPTION: main
+E/AndroidRuntime(15270): Process: com.facebook.appmanager, PID: 15270
+E/AndroidRuntime(15270): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: tapandpayHce[0]
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: actvpool[2]
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: lowpool[0]
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: highpool[0]
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: lowpool[3]
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: lowpool[4]
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(14399): FATAL EXCEPTION: FlpThread
+E/AndroidRuntime(14399): Process: com.google.android.gms, PID: 14399
+E/AndroidRuntime(14399): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(15688): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(15688): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(15688): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(15688): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(15688): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(15688): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(15688): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(15688): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(15688): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(15688): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(15688): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(15688): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(15688): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(15688): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(15688): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(16167): FATAL EXCEPTION: main
+E/AndroidRuntime(16167): Process: com.android.phone, PID: 16167
+E/AndroidRuntime(16167): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17404): FATAL EXCEPTION: main
+E/AndroidRuntime(17404): Process: com.nttdocomo.android.applicationmanager, PID: 17404
+E/AndroidRuntime(17404): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16511): FATAL EXCEPTION: FlpThread
+E/AndroidRuntime(16511): Process: com.google.android.gms, PID: 16511
+E/AndroidRuntime(16511): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17171): FATAL EXCEPTION: main
+E/AndroidRuntime(17171): Process: com.nttdocomo.android.homezozo, PID: 17171
+E/AndroidRuntime(17171): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16753): FATAL EXCEPTION: fg
+E/AndroidRuntime(16753): Process: com.google.android.providers.media.module, PID: 16753
+E/AndroidRuntime(16753): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16511): FATAL EXCEPTION: highpool[6]
+E/AndroidRuntime(16511): Process: com.google.android.gms, PID: 16511
+E/AndroidRuntime(16511): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16796): FATAL EXCEPTION: Thread-2
+E/AndroidRuntime(16796): Process: com.nttdocomo.android.mascot, PID: 16796
+E/AndroidRuntime(16796): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17149): FATAL EXCEPTION: main
+E/AndroidRuntime(17149): Process: android.process.media, PID: 17149
+E/AndroidRuntime(17149): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16511): FATAL EXCEPTION: main
+E/AndroidRuntime(16511): Process: com.google.android.gms, PID: 16511
+E/AndroidRuntime(16511): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16880): FATAL EXCEPTION: worker
+E/AndroidRuntime(16880): Process: com.sonyericsson.devicemonitor, PID: 16880
+E/AndroidRuntime(16880): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16796): FATAL EXCEPTION: main
+E/AndroidRuntime(16796): Process: com.nttdocomo.android.mascot, PID: 16796
+E/AndroidRuntime(16796): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16435): FATAL EXCEPTION: MwiServiceHandlerThread
+E/AndroidRuntime(16435): Process: com.mediatek.ims, PID: 16435
+E/AndroidRuntime(16435): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17464): FATAL EXCEPTION: main
+E/AndroidRuntime(17464): PID: 17464
+E/AndroidRuntime(17464): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17171): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime(17171): Process: com.nttdocomo.android.homezozo, PID: 17171
+E/AndroidRuntime(17171): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(16511): FATAL EXCEPTION: highpool[5]
+E/AndroidRuntime(16511): Process: com.google.android.gms, PID: 16511
+E/AndroidRuntime(16511): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17167): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(17167): Process: com.google.android.googlequicksearchbox:googleapp, PID: 17167
+E/AndroidRuntime(17167): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(17744): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(17744): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(17744): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(17744): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(17744): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(17744): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(17744): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(17744): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(17744): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(17744): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(17744): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(17744): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(17744): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(17744): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(17744): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(18837): FATAL EXCEPTION: main
+E/AndroidRuntime(18837): Process: com.android.nfc, PID: 18837
+E/AndroidRuntime(18837): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(18568): FATAL EXCEPTION: FlpThread
+E/AndroidRuntime(18568): Process: com.google.android.gms, PID: 18568
+E/AndroidRuntime(18568): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(18212): FATAL EXCEPTION: main
+E/AndroidRuntime(18212): Process: com.android.phone, PID: 18212
+E/AndroidRuntime(18212): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(18874): FATAL EXCEPTION: worker
+E/AndroidRuntime(18874): Process: com.sonyericsson.devicemonitor, PID: 18874
+E/AndroidRuntime(18874): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19173): FATAL EXCEPTION: main
+E/AndroidRuntime(19173): Process: com.nttdocomo.android.homezozo, PID: 19173
+E/AndroidRuntime(19173): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(18812): FATAL EXCEPTION: main
+E/AndroidRuntime(18812): Process: com.google.android.providers.media.module, PID: 18812
+E/AndroidRuntime(18812): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19606): FATAL EXCEPTION: main
+E/AndroidRuntime(19606): PID: 19606
+E/AndroidRuntime(19606): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19378): FATAL EXCEPTION: main
+E/AndroidRuntime(19378): Process: com.google.process.gapps, PID: 19378
+E/AndroidRuntime(19378): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19587): FATAL EXCEPTION: main
+E/AndroidRuntime(19587): PID: 19587
+E/AndroidRuntime(19587): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19372): FATAL EXCEPTION: main
+E/AndroidRuntime(19372): Process: com.sonymobile.simplehome, PID: 19372
+E/AndroidRuntime(19372): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19190): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(19190): Process: com.google.android.googlequicksearchbox:googleapp, PID: 19190
+E/AndroidRuntime(19190): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19390): FATAL EXCEPTION: main
+E/AndroidRuntime(19390): Process: com.nttdocomo.android.applicationmanager, PID: 19390
+E/AndroidRuntime(19390): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19112): FATAL EXCEPTION: main
+E/AndroidRuntime(19112): Process: com.nttdocomo.android.mascot, PID: 19112
+E/AndroidRuntime(19112): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(18568): FATAL EXCEPTION: lowpool[3]
+E/AndroidRuntime(18568): Process: com.google.android.gms, PID: 18568
+E/AndroidRuntime(18568): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(19816): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(19816): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(19816): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(19816): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(19816): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(19816): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(19816): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(19816): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(19816): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(19816): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(19816): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(19816): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(19816): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(19816): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(19816): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(20632): FATAL EXCEPTION: main
+E/AndroidRuntime(20632): Process: com.google.android.gms, PID: 20632
+E/AndroidRuntime(20632): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21211): FATAL EXCEPTION: main
+E/AndroidRuntime(21211): Process: com.nttdocomo.android.homezozo, PID: 21211
+E/AndroidRuntime(21211): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21455): FATAL EXCEPTION: main
+E/AndroidRuntime(21455): Process: com.nttdocomo.android.applicationmanager, PID: 21455
+E/AndroidRuntime(21455): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20292): FATAL EXCEPTION: main
+E/AndroidRuntime(20292): Process: com.android.phone, PID: 20292
+E/AndroidRuntime(20292): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20556): FATAL EXCEPTION: main
+E/AndroidRuntime(20556): Process: com.mediatek.ims, PID: 20556
+E/AndroidRuntime(20556): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21081): FATAL EXCEPTION: main
+E/AndroidRuntime(21081): Process: com.sonymobile.nfc.clfstate, PID: 21081
+E/AndroidRuntime(21081): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21171): FATAL EXCEPTION: MtpMsgHandlerThread
+E/AndroidRuntime(21171): Process: android.process.media, PID: 21171
+E/AndroidRuntime(21171): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21689): FATAL EXCEPTION: main
+E/AndroidRuntime(21689): Process: com.android.localtransport, PID: 21689
+E/AndroidRuntime(21689): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21479): FATAL EXCEPTION: main
+E/AndroidRuntime(21479): Process: com.nttdocomo.android.mascot, PID: 21479
+E/AndroidRuntime(21479): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20632): FATAL EXCEPTION: highpool[3]
+E/AndroidRuntime(20632): Process: com.google.android.gms, PID: 20632
+E/AndroidRuntime(20632): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20632): FATAL EXCEPTION: highpool[0]
+E/AndroidRuntime(20632): Process: com.google.android.gms, PID: 20632
+E/AndroidRuntime(20632): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20632): FATAL EXCEPTION: lowpool[8]
+E/AndroidRuntime(20632): Process: com.google.android.gms, PID: 20632
+E/AndroidRuntime(20632): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20632): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime(20632): Process: com.google.android.gms, PID: 20632
+E/AndroidRuntime(20632): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21537): FATAL EXCEPTION: main
+E/AndroidRuntime(21537): Process: com.facebook.appmanager, PID: 21537
+E/AndroidRuntime(21537): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(20632): FATAL EXCEPTION: lowpool[1]
+E/AndroidRuntime(20632): Process: com.google.android.gms, PID: 20632
+E/AndroidRuntime(20632): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(21950): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(21950): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(21950): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(21950): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(21950): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(21950): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(21950): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(21950): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(21950): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(21950): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(21950): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(21950): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(21950): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(21950): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(21950): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(23900): FATAL EXCEPTION: main
+E/AndroidRuntime(23900): PID: 23900
+E/AndroidRuntime(23900): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22427): FATAL EXCEPTION: main
+E/AndroidRuntime(22427): Process: com.android.phone, PID: 22427
+E/AndroidRuntime(22427): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23693): FATAL EXCEPTION: main
+E/AndroidRuntime(23693): Process: com.facebook.appmanager, PID: 23693
+E/AndroidRuntime(23693): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22694): FATAL EXCEPTION: main
+E/AndroidRuntime(22694): Process: com.mediatek.ims, PID: 22694
+E/AndroidRuntime(22694): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23851): FATAL EXCEPTION: main
+E/AndroidRuntime(23851): Process: com.android.localtransport, PID: 23851
+E/AndroidRuntime(23851): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23663): FATAL EXCEPTION: main
+E/AndroidRuntime(23663): Process: com.nttdocomo.android.applicationmanager, PID: 23663
+E/AndroidRuntime(23663): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23136): FATAL EXCEPTION: worker
+E/AndroidRuntime(23136): Process: com.sonyericsson.devicemonitor, PID: 23136
+E/AndroidRuntime(23136): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23663): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(23663): Process: com.nttdocomo.android.applicationmanager, PID: 23663
+E/AndroidRuntime(23663): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23338): FATAL EXCEPTION: MtpMsgHandlerThread
+E/AndroidRuntime(23338): Process: android.process.media, PID: 23338
+E/AndroidRuntime(23338): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22772): FATAL EXCEPTION: highpool[1]
+E/AndroidRuntime(22772): Process: com.google.android.gms, PID: 22772
+E/AndroidRuntime(22772): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22772): FATAL EXCEPTION: main
+E/AndroidRuntime(22772): Process: com.google.android.gms, PID: 22772
+E/AndroidRuntime(22772): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22772): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime(22772): Process: com.google.android.gms, PID: 22772
+E/AndroidRuntime(22772): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22772): FATAL EXCEPTION: highpool[2]
+E/AndroidRuntime(22772): Process: com.google.android.gms, PID: 22772
+E/AndroidRuntime(22772): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23926): FATAL EXCEPTION: main
+E/AndroidRuntime(23926): PID: 23926
+E/AndroidRuntime(23926): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22772): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(22772): Process: com.google.android.gms, PID: 22772
+E/AndroidRuntime(22772): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(22772): FATAL EXCEPTION: highpool[6]
+E/AndroidRuntime(22772): Process: com.google.android.gms, PID: 22772
+E/AndroidRuntime(22772): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(23033): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(23033): Process: com.google.android.googlequicksearchbox:interactor, PID: 23033
+E/AndroidRuntime(23033): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(24136): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(24136): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(24136): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(24136): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(24136): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(24136): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(24136): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(24136): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(24136): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(24136): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(24136): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(24136): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(24136): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(24136): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(24136): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(24589): FATAL EXCEPTION: main
+E/AndroidRuntime(24589): Process: com.android.phone, PID: 24589
+E/AndroidRuntime(24589): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25953): FATAL EXCEPTION: main
+E/AndroidRuntime(25953): Process: com.google.android.projection.gearhead:shared, PID: 25953
+E/AndroidRuntime(25953): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(24884): FATAL EXCEPTION: main
+E/AndroidRuntime(24884): Process: com.mediatek.ims, PID: 24884
+E/AndroidRuntime(24884): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25565): FATAL EXCEPTION: main
+E/AndroidRuntime(25565): Process: com.nttdocomo.android.homezozo, PID: 25565
+E/AndroidRuntime(25565): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25554): FATAL EXCEPTION: main
+E/AndroidRuntime(25554): Process: com.android.keychain, PID: 25554
+E/AndroidRuntime(25554): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25190): FATAL EXCEPTION: main
+E/AndroidRuntime(25190): Process: com.google.android.as, PID: 25190
+E/AndroidRuntime(25190): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25532): FATAL EXCEPTION: main
+E/AndroidRuntime(25532): Process: android.process.media, PID: 25532
+E/AndroidRuntime(25532): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25870): FATAL EXCEPTION: main
+E/AndroidRuntime(25870): Process: com.facebook.appmanager, PID: 25870
+E/AndroidRuntime(25870): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(24960): FATAL EXCEPTION: main
+E/AndroidRuntime(24960): Process: com.google.android.gms, PID: 24960
+E/AndroidRuntime(24960): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(24960): FATAL EXCEPTION: highpool[4]
+E/AndroidRuntime(24960): Process: com.google.android.gms, PID: 24960
+E/AndroidRuntime(24960): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25529): FATAL EXCEPTION: main
+E/AndroidRuntime(25529): Process: com.nttdocomo.android.mascot, PID: 25529
+E/AndroidRuntime(25529): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25792): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime(25792): Process: com.nttdocomo.android.applicationmanager, PID: 25792
+E/AndroidRuntime(25792): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(26053): FATAL EXCEPTION: main
+E/AndroidRuntime(26053): PID: 26053
+E/AndroidRuntime(26053): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(24960): FATAL EXCEPTION: highpool[6]
+E/AndroidRuntime(24960): Process: com.google.android.gms, PID: 24960
+E/AndroidRuntime(24960): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(25792): FATAL EXCEPTION: WM.task-1
+E/AndroidRuntime(25792): Process: com.nttdocomo.android.applicationmanager, PID: 25792
+E/AndroidRuntime(25792): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(26271): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(26271): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(26271): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(26271): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(26271): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(26271): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(26271): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(26271): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(26271): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(26271): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(26271): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(26271): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(26271): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(26271): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(26271): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(27711): FATAL EXCEPTION: main
+E/AndroidRuntime(27711): Process: android.process.media, PID: 27711
+E/AndroidRuntime(27711): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27773): FATAL EXCEPTION: main
+E/AndroidRuntime(27773): Process: com.nttdocomo.android.homezozo, PID: 27773
+E/AndroidRuntime(27773): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27939): FATAL EXCEPTION: main
+E/AndroidRuntime(27939): Process: com.android.printspooler, PID: 27939
+E/AndroidRuntime(27939): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(26715): FATAL EXCEPTION: main
+E/AndroidRuntime(26715): Process: com.android.phone, PID: 26715
+E/AndroidRuntime(26715): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27091): FATAL EXCEPTION: highpool[5]
+E/AndroidRuntime(27091): Process: com.google.android.gms, PID: 27091
+E/AndroidRuntime(27091): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27685): FATAL EXCEPTION: main
+E/AndroidRuntime(27685): Process: com.nttdocomo.android.mascot, PID: 27685
+E/AndroidRuntime(27685): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27091): FATAL EXCEPTION: main
+E/AndroidRuntime(27091): Process: com.google.android.gms, PID: 27091
+E/AndroidRuntime(27091): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27809): FATAL EXCEPTION: main
+E/AndroidRuntime(27809): Process: com.sonymobile.simplehome, PID: 27809
+E/AndroidRuntime(27809): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27091): FATAL EXCEPTION: highpool[3]
+E/AndroidRuntime(27091): Process: com.google.android.gms, PID: 27091
+E/AndroidRuntime(27091): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27773): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime(27773): Process: com.nttdocomo.android.homezozo, PID: 27773
+E/AndroidRuntime(27773): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27685): FATAL EXCEPTION: Thread-3
+E/AndroidRuntime(27685): Process: com.nttdocomo.android.mascot, PID: 27685
+E/AndroidRuntime(27685): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(27815): FATAL EXCEPTION: main
+E/AndroidRuntime(27815): Process: com.google.process.gapps, PID: 27815
+E/AndroidRuntime(27815): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(28274): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(28274): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(28274): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(28274): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(28274): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(28274): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(28274): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(28274): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(28274): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(28274): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(28274): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(28274): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(28274): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(28274): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(28274): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(29330): FATAL EXCEPTION: main
+E/AndroidRuntime(29330): Process: com.android.nfc, PID: 29330
+E/AndroidRuntime(29330): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29021): FATAL EXCEPTION: main
+E/AndroidRuntime(29021): Process: com.mediatek.ims, PID: 29021
+E/AndroidRuntime(29021): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29095): FATAL EXCEPTION: main
+E/AndroidRuntime(29095): Process: com.google.android.gms, PID: 29095
+E/AndroidRuntime(29095): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29953): FATAL EXCEPTION: main
+E/AndroidRuntime(29953): PID: 29953
+E/AndroidRuntime(29953): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29924): FATAL EXCEPTION: main
+E/AndroidRuntime(29924): Process: com.nttdocomo.android.applicationmanager, PID: 29924
+E/AndroidRuntime(29924): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29720): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(29720): Process: com.google.android.projection.gearhead:projection, PID: 29720
+E/AndroidRuntime(29720): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29095): FATAL EXCEPTION: highpool[0]
+E/AndroidRuntime(29095): Process: com.google.android.gms, PID: 29095
+E/AndroidRuntime(29095): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29610): FATAL EXCEPTION: main
+E/AndroidRuntime(29610): Process: android.process.media, PID: 29610
+E/AndroidRuntime(29610): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29095): FATAL EXCEPTION: highpool[5]
+E/AndroidRuntime(29095): Process: com.google.android.gms, PID: 29095
+E/AndroidRuntime(29095): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29095): FATAL EXCEPTION: highpool[6]
+E/AndroidRuntime(29095): Process: com.google.android.gms, PID: 29095
+E/AndroidRuntime(29095): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29626): FATAL EXCEPTION: main
+E/AndroidRuntime(29626): Process: com.nttdocomo.android.mascot, PID: 29626
+E/AndroidRuntime(29626): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29324): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(29324): Process: com.google.android.googlequicksearchbox:interactor, PID: 29324
+E/AndroidRuntime(29324): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29095): FATAL EXCEPTION: lowpool[0]
+E/AndroidRuntime(29095): Process: com.google.android.gms, PID: 29095
+E/AndroidRuntime(29095): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29655): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime(29655): Process: com.nttdocomo.android.homezozo, PID: 29655
+E/AndroidRuntime(29655): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(29626): FATAL EXCEPTION: Thread-2
+E/AndroidRuntime(29626): Process: com.nttdocomo.android.mascot, PID: 29626
+E/AndroidRuntime(29626): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(30272): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(30272): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(30272): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(30272): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(30272): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(30272): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(30272): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(30272): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(30272): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(30272): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(30272): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(30272): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(30272): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(30272): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(30272): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(31015): FATAL EXCEPTION: MwiServiceHandlerThread
+E/AndroidRuntime(31015): Process: com.mediatek.ims, PID: 31015
+E/AndroidRuntime(31015): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[4]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: actvpool[1]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: main
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31944): FATAL EXCEPTION: main
+E/AndroidRuntime(31944): Process: com.nttdocomo.android.applicationmanager, PID: 31944
+E/AndroidRuntime(31944): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31366): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(31366): Process: com.google.android.googlequicksearchbox:interactor, PID: 31366
+E/AndroidRuntime(31366): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(32270): FATAL EXCEPTION: main
+E/AndroidRuntime(32270): PID: 32270
+E/AndroidRuntime(32270): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[8]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(32246): FATAL EXCEPTION: main
+E/AndroidRuntime(32246): PID: 32246
+E/AndroidRuntime(32246): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[7]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[9]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(30736): FATAL EXCEPTION: main
+E/AndroidRuntime(30736): Process: com.android.phone, PID: 30736
+E/AndroidRuntime(30736): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: lowpool[0]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[2]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: lowpool[1]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(32169): FATAL EXCEPTION: main
+E/AndroidRuntime(32169): Process: com.google.android.projection.gearhead:shared, PID: 32169
+E/AndroidRuntime(32169): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[3]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[11]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(31092): FATAL EXCEPTION: highpool[14]
+E/AndroidRuntime(31092): Process: com.google.android.gms, PID: 31092
+E/AndroidRuntime(31092): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(32511): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime(32511): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime(32511): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime(32511): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime(32511): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime(32511): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime(32511): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime(32511): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime(32511): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime(32511): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime(32511): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime(32511): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime(32511): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime(32511): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime(32511): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 1389): FATAL EXCEPTION: main
+E/AndroidRuntime( 1389): Process: com.google.android.gms, PID: 1389
+E/AndroidRuntime( 1389): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 1939): FATAL EXCEPTION: main
+E/AndroidRuntime( 1939): Process: android.process.media, PID: 1939
+E/AndroidRuntime( 1939): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(  791): FATAL EXCEPTION: main
+E/AndroidRuntime(  791): Process: com.android.phone, PID: 791
+E/AndroidRuntime(  791): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 2019): FATAL EXCEPTION: main
+E/AndroidRuntime( 2019): Process: com.nttdocomo.android.homezozo, PID: 2019
+E/AndroidRuntime( 2019): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 2306): FATAL EXCEPTION: main
+E/AndroidRuntime( 2306): Process: com.nttdocomo.android.applicationmanager, PID: 2306
+E/AndroidRuntime( 2306): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 1300): FATAL EXCEPTION: main
+E/AndroidRuntime( 1300): Process: com.mediatek.ims, PID: 1300
+E/AndroidRuntime( 1300): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 2418): FATAL EXCEPTION: main
+E/AndroidRuntime( 2418): Process: com.google.android.projection.gearhead:shared, PID: 2418
+E/AndroidRuntime( 2418): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 1389): FATAL EXCEPTION: highpool[0]
+E/AndroidRuntime( 1389): Process: com.google.android.gms, PID: 1389
+E/AndroidRuntime( 1389): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 2306): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime( 2306): Process: com.nttdocomo.android.applicationmanager, PID: 2306
+E/AndroidRuntime( 2306): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 1389): FATAL EXCEPTION: lowpool[7]
+E/AndroidRuntime( 1389): Process: com.google.android.gms, PID: 1389
+E/AndroidRuntime( 1389): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 2306): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime( 2306): Process: com.nttdocomo.android.applicationmanager, PID: 2306
+E/AndroidRuntime( 2306): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 1389): FATAL EXCEPTION: lowpool[3]
+E/AndroidRuntime( 1389): Process: com.google.android.gms, PID: 1389
+E/AndroidRuntime( 1389): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 2745): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 2745): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 2745): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 2745): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 2745): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 2745): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 2745): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 2745): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 2745): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 2745): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 2745): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 2745): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 2745): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 2745): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 2745): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 2941): FATAL EXCEPTION: main
+E/AndroidRuntime( 2941): Process: com.android.systemui, PID: 2941
+E/AndroidRuntime( 2941): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3566): FATAL EXCEPTION: main
+E/AndroidRuntime( 3566): Process: com.google.android.gms, PID: 3566
+E/AndroidRuntime( 3566): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3488): FATAL EXCEPTION: ImsConfigThread-0
+E/AndroidRuntime( 3488): Process: com.mediatek.ims, PID: 3488
+E/AndroidRuntime( 3488): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4284): FATAL EXCEPTION: main
+E/AndroidRuntime( 4284): Process: com.sonymobile.simplehome, PID: 4284
+E/AndroidRuntime( 4284): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4214): FATAL EXCEPTION: main
+E/AndroidRuntime( 4214): Process: com.nttdocomo.android.homezozo, PID: 4214
+E/AndroidRuntime( 4214): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4539): FATAL EXCEPTION: main
+E/AndroidRuntime( 4539): Process: com.nttdocomo.android.applicationmanager, PID: 4539
+E/AndroidRuntime( 4539): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4288): FATAL EXCEPTION: main
+E/AndroidRuntime( 4288): Process: com.google.process.gapps, PID: 4288
+E/AndroidRuntime( 4288): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3818): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 3818): Process: com.google.android.googlequicksearchbox:interactor, PID: 3818
+E/AndroidRuntime( 3818): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4051): FATAL EXCEPTION: main
+E/AndroidRuntime( 4051): Process: com.sonymobile.nfc.clfstate, PID: 4051
+E/AndroidRuntime( 4051): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3566): FATAL EXCEPTION: highpool[4]
+E/AndroidRuntime( 3566): Process: com.google.android.gms, PID: 3566
+E/AndroidRuntime( 3566): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3222): FATAL EXCEPTION: main
+E/AndroidRuntime( 3222): Process: com.android.phone, PID: 3222
+E/AndroidRuntime( 3222): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4539): FATAL EXCEPTION: WM.task-1
+E/AndroidRuntime( 4539): Process: com.nttdocomo.android.applicationmanager, PID: 4539
+E/AndroidRuntime( 4539): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4659): FATAL EXCEPTION: main
+E/AndroidRuntime( 4659): PID: 4659
+E/AndroidRuntime( 4659): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4153): FATAL EXCEPTION: main
+E/AndroidRuntime( 4153): Process: com.nttdocomo.android.mascot, PID: 4153
+E/AndroidRuntime( 4153): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4559): FATAL EXCEPTION: main
+E/AndroidRuntime( 4559): Process: com.facebook.appmanager, PID: 4559
+E/AndroidRuntime( 4559): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4125): FATAL EXCEPTION: main
+E/AndroidRuntime( 4125): Process: android.process.media, PID: 4125
+E/AndroidRuntime( 4125): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4539): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime( 4539): Process: com.nttdocomo.android.applicationmanager, PID: 4539
+E/AndroidRuntime( 4539): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3566): FATAL EXCEPTION: highpool[0]
+E/AndroidRuntime( 3566): Process: com.google.android.gms, PID: 3566
+E/AndroidRuntime( 3566): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3566): FATAL EXCEPTION: lowpool[3]
+E/AndroidRuntime( 3566): Process: com.google.android.gms, PID: 3566
+E/AndroidRuntime( 3566): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 3566): FATAL EXCEPTION: lowpool[6]
+E/AndroidRuntime( 3566): Process: com.google.android.gms, PID: 3566
+E/AndroidRuntime( 3566): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 4877): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 4877): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 4877): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 4877): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 4877): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 4877): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 4877): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 4877): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 4877): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 4877): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 4877): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 4877): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 4877): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 4877): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 4877): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 5699): FATAL EXCEPTION: main
+E/AndroidRuntime( 5699): Process: com.google.android.gms, PID: 5699
+E/AndroidRuntime( 5699): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5071): FATAL EXCEPTION: main
+E/AndroidRuntime( 5071): Process: com.android.systemui, PID: 5071
+E/AndroidRuntime( 5071): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6022): FATAL EXCEPTION: main
+E/AndroidRuntime( 6022): Process: com.android.nfc, PID: 6022
+E/AndroidRuntime( 6022): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6290): FATAL EXCEPTION: main
+E/AndroidRuntime( 6290): Process: com.nttdocomo.android.mascot, PID: 6290
+E/AndroidRuntime( 6290): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5699): FATAL EXCEPTION: FlpThread
+E/AndroidRuntime( 5699): Process: com.google.android.gms, PID: 5699
+E/AndroidRuntime( 5699): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6806): FATAL EXCEPTION: main
+E/AndroidRuntime( 6806): PID: 6806
+E/AndroidRuntime( 6806): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6765): FATAL EXCEPTION: main
+E/AndroidRuntime( 6765): Process: com.google.android.projection.gearhead:shared, PID: 6765
+E/AndroidRuntime( 6765): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6251): FATAL EXCEPTION: main
+E/AndroidRuntime( 6251): Process: com.android.keychain, PID: 6251
+E/AndroidRuntime( 6251): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6540): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 6540): Process: com.nttdocomo.android.applicationmanager, PID: 6540
+E/AndroidRuntime( 6540): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5699): FATAL EXCEPTION: lowpool[0]
+E/AndroidRuntime( 5699): Process: com.google.android.gms, PID: 5699
+E/AndroidRuntime( 5699): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6540): FATAL EXCEPTION: WM.task-1
+E/AndroidRuntime( 6540): Process: com.nttdocomo.android.applicationmanager, PID: 6540
+E/AndroidRuntime( 6540): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6649): FATAL EXCEPTION: main
+E/AndroidRuntime( 6649): Process: com.android.localtransport, PID: 6649
+E/AndroidRuntime( 6649): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5699): FATAL EXCEPTION: lowpool[5]
+E/AndroidRuntime( 5699): Process: com.google.android.gms, PID: 5699
+E/AndroidRuntime( 5699): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6609): FATAL EXCEPTION: main
+E/AndroidRuntime( 6609): Process: com.facebook.appmanager, PID: 6609
+E/AndroidRuntime( 6609): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5364): FATAL EXCEPTION: main
+E/AndroidRuntime( 5364): Process: com.android.phone, PID: 5364
+E/AndroidRuntime( 5364): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5626): FATAL EXCEPTION: main
+E/AndroidRuntime( 5626): Process: com.mediatek.ims, PID: 5626
+E/AndroidRuntime( 5626): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 6244): FATAL EXCEPTION: main
+E/AndroidRuntime( 6244): Process: android.process.media, PID: 6244
+E/AndroidRuntime( 6244): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 5699): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 5699): Process: com.google.android.gms, PID: 5699
+E/AndroidRuntime( 5699): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7049): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 7049): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 7049): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 7049): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 7049): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 7049): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 7049): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 7049): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 7049): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 7049): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 7049): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 7049): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 7049): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 7049): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 7049): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime( 7865): FATAL EXCEPTION: main
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8497): FATAL EXCEPTION: main
+E/AndroidRuntime( 8497): Process: com.nttdocomo.android.mascot, PID: 8497
+E/AndroidRuntime( 8497): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8823): FATAL EXCEPTION: main
+E/AndroidRuntime( 8823): Process: com.nttdocomo.android.applicationmanager, PID: 8823
+E/AndroidRuntime( 8823): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7523): FATAL EXCEPTION: main
+E/AndroidRuntime( 7523): Process: com.android.phone, PID: 7523
+E/AndroidRuntime( 7523): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8894): FATAL EXCEPTION: main
+E/AndroidRuntime( 8894): Process: com.android.localtransport, PID: 8894
+E/AndroidRuntime( 8894): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8553): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 8553): Process: com.google.android.projection.gearhead:projection, PID: 8553
+E/AndroidRuntime( 8553): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8718): FATAL EXCEPTION: main
+E/AndroidRuntime( 8718): Process: com.facebook.appmanager, PID: 8718
+E/AndroidRuntime( 8718): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: highpool[7]
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: highpool[4]
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7237): FATAL EXCEPTION: main
+E/AndroidRuntime( 7237): Process: com.android.systemui, PID: 7237
+E/AndroidRuntime( 7237): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8930): FATAL EXCEPTION: main
+E/AndroidRuntime( 8930): PID: 8930
+E/AndroidRuntime( 8930): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8454): FATAL EXCEPTION: MtpServer
+E/AndroidRuntime( 8454): Process: android.process.media, PID: 8454
+E/AndroidRuntime( 8454): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8522): FATAL EXCEPTION: GmsDynamite
+E/AndroidRuntime( 8522): Process: com.nttdocomo.android.homezozo, PID: 8522
+E/AndroidRuntime( 8522): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 8138): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime( 8138): Process: com.google.android.googlequicksearchbox:interactor, PID: 8138
+E/AndroidRuntime( 8138): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: highpool[3]
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: highpool[6]
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: highpool[8]
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 7865): FATAL EXCEPTION: highpool[5]
+E/AndroidRuntime( 7865): Process: com.google.android.gms, PID: 7865
+E/AndroidRuntime( 7865): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9167): *** FATAL EXCEPTION IN SYSTEM PROCESS: ConnectivityServiceThread
+E/AndroidRuntime( 9167): java.lang.IllegalArgumentException: Invalid private dns mode: automatic
+E/AndroidRuntime( 9167): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsModeAsInt(ConnectivitySettingsUtils.java:71)
+E/AndroidRuntime( 9167): 	at android.net.connectivity.com.android.net.module.util.ConnectivitySettingsUtils.getPrivateDnsMode(ConnectivitySettingsUtils.java:88)
+E/AndroidRuntime( 9167): 	at android.net.ConnectivitySettingsManager.getPrivateDnsMode(ConnectivitySettingsManager.java:753)
+E/AndroidRuntime( 9167): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:134)
+E/AndroidRuntime( 9167): 	at com.android.server.connectivity.DnsManager.getPrivateDnsConfig(DnsManager.java:275)
+E/AndroidRuntime( 9167): 	at com.android.server.ConnectivityService.updateNetworkInfo(ConnectivityService.java:9246)
+E/AndroidRuntime( 9167): 	at com.android.server.ConnectivityService.-$$Nest$mupdateNetworkInfo(Unknown Source:0)
+E/AndroidRuntime( 9167): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.maybeHandleNetworkAgentMessage(ConnectivityService.java:3575)
+E/AndroidRuntime( 9167): 	at com.android.server.ConnectivityService$NetworkStateTrackerHandler.handleMessage(ConnectivityService.java:3930)
+E/AndroidRuntime( 9167): 	at android.os.Handler.dispatchMessage(Handler.java:106)
+E/AndroidRuntime( 9167): 	at android.os.Looper.loopOnce(Looper.java:201)
+E/AndroidRuntime( 9167): 	at android.os.Looper.loop(Looper.java:288)
+E/AndroidRuntime( 9167): 	at android.os.HandlerThread.run(HandlerThread.java:67)
+E/AndroidRuntime(11062): FATAL EXCEPTION: main
+E/AndroidRuntime(11062): PID: 11062
+E/AndroidRuntime(11062): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9646): FATAL EXCEPTION: main
+E/AndroidRuntime( 9646): Process: com.android.phone, PID: 9646
+E/AndroidRuntime( 9646): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(11011): FATAL EXCEPTION: main
+E/AndroidRuntime(11011): Process: com.android.localtransport, PID: 11011
+E/AndroidRuntime(11011): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(11065): FATAL EXCEPTION: main
+E/AndroidRuntime(11065): PID: 11065
+E/AndroidRuntime(11065): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10490): FATAL EXCEPTION: MtpMsgHandlerThread
+E/AndroidRuntime(10490): Process: android.process.media, PID: 10490
+E/AndroidRuntime(10490): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9356): FATAL EXCEPTION: main
+E/AndroidRuntime( 9356): Process: com.sonyericsson.usbux, PID: 9356
+E/AndroidRuntime( 9356): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9985): FATAL EXCEPTION: highpool[5]
+E/AndroidRuntime( 9985): Process: com.google.android.gms, PID: 9985
+E/AndroidRuntime( 9985): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9985): FATAL EXCEPTION: highpool[2]
+E/AndroidRuntime( 9985): Process: com.google.android.gms, PID: 9985
+E/AndroidRuntime( 9985): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10795): FATAL EXCEPTION: GoogleApiHandler
+E/AndroidRuntime(10795): Process: com.nttdocomo.android.applicationmanager, PID: 10795
+E/AndroidRuntime(10795): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10795): FATAL EXCEPTION: main
+E/AndroidRuntime(10795): Process: com.nttdocomo.android.applicationmanager, PID: 10795
+E/AndroidRuntime(10795): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9985): FATAL EXCEPTION: GoogleLocationService
+E/AndroidRuntime( 9985): Process: com.google.android.gms, PID: 9985
+E/AndroidRuntime( 9985): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10195): FATAL EXCEPTION: WM.task-2
+E/AndroidRuntime(10195): Process: com.google.android.as, PID: 10195
+E/AndroidRuntime(10195): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9985): FATAL EXCEPTION: lowpool[5]
+E/AndroidRuntime( 9985): Process: com.google.android.gms, PID: 9985
+E/AndroidRuntime( 9985): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime(10510): FATAL EXCEPTION: main
+E/AndroidRuntime(10510): Process: com.nttdocomo.android.mascot, PID: 10510
+E/AndroidRuntime(10510): DeadSystemException: The system died; earlier logs will point to the root cause
+E/AndroidRuntime( 9985): FATAL EXCEPTION: main
+E/AndroidRuntime( 9985): Process: com.google.android.gms, PID: 9985
+E/AndroidRuntime( 9985): DeadSystemException: The system died; earlier logs will point to the root cause
+6 3 9 . 9 8   2 6 4 7 . 2 9  
+ 
