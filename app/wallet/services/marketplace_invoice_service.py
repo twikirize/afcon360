@@ -237,6 +237,10 @@ class MarketplaceInvoiceService:
             available = []
             for config in configs:
                 method_id = str(config.method_id or "").strip().lower()
+                if method_id not in {"wallet", "cash"}:
+                    # Provider integrations must be implemented and verified
+                    # before a configuration flag can expose them to checkout.
+                    continue
                 if not config.marketplace_collection_implemented:
                     continue
                 if method_id == "cash" and service != "transport":
@@ -261,10 +265,15 @@ class MarketplaceInvoiceService:
                     maximum = Decimal(str(config.max_amount)) if config.max_amount is not None else None
                     if quote_amount < minimum or (maximum is not None and quote_amount > maximum):
                         continue
-                if method_id == "wallet" and not cls._wallet_account_available(
-                    payer_user_id, normalized_currency
-                ):
-                    continue
+                if method_id == "wallet":
+                    if not cls._wallet_account_available(
+                        payer_user_id, normalized_currency
+                    ):
+                        continue
+                    try:
+                        cls._get_service_escrow_account(service, normalized_currency)
+                    except MarketplaceInvoiceError:
+                        continue
                 requires_transaction_pin = method_id == "wallet" and timing in {
                     "pay_now", "deposit", "pay_on_arrival"
                 }
@@ -449,6 +458,11 @@ class MarketplaceInvoiceService:
                 )
             return existing
 
+        if method is not None and method not in {"wallet", "cash"}:
+            raise MarketplaceInvoiceError(
+                "method_unavailable",
+                "This payment method does not yet have a verified marketplace collection integration.",
+            )
         if method == "cash" and code != "transport":
             raise MarketplaceInvoiceError(
                 "method_unavailable",
@@ -1260,10 +1274,10 @@ class MarketplaceInvoiceService:
                 "amount_exceeds_outstanding",
                 "Payment amount exceeds remaining balance.",
             )
-        if method not in {"wallet", "cash"} and not method.startswith("mobile_money_") and method not in {"flutterwave", "paystack", "paypal"}:
+        if method != "wallet":
             raise MarketplaceInvoiceError(
-                "method_unavailable",
-                "This payment method is not supported for marketplace collection.",
+                "method_not_integrated",
+                "This payment method does not yet have a verified marketplace collection path.",
             )
 
         in_progress_attempt = invoice.payment_attempts.filter(
