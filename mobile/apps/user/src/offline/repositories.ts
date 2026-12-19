@@ -112,9 +112,11 @@ export const userOfflineRepository = {
   },
 
   async refreshEventRegistrations(
-    userPublicId: string
+    userPublicId: string,
+    limit = 50,
+    offset = 0
   ): Promise<NativeEventRegistrationList> {
-    const response = await eventClient.listRegistrations(50, 0);
+    const response = await eventClient.listRegistrations(limit, offset);
     // The Home summary is read-only. Do not cache ticket QR payloads.
     const summary: NativeEventRegistrationList = {
       ...response,
