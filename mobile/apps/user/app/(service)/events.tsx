@@ -237,7 +237,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setRegistrationsError(null);
     try {
       const offset = registrations.length;
+      const requestId = registrationsRequestId.current;
       const result = await eventClient.listRegistrations(30, offset);
+      if (requestId !== registrationsRequestId.current) return;
       setRegistrations(current => [
         ...current,
         ...(result.items ?? []).filter(item => !current.some(existing => existing.registration_reference === item.registration_reference)),
