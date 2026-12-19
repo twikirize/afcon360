@@ -304,6 +304,13 @@ class NativeEventService:
                         f"Attendee {index} must include a name and email address.",
                         400,
                     )
+                import re
+                if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+                    raise NativeEventError(
+                        "group_attendee_email_invalid",
+                        f"Attendee {index} email address is not valid.",
+                        400,
+                    )
                 if len(name) > 255 or len(email) > 255 or len(phone) > 50 or len(nationality) > 64:
                     raise NativeEventError(
                         "group_attendee_details_invalid",
