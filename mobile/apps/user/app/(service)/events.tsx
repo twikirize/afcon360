@@ -907,21 +907,6 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           event={selectedEvent}
           ticket={purchaseTicket}
           onClose={() => setPurchaseTicket(null)}
-          onSetBusy={setBusy}
-          onPurchase={(registration) => {
-            const ownerPublicId = user.public_id;
-            setPurchaseTicket(null);
-            if (activeOwnerRef.current !== ownerPublicId) return;
-            setNotice(`Your paid ticket is confirmed. Reference: ${registration.registration_reference}.`);
-            setError(null);
-            setAccessPass(null);
-            setVisibleTicket(null);
-            setRegistrations(current => [
-              registration,
-              ...current.filter(item => item.registration_reference !== registration.registration_reference),
-            ]);
-            void loadRegistrations();
-          }}
         />
       )}
 
