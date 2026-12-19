@@ -144,3 +144,79 @@ def test_service_invoice_policy_rejects_partial_payment_when_not_authorized():
         MarketplaceInvoiceService._validated_collection_amount(invoice, "20.00")
 
     assert exc.value.code == "partial_payment_not_allowed"
+
+
+def test_marketplace_checkout_does_not_advertise_transport_cash_to_events(monkeypatch):
+    from app.wallet.models.payment_method import PaymentMethodConfig
+
+    cash_method = SimpleNamespace(
+        method_id="cash",
+        marketplace_collection_implemented=True,
+        allowed_timings=["pay_on_arrival"],
+        country_code="UG",
+        min_amount=Decimal("0"),
+        max_amount=None,
+        display_name="Cash",
+        provider_name="afcon360",
+        supports_currency=lambda currency: True,
+    )
+
+    class FakeQuery:
+        def filter_by(self, **kwargs):
+            return self
+
+        def all(self):
+            return [cash_method]
+
+    monkeypatch.setattr(PaymentMethodConfig, "query", FakeQuery())
+
+    methods = MarketplaceInvoiceService.list_available_methods(
+        payer_user_id=101,
+        currency="UGX",
+        amount="50000.00",
+        settlement_timing="pay_on_arrival",
+        service_country_code="UG",
+        service_code="events",
+    )
+
+    assert methods == []
+
+
+def test_marketplace_attempt_blocks_a_second_concurrent_collection_key(monkeypatch):
+    import pytest
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    in_progress = SimpleNamespace(status="created")
+
+    class FakeAttempts:
+        def filter(self, expression):
+            return self
+
+        def first(self):
+            return in_progress
+
+    invoice = SimpleNamespace(
+        id="invoice-concurrent",
+        status="due",
+        currency="UGX",
+        amount=Decimal("100.00"),
+        outstanding_amount=Decimal("100.00"),
+        payment_attempts=FakeAttempts(),
+    )
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        classmethod(lambda cls, invoice_id, for_update=False: invoice),
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.create_payment_attempt(
+            invoice_id=invoice.id,
+            amount="100.00",
+            currency="UGX",
+            payment_method="wallet",
+            idempotency_key="different-checkout-key",
+        )
+
+    assert exc.value.code == "payment_attempt_in_progress"
