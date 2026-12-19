@@ -199,3 +199,193 @@ def test_native_accommodation_errors_use_safe_api_contract(client, monkeypatch):
     assert response.status_code == 404
     assert response.get_json()["code"] == "property_unavailable"
     assert "id" not in response.get_json()
+
+def test_native_accommodation_search_forwards_full_pwa_filter_contract(client, monkeypatch):
+    from app.accommodation.services.native_booking_service import NativeAccommodationService
+
+    captured = {}
+
+    def fake_list(**kwargs):
+        captured.update(kwargs)
+        return {"items": [], "limit": kwargs["limit"], "offset": kwargs["offset"], "has_more": False}
+
+    monkeypatch.setattr(NativeAccommodationService, "list_properties", fake_list)
+    response = client.get(
+        "/api/mobile/v1/accommodation/properties"
+        "?q=Kampala&city=Kampala&country=UG&property_type=hotel"
+        "&listing_type=entire_place&min_price=100&max_price=900"
+        "&min_rating=4&sort_by=price_asc&check_in=2026-12-22"
+        "&check_out=2026-12-25&num_guests=4&rooms_requested=2"
+        "&amenity=wifi&amenity=pool&limit=15&offset=30"
+    )
+
+    assert response.status_code == 200
+    assert captured["property_type"] == "hotel"
+    assert captured["listing_type"] == "entire_place"
+    assert captured["min_price"] == "100"
+    assert captured["max_price"] == "900"
+    assert captured["min_rating"] == "4"
+    assert captured["sort_by"] == "price_asc"
+    assert captured["check_in"] == "2026-12-22"
+    assert captured["check_out"] == "2026-12-25"
+    assert captured["num_guests"] == 4
+    assert captured["rooms_requested"] == 2
+    assert captured["amenities"] == ["wifi", "pool"]
+    assert captured["limit"] == 15
+    assert captured["offset"] == 30
+
+
+def test_native_accommodation_destination_suggestions_return_safe_items(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    captured = {}
+    def fake_destinations(**kwargs):
+        captured.update(kwargs)
+        return {"items": [{"city": "Kampala", "country": "UG", "label": "Kampala, UG", "property_count": 4}], "limit": 5}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "list_destinations", fake_destinations)
+    response = client.get("/api/mobile/v1/accommodation/destinations?q=Kamp&limit=5")
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["items"][0]["city"] == "Kampala"
+    assert captured == {"query": "Kamp", "limit": 5}
+    assert "id" not in response.get_json()["data"]["items"][0]
+
+
+def test_native_accommodation_availability_uses_server_dates_and_counts(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    captured = {}
+    def fake_availability(public_id, **kwargs):
+        captured.update(property_public_id=public_id, **kwargs)
+        return {"property_public_id": public_id, "available": True, "room_types": []}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "get_availability", fake_availability)
+    response = client.get(
+        "/api/mobile/v1/accommodation/properties/property-public-12/availability"
+        "?check_in=2026-12-22&check_out=2026-12-25&num_guests=3&rooms_requested=2"
+    )
+
+    assert response.status_code == 200
+    assert captured == {
+        "property_public_id": "property-public-12",
+        "check_in": "2026-12-22",
+        "check_out": "2026-12-25",
+        "num_guests": 3,
+        "rooms_requested": 2,
+    }
+
+
+def test_native_accommodation_payment_options_require_user_bearer(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    user = SimpleNamespace(id=807, public_id="native-accom-user-807")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+    def fake_options(public_id, **kwargs):
+        captured.update(user=user, property_public_id=public_id, **kwargs)
+        return {"property_public_id": public_id, "payment_methods": [], "allowed_timings": ["pay_now"]}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "get_payment_options", fake_options)
+    response = client.get(
+        "/api/mobile/v1/accommodation/properties/property-public-13/payment-options?amount=250000",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert captured["user"] is user
+    assert captured["property_public_id"] == "property-public-13"
+    assert captured["amount"] == "250000"
+
+
+def test_native_accommodation_dashboard_is_bound_to_bearer_user(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    user = SimpleNamespace(id=808, public_id="native-accom-user-808")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+    def fake_dashboard(owner):
+        captured["owner"] = owner
+        return {"stats": {"upcoming_count": 1}, "upcoming": []}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "get_dashboard", fake_dashboard)
+    response = client.get(
+        "/api/mobile/v1/accommodation/dashboard",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert captured["owner"] is user
+    assert response.get_json()["data"]["stats"]["upcoming_count"] == 1
+
+
+def test_native_accommodation_guest_amendment_uses_public_booking_reference(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    user = SimpleNamespace(id=809, public_id="native-accom-user-809")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+    def fake_amendment(owner, reference, data):
+        captured.update(owner=owner, reference=reference, data=data)
+        return {"booking_reference": reference, "status": "pending"}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "create_amendment", fake_amendment)
+    response = client.post(
+        "/api/mobile/v1/accommodation/bookings/ACC-202612190001-ABCD/amendments",
+        json={"amendment_type": "dates", "requested_check_in": "2026-12-28", "requested_check_out": "2026-12-30"},
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 201
+    assert captured["owner"] is user
+    assert captured["reference"] == "ACC-202612190001-ABCD"
+    assert captured["data"]["amendment_type"] == "dates"
+
+
+def test_native_accommodation_checkin_uses_existing_state_machine_adapter(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    user = SimpleNamespace(id=810, public_id="native-accom-user-810")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+    def fake_transition(owner, reference, **kwargs):
+        captured.update(owner=owner, reference=reference, **kwargs)
+        return {"booking_reference": reference, "status": "checked_in"}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "transition_stay", fake_transition)
+    response = client.post(
+        "/api/mobile/v1/accommodation/bookings/ACC-810/check-in",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert captured["owner"] is user
+    assert captured["reference"] == "ACC-810"
+    assert captured["action"] == "check_in"
+
+
+def test_native_accommodation_balance_payment_requires_and_forwards_idempotency_key(client, monkeypatch):
+    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
+
+    user = SimpleNamespace(id=811, public_id="native-accom-user-811")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+    def fake_payment(owner, reference, **kwargs):
+        captured.update(owner=owner, reference=reference, **kwargs)
+        return {"booking_reference": reference, "payment_status": "paid"}
+
+    monkeypatch.setattr(MobileAccommodationGuestService, "pay_outstanding_balance", fake_payment)
+    response = client.post(
+        "/api/mobile/v1/accommodation/bookings/ACC-811/balance-payments",
+        json={"pin": "1234"},
+        headers={
+            "Authorization": "Bearer native-test-token",
+            "Idempotency-Key": "balance-ACC-811-request-01",
+        },
+    )
+
+    assert response.status_code == 200
+    assert captured["owner"] is user
+    assert captured["reference"] == "ACC-811"
+    assert captured["pin"] == "1234"
+    assert captured["client_idempotency_key"] == "balance-ACC-811-request-01"
