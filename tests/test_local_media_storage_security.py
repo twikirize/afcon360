@@ -1320,7 +1320,7 @@ def test_presigned_upload_is_scanned_before_processing(
     assert len(queued) == 1
     staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
     final_key = (
-        f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/"
+        f"kyc/{uuid.UUID(user_public_id).hex}/raw/"
         f"{uuid.UUID(media_public_id).hex}_evidence.pdf"
     )
     assert backend.promoted == [
