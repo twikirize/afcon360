@@ -6,7 +6,6 @@ domain services to the authenticated mobile API boundary.
 """
 from __future__ import annotations
 
-import hashlib
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -171,7 +170,7 @@ class MobileAccommodationGuestService:
     @classmethod
     def get_dashboard(cls, user):
         from app.accommodation.services.guest_dashboard_service import GuestDashboardService
-        from app.accommodation.models.feedback import AccommodationBookingAmendment, AccommodationComplaint
+        from app.accommodation.models.feedback import AccommodationComplaint
 
         dashboard = GuestDashboardService.get_dashboard_data(int(user.id))
 
