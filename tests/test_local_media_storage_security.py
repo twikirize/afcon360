@@ -990,6 +990,62 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
 
 
 
+
+def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
+    app, client, local_backend, test_user, test_admin
+):
+    """Staff-uploaded KYC evidence stays behind the case-scoped evidence route."""
+    from app.media.models import Media
+
+    backend, _media_root = local_backend
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        staff = db.session.merge(test_admin)
+        owner_public_id = owner.public_id
+        storage_key = (
+            f"kyc/{uuid.UUID(owner_public_id).hex}/raw/"
+            "identity-evidence.pdf"
+        )
+        backend.save(
+            io.BytesIO(b"%PDF-1.4\nprivate identity evidence\n%%EOF"),
+            storage_key,
+            "application/pdf",
+        )
+        media = Media(
+            public_id=str(uuid.uuid4()),
+            module="kyc",
+            entity_id=owner_public_id,
+            uploaded_by=staff.id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            original_filename="identity-evidence.pdf",
+            file_size=len(b"%PDF-1.4\nprivate identity evidence\n%%EOF"),
+            mime_type="application/pdf",
+            status="ready",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+        staff_public_id = staff.public_id
+
+    staff_client = app.test_client()
+    with staff_client.session_transaction() as session:
+        session["_user_id"] = staff_public_id
+        session["_fresh"] = True
+    staff_response = staff_client.get(f"/api/media/files/{storage_key}")
+    assert staff_response.status_code == 404
+
+    owner_client = app.test_client()
+    with owner_client.session_transaction() as session:
+        session["_user_id"] = owner_public_id
+        session["_fresh"] = True
+    owner_response = owner_client.get(f"/api/media/files/{storage_key}")
+    assert owner_response.status_code == 200
+    assert owner_response.data.startswith(b"%PDF-1.4")
+
+
 def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
     app, client, test_user, test_admin, monkeypatch
 ):
