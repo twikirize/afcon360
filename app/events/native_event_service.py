@@ -190,26 +190,55 @@ class NativeEventService:
         return data
 
     @classmethod
-    def _load_ticket_token(cls, event, token):
+    def _load_ticket_token(
+        cls,
+        event,
+        token,
+        *,
+        allow_expired=False,
+        require_active=True,
+    ):
         try:
-            data = cls._serializer().loads(
-                str(token or ""),
-                max_age=cls.TICKET_TOKEN_MAX_AGE_SECONDS,
+            loads_kwargs = (
+                {}
+                if allow_expired
+                else {"max_age": cls.TICKET_TOKEN_MAX_AGE_SECONDS}
             )
+            data = cls._serializer().loads(str(token or ""), **loads_kwargs)
         except SignatureExpired as exc:
-            raise NativeEventError("ticket_selection_expired", "The ticket selection expired. Reload the event and try again.", 409) from exc
+            raise NativeEventError(
+                "ticket_selection_expired",
+                "The ticket selection expired. Reload the event and try again.",
+                409,
+            ) from exc
         except BadSignature as exc:
-            raise NativeEventError("ticket_selection_invalid", "This ticket selection is invalid.", 400) from exc
+            raise NativeEventError(
+                "ticket_selection_invalid",
+                "This ticket selection is invalid.",
+                400,
+            ) from exc
+
         if data.get("event_public_id") != str(event.public_id):
-            raise NativeEventError("ticket_selection_event_mismatch", "This ticket selection belongs to another event.", 403)
+            raise NativeEventError(
+                "ticket_selection_event_mismatch",
+                "This ticket selection belongs to another event.",
+                403,
+            )
+
         from app.events.models import TicketType
-        ticket = TicketType.query.filter_by(
-            id=data.get("ticket_type_id"),
-            event_id=event.id,
-            is_active=True,
-        ).first()
+        filters = {
+            "id": data.get("ticket_type_id"),
+            "event_id": event.id,
+        }
+        if require_active:
+            filters["is_active"] = True
+        ticket = TicketType.query.filter_by(**filters).first()
         if ticket is None:
-            raise NativeEventError("ticket_type_unavailable", "This ticket type is no longer available.", 409)
+            raise NativeEventError(
+                "ticket_type_unavailable",
+                "This ticket type is no longer available.",
+                409,
+            )
         return ticket
 
     @classmethod
@@ -968,13 +997,21 @@ class NativeEventService:
         from app.wallet.services.wallet_service import WalletService
         from app.events.payment_service import EventPaymentService
 
+        # Status resolution must remain available after the 15-minute
+        # selection window, because it reconciles an already-started payment.
+        # It is read-only and still verifies the original signed token and
+        # authenticated owner-scoped Wallet transaction below.
         event = Event.query.filter_by(
             public_id=str(event_public_id),
-            is_deleted=False,
         ).first()
         if event is None:
             raise NativeEventError("event_not_found", "This event is not available.", 404)
-        ticket = cls._load_ticket_token(event, ticket_token)
+        ticket = cls._load_ticket_token(
+            event,
+            ticket_token,
+            allow_expired=True,
+            require_active=False,
+        )
         keys = cls._native_purchase_keys(user.id, event, ticket, idempotency_key)
 
         registration = EventRegistration.query.filter_by(
