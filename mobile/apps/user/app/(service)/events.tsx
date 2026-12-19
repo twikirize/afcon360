@@ -524,7 +524,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
               {String(ticket.event_phase ?? "unknown").replace(/_/g, " ")}
             </StatusPill>
           </View>
-          {ticket.status === "confirmed" ? (
+          {ticket.status === "confirmed" && (ticket.payment_status === "free" || ticket.payment_status === "paid") ? (
             <ActionButton
               label={
                 accessPassLoading && visibleTicket === ticket.registration_reference
