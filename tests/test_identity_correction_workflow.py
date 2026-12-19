@@ -1,5 +1,6 @@
 """Contract tests for the audited verified-identity correction workflow."""
 from datetime import date
+import uuid
 from types import SimpleNamespace
 
 import pytest
