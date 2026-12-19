@@ -3043,7 +3043,6 @@ def mobile_event_register_free_ticket(event_public_id):
 @_bearer_required("user")
 def mobile_event_purchase_ticket(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
-    from app.events.payment_service import EventPaymentService
     from app.events.models import EventRegistration
 
     data = request.get_json(silent=True) or {}
@@ -3107,56 +3106,16 @@ def mobile_event_purchase_ticket(event_public_id):
                 "data": NativeEventService._serialize_registration(existing),
             }), 200
 
-        # Keep event payment policy, mobile-money validation, seat reservation,
-        # settlement and ticket creation in the canonical payment service.
-        result = EventPaymentService().process_ticket_purchase(
-            user_id=int(user.id),
-            event_id=int(event.id),
-            ticket_type_id=int(ticket.id),
-            quantity=1,
-            payment_method=payment_method,
-            mobile_money_operator=mobile_money_operator or None,
-            mobile_money_phone=mobile_money_phone or None,
-            create_primary_for_payer=True,
-            group_booking_id=idempotency_key,
-            idempotency_key=idempotency_key,
+        # Fail closed for native paid checkout. The existing service path does
+        # not yet enforce native transaction-PIN authorization or the asynchronous
+        # Mobile Money settlement lifecycle. Preserve completed idempotent replays
+        # above, but never initiate a new charge or registration through this route.
+        return _error(
+            "paid_ticket_checkout_unavailable",
+            "Native paid-ticket checkout is temporarily unavailable while secure payment authorization and settlement are completed.",
+            409,
         )
-        if not result.get("success"):
-            message = str(result.get("error") or "AFCON360 could not complete this purchase.")
-            code = (
-                "already_registered"
-                if "already registered" in message.lower()
-                else "ticket_purchase_failed"
-            )
-            return _error(code, message, 409)
 
-        registrations = result.get("registrations") or []
-        if len(registrations) != 1 or not registrations[0].get("registration_ref"):
-            logger.error(
-                "Event payment service returned an unexpected paid-ticket result for user %s",
-                user.public_id,
-            )
-            return _error(
-                "ticket_registration_unverified",
-                "AFCON360 could not verify the ticket registration. Contact support before trying again.",
-                503,
-            )
-
-        registration = EventRegistration.query.filter_by(
-            registration_ref=registrations[0]["registration_ref"],
-            event_id=event.id,
-            booked_by_user_id=user.id,
-        ).first()
-        if registration is None:
-            return _error(
-                "ticket_registration_unverified",
-                "The registration was created but could not be verified for this account. Contact support.",
-                503,
-            )
-        return jsonify({
-            "success": True,
-            "data": NativeEventService._serialize_registration(registration),
-        }), 201
     except NativeEventError as exc:
         return _error(exc.code, exc.message, exc.status_code)
     except Exception:
