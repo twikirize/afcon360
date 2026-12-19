@@ -964,9 +964,64 @@ def confirm_upload(media_public_id: str):
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to manage this property media'}), 403
 
+    # Pre-signed uploads bypass MediaService.upload_photo, so this
+    # confirmation boundary must scan the stored object before it becomes
+    # processable or receives public/derived URLs.
+    if media.status in {'pending', 'processing', 'ready'}:
+        return jsonify({
+            'media_id': media.public_id,
+            'status': media.status,
+            'poll_url': f"/api/media/status/{media.public_id}",
+            'idempotent_replay': True,
+        }), 202
+    if media.status != 'uploading':
+        return jsonify({'error': 'This upload cannot be confirmed'}), 409
+
     backend = get_storage_backend()
-    if not backend.exists(media.storage_key):
+    if not media.storage_key or not backend.exists(media.storage_key):
         return jsonify({'error': 'File not found in storage'}), 409
+
+    try:
+        from app.media.utils.virus_scanner import VirusScanner
+        stored_file = backend.get_raw(media.storage_key)
+        if stored_file is None:
+            return jsonify({'error': 'File not found in storage'}), 409
+        try:
+            is_clean, threat = VirusScanner.scan(
+                stored_file,
+                media.original_filename or "upload",
+            )
+        finally:
+            close_file = getattr(stored_file, "close", None)
+            if callable(close_file):
+                close_file()
+    except Exception:
+        # Keep the row in uploading state so confirmation can be retried when
+        # ClamAV/object storage recovers. Never enqueue an unscanned object.
+        current_app.logger.warning(
+            "Direct-upload malware scan unavailable or failed for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            'error': 'Security scanning is temporarily unavailable. Please retry confirmation.'
+        }), 503
+
+    if not is_clean:
+        media.status = 'failed'
+        media.error_message = 'File rejected by security scanning.'
+        media.failed_at = datetime.now(timezone.utc)
+        media.processing_enqueued_at = None
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Failed to remove rejected direct-upload object for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({'error': 'File rejected by security scanning.'}), 400
 
     media.status = 'pending'
     media.processing_enqueued_at = datetime.now(timezone.utc)
