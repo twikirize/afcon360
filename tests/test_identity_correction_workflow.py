@@ -227,6 +227,105 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
 
 
 
+
+@pytest.mark.parametrize(
+    ("status", "is_public", "key_segment"),
+    [
+        ("uploading", False, "raw"),
+        ("failed", False, "raw"),
+        ("pending", True, "raw"),
+        ("ready", False, "staging"),
+    ],
+)
+def test_identity_correction_rejects_unscanned_or_public_kyc_evidence(
+    app, test_user, status, is_public, key_segment
+):
+    """An evidence reference must be private, scanned and out of staging."""
+    from app.media.models import Media
+    from app.profile.services.identity_correction_service import _validate_media_evidence
+
+    public_id, profile_id, _evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        owner = User.query.filter_by(public_id=public_id).one()
+        media_id = str(uuid.uuid4())
+        storage_key = (
+            f"kyc/{uuid.UUID(public_id).hex}/{key_segment}/"
+            f"{uuid.uuid4().hex}_identity-evidence.pdf"
+        )
+        media = Media(
+            public_id=media_id,
+            module="kyc",
+            entity_id=public_id,
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            original_filename="identity-evidence.pdf",
+            file_size=32,
+            mime_type="application/pdf",
+            status=status,
+            is_public=is_public,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+
+        with pytest.raises(ValueError, match="private, scanned KYC object"):
+            _validate_media_evidence(profile, [{"media_id": media_id}])
+
+
+def test_identity_correction_accepts_private_scanned_pending_kyc_evidence(
+    app, test_user
+):
+    """A streamed KYC upload is pending after its synchronous malware scan completes."""
+    from app.media.models import Media
+    from app.profile.services.identity_correction_service import _validate_media_evidence
+
+    public_id, profile_id, _evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        owner = User.query.filter_by(public_id=public_id).one()
+        media_id = str(uuid.uuid4())
+        media = Media(
+            public_id=media_id,
+            module="kyc",
+            entity_id=public_id,
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=(
+                f"kyc/{uuid.UUID(public_id).hex}/raw/"
+                f"{uuid.uuid4().hex}_identity-evidence.pdf"
+            ),
+            storage_backend="local",
+            original_filename="identity-evidence.pdf",
+            file_size=32,
+            mime_type="application/pdf",
+            status="pending",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+
+        validated = _validate_media_evidence(
+            profile,
+            [{"media_id": media_id, "filename": "caller-controlled-name.pdf"}],
+        )
+
+        assert validated == [{
+            "media_id": media_id,
+            "filename": "identity-evidence.pdf",
+            "content_type": "application/pdf",
+            "size": 32,
+        }]
+
+
+
 def test_kyc_document_identifiers_cannot_use_profile_correction_workflow(
     app, test_user, field_name, proposed_value
 ):
