@@ -556,9 +556,9 @@ def test_verified_stale_incomplete_profile_shows_correction_banner(
     app, client, test_user
 ):
     """A stale incomplete-session banner must show the verified identity appeal path."""
-    _attach_verified_profile(app, test_user)
+    public_id, _profile_id, _evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
-        profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
+        profile = UserProfile.query.filter_by(user_id=public_id).one()
         profile.profile_completed = False
         db.session.commit()
 
@@ -572,7 +572,7 @@ def test_verified_stale_incomplete_profile_shows_correction_banner(
     assert b"Review / Request Correction" in response.data
 
     with app.app_context():
-        profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
+        profile = UserProfile.query.filter_by(user_id=public_id).one()
         assert profile.full_name == "Nabirye Amina"
         assert profile.verification_status == "verified"
         assert profile.profile_completed is False
