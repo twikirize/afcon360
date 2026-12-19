@@ -643,7 +643,7 @@ class NativeEventService:
             EventRegistration.user_id == int(user.id),
             EventRegistration.booked_by_user_id == int(user.id),
             EventRegistration.attendee_user_id == int(user.id),
-        )).first()
+        )).with_for_update().first()
         if registration is None:
             raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
 
