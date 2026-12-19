@@ -1658,11 +1658,10 @@ class MarketplaceInvoiceService:
         original_transaction_id: Optional[Any] = None,
         commit: bool = True,
     ) -> Dict[str, Any]:
-        """Refund a Wallet-collected invoice through the service escrow.
+        """Refund a Wallet-collected invoice through its configured service escrow.
 
-        Cash and external-provider refunds remain unavailable until their own
-        verified Wallet refund rails are implemented. They are never marked
-        refunded merely because a marketplace service requested a refund.
+        Provider and direct-cash refunds remain disabled until Wallet has a
+        verified refund lifecycle for those collection rails.
         """
         key = str(idempotency_key or "").strip()
         if not key or len(key) < 8 or len(key) > 255:
@@ -1674,21 +1673,106 @@ class MarketplaceInvoiceService:
         invoice = cls.get_invoice(invoice_id, for_update=True)
         normalized_amount = _money(amount)
         normalized_currency = _currency(currency)
-
         if invoice.payment_method != "wallet":
             raise MarketplaceInvoiceError(
                 "refund_rail_unsupported",
                 "Wallet can only refund this invoice after the selected payment rail has a verified Wallet refund integration.",
             )
-        if invoice.status not in {"paid", "partially_paid", "partially_refunded"}:
-            raise MarketplaceInvoiceError(
-                "invoice_not_refundable",
-                "This invoice cannot be refunded in its current state.",
-            )
         if normalized_currency != invoice.currency:
             raise MarketplaceInvoiceError(
                 "currency_mismatch",
                 "Refund currency must match invoice currency.",
+            )
+
+        import hashlib
+        from app.wallet.models.transaction import TransactionModel
+        from app.wallet.models.ledger import AccountModel
+        from app.wallet.services.wallet_service import WalletService
+        from app.wallet.exceptions import InsufficientBalanceError, WalletNotFoundError
+
+        escrow = cls._get_service_escrow_account(invoice.service_code, invoice.currency)
+        refund_key = "MARKETPLACE-REFUND-" + str(invoice.id) + "-" + hashlib.sha256(
+            key.encode("utf-8")
+        ).hexdigest()[:32]
+
+        # Resolve an already committed refund before checking the invoice's
+        # current refundable balance. This makes a retry after a completed
+        # full refund return the same result rather than fail as "not refundable".
+        existing_transaction = TransactionModel.query.filter_by(
+            client_request_id=refund_key
+        ).first()
+        if existing_transaction is not None:
+            tx_metadata = (
+                existing_transaction.tx_metadata
+                if isinstance(existing_transaction.tx_metadata, dict)
+                else {}
+            )
+            if (
+                _status_value(existing_transaction.status) != "completed"
+                or _status_value(existing_transaction.tx_type) != "transfer"
+                or Decimal(str(existing_transaction.amount)).quantize(_MONEY_QUANTUM) != normalized_amount
+                or str(existing_transaction.currency).upper() != invoice.currency
+                or existing_transaction.user_id is None
+                or int(existing_transaction.user_id) != int(escrow.user_id or 0)
+                or existing_transaction.recipient_user_id is None
+                or int(existing_transaction.recipient_user_id) != int(invoice.payer_user_id)
+                or tx_metadata.get("marketplace_invoice_id") != str(invoice.id)
+                or tx_metadata.get("service_code") != invoice.service_code
+                or tx_metadata.get("service_reference") != invoice.service_reference
+                or tx_metadata.get("escrow_account_id") != str(escrow.id)
+                or tx_metadata.get("escrow_service_type") != invoice.service_code
+                or tx_metadata.get("refund_idempotency_key") != key
+            ):
+                raise MarketplaceInvoiceError(
+                    "refund_idempotency_conflict",
+                    "This refund key is already associated with different financial details.",
+                )
+
+            existing_allocation = MarketplaceAllocation.query.filter_by(
+                transaction_id=existing_transaction.id,
+                invoice_id=invoice.id,
+            ).first()
+            if existing_allocation is None:
+                db.session.add(MarketplaceAllocation(
+                    transaction_id=existing_transaction.id,
+                    invoice_id=invoice.id,
+                    amount=normalized_amount,
+                    currency=invoice.currency,
+                    allocation_metadata={
+                        "type": "refund",
+                        "reason": str(reason or "")[:255],
+                        "refund_idempotency_key": key,
+                        "initiated_by_user_id": int(initiated_by_user_id),
+                        "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
+                    },
+                ))
+                db.session.flush()
+            elif (
+                Decimal(str(existing_allocation.amount)).quantize(_MONEY_QUANTUM) != normalized_amount
+                or not isinstance(existing_allocation.allocation_metadata, dict)
+                or existing_allocation.allocation_metadata.get("type") != "refund"
+                or existing_allocation.allocation_metadata.get("refund_idempotency_key") != key
+            ):
+                raise MarketplaceInvoiceError(
+                    "refund_idempotency_conflict",
+                    "The refund transaction is already allocated with different invoice details.",
+                )
+
+            cls.update_invoice_status_from_allocations(invoice)
+            if commit:
+                db.session.commit()
+            return {
+                "invoice_id": str(invoice.id),
+                "status": invoice.status,
+                "refunded_amount": str(normalized_amount),
+                "refund_transaction_id": str(existing_transaction.id),
+                "already_processed": True,
+            }
+
+        if invoice.status not in {"paid", "partially_paid", "partially_refunded"}:
+            raise MarketplaceInvoiceError(
+                "invoice_not_refundable",
+                "This invoice cannot be refunded in its current state.",
             )
 
         collected = Decimal("0")
@@ -1704,7 +1788,6 @@ class MarketplaceInvoiceService:
                 refunded += allocation_amount
             else:
                 collected += allocation_amount
-
         refundable = max(collected - refunded, Decimal("0"))
         if normalized_amount > refundable:
             raise MarketplaceInvoiceError(
@@ -1712,9 +1795,29 @@ class MarketplaceInvoiceService:
                 "Refund amount exceeds the amount actually collected and not already refunded.",
             )
 
-        from app.wallet.exceptions import InsufficientBalanceError, WalletNotFoundError
-        from app.wallet.models.transaction import TransactionModel
-        from app.wallet.services.wallet_service import WalletService
+        if original_transaction_id is not None:
+            try:
+                original_id = uuid.UUID(str(original_transaction_id))
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise MarketplaceInvoiceError(
+                    "original_transaction_invalid",
+                    "The original payment transaction reference is invalid.",
+                ) from exc
+            original_allocation = MarketplaceAllocation.query.filter_by(
+                transaction_id=original_id,
+                invoice_id=invoice.id,
+            ).first()
+            if (
+                original_allocation is None
+                or (
+                    isinstance(original_allocation.allocation_metadata, dict)
+                    and original_allocation.allocation_metadata.get("type") == "refund"
+                )
+            ):
+                raise MarketplaceInvoiceError(
+                    "original_transaction_mismatch",
+                    "The referenced transaction is not a payment allocation for this invoice.",
+                )
 
         wallet_service = WalletService()
         payer_account = wallet_service.account_repo.get_by_user_id(
@@ -1732,11 +1835,6 @@ class MarketplaceInvoiceService:
                 "The payer Wallet account is not available for this refund.",
             )
 
-        escrow = cls._get_service_escrow_account(invoice.service_code, invoice.currency)
-        import hashlib
-        refund_key = "MARKETPLACE-REFUND-" + str(invoice.id) + "-" + hashlib.sha256(
-            key.encode("utf-8")
-        ).hexdigest()[:32]
         refund_metadata = {
             "marketplace_invoice_id": str(invoice.id),
             "service_code": invoice.service_code,
@@ -1747,6 +1845,7 @@ class MarketplaceInvoiceService:
             "marketplace_refund": True,
             "refund_idempotency_key": key,
             "refund_reason": str(reason or "")[:255],
+            "refund_initiated_by_user_id": int(initiated_by_user_id),
             "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
         }
         try:
@@ -1791,7 +1890,11 @@ class MarketplaceInvoiceService:
             ) from exc
 
         transaction = TransactionModel.query.filter_by(id=refund_txn_id).first()
-        tx_metadata = transaction.tx_metadata if transaction and isinstance(transaction.tx_metadata, dict) else {}
+        tx_metadata = (
+            transaction.tx_metadata
+            if transaction is not None and isinstance(transaction.tx_metadata, dict)
+            else {}
+        )
         if (
             transaction is None
             or _status_value(transaction.status) != "completed"
@@ -1815,35 +1918,20 @@ class MarketplaceInvoiceService:
                 "Wallet's canonical refund transaction does not match this invoice.",
             )
 
-        existing_allocation = MarketplaceAllocation.query.filter_by(
+        db.session.add(MarketplaceAllocation(
             transaction_id=refund_txn_id,
             invoice_id=invoice.id,
-        ).first()
-        if existing_allocation is None:
-            db.session.add(MarketplaceAllocation(
-                transaction_id=refund_txn_id,
-                invoice_id=invoice.id,
-                amount=normalized_amount,
-                currency=invoice.currency,
-                allocation_metadata={
-                    "type": "refund",
-                    "reason": str(reason or "")[:255],
-                    "refund_idempotency_key": key,
-                    "initiated_by_user_id": int(initiated_by_user_id),
-                    "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
-                },
-            ))
-            db.session.flush()
-        elif (
-            Decimal(str(existing_allocation.amount)).quantize(_MONEY_QUANTUM) != normalized_amount
-            or not isinstance(existing_allocation.allocation_metadata, dict)
-            or existing_allocation.allocation_metadata.get("type") != "refund"
-            or existing_allocation.allocation_metadata.get("refund_idempotency_key") != key
-        ):
-            raise MarketplaceInvoiceError(
-                "refund_idempotency_conflict",
-                "The refund transaction is already allocated with different invoice details.",
-            )
+            amount=normalized_amount,
+            currency=invoice.currency,
+            allocation_metadata={
+                "type": "refund",
+                "reason": str(reason or "")[:255],
+                "refund_idempotency_key": key,
+                "initiated_by_user_id": int(initiated_by_user_id),
+                "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
+            },
+        ))
+        db.session.flush()
 
         cls.update_invoice_status_from_allocations(invoice)
         invoice.invoice_metadata = {
@@ -1856,7 +1944,6 @@ class MarketplaceInvoiceService:
                 "at": datetime.now(timezone.utc).isoformat(),
             },
         }
-
         if commit:
             db.session.commit()
 
