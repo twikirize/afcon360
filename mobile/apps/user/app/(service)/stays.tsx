@@ -51,12 +51,14 @@ function Field({
   onChangeText,
   placeholder,
   keyboardType = "default",
+  secureTextEntry = false,
 }: {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
   keyboardType?: "default" | "numeric";
+  secureTextEntry?: boolean;
 }) {
   return (
     <View style={styles.field}>
@@ -67,6 +69,7 @@ function Field({
         placeholder={placeholder}
         placeholderTextColor="#87938C"
         keyboardType={keyboardType}
+        secureTextEntry={secureTextEntry}
         autoCapitalize="none"
         autoCorrect={false}
         style={styles.input}
@@ -114,7 +117,17 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [bookingsLoading, setBookingsLoading] = useState(true);
+  const [bookingsLoadingMore, setBookingsLoadingMore] = useState(false);
+  const [bookingsHasMore, setBookingsHasMore] = useState(false);
+  const [bookingOffset, setBookingOffset] = useState(0);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
+  const [selectedBookingDetail, setSelectedBookingDetail] = useState<AccommodationBooking | null>(null);
+  const [bookingDetailLoading, setBookingDetailLoading] = useState(false);
+  const [bookingDetailError, setBookingDetailError] = useState<string | null>(null);
+  const [propertiesHasMore, setPropertiesHasMore] = useState(false);
+  const [loadingMoreProperties, setLoadingMoreProperties] = useState(false);
+  const [propertyDetailLoading, setPropertyDetailLoading] = useState(false);
+  const [propertyDetailError, setPropertyDetailError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -168,37 +181,61 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
 
   const isWishlisted = (propertyId: string) => wishlist.some((w) => w.propertyId === propertyId);
 
-  const loadBookings = useCallback(async () => {
-    // Booking history is the signed-in guest's own record, so it is only
-    // requested when there is one. Property search above stays open to all.
-    if (!user?.public_id) { setBookings([]); setBookingsError(null); setBookingsLoading(false); return; }
-    setBookingsLoading(true);
+  const loadBookings = useCallback(async (offset = 0, append = false) => {
+    // Booking history is private and is only requested for the signed-in bearer user.
+    if (!user?.public_id) {
+      setBookings([]);
+      setBookingsError(null);
+      setBookingsHasMore(false);
+      setBookingsLoading(false);
+      setBookingsLoadingMore(false);
+      return;
+    }
+    if (append) setBookingsLoadingMore(true);
+    else setBookingsLoading(true);
     setBookingsError(null);
     try {
-      const result = await accommodationClient.listBookings(20, 0);
-      setBookings(result.items ?? []);
+      const result = await accommodationClient.listBookings(50, offset);
+      const items = result.items ?? [];
+      setBookings((previous) => {
+        const combined = append ? [...previous, ...items] : items;
+        return Array.from(new Map(combined.map((item) => [item.booking_reference, item])).values());
+      });
+      setBookingOffset(offset + items.length);
+      // The current endpoint returns limit/offset but not has_more. A full
+      // page is the only safe signal to offer another page.
+      setBookingsHasMore(items.length === 50);
     } catch (e) {
-      setBookings([]);
+      if (!append) setBookings([]);
       setBookingsError(serviceErrorMessage(e, "Accommodation"));
     } finally {
       setBookingsLoading(false);
+      setBookingsLoadingMore(false);
     }
   }, [user?.public_id]);
 
-  const loadProperties = useCallback(async (term = "") => {
-    setLoading(true);
+  const loadProperties = useCallback(async (term = "", offset = 0, append = false) => {
+    if (append) setLoadingMoreProperties(true);
+    else setLoading(true);
     setError(null);
     try {
       const result = await accommodationClient.listProperties({
         query: term.trim() || undefined,
         limit: 30,
+        offset,
       });
-      setProperties(result.items ?? []);
+      const items = result.items ?? [];
+      setProperties((previous) => {
+        const combined = append ? [...previous, ...items] : items;
+        return Array.from(new Map(combined.map((item) => [item.public_id, item])).values());
+      });
+      setPropertiesHasMore(Boolean(result.has_more));
     } catch (e) {
-      setProperties([]);
+      if (!append) setProperties([]);
       setError(serviceErrorMessage(e, "Accommodation"));
     } finally {
       setLoading(false);
+      setLoadingMoreProperties(false);
     }
   }, []);
 
@@ -207,6 +244,23 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
     void loadBookings();
     void loadWishlist();
   }, [loadProperties, loadBookings, loadWishlist]);
+
+  // Do not retain private booking detail, quote tokens or transaction PINs
+  // when the authenticated account changes or signs out.
+  useEffect(() => {
+    // Clear every account-scoped value immediately; the new user's requests
+    // repopulate state only after their own bearer-authenticated responses.
+    setBookings([]);
+    setBookingsError(null);
+    setBookingsHasMore(false);
+    setBookingOffset(0);
+    setWishlist([]);
+    setSelectedBookingDetail(null);
+    setBookingDetailError(null);
+    setQuote(null);
+    setPin("");
+    setSpecialRequests("");
+  }, [user?.public_id]);
 
   // Client-side filtering
   const filteredProperties = useMemo(() => {
@@ -221,22 +275,45 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
       result = result.filter((p) => p.rating >= filters.minRating!);
     }
     if (filters.propertyTypes?.length) {
-      result = result.filter((p) => filters.propertyTypes!.includes(p.property_type));
-    }
-    if (filters.amenities?.length) {
-      // Note: API doesn't return amenities yet; this is a placeholder for future
-      // result = result.filter((p) => filters.amenities!.every((a) => p.amenities?.includes(a)));
+      result = result.filter((p) => filters.propertyTypes!.includes(String(p.property_type || "").toLowerCase()));
     }
     return result;
   }, [properties, filters]);
 
-  const chooseProperty = (property: AccommodationProperty) => {
+  const chooseProperty = async (property: AccommodationProperty) => {
+    // Show the search result immediately, then replace it with the authoritative
+    // detail response. Never infer full details from the list card.
     setSelectedProperty(property);
+    setPropertyDetailLoading(true);
+    setPropertyDetailError(null);
     setRoomTypeToken(property.room_types.length === 1 ? property.room_types[0].room_token : null);
     setQuote(null);
     setPin("");
     setError(null);
     setNotice(null);
+    try {
+      const detail = await accommodationClient.getProperty(property.public_id);
+      setSelectedProperty(detail);
+      setRoomTypeToken(detail.room_types.length === 1 ? detail.room_types[0].room_token : null);
+    } catch (e) {
+      setPropertyDetailError(serviceErrorMessage(e, "Accommodation"));
+    } finally {
+      setPropertyDetailLoading(false);
+    }
+  };
+
+  const loadBookingDetail = async (reference: string) => {
+    setSelectedBookingDetail(null);
+    setBookingDetailError(null);
+    setBookingDetailLoading(true);
+    try {
+      const detail = await accommodationClient.getBooking(reference);
+      setSelectedBookingDetail(detail);
+    } catch (e) {
+      setBookingDetailError(serviceErrorMessage(e, "Accommodation"));
+    } finally {
+      setBookingDetailLoading(false);
+    }
   };
 
   const requestQuote = async () => {
@@ -297,7 +374,7 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
   };
 
   const submitBooking = async () => {
-    if (!quote) return;
+    if (!quote || busy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -313,14 +390,28 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
       setNotice(`Booking ${booking.booking_reference} was created. Status: ${booking.status}.`);
       await loadBookings();
     } catch (e) {
-      setError(serviceErrorMessage(e, "Accommodation"));
+      const message = serviceErrorMessage(e, "Accommodation");
+      if (/quote.*(expired|changed|invalid)|availability|no longer available/i.test(message)) {
+        setQuote(null);
+        setPin("");
+        setError(`${message} Request a fresh quote before trying again.`);
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
   };
 
   const confirmBooking = () => {
-    if (!quote || !pin.trim()) {
+    if (!quote || busy) return;
+    if (new Date(quote.expires_at).getTime() <= Date.now()) {
+      setQuote(null);
+      setPin("");
+      setError("This booking quote has expired. Check availability and request a fresh quote.");
+      return;
+    }
+    if (!pin.trim()) {
       setError("Enter your Wallet transaction PIN to confirm this booking.");
       return;
     }
@@ -377,26 +468,67 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
 
   const bookingHistoryPanel = user ? (
     <Panel>
-            <SectionTitle>Your accommodation bookings</SectionTitle>
-            {bookingsError ? <Text style={styles.errorText}>Booking history is unavailable: {bookingsError}</Text> : null}
-            {bookingsLoading ? <ActivityIndicator color={palette.green} /> : null}
-            {!bookingsLoading && bookings.length ? bookings.map((booking) => (
-              <View key={booking.booking_reference} style={styles.bookingRow}>
-                <Text style={styles.bookingTitle}>{booking.property.title || "Accommodation booking"}</Text>
-                <Text style={styles.bookingRef}>{booking.booking_reference}</Text>
-                <Text style={styles.bookingDates}>{booking.check_in} → {booking.check_out}</Text>
-                <Text style={styles.bookingAmount}>{money(booking.amount, booking.currency)}</Text>
-                <View style={styles.bookingPills}>
-                  <StatusPill tone={booking.status === "confirmed" ? "green" : "gold"}>{booking.status}</StatusPill>
-                  <StatusPill tone={booking.payment_status === "paid" ? "green" : "gold"}>{booking.payment_status}</StatusPill>
-                </View>
-                {bookingCanCancel(booking) ? <ActionButton label={busy ? "Processing…" : "Request cancellation"} disabled={busy} onPress={() => cancelBooking(booking)} /> : null}
-              </View>
-            )) : bookingsError || bookingsLoading ? null : (
-              <Text style={styles.emptyText}>Your accommodation bookings will appear here.</Text>
-            )}
-            <ActionButton label={bookingsLoading ? "Refreshing bookings…" : "Refresh bookings"} disabled={bookingsLoading} onPress={() => void loadBookings()} />
-          </Panel>
+      <SectionTitle>Your accommodation bookings</SectionTitle>
+      <Text style={styles.sectionHint}>Bookings linked to your signed-in Pamoja account.</Text>
+      {bookingsError ? (
+        <View style={styles.errorBlock}>
+          <Text style={styles.errorText}>Booking history is unavailable: {bookingsError}</Text>
+          <ActionButton label="Retry booking history" disabled={bookingsLoading || bookingsLoadingMore} onPress={() => void loadBookings()} />
+        </View>
+      ) : null}
+      {bookingsLoading ? <ActivityIndicator color={palette.green} /> : null}
+      {!bookingsLoading && bookings.length ? bookings.map((booking) => (
+        <View key={booking.booking_reference} style={styles.bookingRow}>
+          <Text style={styles.bookingTitle}>{booking.property.title || "Accommodation booking"}</Text>
+          <Text style={styles.bookingRef}>{booking.booking_reference}</Text>
+          <Text style={styles.bookingDates}>{booking.check_in || "Date pending"} → {booking.check_out || "Date pending"}</Text>
+          <Text style={styles.bookingAmount}>{money(booking.amount, booking.currency)}</Text>
+          <View style={styles.bookingPills}>
+            <StatusPill tone={booking.status === "confirmed" ? "green" : "gold"}>{booking.status}</StatusPill>
+            <StatusPill tone={booking.payment_status === "paid" ? "green" : "gold"}>{booking.payment_status}</StatusPill>
+          </View>
+          <ActionButton label="View booking details" disabled={bookingDetailLoading} onPress={() => void loadBookingDetail(booking.booking_reference)} />
+          {bookingCanCancel(booking) ? <ActionButton label={busy ? "Processing…" : "Request cancellation"} disabled={busy} onPress={() => cancelBooking(booking)} /> : null}
+        </View>
+      )) : bookingsError || bookingsLoading ? null : (
+        <Text style={styles.emptyText}>No accommodation bookings yet. Your confirmed and pending stays will appear here.</Text>
+      )}
+      {bookingsHasMore ? (
+        <ActionButton
+          label={bookingsLoadingMore ? "Loading more bookings…" : "Load more bookings"}
+          disabled={bookingsLoadingMore || bookingsLoading}
+          onPress={() => void loadBookings(bookingOffset, true)}
+        />
+      ) : null}
+      <ActionButton label={bookingsLoading ? "Refreshing bookings…" : "Refresh bookings"} disabled={bookingsLoading || bookingsLoadingMore} onPress={() => void loadBookings()} />
+      {bookingDetailLoading ? <ActivityIndicator color={palette.green} /> : null}
+      {bookingDetailError ? <Text style={styles.errorText}>{bookingDetailError}</Text> : null}
+      {selectedBookingDetail ? (
+        <View style={styles.bookingDetail}>
+          <View style={styles.searchHeader}>
+            <Text style={styles.bookingTitle}>Booking details</Text>
+            <Pressable onPress={() => setSelectedBookingDetail(null)} accessibilityRole="button">
+              <Text style={styles.clearDetail}>Close</Text>
+            </Pressable>
+          </View>
+          {selectedBookingDetail.property.image ? (
+            <Image source={{ uri: selectedBookingDetail.property.image }} style={styles.bookingImage} resizeMode="cover" />
+          ) : null}
+          <Text style={styles.bookingRef}>{selectedBookingDetail.booking_reference}</Text>
+          <Text style={styles.bookingTitle}>{selectedBookingDetail.property.title || "Accommodation booking"}</Text>
+          <Text style={styles.bookingDates}>{selectedBookingDetail.property.city || ""}{selectedBookingDetail.property.country ? `, ${selectedBookingDetail.property.country}` : ""}</Text>
+          <Text style={styles.bookingDates}>{selectedBookingDetail.check_in || "Date pending"} → {selectedBookingDetail.check_out || "Date pending"}</Text>
+          <Text style={styles.bookingDates}>{selectedBookingDetail.nights} night(s) · {selectedBookingDetail.num_guests} guest(s) · {selectedBookingDetail.rooms_requested} room(s)</Text>
+          <Text style={styles.bookingAmount}>{money(selectedBookingDetail.amount, selectedBookingDetail.currency)}</Text>
+          <Text style={styles.bookingDates}>Payment method: {selectedBookingDetail.payment_method || "Not provided"}</Text>
+          <Text style={styles.bookingDates}>Cancellation policy: {selectedBookingDetail.cancellation_policy || "See property policy"}</Text>
+          <View style={styles.bookingPills}>
+            <StatusPill tone={selectedBookingDetail.status === "confirmed" ? "green" : "gold"}>{selectedBookingDetail.status}</StatusPill>
+            <StatusPill tone={selectedBookingDetail.payment_status === "paid" ? "green" : "gold"}>{selectedBookingDetail.payment_status}</StatusPill>
+          </View>
+        </View>
+      ) : null}
+    </Panel>
   ) : null;
 
   return (
@@ -415,7 +547,7 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
         subtitle={dashboardMode ? "Bookings, payments and new stays" : "Search, compare, book & manage"}
       />
 
-      {dashboardMode ? bookingHistoryPanel : null}
+      {bookingHistoryPanel}
 
       {error ? <Panel><Text style={styles.errorText}>{error}</Text></Panel> : null}
       {notice ? <Panel><Text style={styles.noticeText}>{notice}</Text></Panel> : null}
@@ -433,7 +565,17 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
           </Pressable>
         </View>
         <Field label="Property, city or destination" value={query} onChangeText={setQuery} placeholder="Search Kampala, Nairobi, hotel…" />
-        <ActionButton label={loading ? "Searching stays…" : "Search stays"} disabled={loading || busy} onPress={() => void loadProperties(query)} />
+        <ActionButton
+          label={loading ? "Searching stays…" : "Search stays"}
+          disabled={loading || busy}
+          onPress={() => {
+            setSelectedProperty(null);
+            setQuote(null);
+            setPropertyDetailError(null);
+            void loadProperties(query);
+          }}
+        />
+        <Text style={styles.sectionHint}>Search results come from Pamoja's property service. Filters below apply to the properties currently loaded.</Text>
         {loading ? (
           <ActivityIndicator color={palette.green} size="large" style={styles.centered} />
         ) : filteredProperties.length ? (
@@ -476,6 +618,16 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
             </Pressable>
           </View>
         )}
+        {propertiesHasMore ? (
+          <ActionButton
+            label={loadingMoreProperties ? "Loading more properties…" : "Load more properties"}
+            disabled={loadingMoreProperties || loading}
+            onPress={() => void loadProperties(query, properties.length, true)}
+          />
+        ) : null}
+        {!properties.length && error ? (
+          <ActionButton label="Retry search" disabled={loading} onPress={() => void loadProperties(query)} />
+        ) : null}
         <View style={styles.viewToggle}>
           <Pressable
             onPress={() => setViewMode("list")}
@@ -495,6 +647,16 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
       {selectedProperty ? (
         <Panel>
           <SectionTitle>{selectedProperty.title}</SectionTitle>
+          {propertyDetailLoading ? <ActivityIndicator color={palette.green} /> : null}
+          {propertyDetailError ? <Text style={styles.errorText}>Full property details could not be loaded: {propertyDetailError}</Text> : null}
+          <View style={styles.trustRow}>
+            {selectedProperty.verified ? <StatusPill tone="green">Verified property</StatusPill> : <StatusPill tone="gold">Verification not reported</StatusPill>}
+            <Text style={styles.typeBadge}>{String(selectedProperty.property_type || "").replace(/_/g, " ")}</Text>
+            {selectedProperty.listing_type ? <Text style={styles.typeBadge}>{String(selectedProperty.listing_type).replace(/_/g, " ")}</Text> : null}
+          </View>
+          {selectedProperty.rating > 0 ? (
+            <Text style={styles.address}>★ {selectedProperty.rating.toFixed(1)} · {selectedProperty.review_count} review(s)</Text>
+          ) : null}
           {selectedProperty.main_image ? (
             <Image
               source={{ uri: selectedProperty.main_image }}
@@ -504,6 +666,20 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
           ) : null}
           <Text style={styles.description}>{selectedProperty.description || selectedProperty.summary}</Text>
           <Text style={styles.address}>{selectedProperty.address || `${selectedProperty.city}, ${selectedProperty.country}`}</Text>
+          {selectedProperty.house_rules ? (
+            <View style={styles.detailSection}>
+              <Text style={styles.roomTypesTitle}>House rules</Text>
+              <Text style={styles.description}>{selectedProperty.house_rules}</Text>
+            </View>
+          ) : null}
+          <View style={styles.detailSection}>
+            <Text style={styles.roomTypesTitle}>Property policies</Text>
+            {selectedProperty.cancellation_policy ? <Text style={styles.roomDetails}>Cancellation: {String(selectedProperty.cancellation_policy).replace(/_/g, " ")}</Text> : null}
+            <Text style={styles.roomDetails}>Pets: {selectedProperty.allow_pets ? "Allowed" : "Not allowed"}</Text>
+            <Text style={styles.roomDetails}>Smoking: {selectedProperty.allow_smoking ? "Allowed" : "Not allowed"}</Text>
+            <Text style={styles.roomDetails}>Events: {selectedProperty.allow_events ? "Allowed" : "Not allowed"}</Text>
+          </View>
+          <Text style={styles.sectionHint}>The current mobile property API returns the main image only. A full gallery and amenity list require a separate backend API extension.</Text>
           {selectedProperty.room_types.length ? (
             <View style={styles.roomTypes}>
               <Text style={styles.roomTypesTitle}>Choose a room</Text>
@@ -524,7 +700,9 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
                   }}
                 >
                   <Text style={styles.roomName}>{room.name}</Text>
-                  <Text style={styles.roomDetails}>{room.max_guests} guests · {room.beds} bed(s) · {room.total_units} units</Text>
+                  {room.description ? <Text style={styles.roomDetails}>{room.description}</Text> : null}
+                  <Text style={styles.roomDetails}>{room.max_guests} guests · {room.bedrooms} bedroom(s) · {room.beds} bed(s) · {room.bathrooms} bathroom(s)</Text>
+                  <Text style={styles.roomDetails}>{room.total_units} total inventory unit(s)</Text>
                   <Text style={styles.roomPrice}>{money(room.base_price_per_night, room.currency)} per night</Text>
                 </Pressable>
               ))}
@@ -534,7 +712,7 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
           <Field label="Check-out (YYYY-MM-DD)" value={checkOut} onChangeText={(value) => { setCheckOut(value); setQuote(null); }} placeholder="2026-12-12" />
           <Field label="Guests" value={guests} onChangeText={(value) => { setGuests(value); setQuote(null); }} placeholder="2" keyboardType="numeric" />
           <Field label="Rooms" value={rooms} onChangeText={(value) => { setRooms(value); setQuote(null); }} placeholder="1" keyboardType="numeric" />
-          <ActionButton label={user ? (busy ? "Preparing quote…" : "Check availability and get price") : "Login to Book"} disabled={busy} onPress={() => void requestQuote()} />
+          <ActionButton label={user ? (busy ? "Preparing quote…" : "Check availability and get price") : "Login to Book"} disabled={busy || propertyDetailLoading || Boolean(propertyDetailError)} onPress={() => void requestQuote()} />
         </Panel>
       ) : null}
 
@@ -555,18 +733,21 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
             <StatusPill tone={quote.wallet_payment_available ? "green" : "gold"}>
               {quote.wallet_payment_available ? "Wallet can cover this booking" : "Wallet payment unavailable"}
             </StatusPill>
-            <Text style={styles.quoteExpiry}>Quote expires {new Date(quote.expires_at).toLocaleTimeString()}.</Text>
+            <Text style={styles.quoteExpiry}>Quote expires {new Date(quote.expires_at).toLocaleString()}.</Text>
+            <Text style={styles.sectionHint}>Wallet is the only payment method currently supported by the native accommodation booking API. Other PWA payment methods and payment timings require a separate backend integration.</Text>
           </View>
-          <Field label="Transaction PIN" value={pin} onChangeText={setPin} placeholder="Enter your Wallet PIN" keyboardType="numeric" />
+          <Field label="Transaction PIN" value={pin} onChangeText={setPin} placeholder="Enter your Wallet PIN" keyboardType="numeric" secureTextEntry />
           <Field label="Special requests (optional)" value={specialRequests} onChangeText={setSpecialRequests} placeholder="Share arrival or accessibility requests" />
-          <ActionButton label={busy ? "Confirming booking…" : "Review and pay from Wallet"} disabled={busy} onPress={confirmBooking} />
+          <ActionButton
+            label={busy ? "Confirming booking…" : quote.wallet_payment_available ? "Review and pay from Wallet" : "Wallet payment unavailable"}
+            disabled={busy || !quote.wallet_payment_available}
+            onPress={confirmBooking}
+          />
           <Text style={styles.disclaimer}>
             AFCON360 rechecks the property, dates and price on the server before charging your Wallet. The app does not calculate the booking total.
           </Text>
         </Panel>
       ) : null}
-
-{!dashboardMode ? bookingHistoryPanel : null}
 
       <StaysFiltersBottomSheet
         visible={filtersVisible}
@@ -627,6 +808,14 @@ const styles = StyleSheet.create({
   quoteExpiry: { color: "#6C766E", fontSize: 11 },
   disclaimer: { color: "#6C766E", fontSize: 11, lineHeight: 17, marginTop: 8 },
   bookingRow: { borderTopWidth: 1, borderTopColor: "#E6EAE4", paddingTop: 10, gap: 6 },
+  bookingDetail: { borderTopWidth: 1, borderTopColor: "#E6EAE4", paddingTop: 14, marginTop: 8, gap: 6 },
+  bookingImage: { width: "100%", height: 150, borderRadius: 12, marginBottom: 6 },
+  clearDetail: { color: "#0E5B36", fontWeight: "800" },
+  sectionHint: { color: "#6C766E", fontSize: 11, lineHeight: 16 },
+  detailSection: { gap: 4, marginVertical: 8 },
+  trustRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 8 },
+  typeBadge: { color: "#59645D", backgroundColor: "#F1F3F0", borderRadius: 7, paddingHorizontal: 7, paddingVertical: 4, fontSize: 10, fontWeight: "700" },
+  errorBlock: { gap: 8 },
   bookingTitle: { color: "#122419", fontWeight: "900" },
   bookingRef: { color: "#6C766E" },
   bookingDates: { color: "#6C766E" },

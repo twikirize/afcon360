@@ -14,6 +14,10 @@ export type PropertyCardProps = {
     review_count: number;
     room_types: Array<{ room_token: string }>;
     main_image: string | null;
+    verified: boolean;
+    property_type: string;
+    listing_type: string;
+    cancellation_policy?: string;
   };
   selected?: boolean;
   onPress: () => void;
@@ -84,6 +88,12 @@ export function PropertyCard({ property, selected, onPress, onWishlist, isWishli
           {selected && <Text style={styles.selectedBadge}>SELECTED</Text>}
         </View>
         <Text style={styles.location}>{property.city}, {property.country}</Text>
+        <View style={styles.trustRow}>
+          {property.verified ? <Text style={styles.verified}>✓ Verified</Text> : null}
+          <Text style={styles.typeBadge}>{formatType(property.property_type)}</Text>
+          {property.listing_type ? <Text style={styles.typeBadge}>{formatType(property.listing_type)}</Text> : null}
+          {property.cancellation_policy === "flexible" ? <Text style={styles.flexibleBadge}>Flexible cancellation</Text> : null}
+        </View>
         <View style={styles.priceRow}>
           <Text style={styles.price}>From {money(property.starting_price, property.currency)}</Text>
           <Text style={styles.perNight}>per night</Text>
@@ -105,6 +115,10 @@ export function PropertyCard({ property, selected, onPress, onWishlist, isWishli
       </View>
     </Pressable>
   );
+}
+
+function formatType(value: string): string {
+  return String(value || "").replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function money(value: string, currency: string): string {
@@ -181,6 +195,10 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   location: { color: "#6C766E", fontSize: 12, lineHeight: 16 },
+  trustRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" },
+  verified: { color: "#0E5B36", backgroundColor: "#E8F4EC", borderRadius: 7, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: "900" },
+  typeBadge: { color: "#59645D", backgroundColor: "#F1F3F0", borderRadius: 7, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: "700" },
+  flexibleBadge: { color: "#76521A", backgroundColor: "#FFF4D5", borderRadius: 7, paddingHorizontal: 7, paddingVertical: 3, fontSize: 10, fontWeight: "700" },
   priceRow: { flexDirection: "row", alignItems: "baseline", gap: 4 },
   price: { color: "#122419", fontSize: 16, fontWeight: "900" },
   perNight: { color: "#6C766E", fontSize: 11 },

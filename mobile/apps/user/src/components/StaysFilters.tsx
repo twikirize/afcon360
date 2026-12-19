@@ -7,7 +7,6 @@ export type StaysFilters = {
   priceMax?: number;
   minRating?: number;
   propertyTypes?: string[];
-  amenities?: string[];
 };
 
 type StaysFiltersBottomSheetProps = {
@@ -18,8 +17,17 @@ type StaysFiltersBottomSheetProps = {
   properties?: Array<{ property_type: string; starting_price: string; rating: number }>;
 };
 
-const PROPERTY_TYPES = ["Hotel", "Apartment", "Villa", "Guesthouse", "Resort", "Hostel", "Lodge", "Camp"];
-const AMENITIES = ["WiFi", "Pool", "Parking", "Restaurant", "Gym", "Spa", "Airport Shuttle", "Breakfast", "Pet Friendly", "Kitchen"];
+const PROPERTY_TYPE_LABELS: Record<string, string> = {
+  apartment: "Apartment",
+  house: "House",
+  villa: "Villa",
+  lodge: "Lodge",
+  hostel: "Hostel",
+  hotel: "Hotel",
+  guesthouse: "Guesthouse",
+  boutique_hotel: "Boutique hotel",
+  resort: "Resort",
+};
 
 export function StaysFiltersBottomSheet({
   visible,
@@ -32,7 +40,7 @@ export function StaysFiltersBottomSheet({
   const [priceMax, setPriceMax] = useState<string>(initialFilters?.priceMax?.toString() ?? "");
   const [minRating, setMinRating] = useState<number>(initialFilters?.minRating ?? 0);
   const [selectedTypes, setSelectedTypes] = useState<string[]>(initialFilters?.propertyTypes ?? []);
-  const [selectedAmenities, setSelectedAmenities] = useState<string[]>(initialFilters?.amenities ?? []);
+  const availableTypes = Array.from(new Set(properties.map((property) => String(property.property_type || "").toLowerCase()).filter(Boolean))).sort();
 
   useEffect(() => {
     if (initialFilters) {
@@ -40,7 +48,6 @@ export function StaysFiltersBottomSheet({
       setPriceMax(initialFilters.priceMax?.toString() ?? "");
       setMinRating(initialFilters.minRating ?? 0);
       setSelectedTypes(initialFilters.propertyTypes ?? []);
-      setSelectedAmenities(initialFilters.amenities ?? []);
     }
   }, [initialFilters]);
 
@@ -48,12 +55,8 @@ export function StaysFiltersBottomSheet({
     setSelectedTypes((prev) => prev.includes(type) ? prev.filter((t) => t !== type) : [...prev, type]);
   };
 
-  const toggleAmenity = (amenity: string) => {
-    setSelectedAmenities((prev) => prev.includes(amenity) ? prev.filter((a) => a !== amenity) : [...prev, amenity]);
-  };
-
   const hasActiveFilters = () => {
-    return priceMin !== "" || priceMax !== "" || minRating > 0 || selectedTypes.length > 0 || selectedAmenities.length > 0;
+    return priceMin !== "" || priceMax !== "" || minRating > 0 || selectedTypes.length > 0;
   };
 
   const clearAll = () => {
@@ -61,7 +64,6 @@ export function StaysFiltersBottomSheet({
     setPriceMax("");
     setMinRating(0);
     setSelectedTypes([]);
-    setSelectedAmenities([]);
   };
 
   const apply = () => {
@@ -70,7 +72,6 @@ export function StaysFiltersBottomSheet({
     if (priceMax !== "") filters.priceMax = Number(priceMax);
     if (minRating > 0) filters.minRating = minRating;
     if (selectedTypes.length > 0) filters.propertyTypes = selectedTypes;
-    if (selectedAmenities.length > 0) filters.amenities = selectedAmenities;
     onApply(filters);
     onClose();
   };
@@ -131,32 +132,24 @@ export function StaysFiltersBottomSheet({
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Property type</Text>
             <View style={styles.chipGrid}>
-              {PROPERTY_TYPES.map((type) => (
+              {availableTypes.map((type) => (
                 <Pressable
                   key={type}
                   onPress={() => toggleType(type)}
                   style={[styles.chip, selectedTypes.includes(type) && styles.chipSelected]}
                 >
-                  <Text style={[styles.chipText, selectedTypes.includes(type) && styles.chipTextSelected]}>{type}</Text>
+                  <Text style={[styles.chipText, selectedTypes.includes(type) && styles.chipTextSelected]}>
+                    {PROPERTY_TYPE_LABELS[type] ?? type.replace(/_/g, " ")}
+                  </Text>
                 </Pressable>
               ))}
+              {!availableTypes.length ? <Text style={styles.filterNote}>Property types will appear after search results load.</Text> : null}
             </View>
           </View>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Amenities</Text>
-            <View style={styles.chipGrid}>
-              {AMENITIES.map((amenity) => (
-                <Pressable
-                  key={amenity}
-                  onPress={() => toggleAmenity(amenity)}
-                  style={[styles.chip, selectedAmenities.includes(amenity) && styles.chipSelected]}
-                >
-                  <Text style={[styles.chipText, selectedAmenities.includes(amenity) && styles.chipTextSelected]}>{amenity}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
+          <Text style={styles.filterNote}>
+            Amenity filters are not available yet because the current property API does not return amenity data.
+          </Text>
         </ScrollView>
         <View style={styles.footer}>
           <Pressable onPress={onClose} style={[styles.button, styles.buttonSecondary]}>
@@ -168,7 +161,6 @@ export function StaysFiltersBottomSheet({
               priceMax: priceMax !== "" ? 1 : 0,
               minRating: minRating > 0 ? 1 : 0,
               propertyTypes: selectedTypes.length,
-              amenities: selectedAmenities.length,
             }).filter(v => v).length})` : ""}</Text>
           </Pressable>
         </View>
@@ -222,6 +214,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: 20, gap: 20 },
   section: { gap: 10 },
   sectionTitle: { color: "#122419", fontSize: 14, fontWeight: "800" },
+  filterNote: { color: "#6C766E", fontSize: 12, lineHeight: 17 },
   priceInputs: { flexDirection: "row", alignItems: "center", gap: 10 },
   priceInput: {
     flex: 1,
