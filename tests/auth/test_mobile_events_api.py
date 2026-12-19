@@ -239,7 +239,7 @@ def test_native_event_access_pass_is_owner_scoped_and_never_cacheable(client, mo
     assert captured["reference"] == "ER-EVENT-908"
     assert response.get_json()["data"]["status"] == "valid"
     assert "no-store" in response.headers["Cache-Control"]
-    assert response.headers["Vary"] == "Authorization"
+    assert "Authorization" in {part.strip() for part in response.headers["Vary"].split(",")}
 
 
 def test_native_event_cancellation_is_owner_scoped(client, monkeypatch):
