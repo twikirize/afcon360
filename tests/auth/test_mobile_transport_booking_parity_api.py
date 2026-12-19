@@ -1213,3 +1213,92 @@ def test_mobile_event_purchase_status_is_owner_scoped_and_not_cacheable(client, 
     assert captured["idempotency_key"] == "native-event-purchase-9811-intent"
     assert response.get_json()["data"]["status"] == "reconciliation_required"
     assert "no-store" in response.headers["Cache-Control"]
+
+
+def test_native_event_wallet_purchase_key_rejects_changed_payload_before_debit(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    existing = SimpleNamespace(
+        id="WALLET-TXN-9801",
+        user_id=9801,
+        amount=Decimal("25000.00"),
+        currency="UGX",
+        status="completed",
+        tx_metadata={
+            "purchase_payload_fingerprint": "original-payload-fingerprint",
+            "payment_reference": "WALLET-ORIGINAL-9801",
+        },
+    )
+    calls = []
+
+    class FakeWallet:
+        account_repo = SimpleNamespace(
+            get_by_user_id=lambda _user_id, _currency: SimpleNamespace(id="WALLET-9801")
+        )
+        tx_repo = SimpleNamespace(
+            get_by_client_request_id=lambda request_id: calls.append(("lookup", request_id)) or existing
+        )
+
+        def withdraw(self, **kwargs):
+            calls.append(("withdraw", kwargs))
+            raise AssertionError("Changed payload must be rejected before Wallet debit")
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+    result = EventPaymentService()._process_wallet_payment(
+        user_id=9801,
+        amount=Decimal("25000.00"),
+        currency="UGX",
+        audit_transaction_id="TKT-CHANGED-PAYLOAD",
+        wallet_client_request_id="NATIVE-EVENT-STABLE-KEY",
+        purchase_payload_fingerprint="different-payload-fingerprint",
+    )
+
+    assert result["success"] is False
+    assert result["code"] == "idempotency_key_conflict"
+    assert calls == [("lookup", "NATIVE-EVENT-STABLE-KEY")]
+
+
+def test_native_event_wallet_completed_purchase_replay_does_not_debit_again(monkeypatch):
+    from app.events import payment_service
+    from app.events.payment_service import EventPaymentService
+
+    existing = SimpleNamespace(
+        id="WALLET-TXN-9802",
+        user_id=9802,
+        amount=Decimal("25000.00"),
+        currency="UGX",
+        status="completed",
+        tx_metadata={
+            "purchase_payload_fingerprint": "same-payload-fingerprint",
+            "payment_reference": "WALLET-COMPLETED-9802",
+        },
+    )
+    calls = []
+
+    class FakeWallet:
+        account_repo = SimpleNamespace(
+            get_by_user_id=lambda _user_id, _currency: SimpleNamespace(id="WALLET-9802")
+        )
+        tx_repo = SimpleNamespace(
+            get_by_client_request_id=lambda request_id: calls.append(("lookup", request_id)) or existing
+        )
+
+        def withdraw(self, **kwargs):
+            calls.append(("withdraw", kwargs))
+            raise AssertionError("A completed purchase replay must not debit again")
+
+    monkeypatch.setattr(payment_service, "WalletService", FakeWallet)
+    result = EventPaymentService()._process_wallet_payment(
+        user_id=9802,
+        amount=Decimal("25000.00"),
+        currency="UGX",
+        audit_transaction_id="TKT-COMPLETED-REPLAY",
+        wallet_client_request_id="NATIVE-EVENT-COMPLETED-KEY",
+        purchase_payload_fingerprint="same-payload-fingerprint",
+    )
+
+    assert result["success"] is True
+    assert result["already_processed"] is True
+    assert result["payment_reference"] == "WALLET-COMPLETED-9802"
+    assert calls == [("lookup", "NATIVE-EVENT-COMPLETED-KEY")]
