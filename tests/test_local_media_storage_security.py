@@ -529,6 +529,57 @@ def test_media_health_probe_does_not_expose_database_exception_details(app, monk
         monkeypatch.setattr(session, "execute", original_execute)
 
 
+
+def test_chunk_upload_init_accepts_allowed_normalized_content_type(
+    app, authenticated_client, test_user
+):
+    """Chunked uploads validate and persist an allowed MIME type."""
+    with app.app_context():
+        user_public_id = db.session.merge(test_user).public_id
+
+    response = authenticated_client.post(
+        "/api/media/upload/chunk/init",
+        json={
+            "module": "kyc",
+            "entity_id": user_public_id,
+            "filename": "identity-document.pdf",
+            "content_type": "Application/PDF; charset=binary",
+            "total_size": 1024,
+            "total_chunks": 1,
+        },
+    )
+    assert response.status_code == 201
+
+    from app.media.models import MediaUploadSession
+    with app.app_context():
+        session_row = MediaUploadSession.query.filter_by(
+            public_id=response.get_json()["upload_id"]
+        ).one()
+        assert session_row.content_type == "application/pdf"
+
+
+def test_chunk_upload_init_rejects_unlisted_content_type(
+    app, authenticated_client, test_user
+):
+    """Chunked uploads reject types outside the module's allow-list."""
+    with app.app_context():
+        user_public_id = db.session.merge(test_user).public_id
+
+    response = authenticated_client.post(
+        "/api/media/upload/chunk/init",
+        json={
+            "module": "kyc",
+            "entity_id": user_public_id,
+            "filename": "payload.exe",
+            "content_type": "application/x-msdownload",
+            "total_size": 1024,
+            "total_chunks": 1,
+        },
+    )
+    assert response.status_code == 400
+    assert "not allowed" in response.get_json()["error"].lower()
+
+
 def test_chunk_upload_init_does_not_expose_quota_exception_details(
     authenticated_client, test_user, monkeypatch
 ):
