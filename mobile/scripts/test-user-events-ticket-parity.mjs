@@ -70,6 +70,12 @@ const checks = [
     screen.includes('groupRegistrationMode === "third_party"') &&
       screen.includes("attendees.length !== 1") &&
       screen.includes('groupRegistrationMode === "group" ?')],
+  ["Someone Else form supports optional PWA identity fields",
+    client.includes('id_type?: "passport" | "national_id" | "drivers_license"') &&
+      client.includes("id_number?: string") &&
+      screen.includes("Identification (optional)") &&
+      screen.includes('attendee.id_number ?? ""') &&
+      screen.includes('updateGroupAttendee(index, "id_number", value)')],
   ["Paid checkout remains visibly unavailable and does not collect or submit a PIN",
     purchase.includes("Paid ticket purchase unavailable") &&
       purchase.includes("No PIN was requested") &&
