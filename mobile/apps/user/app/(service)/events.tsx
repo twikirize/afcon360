@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Image, Pressable, Text, TextInput, View } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
@@ -95,6 +95,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [notice, setNotice] = useState<string | null>(null);
   const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
   const [walletAccount, setWalletAccount] = useState<WalletAccount | null>(null);
+  const registrationsRequestId = useRef(0);
+  const accessPassRequestId = useRef(0);
 
   const loadEvents = useCallback(async (
     search: string,
@@ -130,6 +132,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   }, []);
 
   const loadRegistrations = useCallback(async () => {
+    const requestId = ++registrationsRequestId.current;
+    accessPassRequestId.current += 1;
+
     if (!user?.public_id) {
       setRegistrations([]);
       setRegistrationsError(null);
@@ -137,10 +142,14 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setRegistrationsLive(false);
       setRegistrationsOffline(false);
       setRegistrationsHasMore(false);
+      setRegistrationsOwner(null);
       setAccessPass(null);
+      setAccessPassLoading(false);
       setVisibleTicket(null);
       return;
     }
+
+    const isCurrentRequest = () => registrationsRequestId.current === requestId;
 
     setRegistrationsLoading(true);
     setRegistrationsOwner(user.public_id);
@@ -150,12 +159,14 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setRegistrationsOffline(false);
     setRegistrationsError(null);
     setAccessPass(null);
+    setAccessPassLoading(false);
     setVisibleTicket(null);
     setAccessPassError(null);
 
     const loadCachedHistory = async () => {
       try {
         const cached = await userOfflineRepository.readEventRegistrations(user.public_id);
+        if (!isCurrentRequest()) return false;
         if (cached) {
           setRegistrations(cached.value.items ?? []);
           setRegistrationsHasMore(Boolean(cached.value.has_more));
@@ -171,6 +182,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
     if (isOffline) {
       const found = await loadCachedHistory();
+      if (!isCurrentRequest()) return;
       if (!found) {
         setRegistrations([]);
         setRegistrationsError("Reconnect to load your tickets. No saved ticket history is available.");
@@ -181,12 +193,15 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
     try {
       const result = await userOfflineRepository.refreshEventRegistrations(user.public_id, 30, 0);
+      if (!isCurrentRequest()) return;
       setRegistrations(result.items ?? []);
       setRegistrationsHasMore(Boolean(result.has_more));
       setRegistrationsLive(true);
       setRegistrationsOffline(false);
     } catch (e) {
+      if (!isCurrentRequest()) return;
       const found = await loadCachedHistory();
+      if (!isCurrentRequest()) return;
       if (!found) {
         setRegistrations([]);
         setRegistrationsError(serviceErrorMessage(e, "Events"));
@@ -194,7 +209,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         setRegistrationsError("Showing saved ticket history. Reconnect to verify ticket status and access passes.");
       }
     } finally {
-      setRegistrationsLoading(false);
+      if (isCurrentRequest()) setRegistrationsLoading(false);
     }
   }, [user?.public_id, isOffline]);
 
@@ -261,23 +276,37 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       return;
     }
     if (accessPass?.registration_reference === registrationReference) {
+      accessPassRequestId.current += 1;
       setAccessPass(null);
+      setAccessPassLoading(false);
       setAccessPassError(null);
       setVisibleTicket(null);
       return;
     }
+    const requestId = ++accessPassRequestId.current;
+    const parentRequestId = registrationsRequestId.current;
     setAccessPass(null);
     setVisibleTicket(registrationReference);
     setAccessPassError(null);
     setAccessPassLoading(true);
     try {
       const result = await eventClient.getAccessPass(registrationReference);
-      setAccessPass(result);
+      if (
+        requestId === accessPassRequestId.current &&
+        parentRequestId === registrationsRequestId.current
+      ) {
+        setAccessPass(result);
+      }
     } catch (e) {
-      setVisibleTicket(null);
-      setAccessPassError(serviceErrorMessage(e, "ticket access pass"));
+      if (
+        requestId === accessPassRequestId.current &&
+        parentRequestId === registrationsRequestId.current
+      ) {
+        setVisibleTicket(null);
+        setAccessPassError(serviceErrorMessage(e, "ticket access pass"));
+      }
     } finally {
-      setAccessPassLoading(false);
+      if (requestId === accessPassRequestId.current) setAccessPassLoading(false);
     }
   };
 
