@@ -1733,23 +1733,26 @@ def complete_profile():
     user = current_user
     profile = get_profile_by_user(user.public_id)
 
-    # A verified name is already captured and must never be overwritten by the
-    # generic completion form, even if an old session/profile flag says
-    # "incomplete". Send the user to the audited correction workflow instead.
-    verified_name_captured = bool(
-        profile
-        and profile.verification_status == "verified"
-        and (profile.full_name or "").strip()
+    # Verification status, not profile_completed or name presentation, is
+    # authoritative. A verified account must never re-enter the generic
+    # completion form to change an immutable identity field.
+    profile_status = (
+        getattr(profile.verification_status, "value", profile.verification_status)
+        if profile else None
     )
-    if verified_name_captured:
-        # The required name is already persisted and verified. Repair a stale
-        # completion flag without changing any identity field, so navigation
-        # and feature gates reflect the complete profile.
-        if not profile.profile_completed:
+    verified_profile = bool(profile and profile_status == "verified")
+    if verified_profile:
+        verified_name_captured = bool((profile.full_name or "").strip())
+
+        # Repair only the stale completion flag when the canonical verified
+        # name is present. Never rewrite identity fields here.
+        if verified_name_captured and not profile.profile_completed:
             profile.profile_completed = True
             db.session.commit()
 
-        session.pop("profile_incomplete", None)
+        if verified_name_captured:
+            session.pop("profile_incomplete", None)
+
         flash(
             "Your verified identity details are locked. Use the correction "
             "request process to ask for a change.",
@@ -1757,8 +1760,6 @@ def complete_profile():
         )
         if "profile.identity_corrections" in current_app.view_functions:
             return redirect(url_for("profile.identity_corrections"))
-        # PR #269 supplies the correction endpoint. Until it is merged,
-        # take users to the profile editor rather than an unsafe edit form.
         return redirect(url_for("profile.edit_profile"))
 
     if request.method == "POST":
