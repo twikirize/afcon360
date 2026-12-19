@@ -1809,6 +1809,53 @@ class MarketplaceInvoiceService:
             "outstanding_amount": str(current_invoice.outstanding_amount),
         }
 
+    @staticmethod
+    def _validate_refund_state(
+        invoice: MarketplaceInvoice,
+        *,
+        idempotency_key: str,
+        amount: Decimal,
+        currency: str,
+        reason: str,
+        initiated_by_user_id: int,
+        original_transaction_id: Optional[Any],
+    ):
+        """Ensure only the exact pending refund can resume an invoice."""
+        invoice_metadata = (
+            invoice.invoice_metadata
+            if isinstance(invoice.invoice_metadata, dict)
+            else {}
+        )
+        pending_refund = invoice_metadata.get("pending_refund")
+        pending_refund = pending_refund if isinstance(pending_refund, dict) else None
+
+        if invoice.status == "refund_pending":
+            expected = {
+                "idempotency_key": idempotency_key,
+                "amount": str(amount),
+                "currency": currency,
+                "reason": str(reason or "")[:255],
+                "initiated_by_user_id": int(initiated_by_user_id),
+                "original_transaction_id": (
+                    str(original_transaction_id) if original_transaction_id else None
+                ),
+            }
+            if not pending_refund or any(
+                pending_refund.get(field) != value
+                for field, value in expected.items()
+            ):
+                raise MarketplaceInvoiceError(
+                    "refund_in_progress",
+                    "Another refund is already being processed for this invoice. Retry only the original refund request.",
+                )
+        elif invoice.status not in {"paid", "partially_paid", "partially_refunded"}:
+            raise MarketplaceInvoiceError(
+                "invoice_not_refundable",
+                "This invoice cannot be refunded in its current state.",
+            )
+
+        return invoice_metadata, pending_refund
+
     @classmethod
     def process_refund(
         cls,
@@ -1942,35 +1989,15 @@ class MarketplaceInvoiceService:
                 "already_processed": True,
             }
 
-        invoice_metadata = (
-            invoice.invoice_metadata
-            if isinstance(invoice.invoice_metadata, dict)
-            else {}
+        invoice_metadata, pending_refund = cls._validate_refund_state(
+            invoice,
+            idempotency_key=key,
+            amount=normalized_amount,
+            currency=normalized_currency,
+            reason=reason,
+            initiated_by_user_id=initiated_by_user_id,
+            original_transaction_id=original_transaction_id,
         )
-        pending_refund = invoice_metadata.get("pending_refund")
-        pending_refund = pending_refund if isinstance(pending_refund, dict) else None
-        if invoice.status == "refund_pending":
-            expected_pending_refund = {
-                "idempotency_key": key,
-                "amount": str(normalized_amount),
-                "currency": normalized_currency,
-                "reason": str(reason or "")[:255],
-                "initiated_by_user_id": int(initiated_by_user_id),
-                "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
-            }
-            if not pending_refund or any(
-                pending_refund.get(field) != value
-                for field, value in expected_pending_refund.items()
-            ):
-                raise MarketplaceInvoiceError(
-                    "refund_in_progress",
-                    "Another refund is already being processed for this invoice. Retry only the original refund request.",
-                )
-        elif invoice.status not in {"paid", "partially_paid", "partially_refunded"}:
-            raise MarketplaceInvoiceError(
-                "invoice_not_refundable",
-                "This invoice cannot be refunded in its current state.",
-            )
 
         collected = Decimal("0")
         refunded = Decimal("0")
