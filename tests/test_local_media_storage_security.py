@@ -825,7 +825,7 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
 
 
 def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
-    app, client, test_user, test_admin
+    app, client, test_user, test_admin, monkeypatch
 ):
     """A public module's private media URL is not disclosed by its status endpoint."""
     from app.media.models import Media
@@ -856,12 +856,29 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
     response = client.get(f"/api/media/status/{media_public_id}")
     assert response.status_code == 404
 
+    class SignedStorage:
+        def get_url(self, key, expires_in=None):
+            assert key.endswith("/raw/private.jpg")
+            assert expires_in == 300
+            return "https://signed.example.test/private.jpg?expires=300"
+
+    monkeypatch.setattr(
+        "app.media.storage.get_storage_backend",
+        lambda: SignedStorage(),
+    )
     _login_client(client, test_user)
     owner_response = client.get(f"/api/media/status/{media_public_id}")
     assert owner_response.status_code == 200
-    assert owner_response.get_json()["urls"] == {
-        "original": "https://private.example.test/private.jpg"
+    signed_urls = {
+        "original": "https://signed.example.test/private.jpg?expires=300"
     }
+    assert owner_response.get_json()["urls"] == signed_urls
+
+    owner_listing = client.get(
+        f"/api/media/entity/tourism/{test_user.public_id}"
+    )
+    assert owner_listing.status_code == 200
+    assert owner_listing.get_json()[0]["urls"] == signed_urls
 
 
 def test_local_file_route_rejects_unknown_media_module(app, local_backend):
