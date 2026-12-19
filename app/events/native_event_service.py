@@ -347,12 +347,9 @@ class NativeEventService:
                 group_booking_id=group_id,
             ).order_by(EventRegistration.group_index.asc()).all()
             if existing_group:
-                primary = next(
-                    (
-                        row for row in existing_group
-                        if row.group_index == 0 and row.user_id == int(user.id)
-                    ),
-                    None,
+                booker_in_group = any(
+                    row.group_index == 0 and row.user_id == int(user.id)
+                    for row in existing_group
                 )
                 existing_guests = {
                     (str(row.full_name or "").strip().casefold(), str(row.email or "").strip().lower())
@@ -363,9 +360,9 @@ class NativeEventService:
                     (row["name"].casefold(), row["email"])
                     for row in normalized_attendees
                 }
+                expected_count = len(normalized_attendees) + (1 if booker_in_group else 0)
                 same_request = (
-                    primary is not None
-                    and len(existing_group) == len(normalized_attendees) + 1
+                    len(existing_group) == expected_count
                     and existing_guests == expected_guests
                     and all(
                         row.ticket_type_id == int(ticket.id)
@@ -383,17 +380,24 @@ class NativeEventService:
                 return {
                     "group_booking_id": group_id,
                     "registrations": [cls._serialize_registration(row) for row in existing_group],
+                    "booker_registered": booker_in_group,
                     "already_processed": True,
                 }
+
+            existing_primary = EventRegistration.query.filter_by(
+                event_id=event.id,
+                user_id=int(user.id),
+            ).first()
+            create_primary_for_payer = existing_primary is None
 
             result = EventPaymentService().process_ticket_purchase(
                 user_id=int(user.id),
                 event_id=int(event.id),
                 ticket_type_id=int(ticket.id),
-                quantity=1,
+                quantity=1 if create_primary_for_payer else len(normalized_attendees),
                 payment_method="wallet",
                 group_attendees=normalized_attendees,
-                create_primary_for_payer=True,
+                create_primary_for_payer=create_primary_for_payer,
                 group_booking_id=group_id,
                 group_label=normalized_group_label,
             )
@@ -407,11 +411,14 @@ class NativeEventService:
                 booked_by_user_id=int(user.id),
                 group_booking_id=group_id,
             ).order_by(EventRegistration.group_index.asc()).all()
+            expected_registration_count = len(normalized_attendees) + (1 if create_primary_for_payer else 0)
             if (
-                len(registrations) != len(normalized_attendees) + 1
+                len(registrations) != expected_registration_count
                 or not registrations
-                or registrations[0].group_index != 0
-                or registrations[0].user_id != int(user.id)
+                or (
+                    create_primary_for_payer
+                    and (registrations[0].group_index != 0 or registrations[0].user_id != int(user.id))
+                )
                 or any(
                     row.ticket_type_id != int(ticket.id)
                     or row.status != "confirmed"
@@ -432,6 +439,7 @@ class NativeEventService:
             return {
                 "group_booking_id": group_id,
                 "registrations": [cls._serialize_registration(row) for row in registrations],
+                "booker_registered": create_primary_for_payer,
                 "already_processed": False,
             }
 
