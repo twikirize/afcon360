@@ -984,3 +984,69 @@ def test_native_group_registration_rejects_invalid_group_reference_before_paymen
         )
 
     assert exc_info.value.code == "group_booking_id_required"
+
+
+@pytest.mark.parametrize(
+    ("registration_status", "payment_status"),
+    [
+        ("pending_payment", "pending"),
+        ("confirmed", "pending"),
+        ("confirmed", "failed"),
+        ("cancelled", "free"),
+        ("expired", "paid"),
+        ("checked_in", "paid"),
+    ],
+)
+def test_native_access_pass_rejects_non_entry_eligible_registration(
+    monkeypatch, registration_status, payment_status
+):
+    from datetime import date
+    from app.events import native_event_service
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.models import EventRegistration
+    from app.events.services import EventService
+
+    user = SimpleNamespace(id=930, public_id="native-event-user-930")
+    event = SimpleNamespace(
+        id=931,
+        public_id="event-public-931",
+        name="AFCON Fan Fest",
+        status="published",
+        is_deleted=False,
+        start_date=None,
+        end_date=None,
+        timezone_name="Africa/Kampala",
+        local_today=lambda: date.today(),
+    )
+    registration = SimpleNamespace(
+        event_id=event.id,
+        registration_ref="ER-ACCESS-PASS-INVALID",
+        ticket_number="TKT-ACCESS-PASS-INVALID",
+        qr_token="must-not-be-returned",
+        status=registration_status,
+        payment_status=payment_status,
+    )
+
+    class FakeQuery:
+        def filter_by(self, **_filters):
+            return self
+
+        def filter(self, *_expressions):
+            return self
+
+        def first(self):
+            return registration
+
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery(), raising=False)
+    monkeypatch.setattr(EventService, "_get_event_model_class", staticmethod(lambda: object))
+    monkeypatch.setattr(native_event_service.db.session, "get", lambda _model, _id: event)
+    monkeypatch.setattr(
+        EventService,
+        "_generate_qr_code",
+        classmethod(lambda _cls, *_args: pytest.fail("Invalid registration must not generate a QR")),
+    )
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.get_access_pass(user, registration.registration_ref)
+
+    assert exc_info.value.code == "access_pass_unavailable"
