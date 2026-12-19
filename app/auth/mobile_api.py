@@ -3141,7 +3141,13 @@ def mobile_event_purchase_ticket(event_public_id):
             "Provide a unique purchase request key of no more than 100 characters.",
             400,
         )
-    if payment_method != "wallet":
+    if payment_method not in {"wallet", "mobile_money"}:
+        return _error(
+            "unsupported_payment_method",
+            "Choose Pamoja Wallet for native paid ticket purchases.",
+            400,
+        )
+    if payment_method == "mobile_money":
         return _error(
             "payment_method_unavailable",
             "Only Pamoja Wallet is currently available for native paid tickets. No Mobile Money collection was started.",
