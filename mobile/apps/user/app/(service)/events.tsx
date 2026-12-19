@@ -431,31 +431,36 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
   const register = async (ticket: NativeEventTicketType) => {
     if (!selectedEvent) return;
-    // templates/events/public/landing.html renders "Register Now" for every
-    // visitor and leaves the session requirement to events.register
-    // (@login_required). Reproduce that: show the action, gate the commit.
-    if (!user?.public_id) { router.push("/login" as never); return; }
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
     if (Number(ticket.price) > 0) {
-      // Paid ticket - show purchase flow (backend PR #46 required)
       setPurchaseTicket(ticket);
       return;
     }
+    if (!ticket.is_available_now || selectedEvent.registration.state !== "open") {
+      setError("This ticket is not currently available for registration. Refresh the event details and try again.");
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const result = await eventClient.registerFreeTicket(selectedEvent.public_id, ticket.ticket_token);
+      const result = await eventClient.registerFreeTicket(
+        selectedEvent.public_id,
+        ticket.ticket_token
+      );
       if ("registrations" in result) {
         setNotice(`Your group registration is confirmed. ${result.registrations.length} tickets are registered.`);
-        await loadRegistrations();
       } else {
         setNotice(`Your free ticket is confirmed. Reference: ${result.registration_reference}.`);
-        setVisibleTicket(result.registration_reference);
-        setRegistrations((current) => [
-          result,
-          ...current.filter((item) => item.registration_reference !== result.registration_reference),
-        ]);
       }
+      // Do not create a local "confirmed" ticket snapshot. Refresh from the
+      // owner-scoped server record so cancellation eligibility and access-pass
+      // readiness are based on the authoritative registration response.
+      await loadRegistrations();
     } catch (e) {
       setError(serviceErrorMessage(e, "Events"));
     } finally {
