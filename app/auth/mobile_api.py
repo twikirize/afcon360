@@ -3581,30 +3581,6 @@ def mobile_accommodation_guest_pass(booking_reference):
         return _error("accommodation_guest_pass_unavailable", "Your guest pass could not be loaded.", 503)
 
 
-@mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/balance-payments")
-@limiter.limit("5 per minute", key_func=get_remote_address)
-@_bearer_required("user")
-def mobile_accommodation_balance_payment(booking_reference):
-    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
-    from app.accommodation.services.native_booking_service import NativeAccommodationError
-    data = request.get_json(silent=True) or {}
-    idempotency_key = str(request.headers.get("Idempotency-Key") or data.get("idempotency_key") or "").strip()
-    try:
-        result = MobileAccommodationGuestService.pay_outstanding_balance(
-            _native_accommodation_user(),
-            booking_reference,
-            pin=data.get("pin"),
-            client_idempotency_key=idempotency_key,
-        )
-        return jsonify({"success": True, "data": result}), 200
-    except NativeAccommodationError as exc:
-        return _error(exc.code, exc.message, exc.status_code)
-    except Exception:
-        db.session.rollback()
-        logger.exception("Native accommodation balance payment failed")
-        return _error("accommodation_balance_payment_unavailable", "The outstanding balance payment could not be completed.", 503)
-
-
 @mobile_api_bp.post("/accommodation/bookings/<string:booking_reference>/cancel")
 @limiter.limit("5 per minute", key_func=get_remote_address)
 @_bearer_required("user")
