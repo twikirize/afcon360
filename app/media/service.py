@@ -147,7 +147,8 @@ class MediaService:
     def upload_photo(cls, file, module: str, entity_id: str,
                      uploader_user_id: int, caption: str = None,
                      is_cover: bool = False, upload_session_id: str = None,
-                     category: str = 'other', process_async: bool = True) -> dict:
+                     category: str = 'other', process_async: bool = True,
+                     is_public: bool | None = None) -> dict:
         """
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
@@ -166,6 +167,14 @@ class MediaService:
         category = cls.validate_photo_category(category)
         module, entity_id = cls.validate_storage_identity(module, entity_id)
         module_config = cls._get_module_config(module)
+        module_public_default = bool(module_config.get("is_public", True))
+        if is_public is not None and not isinstance(is_public, bool):
+            raise ValueError("Media visibility must be a boolean.")
+        # A private module can never be made public by a caller-supplied flag.
+        media_is_public = (
+            module_public_default if is_public is None
+            else module_public_default and is_public
+        )
 
         # 1. Validate file
         is_valid, error = UploadValidator.validate(file, module, module_config)
@@ -257,7 +266,13 @@ class MediaService:
         # 10. Save raw file to storage
         backend = get_storage_backend()
         storage_entity_id = uuid_lib.UUID(entity_id).hex
-        raw_key = f"{module}/{storage_entity_id}/raw/{sha256[:16]}_{safe_filename}"
+        private_segment = (
+            "private/" if not media_is_public and module_public_default else ""
+        )
+        raw_key = (
+            f"{module}/{storage_entity_id}/{private_segment}"
+            f"raw/{sha256[:16]}_{safe_filename}"
+        )
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
 
@@ -284,7 +299,7 @@ class MediaService:
             caption=caption,
             processing_metadata={'photo_category': category},
             is_cover=is_cover,
-            is_public=module_config.get('is_public', True),
+            is_public=media_is_public,
         )
         db.session.add(media)
         db.session.flush()
@@ -311,7 +326,7 @@ class MediaService:
         media_id = media.id
         raw_url = backend.get_url(
             raw_key,
-            expires_in=300 if not module_config.get('is_public', True) else None,
+            expires_in=300 if not media_is_public else None,
         )
         try:
             db.session.commit()
