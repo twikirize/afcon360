@@ -7,6 +7,9 @@ const serviceRoute = read("../apps/user/app/(service)/events.tsx");
 const purchase = read("../apps/user/src/components/events/TicketPurchase.tsx");
 const client = read("../packages/core/src/events/event-client.ts");
 const offline = read("../apps/user/src/offline/repositories.ts");
+const openEventStart = screen.indexOf("const openEvent = async");
+const openEventEnd = screen.indexOf("const loadMoreEvents", openEventStart);
+const openEventBody = screen.slice(openEventStart, openEventEnd);
 
 const checks = [
   ["Dashboard Events uses the shared attendee Events screen",
@@ -101,7 +104,14 @@ const checks = [
       screen.includes("activeOwnerRef.current !== ownerPublicId") &&
       screen.includes("[user?.public_id, isOffline]")],
   ["Opening another event clears unfinished group attendee details",
-    /const openEvent[\\s\\S]*?setGroupTicket\\(null\\)[\\s\\S]*?setGroupAttendees\\(\\[\\]\\)[\\s\\S]*?setGroupBookingId\\(null\\)/.test(screen)],
+    openEventStart >= 0 && openEventEnd > openEventStart &&
+      openEventBody.includes("setGroupTicket(null)") &&
+      openEventBody.includes("setGroupAttendees([])") &&
+      openEventBody.includes("setGroupBookingId(null)")],
+  ["Ambiguous self-registration and cancellation outcomes refresh authoritative ticket history",
+    screen.includes("network timeout may follow a successful server-side registration") &&
+      screen.includes('await loadRegistrations();\n        setError(serviceErrorMessage(e, "Events"));') &&
+      screen.includes('await loadRegistrations();\n                  setError(serviceErrorMessage(e, "ticket cancellation"));')],
 ];
 
 let failed = false;
