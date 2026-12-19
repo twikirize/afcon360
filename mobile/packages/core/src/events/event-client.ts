@@ -54,7 +54,6 @@ export type NativeEventList = {
 export type NativeEventRegistration = {
   registration_reference: string;
   ticket_number: string;
-  qr_code?: string;
   event: {
     public_id: string | null;
     name: string | null;
@@ -91,25 +90,6 @@ export type NativeEventGroupRegistration = {
   already_processed: boolean;
 };
 
-export type NativeEventTicketPurchase = {
-  registration_reference: string;
-  ticket_number: string;
-  qr_code: string;
-  amount: string;
-  currency: string;
-  payment_reference: string;
-  status: string;
-};
-
-export type NativeEventPurchaseInitiateResponse = {
-  status: "pending" | "completed";
-  message: string;
-  reference: string;
-  provider_reference: string;
-  audit_transaction_id: string;
-  expires_in: number;
-};
-
 export type NativeEventAccessPass = {
   registration_reference: string;
   ticket_number: string;
@@ -125,15 +105,6 @@ export type NativeEventCancellation = {
   status: "cancelled";
   refund_status: "not_applicable" | "pending" | "completed" | "failed" | "not_started";
   message: string;
-};
-
-export type NativeEventPurchaseInput = {
-  eventPublicId: string;
-  ticketToken: string;
-  paymentMethod: string;
-  mobileMoneyOperator?: string;
-  mobileMoneyPhone?: string;
-  idempotencyKey: string;
 };
 
 export type NativeEventRegistrationList = {
@@ -235,19 +206,4 @@ export class MobileEventClient {
     );
   }
 
-  purchaseTicket(input: NativeEventPurchaseInput): Promise<NativeEventTicketPurchase | NativeEventPurchaseInitiateResponse> {
-    return this.unwrap<NativeEventTicketPurchase | NativeEventPurchaseInitiateResponse>(
-      `/api/mobile/v1/events/${encodeURIComponent(input.eventPublicId)}/purchase`,
-      {
-        method: "POST",
-        body: {
-          ticket_token: input.ticketToken,
-          payment_method: input.paymentMethod,
-          mobile_money_operator: input.mobileMoneyOperator,
-          mobile_money_phone: input.mobileMoneyPhone,
-          idempotency_key: input.idempotencyKey,
-        },
-      }
-    );
-  }
 }
