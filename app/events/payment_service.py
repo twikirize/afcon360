@@ -487,7 +487,7 @@ class EventPaymentService:
                 transaction_status = str(
                     getattr(transaction.status, "value", transaction.status) or ""
                 ).lower()
-                payment_reference = metadata.get("payment_reference") or (
+                payment_reference = metadata.get("payment_reference") or metadata.get("reference") or (
                     f"WALLET-{str(transaction.id).replace('-', '')[:12].upper()}"
                 )
                 if transaction_status == "completed":
