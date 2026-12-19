@@ -281,7 +281,7 @@ class TestVirusScannerExtensionSanitization:
 
         with patch('tempfile.NamedTemporaryFile', side_effect=tracking_temp):
             with pytest.raises(RuntimeError, match="daemon not available"):
-                VirusScanner.scan(BytesIO(b"test"), "../../upload.\\u202epdf")
+                VirusScanner.scan(BytesIO(b"test"), "../../upload." + chr(0x202E) + "pdf")
 
         assert suffixes == [".pdf"]
 
