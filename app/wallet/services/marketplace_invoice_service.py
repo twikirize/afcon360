@@ -137,12 +137,7 @@ class MarketplaceInvoiceService:
     def _wallet_account_available(payer_user_id: Optional[int], currency: str) -> bool:
         if payer_user_id is None:
             return False
-        from app.identity.models.user import User
         from app.wallet.models.ledger import AccountModel
-
-        payer = User.query.filter_by(id=int(payer_user_id)).first()
-        if payer is None or str(getattr(payer, "kyc_status", "") or "").lower() != "verified":
-            return False
 
         accounts = AccountModel.query.filter_by(
             user_id=payer_user_id,
