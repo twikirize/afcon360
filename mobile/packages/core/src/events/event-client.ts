@@ -87,6 +87,7 @@ export type NativeEventAttendeeInput = {
 export type NativeEventGroupRegistration = {
   group_booking_id: string;
   registrations: NativeEventRegistration[];
+  booker_registered: boolean;
   already_processed: boolean;
 };
 
