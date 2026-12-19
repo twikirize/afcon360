@@ -269,3 +269,93 @@ def test_native_event_cancellation_is_owner_scoped(client, monkeypatch):
     assert captured["owner"] is user
     assert captured["reference"] == "ER-EVENT-909"
     assert response.get_json()["data"]["refund_status"] == "not_applicable"
+
+
+def test_native_event_registration_serializer_never_returns_qr_credentials(monkeypatch):
+    from datetime import date
+    from app.extensions import db
+    from app.events.native_event_service import NativeEventService
+
+    event = SimpleNamespace(
+        public_id="event-public-910",
+        slug="safe-event",
+        name="Safe Event",
+        description="",
+        category="culture",
+        city="Kampala",
+        country="Uganda",
+        venue="City Hall",
+        start_date=date(2026, 12, 20),
+        end_date=date(2026, 12, 20),
+        timezone_name="Africa/Kampala",
+        event_metadata={"poster_url": "https://cdn.example.test/events/poster.jpg"},
+        currency="UGX",
+        featured=False,
+        registration_required=True,
+        registration_fee=Decimal("0"),
+        website=None,
+        local_today=lambda: date(2026, 12, 19),
+    )
+    registration = SimpleNamespace(
+        event_id=100,
+        registration_ref="ER-SAFE-EVENT-00000001",
+        ticket_number="TKT-SAFE-EVENT-00000001",
+        qr_token="secret-qr-token",
+        ticket_type="Free",
+        full_name="Attendee",
+        status="confirmed",
+        payment_status="free",
+        registration_fee=Decimal("0"),
+        created_at=None,
+    )
+    monkeypatch.setattr(db.session, "get", lambda model, _identity: event)
+
+    serialized = NativeEventService._serialize_registration(registration)
+
+    assert "qr_code" not in serialized
+    assert "qr_token" not in serialized
+    assert serialized["can_cancel"] is True
+    assert serialized["event"]["timezone_name"] == "Africa/Kampala"
+    assert serialized["event"]["image_url"] == "https://cdn.example.test/events/poster.jpg"
+
+
+def test_native_access_pass_rejects_cancelled_or_unpaid_registration(monkeypatch):
+    from datetime import date
+    from app.extensions import db
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventError, NativeEventService
+
+    class FakeQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def filter(self, *_args):
+            return self
+
+        def first(self):
+            return SimpleNamespace(
+                event_id=101,
+                status="cancelled",
+                payment_status="free",
+                registration_ref="ER-CANCELLED-0001",
+                ticket_number="TKT-CANCELLED-0001",
+                qr_token="revoked-qr-token",
+            )
+
+    event = SimpleNamespace(
+        public_id="event-public-911",
+        is_deleted=False,
+        end_date=date(2026, 12, 22),
+        local_today=lambda: date(2026, 12, 19),
+    )
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery())
+    monkeypatch.setattr(db.session, "get", lambda _model, _identity: event)
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.get_access_pass(
+            SimpleNamespace(id=911),
+            "ER-CANCELLED-0001",
+        )
+
+    assert exc_info.value.code == "access_pass_unavailable"
+    assert exc_info.value.status_code == 409
