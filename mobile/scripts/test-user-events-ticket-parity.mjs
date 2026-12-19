@@ -58,6 +58,13 @@ const checks = [
     screen.includes("groupOwnerRef.current !== currentOwner") &&
       screen.includes("setGroupAttendees([])") &&
       screen.includes("setGroupBookingId(null)")],
+  ["Group attendee details are not rendered for a different signed-in account",
+    screen.includes("groupStateOwnedByCurrentUser") &&
+      screen.includes("groupTicket && selectedEvent && groupStateOwnedByCurrentUser")],
+  ["Group submission synchronously rejects stale state before calling the API",
+    screen.includes("groupOwnerRef.current !== ownerPublicId") &&
+      screen.indexOf("groupOwnerRef.current !== ownerPublicId") <
+        screen.indexOf("eventClient.registerFreeTicket(")],
   ["PWA-equivalent Someone Else registration is available separately from group booking",
     screen.includes("Register someone else") &&
       screen.includes("Register a group") &&
