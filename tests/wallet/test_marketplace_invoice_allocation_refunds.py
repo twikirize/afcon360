@@ -1,5 +1,6 @@
 from decimal import Decimal
 from types import SimpleNamespace
+import uuid
 
 from app.wallet.models.marketplace_invoice import MarketplaceInvoice
 from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
@@ -196,7 +197,7 @@ def test_marketplace_attempt_blocks_a_second_concurrent_collection_key(monkeypat
             return in_progress
 
     invoice = SimpleNamespace(
-        id="invoice-concurrent",
+        id=uuid.uuid4(),
         status="due",
         currency="UGX",
         amount=Decimal("100.00"),
