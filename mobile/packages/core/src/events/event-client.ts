@@ -77,6 +77,19 @@ export type NativeEventRegistration = {
   refund_status?: string;
 };
 
+export type NativeEventAttendeeInput = {
+  name: string;
+  email: string;
+  phone?: string;
+  nationality?: string;
+};
+
+export type NativeEventGroupRegistration = {
+  group_booking_id: string;
+  registrations: NativeEventRegistration[];
+  already_processed: boolean;
+};
+
 export type NativeEventTicketPurchase = {
   registration_reference: string;
   ticket_number: string;
@@ -170,12 +183,29 @@ export class MobileEventClient {
     );
   }
 
-  registerFreeTicket(eventPublicId: string, ticketToken: string): Promise<NativeEventRegistration> {
-    return this.unwrap<NativeEventRegistration>(
+  registerFreeTicket(
+    eventPublicId: string,
+    ticketToken: string,
+    group?: {
+      attendees: NativeEventAttendeeInput[];
+      groupBookingId: string;
+      groupLabel?: string;
+    }
+  ): Promise<NativeEventRegistration | NativeEventGroupRegistration> {
+    return this.unwrap<NativeEventRegistration | NativeEventGroupRegistration>(
       `/api/mobile/v1/events/${encodeURIComponent(eventPublicId)}/registrations`,
       {
         method: "POST",
-        body: { ticket_token: ticketToken },
+        body: {
+          ticket_token: ticketToken,
+          ...(group
+            ? {
+                group_attendees: group.attendees,
+                group_booking_id: group.groupBookingId,
+                group_label: group.groupLabel,
+              }
+            : {}),
+        },
       }
     );
   }
