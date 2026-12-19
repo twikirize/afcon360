@@ -72,21 +72,25 @@ def _media_for_local_storage_key(storage_key: str, components: list[str]):
     """Resolve a local raw/derived object to its media privacy record."""
     from app.media.models import Media
 
-    if len(components) < 4:
-        return None
-    if components[2] == "raw":
+    if len(components) >= 4 and components[2] == "raw":
         return Media.query.filter_by(
             storage_key=storage_key,
             is_deleted=False,
         ).first()
-    try:
-        media_public_id = str(uuid_lib.UUID(components[2]))
-    except (ValueError, TypeError, AttributeError):
-        return None
-    return Media.query.filter_by(
-        public_id=media_public_id,
-        is_deleted=False,
-    ).first()
+
+    # Image/document variants use {module}/{entity_uuid}/{media_uuid}_{variant}.
+    if len(components) == 3:
+        media_prefix = components[2].split("_", 1)[0]
+        if len(media_prefix) == 32:
+            try:
+                media_public_id = str(uuid_lib.UUID(hex=media_prefix))
+            except (ValueError, TypeError, AttributeError):
+                return None
+            return Media.query.filter_by(
+                public_id=media_public_id,
+                is_deleted=False,
+            ).first()
+    return None
 
 
 def _check_media_database_health():
@@ -476,7 +480,12 @@ def serve_local_file(filename: str):
     if not storage_key:
         abort(404)
     components = storage_key.split('/')
-    if len(components) < 2 or not components[0] or components[0] == 'chunks':
+    if (
+        len(components) < 2
+        or not components[0]
+        or components[0] == 'chunks'
+        or (len(components) >= 3 and components[2] == 'staging')
+    ):
         abort(404)
 
     module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(components[0])
@@ -1119,6 +1128,15 @@ def confirm_upload(media_public_id: str):
         db.session.commit()
     except Exception:
         db.session.rollback()
+        try:
+            if "final_key" in locals():
+                backend.delete(final_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove uncommitted promoted object for media %s",
+                media.public_id,
+                exc_info=True,
+            )
         current_app.logger.warning(
             "Could not promote scanned direct-upload object for media %s",
             media.public_id,
