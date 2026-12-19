@@ -847,7 +847,7 @@ def test_native_registration_history_serializer_omits_qr_and_scopes_free_cancell
 def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypatch):
     from app.events import payment_service
     from app.events.native_event_service import NativeEventService
-    from app.events.models import EventRegistration
+    from app.events.models import Event, EventRegistration
     from app.events.services import EventService
 
     user = SimpleNamespace(id=920, public_id="native-event-user-920", email="booker@example.test")
@@ -880,7 +880,19 @@ def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypat
         def filter_by(self, **filters):
             return Query(filters)
 
+    class EventLockQuery:
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return event
+
+    class EventQueryFactory:
+        def filter_by(self, **_filters):
+            return EventLockQuery()
+
     monkeypatch.setattr(EventRegistration, "query", QueryFactory(), raising=False)
+    monkeypatch.setattr(Event, "query", EventQueryFactory(), raising=False)
     monkeypatch.setattr(
         NativeEventService,
         "_get_public_event",
