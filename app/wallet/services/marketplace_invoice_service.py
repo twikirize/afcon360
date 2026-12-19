@@ -259,19 +259,22 @@ class MarketplaceInvoiceService:
                     payer_user_id, normalized_currency
                 ):
                     continue
-                requires_transaction_pin = False
-                if method_id == "wallet":
-                    requires_transaction_pin = cls._wallet_requires_transaction_pin(
-                        payer_user_id
-                    )
-                    if timing == "pay_on_completion" and requires_transaction_pin:
-                        # Deferred Transport collection has no payer-present PIN
-                        # step. Do not offer a path that would bypass the PIN.
-                        continue
-                    if timing in {"pay_now", "deposit", "pay_on_arrival"} and not requires_transaction_pin:
-                        # User-present Wallet checkout always requires a configured
-                        # transaction PIN; guide the payer through PIN setup first.
-                        continue
+                requires_transaction_pin = method_id == "wallet" and timing in {
+                    "pay_now", "deposit", "pay_on_arrival"
+                }
+                transaction_pin_configured = (
+                    cls._wallet_requires_transaction_pin(payer_user_id)
+                    if method_id == "wallet"
+                    else None
+                )
+                if (
+                    method_id == "wallet"
+                    and timing == "pay_on_completion"
+                    and transaction_pin_configured
+                ):
+                    # Deferred Transport collection has no payer-present PIN
+                    # step. Do not offer a path that would bypass the PIN.
+                    continue
 
                 category = {
                     "cash": "offline",
@@ -279,9 +282,13 @@ class MarketplaceInvoiceService:
                 }.get(method_id, "digital")
                 description = (
                     (
-                        f"Pay now from your {normalized_currency} Wallet balance. "
-                        "Wallet will request your transaction PIN."
-                        if timing in {"pay_now", "deposit", "pay_on_arrival"}
+                        (
+                            "Set up your Wallet transaction PIN before continuing. "
+                            if not transaction_pin_configured
+                            else "Wallet will request your transaction PIN. "
+                        )
+                        + f"Pay now from your {normalized_currency} Wallet balance."
+                        if requires_transaction_pin
                         else f"Pay from your {normalized_currency} Wallet balance after service completion."
                     )
                     + " No automatic currency conversion is performed."
@@ -296,6 +303,7 @@ class MarketplaceInvoiceService:
                     "gateway": config.provider_name if config.provider_name != "afcon360" else None,
                     "description": description,
                     "requires_transaction_pin": requires_transaction_pin,
+                    "transaction_pin_configured": transaction_pin_configured,
                     "metadata": {
                         "currency": normalized_currency,
                         "settlement_timing": timing,
