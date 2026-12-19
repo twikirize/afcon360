@@ -121,52 +121,71 @@ class OCIStorageBackend(StorageBackend):
         obj = client.get_object(Bucket=bucket, Key=storage_key)
         return obj['Body']
 
-    def create_presigned_upload(self, storage_key: str, content_type: str,
-                                expires_in: int = 900):
+    def get_metadata(self, storage_key: str) -> dict:
+        """Read provider-reported object size and MIME type without downloading bytes."""
+        from flask import current_app
+
+        response = self._get_client().head_object(
+            Bucket=current_app.config["OCI_BUCKET_NAME"],
+            Key=storage_key,
+        )
+        return {
+            "ContentLength": response.get("ContentLength"),
+            "ContentType": response.get("ContentType"),
+        }
+
+    def create_presigned_upload(
+        self,
+        storage_key: str,
+        content_type: str,
+        expires_in: int = 900,
+        expected_size: int | None = None,
+        max_size: int | None = None,
+    ):
         from flask import current_app
         client = self._get_client()
         bucket = current_app.config['OCI_BUCKET_NAME']
 
         # Every direct upload begins private, including public modules.
-        # Confirmation performs ClamAV scanning and a server-side promotion
-        # before the object receives its final module visibility.
-        self._visibility_acl(storage_key)  # validate the module namespace
-        acl = 'private'
+        # The signed POST policy binds the exact declared byte length. We do
+        # not fall back to PUT because that flow cannot enforce a maximum body
+        # size at the object store before confirmation.
+        self._visibility_acl(storage_key)
+        if (
+            not isinstance(expected_size, int)
+            or isinstance(expected_size, bool)
+            or expected_size <= 0
+        ):
+            raise ValueError("A positive expected upload size is required.")
+        if (
+            not isinstance(max_size, int)
+            or isinstance(max_size, bool)
+            or max_size <= 0
+            or expected_size > max_size
+        ):
+            raise ValueError("The expected upload size exceeds the module limit.")
 
-        # Prefer presigned POST (handles fields + ACL in one signed form).
+        acl = "private"
         try:
             post = client.generate_presigned_post(
                 Bucket=bucket,
                 Key=storage_key,
-                Fields={'Content-Type': content_type, 'acl': acl},
+                Fields={"Content-Type": content_type, "acl": acl},
                 Conditions=[
-                    {'Content-Type': content_type},
-                    {'acl': acl},
-                    ['content-length-range', 1, 100 * 1024 * 1024],
+                    {"Content-Type": content_type},
+                    {"acl": acl},
+                    ["content-length-range", expected_size, expected_size],
                 ],
                 ExpiresIn=expires_in,
             )
-            return {
-                'url': post['url'],
-                'method': 'POST',
-                'fields': post['fields'],
-                'headers': {},
-            }
-        except Exception:
-            # Fallback to presigned PUT if POST is unsupported.
-            url = client.generate_presigned_url(
-                'put_object',
-                Params={
-                    'Bucket': bucket,
-                    'Key': storage_key,
-                    'ContentType': content_type,
-                    'ACL': acl,
-                },
-                ExpiresIn=expires_in,
-            )
-            return {
-                'url': url,
-                'method': 'PUT',
-                'fields': {},
-                'headers': {'Content-Type': content_type, 'x-amz-acl': acl},
-            }
+        except Exception as exc:
+            raise NotImplementedError(
+                "Secure size-bound presigned POST is unavailable for this bucket."
+            ) from exc
+
+        return {
+            "url": post["url"],
+            "method": "POST",
+            "fields": post["fields"],
+            "headers": {},
+        }
