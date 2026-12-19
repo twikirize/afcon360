@@ -221,32 +221,73 @@ This script:
 
 ---
 
-## 6. Payment Processor Rules
+## 6. Marketplace Invoice and Payment Execution Rules
 
-### 6.1 Wallet Processor
-- **Must not** auto-create accounts.
-- **Must** check account existence before charging.
-- **Must** check balance >= charge amount for `pay_now` and `deposit` timing.
-- On failure, returns `(False, None, error_message)` — never raises.
+### 6.1 Domain modules create payment obligations
 
-### 6.2 Mobile Money / Card / Invoice
-- No wallet account required.
-- Mobile money and card are placeholders pending real gateway integration.
-- Invoice creates no upfront charge; `payment_status = pending`.
+Accommodation, Transport, Events and other marketplace modules own their service records and business rules. When a service requires payment, the domain module:
 
-### 6.3 Checkout Flow
-```
-User selects payment method
-        │
-        ├── wallet ──► Check account exists ──► Check balance ──► Charge
-        │                    │                       │
-        │                    ▼                       ▼
-        │                 Flash warning         Flash insufficient
-        │
-        ├── mobile_money ──► Process via gateway
-        ├── card ──► Process via gateway
-        └── invoice ──► Create invoice, no charge
-```
+- Calculates the payable amount from its authoritative service data.
+- Confirms the payer, currency, service reference and applicable payment timing.
+- Creates or retrieves a Wallet-owned marketplace invoice using a stable idempotency key.
+- Keeps the service order or inventory reservation in a pending-payment state until Wallet confirms settlement.
+
+Creating an invoice records an obligation. **It does not debit a wallet, contact a provider, verify a transaction PIN or prove payment.** Domain modules must not create financial transactions or call payment providers directly.
+
+The invoice must identify the service (for example, `events`), immutable service reference, payer, amount, currency, settlement timing and idempotency identity. The customer chooses the actual payment method in Wallet checkout, not in the domain module.
+
+**Current implementation gap:** `MarketplaceInvoiceService.create_invoice()` currently requires a `payment_method` at invoice creation, and `MarketplaceInvoice.payment_method` is non-nullable. That does not yet implement the agreed method-selection-after-invoice flow. The Wallet-owned invoice contract and implementation must be extended before domain modules can create method-neutral invoices. Do not work around this by letting Events or another domain module collect payment.
+
+### 6.2 Wallet owns checkout, method selection and authorization
+
+Wallet is the only owner of:
+
+- Global payment-method configuration and service-specific eligibility.
+- The customer checkout experience attached to a marketplace invoice.
+- Selection of Wallet balance, Mobile Money, card or another enabled and implemented payment source.
+- Wallet account, currency, balance, frozen-state, limits, fraud and compliance checks.
+- Transaction-PIN collection and verification for customer-authorized Wallet actions.
+- Provider credentials, provider requests, payment attempts, callback verification and retries.
+
+Where the Wallet balance is insufficient, Wallet owns the decision and user journey to offer an eligible alternative, such as adding funds or selecting another supported payment method. An external provider PIN (for example, a Mobile Money SIM prompt) is distinct from the AFCON360 transaction PIN; both remain within their respective Wallet/provider authorization journeys.
+
+A transaction PIN must never be sent to Events, Transport, Accommodation or another service module, stored in an invoice, returned in an API response, or written to logs. Wallet must verify the PIN against the authenticated payer and apply its lockout and failed-attempt controls as part of the protected financial operation.
+
+A server-initiated/system transfer is not a substitute for customer authorization. Wallet must not use a PIN-bypassing system-initiated path to collect a customer payment merely because a domain module requested settlement.
+
+### 6.3 Wallet alone confirms settlement
+
+A provider response that only acknowledges or accepts a payment request is **pending**, not paid. Wallet must independently verify the final provider result and create or reconcile the canonical Wallet transaction before marking an invoice paid.
+
+For every successful payment:
+
+1. Wallet records the canonical financial event in `TransactionModel` and the ledger (where the payment is an on-ledger movement).
+2. Wallet links the transaction and any provider reference to the invoice and payment attempt.
+3. Wallet verifies payer, invoice, amount, currency, destination/service allocation and final transaction status.
+4. Wallet marks the invoice `paid` only after those checks succeed.
+5. Wallet makes the authoritative invoice/payment status available to the originating domain through an authenticated, idempotent status API or a verifiable server-to-server notification, with reconciliation for missed notifications.
+
+Pending, failed, cancelled, expired, disputed or unverified attempts must never be presented to a domain module as successful payment. A browser or mobile client must not be trusted to report a payment as successful.
+
+### 6.4 Payment-method eligibility
+
+Wallet computes available methods from the global `PaymentMethodConfig`, supported currency, amount limits, country/market configuration, settlement timing, provider readiness and the service's permitted-method policy. A configured method is not selectable merely because a row exists: Wallet must have a working collection, verification and reconciliation path for it.
+
+An event organiser or property may define which methods the service accepts, but that policy is an input to Wallet eligibility. It does not transfer payment execution, PIN handling or settlement authority to the service module.
+
+### 6.5 Domain modules consume the payment result
+
+The domain module stores only the references and service projection needed to operate its own workflow, such as `wallet_invoice_id`, `wallet_txn_id` when available, and a cached `payment_status`. The invoice, payment attempt, provider details, amount/currency settlement facts and canonical transaction remain Wallet-owned.
+
+The service module must verify the Wallet result against its own payer, service reference and expected amount/currency before fulfilling the service:
+
+- Events finalizes paid ticket registrations and makes ticket access credentials available only after Wallet confirms the relevant invoice is paid.
+- Accommodation confirms the paid booking only after Wallet confirms the relevant invoice is paid.
+- Transport updates the booking/payment projection from the Wallet invoice and canonical transaction.
+
+Free Event registration is not a payment: Events can complete it through its own registration flow without creating a Wallet invoice.
+
+For asynchronous payments, the service must keep a pending order and any necessary inventory hold while payment is pending. Failure or expiry releases the hold. A payment that succeeds but whose notification is missed must be recovered by querying Wallet and reconciling the invoice; it must not cause a duplicate charge or ticket/booking.
 
 ---
 
@@ -295,60 +336,99 @@ User selects payment method
 
 ## 10. Cross-Module Payment Integration
 
-### 10.1 Wallet as Source of Truth
+### 10.1 Wallet is the financial source of truth
 
-Wallet owns every actual movement of money. Accommodation, transport, events, and any future module must treat wallet as the **single source of truth** for financial events.
+Wallet owns every actual movement of money and every canonical payment decision.
 
 ```
-Wallet Module (source of truth)
-├── TransactionModel      ← immutable record of every financial event
-├── LedgerEntryModel      ← double-entry records
-├── AccountModel          ← balances derived from ledger
-└── PaymentMethodConfig   ← global payment catalogue
+Wallet Module (financial authority)
+├── MarketplaceInvoice             ← service payment obligation and status
+├── MarketplacePaymentAttempt      ← each checkout/provider attempt
+├── MarketplaceAllocation          ← links successful transactions to invoices
+├── TransactionModel               ← canonical financial transaction
+├── LedgerEntryModel                ← double-entry financial records
+├── AccountModel                    ← accounts; balances derived from ledger
+└── PaymentMethodConfig             ← global payment catalogue and capability flags
 
-Accommodation             Transport             Events
-├── AccommodationBooking  ├── Booking           ├── EventRegistration
-│   ├── wallet_txn_id     │   ├── wallet_txn_id │   ├── wallet_txn_id
-│   └── payment_status    │   └── payment_status│   └── payment_status
-└── AccommodationBookingPayment (thin index)
-    ├── booking_id
-    ├── wallet_txn_id      ← canonical link to TransactionModel
-    ├── payment_reference
-    ├── payment_status     ← cached from TransactionModel
-    └── retry_count        ← module-specific
+Accommodation       Transport          Events
+├── service order   ├── ride/booking   ├── ticket purchase/order
+├── invoice ref     ├── invoice ref    ├── invoice ref
+├── payment cache   ├── payment cache  ├── payment cache
+└── fulfilment      └── fulfilment     └── registration/access pass
 ```
 
-**Rule:** Every module stores only `wallet_txn_id` as the canonical reference. All amount, currency, gateway, and status reads must come from `TransactionModel` via that ID. Module-specific payment tables are thin indexes, not ledgers.
+**Ownership rule:** Domain modules own the service, price calculation, inventory and fulfilment. Wallet owns invoice collection, checkout, payment method, PIN authorization, provider integrations, settlement, refunds and the authoritative financial status. A domain module may cache the Wallet invoice/transaction references and payment state for its own workflow; it must not maintain a competing ledger.
 
-### 10.2 Accommodation Integration
+### 10.2 Agreed marketplace payment sequence
 
-- `AccommodationBooking.wallet_txn_id` → `TransactionModel.external_reference`
-- `BookingService.confirm_booking()` calls `WalletService.transfer()` first, then sets `booking.payment_status = PAID`
-- `AccommodationBookingPayment` is a thin module index: `booking_id`, `wallet_txn_id`, `payment_reference`, `payment_status`, `retry_count`
-- **Do not** store `amount`, `currency`, or gateway timestamps in `AccommodationBookingPayment` — read them from `TransactionModel`
+1. **Quote and reserve:** The domain module calculates the authoritative service amount and reserves the required inventory/order capacity where appropriate. For Events, this means validating the ticket type and reserving the ticket quantity for a bounded payment window.
+2. **Create invoice:** The domain module asks Wallet to create an idempotent invoice containing the service code/reference, authenticated payer, immutable amount, currency, settlement timing and relevant service metadata. Invoice creation does not move money.
+3. **Open Wallet checkout:** The user enters Wallet checkout for that invoice. Wallet validates the invoice and computes available payment choices. The invoice is not tied to an Events-owned payment execution path.
+4. **Choose and authorize:** The user chooses an eligible Wallet balance or external payment method in Wallet. Wallet performs all account/funds checks and transaction-PIN authorization. External provider authentication, such as a Mobile Money prompt, is also initiated and managed by Wallet.
+5. **Verify and settle:** Wallet verifies final provider success or completes the internal Wallet ledger movement. A provider acceptance response alone is not settlement.
+6. **Confirm invoice:** Wallet records the canonical transaction/attempt and marks the invoice `paid` only after validating the payer, service reference, amount, currency and transaction outcome.
+7. **Notify/reconcile:** Wallet exposes the authoritative invoice status to the domain through authenticated status retrieval and/or a verifiable idempotent server-to-server notification. The domain can recover missed notifications by reconciliation.
+8. **Fulfil:** The domain validates the Wallet invoice result and completes its own service workflow. Events creates/activates paid registrations and exposes ticket access only after confirmed payment. Failed or expired payments do not create paid registrations; pending inventory holds are released or reconciled safely.
 
-### 10.3 Transport Integration
+The client is never the authority for payment success. The domain must not trust a client-supplied `payment_status=paid`, provider reference or screenshot.
 
-- `Booking.wallet_transaction_id` → `TransactionModel.external_reference`
-- `BookingPayment` is the thin module index: `booking_id`, `wallet_txn_id`, `payment_reference`, `payment_status`
-- `TransportPaymentService.process_payment()` must call `WalletService.withdraw()` for wallet payments before updating the booking
+### 10.3 Events integration contract
 
-### 10.4 Events Integration
+Events owns event publication, ticket types/prices, registration windows, attendee details, capacity, ticket holds, registrations, cancellation policy and access-pass issuance.
 
-- `EventRegistration.wallet_txn_id` → `TransactionModel.external_reference`
-- `EventPaymentService` already calls `WalletService.withdraw()` for wallet payments
-- No separate payment ledger table; `EventRegistration` itself is the thin wrapper
+For a paid ticket purchase, Events must:
 
-### 10.5 Migration Path to Unified Ledger
+- Validate the event, ticket, quantity, payer and registration eligibility.
+- Calculate the amount and currency from server-side ticket data.
+- Reserve capacity for the payment window and create a stable purchase/order reference.
+- Request a Wallet invoice with `service_code="events"`, the purchase reference, payer, amount, currency and idempotency key. Events must not supply or process the customer's transaction PIN.
+- Send the attendee into Wallet checkout for payment-method selection and authorization.
+- Keep the purchase pending until Wallet's authoritative invoice status is `paid`.
+- Verify the Wallet invoice reference, payer, amount, currency and successful transaction before finalizing EventRegistration.
+- Release capacity on verified failure/expiry; reconcile a late successful payment before releasing or refunding so the customer is not charged without a valid ticket.
+- Issue QR/access credentials only for a valid, confirmed registration, through an owner-authorized Events access-pass endpoint.
 
-When wallet is ready to own a single payment-events table:
+Free tickets remain an Events-only registration operation and do not need a Wallet invoice.
 
-1. Create `payment_events` in wallet with columns: `booking_id`, `booking_type` (`accommodation`/`transport`/`event`), `payment_reference`, `wallet_txn_id`, `payment_status`, `payment_method`, `payment_gateway`, `gateway_transaction_id`, `failure_reason`, `retry_count`, `created_at`, `updated_at`
-2. Backfill from `accommodation_booking_payments` and `transport_booking_payments` with `booking_type` discriminator
-3. Drop module-specific payment tables
-4. Modules read from `TransactionModel` + `payment_events` via `booking_type`
+Legacy `EventPaymentService` code that calls `WalletService.withdraw()` or `MobileMoneyService.process_deposit()` directly is not the target integration contract. It must be replaced by Wallet invoice consumption; do not add new callers or extend that legacy path.
 
-Because accommodation and transport now store only thin indexes with `wallet_txn_id`, this backfill is a simple `INSERT INTO payment_events SELECT ..., 'accommodation' FROM accommodation_booking_payments`.
+### 10.4 Accommodation and Transport integration
+
+Accommodation and Transport follow the same invoice ownership contract:
+
+- Each module owns service validation, pricing/quote, reservation and fulfilment.
+- Each module creates or retrieves an idempotent Wallet invoice using a stable service reference.
+- Wallet owns payment-method eligibility, PIN/security checks, collection, provider callbacks, canonical transaction and paid/unpaid status.
+- Each module stores the Wallet invoice reference and a local payment-status projection only. A local cache is not a substitute for checking Wallet's authoritative status.
+
+Transport already uses `MarketplaceInvoiceService` for invoice creation and settlement. Accommodation has legacy module-level payment processors and a placeholder Wallet adapter in parts of its checkout path; those are migration gaps, not permission for Accommodation to become a separate financial authority. New or revised marketplace collection paths should use the Wallet-owned invoice contract.
+
+### 10.5 Transaction PIN and provider security boundary
+
+- The AFCON360 transaction PIN belongs exclusively to Wallet.
+- Wallet collects and verifies the PIN for user-authorized Wallet actions, applies lockout and failed-attempt policy, and binds authorization to the authenticated payer and exact invoice/payment attempt.
+- Events, Accommodation and Transport do not collect, validate, store, hash or forward a transaction PIN.
+- Service modules never receive provider secrets, card security data or Mobile Money PINs.
+- `system_initiated=True` or another privileged service path must not be used to bypass customer PIN authorization for a customer-funded payment.
+- Provider callbacks are signature-verified, replay/idempotency protected and reconciled by Wallet before the invoice is marked paid.
+
+### 10.6 Current implementation gaps (do not mistake target architecture for shipped capability)
+
+The marketplace invoice boundary is present, but its current implementation does not yet satisfy the complete cross-module contract:
+
+1. `MarketplaceInvoiceService.create_invoice()` currently requires `payment_method`, and the invoice model stores it as non-nullable. Wallet must support an invoice that exists before the user chooses a payment method in Wallet checkout.
+2. `MarketplaceInvoiceService.list_available_methods()` filters by `marketplace_collection_implemented`. A configured payment method must remain unavailable until Wallet owns a working initiation, verification, settlement and reconciliation implementation.
+3. `MarketplaceInvoiceService.settle_after_completion()` currently handles Wallet-balance settlement and cash receipt; it rejects other marketplace methods such as Mobile Money until Wallet implements their invoice-linked payment lifecycle.
+4. The current marketplace settlement helper resolves a Transport-specific escrow account and tags settlement metadata as Transport. It must become service-aware before it can settle Events or Accommodation invoices; Events must not use Transport escrow by accident.
+5. The current Transport invoice flow hides Wallet balance as an option when the payer has a configured transaction PIN because customer PIN pre-authorization is not yet supported for that deferred flow. The settlement call's system-initiated transfer path must not be mistaken for a compliant customer PIN authorization flow.
+6. The existing Mobile Money deposit intent/webhook path credits a user's Wallet. That is a Wallet top-up flow, not proof that a particular Events invoice has been paid. Wallet must link and settle an invoice explicitly before Events fulfils the ticket.
+7. Events still has a legacy direct-debit/direct-provider path. Native paid Events checkout must remain fail-closed until it consumes the Wallet-owned invoice and settlement contract.
+
+These gaps require Wallet-owned implementation and tests. Do not solve them by adding PIN verification, provider calls, ledger writes or payment-status authority to a domain module. Any schema change or migration requires its own reviewed scope and approval.
+
+### 10.7 No duplicate domain payment ledger
+
+The existing Wallet marketplace invoice, attempt, allocation, transaction and ledger models are the financial record. Domain-specific payment rows or booking fields are references/projections for service operations, not independent ledgers. Do not introduce another cross-module `payment_events` ledger without an explicit architecture decision and migration plan. Where legacy module payment indexes exist, retain them until a separately approved migration replaces them; do not hand-edit or delete applied schema history.
 
 ---
 
@@ -373,17 +453,17 @@ Because accommodation and transport now store only thin indexes with `wallet_txn
 | `app/wallet/models/__init__.py` | Wallet model exports including `WalletCreationEventModel` |
 | `app/wallet/repositories/account_repository.py` | Account DB operations |
 | `app/wallet/repositories/wallet_repository.py` | Wallet service wrapper |
-| `app/wallet/services/wallet_service.py` | Transfer, balance, freeze operations |
+| `app/wallet/services/wallet_service.py` | Core ledger operations, balance, PIN-authorized transfers and account controls |
 | `app/wallet/services/wallet_creation_tracker.py` | `WalletCreationTracker` — step-by-step creation traceability with anti-hijacking |
 | `app/wallet/services/wallet_status_service.py` | Wallet status, sidebar items, action buttons |
 | `app/wallet/services/currency_service.py` | Currency conversion and rate management |
 | `app/wallet/services/commission_service.py` | Platform commission recording |
 | `app/utils/id_guard.py` | `IDGuard` — runtime FK assignment validation with UUID support |
 | `app/accommodation/services/marketplace_service.py` | Booking payment/refund integration |
-| `app/accommodation/services/payment_processors/wallet_processor.py` | Checkout wallet charging |
+| `app/accommodation/services/payment_processors/wallet_processor.py` | Legacy/transition processor; marketplace collection belongs to Wallet invoice settlement |
 | `app/accommodation/models/booking_payment.py` | Thin accommodation payment index (linked to TransactionModel via wallet_txn_id) |
 | `app/transport/models.py` | Transport BookingPayment (thin index with wallet_txn_id) |
-| `app/events/payment_service.py` | Event ticket payment via WalletService.withdraw() |
+| `app/wallet/models/marketplace_invoice.py` | Wallet-owned marketplace invoice, payment attempt and allocation records |\n| `app/wallet/services/marketplace_invoice_service.py` | Wallet-owned invoice creation, eligibility, settlement and payment certificate boundary |\n| `app/events/payment_service.py` | Legacy Event payment orchestration; must transition to Wallet marketplace invoices |
 | `scripts/setup_platform_escrow.py` | One-time platform org + all platform accounts creation |
 | `app/admin/owner/routes.py` | Owner-only platform account management routes |
 | `templates/owner/platform_accounts/` | Platform account management templates |
@@ -396,7 +476,7 @@ Because accommodation and transport now store only thin indexes with `wallet_txn
 | Date | Change | Author |
 |------|--------|--------|
 | 2026-07-30 | Added FK constraints to `accounts.user_id` (RESTRICT) and `accounts.frozen_by` (SET NULL). Added `WalletCreationEventModel` for persisted tracker events. Updated `IDGuardMixin` to handle native UUID FK columns (`LedgerEntryModel.transaction_id`, `LedgerEntryModel.account_id`, `TransactionModel.account_id`). Added `get_events_for_account()` and `get_events_for_user()` to `WalletCreationTracker`. Added wallet creation events section to financial account detail template. Fixed sidebar endpoint names (`deposit_page` → `deposit`, `send_page` → `send`, `withdraw_page` → `withdraw`). Fixed UUID slicing in dashboard and account detail templates. | Engineering |
-| 2026-07-28 | Added cross-module payment integration section. Wallet is now the single source of truth for all financial events. Accommodation and transport use thin payment indexes linked via `wallet_txn_id`. Events consumes `WalletService.withdraw()` directly. Documented migration path to unified `payment_events` table. | Engineering |
+| 2026-07-28 | Historical baseline: documented direct `WalletService.withdraw()` consumption by Events and a future `payment_events` table. Superseded by the Wallet-owned marketplace invoice contract recorded on 2026-12-19. | Engineering |
 | 2026-07-26 | Added platform account structure: `AccountStatus`, `AccountType`, `account_number`, `account_type`, `status`, `platform_account`, financial controls, and `freeze()`/`unfreeze()` methods to `AccountModel`. Disabled auto-creation in `AccountRepository.get_or_create()`. Added mandatory payment method validation in checkout. Added owner-only platform account management routes and templates. | Engineering |
 
 ---
