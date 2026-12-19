@@ -734,6 +734,60 @@ def test_authorized_staff_roles_can_initiate_verified_identity_corrections(
         assert rows[0].audit_trail[0]["source"] == source
 
 
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "clarification"},
+        {"requested_by_user_id": 999999},
+        {"user_profile_id": 999999},
+        {"field_name": "full_name"},
+    ],
+)
+def test_identity_case_rows_reject_inconsistent_multi_field_cases(changes):
+    """A multi-field case cannot be reviewed as a partial or mixed-actor group."""
+    from types import SimpleNamespace
+    from app.profile.services.identity_correction_service import _validate_case_rows
+
+    base = {
+        "user_profile_id": 101,
+        "requested_by_user_id": 202,
+        "status": "pending",
+        "reason": "Evidence supports the requested correction.",
+        "field_name": "full_name",
+        "audit_trail": [{"case_id": "case-123"}],
+    }
+    first = SimpleNamespace(**base)
+    second_values = dict(base)
+    second_values["field_name"] = "date_of_birth"
+    second_values.update(changes)
+    second = SimpleNamespace(**second_values)
+
+    with pytest.raises(ValueError, match="case data is inconsistent"):
+        _validate_case_rows([first, second])
+
+
+def test_identity_case_rows_accept_consistent_multi_field_case():
+    from types import SimpleNamespace
+    from app.profile.services.identity_correction_service import _validate_case_rows
+
+    rows = [
+        SimpleNamespace(
+            user_profile_id=101,
+            requested_by_user_id=202,
+            status="pending",
+            reason="Evidence supports the requested correction.",
+            field_name=field,
+            audit_trail=[{"case_id": "case-123"}],
+        )
+        for field in ("full_name", "date_of_birth")
+    ]
+
+    assert _validate_case_rows(rows) == "case-123"
+
+
+
 def test_system_admin_queue_exposes_only_cases_the_admin_initiated(
     app, monkeypatch
 ):
