@@ -115,34 +115,6 @@ export type NativeEventRegistrationList = {
   has_more: boolean;
 };
 
-export type NativeEventPaymentMethod = {
-  code: "wallet" | "mobile_money";
-  label: string;
-  status: "ready" | "needs_pin" | "needs_wallet" | "low_balance" | "unavailable";
-  status_message: string;
-};
-
-export type NativeEventPaymentReadiness = {
-  event_public_id: string;
-  ticket_name: string;
-  amount: string;
-  currency: string;
-  payment_methods: NativeEventPaymentMethod[];
-};
-
-export type NativeEventPaidPurchase = {
-  status: "completed";
-  already_processed: boolean;
-  registration: NativeEventRegistration;
-};
-
-export type NativeEventPurchaseStatus = {
-  status: "completed" | "pending" | "failed" | "not_found" | "reconciliation_required";
-  registration_reference?: string;
-  refund_status?: "pending" | "completed";
-  message?: string;
-};
-
 type Envelope<T> = {
   success: boolean;
   code?: string;
@@ -234,44 +206,6 @@ export class MobileEventClient {
     return this.unwrap<NativeEventCancellation>(
       `/api/mobile/v1/events/registrations/${encodeURIComponent(reference)}/cancel`,
       { method: "POST", body: {} }
-    );
-  }
-
-  getPaidTicketPaymentMethods(eventPublicId: string, ticketToken: string): Promise<NativeEventPaymentReadiness> {
-    return this.unwrap<NativeEventPaymentReadiness>(
-      `/api/mobile/v1/events/${encodeURIComponent(eventPublicId)}/payment-methods`,
-      { method: "POST", body: { ticket_token: ticketToken } }
-    );
-  }
-
-  purchaseTicket(input: {
-    eventPublicId: string;
-    ticketToken: string;
-    transactionPin: string;
-    idempotencyKey: string;
-  }): Promise<NativeEventPaidPurchase> {
-    return this.unwrap<NativeEventPaidPurchase>(
-      `/api/mobile/v1/events/${encodeURIComponent(input.eventPublicId)}/purchase`,
-      {
-        method: "POST",
-        body: {
-          ticket_token: input.ticketToken,
-          payment_method: "wallet",
-          transaction_pin: input.transactionPin,
-          idempotency_key: input.idempotencyKey,
-        },
-      }
-    );
-  }
-
-  getPaidTicketPurchaseStatus(
-    eventPublicId: string,
-    ticketToken: string,
-    idempotencyKey: string
-  ): Promise<NativeEventPurchaseStatus> {
-    return this.unwrap<NativeEventPurchaseStatus>(
-      `/api/mobile/v1/events/${encodeURIComponent(eventPublicId)}/purchase-status`,
-      { method: "POST", body: { ticket_token: ticketToken, idempotency_key: idempotencyKey } }
     );
   }
 
