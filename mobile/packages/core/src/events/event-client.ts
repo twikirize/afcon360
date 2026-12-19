@@ -11,6 +11,8 @@ export type NativeEventSummary = {
   venue: string | null;
   start_date: string | null;
   end_date: string | null;
+  timezone_name: string | null;
+  image_url: string | null;
   currency: string;
   featured: boolean;
   registration_required: boolean;
@@ -52,7 +54,7 @@ export type NativeEventList = {
 export type NativeEventRegistration = {
   registration_reference: string;
   ticket_number: string;
-  qr_code: string;
+  qr_code?: string;
   event: {
     public_id: string | null;
     name: string | null;
@@ -60,6 +62,8 @@ export type NativeEventRegistration = {
     country: string | null;
     start_date: string | null;
     end_date: string | null;
+    timezone_name?: string | null;
+    image_url?: string | null;
   };
   ticket_type: string;
   attendee_name: string;
@@ -68,6 +72,9 @@ export type NativeEventRegistration = {
   amount: string;
   currency: string;
   created_at: string | null;
+  can_cancel?: boolean;
+  cancellation_message?: string | null;
+  refund_status?: string;
 };
 
 export type NativeEventTicketPurchase = {
@@ -89,6 +96,23 @@ export type NativeEventPurchaseInitiateResponse = {
   expires_in: number;
 };
 
+export type NativeEventAccessPass = {
+  registration_reference: string;
+  ticket_number: string;
+  event_name: string;
+  event_date: string | null;
+  timezone_name: string | null;
+  status: "valid";
+  qr_code: string;
+};
+
+export type NativeEventCancellation = {
+  registration_reference: string;
+  status: "cancelled";
+  refund_status: "not_applicable" | "pending" | "completed" | "failed" | "not_started";
+  message: string;
+};
+
 export type NativeEventPurchaseInput = {
   eventPublicId: string;
   ticketToken: string;
@@ -102,6 +126,7 @@ export type NativeEventRegistrationList = {
   items: NativeEventRegistration[];
   limit: number;
   offset: number;
+  has_more: boolean;
 };
 
 type Envelope<T> = {
@@ -163,6 +188,19 @@ export class MobileEventClient {
   getRegistration(reference: string): Promise<NativeEventRegistration> {
     return this.unwrap<NativeEventRegistration>(
       `/api/mobile/v1/events/registrations/${encodeURIComponent(reference)}`
+    );
+  }
+
+  getAccessPass(reference: string): Promise<NativeEventAccessPass> {
+    return this.unwrap<NativeEventAccessPass>(
+      `/api/mobile/v1/events/registrations/${encodeURIComponent(reference)}/access-pass`
+    );
+  }
+
+  cancelRegistration(reference: string): Promise<NativeEventCancellation> {
+    return this.unwrap<NativeEventCancellation>(
+      `/api/mobile/v1/events/registrations/${encodeURIComponent(reference)}/cancel`,
+      { method: "POST", body: {} }
     );
   }
 
