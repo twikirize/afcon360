@@ -1389,13 +1389,16 @@ def test_kyc_presign_creates_private_staging_media_record(
 
 
 def test_presign_rejects_nonpositive_size_and_unapproved_content_type(
-    app, authenticated_client
+    app, authenticated_client, test_user
 ):
     """Direct uploads must stay within module MIME and positive-size policy."""
+    with app.app_context():
+        user_public_id = db.session.merge(test_user).public_id
+
     invalid_size = authenticated_client.post(
         "/api/media/presign/kyc",
         json={
-            "entity_id": "00000000-0000-4000-8000-000000000001",
+            "entity_id": user_public_id,
             "filename": "identity-document.pdf",
             "content_type": "application/pdf",
             "total_size": 0,
@@ -1406,13 +1409,14 @@ def test_presign_rejects_nonpositive_size_and_unapproved_content_type(
     invalid_type = authenticated_client.post(
         "/api/media/presign/kyc",
         json={
-            "entity_id": "00000000-0000-4000-8000-000000000001",
+            "entity_id": user_public_id,
             "filename": "identity-document.exe",
             "content_type": "application/x-msdownload",
             "total_size": 1024,
         },
     )
     assert invalid_type.status_code == 400
+
 
 
 def test_local_file_route_never_serves_presigned_staging_keys(
