@@ -67,19 +67,30 @@ const checks = [
     screen.includes('groupRegistrationMode === "third_party"') &&
       screen.includes("attendees.length !== 1") &&
       screen.includes('groupRegistrationMode === "group" ?')],
-  ["Paid checkout remains visibly unavailable and does not collect or send a PIN",
-    purchase.includes("Paid ticket purchase unavailable") &&
-      purchase.includes("No PIN was requested") &&
-      !purchase.includes("<TextInput") &&
-      !purchase.includes("<WalletField") &&
-      !purchase.includes("secureTextEntry") &&
-      !purchase.includes("transactionPin") &&
-      !purchase.includes("purchaseTicket(")],
-  ["Native Event client does not expose the unapproved paid-purchase APIs",
-    !client.includes("getPaidTicketPaymentMethods") &&
-      !client.includes("purchaseTicket(") &&
-      !client.includes("getPaidTicketPurchaseStatus") &&
-      !client.includes("/purchase-status")],
+  ["Paid checkout loads Events-owned Wallet readiness and keeps Mobile Money disabled",
+    purchase.includes("getPaidTicketPaymentMethods") &&
+      purchase.includes('method.code === "wallet"') &&
+      purchase.includes("Mobile Money is unavailable")],
+  ["Transaction PIN reuses the secure Wallet field and is sent only to the Events purchase endpoint",
+    purchase.includes("<WalletField") &&
+      purchase.includes("secureTextEntry") &&
+      purchase.includes("transactionPin: pin") &&
+      client.includes("transaction_pin: input.transactionPin") &&
+      !purchase.includes("/transport/payment-methods/options")],
+  ["Paid purchase retries keep one intent key and query owner-scoped status",
+    purchase.includes("Crypto.randomUUID()") &&
+      purchase.includes("getPaidTicketPurchaseStatus") &&
+      client.includes("/purchase-status") &&
+      purchase.includes("intentKey")],
+  ["Confirmed paid registration returns directly to ticket history without re-registering",
+    screen.includes("<TicketPurchase") &&
+      screen.includes("onPurchase={(registration)") &&
+      screen.includes("Your paid ticket is confirmed") &&
+      !screen.includes("onPurchase={(ticket) =>")],
+  ["Native Event client exposes the Events-owned payment APIs",
+    client.includes("/payment-methods") &&
+      client.includes("/purchase") &&
+      client.includes("/purchase-status")],
   ["Events screen cannot turn paid checkout responses into confirmed ticket history",
     !screen.includes("onSetBusy={setBusy}") &&
       !screen.includes("onPurchase={(registration)")],
