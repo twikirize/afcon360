@@ -359,3 +359,63 @@ def test_native_access_pass_rejects_cancelled_or_unpaid_registration(monkeypatch
 
     assert exc_info.value.code == "access_pass_unavailable"
     assert exc_info.value.status_code == 409
+
+
+def test_native_free_group_registration_uses_bearer_booker_and_signed_ticket(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+
+    user = SimpleNamespace(id=912, public_id="native-event-user-912")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    def register(owner, **kwargs):
+        captured["owner"] = owner
+        captured.update(kwargs)
+        return {
+            "group_booking_id": "2d2b0065-a4ea-4f2e-8ef9-6fb568b87e27",
+            "registrations": [
+                {"registration_reference": "ER-GROUP-PRIMARY-912", "attendee_name": "Booker"},
+                {"registration_reference": "ER-GROUP-GUEST-912", "attendee_name": "Guest"},
+            ],
+            "already_processed": False,
+        }
+
+    monkeypatch.setattr(NativeEventService, "register_free_ticket", register)
+    response = client.post(
+        "/api/mobile/v1/events/event-public-912/registrations",
+        json={
+            "ticket_token": "signed-free-group-ticket-912",
+            "group_booking_id": "2d2b0065-a4ea-4f2e-8ef9-6fb568b87e27",
+            "group_attendees": [
+                {"name": "Guest", "email": "guest912@example.test", "phone": "+256700000912"},
+            ],
+        },
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 201
+    assert captured["owner"] is user
+    assert captured["event_public_id"] == "event-public-912"
+    assert captured["ticket_token"] == "signed-free-group-ticket-912"
+    assert captured["group_booking_id"] == "2d2b0065-a4ea-4f2e-8ef9-6fb568b87e27"
+    assert captured["group_attendees"] == [
+        {"name": "Guest", "email": "guest912@example.test", "phone": "+256700000912"},
+    ]
+    assert response.get_json()["data"]["registrations"][1]["registration_reference"] == "ER-GROUP-GUEST-912"
+
+
+def test_native_free_group_registration_rejects_non_list_attendees(client, monkeypatch):
+    user = SimpleNamespace(id=913, public_id="native-event-user-913")
+    _authenticated_mobile_user(monkeypatch, user)
+
+    response = client.post(
+        "/api/mobile/v1/events/event-public-913/registrations",
+        json={
+            "ticket_token": "signed-free-group-ticket-913",
+            "group_attendees": {"name": "Not an array"},
+        },
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "invalid_group_attendees"
