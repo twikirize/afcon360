@@ -26,11 +26,29 @@ function stepContains(stepName, expected) {
   return block.includes(expected);
 }
 
+const staysParityPrBranch = "feat/native-user-accommodation-parity-20261218";
+const staysParityOtaGuard =
+  "if: " + "$" + "{{ github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
+  staysParityPrBranch + "' }}";
+const staysParityForcedBuild =
+  "FORCE_USER_APK_REBUILD: " + "$" +
+  "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == '" +
+  staysParityPrBranch + "') }}";
+const staysParityOtaStep =
+  "Publish current JavaScript bundle to isolated User E2E OTA channel";
+
 const checks = [
   [
-    workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ inputs.force_apk_rebuild == true }}") &&
-      !workflow.includes("github.event_name == 'pull_request' || inputs.force_apk_rebuild"),
-    "Pull requests must use the native-fingerprint cache decision instead of forcing an APK build."
+    (
+      workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ inputs.force_apk_rebuild == true }}") ||
+      (
+        workflow.includes(staysParityForcedBuild) &&
+        stepContains(staysParityOtaStep, staysParityOtaGuard) &&
+        workflow.includes("A fresh disposable User APK build was explicitly requested.")
+      )
+    ) &&
+      !workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ github.event_name == 'pull_request' || inputs.force_apk_rebuild"),
+    "PRs must keep native-fingerprint APK reuse by default; the Stays parity PR may build a disposable source-current APK only because its E2E OTA publisher is explicitly disabled."
   ],
   [
     workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"),
