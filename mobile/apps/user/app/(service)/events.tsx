@@ -72,6 +72,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [events, setEvents] = useState<NativeEventSummary[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<NativeEventDetail | null>(null);
   const [registrations, setRegistrations] = useState<NativeEventRegistration[]>([]);
+  const [registrationsOwner, setRegistrationsOwner] = useState<string | null>(user?.public_id ?? null);
   const [visibleTicket, setVisibleTicket] = useState<string | null>(null);
   const [query, setQuery] = useState(routeQuery);
   const [city, setCity] = useState("");
@@ -142,6 +143,11 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
 
     setRegistrationsLoading(true);
+    setRegistrationsOwner(user.public_id);
+    setRegistrations([]);
+    setRegistrationsHasMore(false);
+    setRegistrationsLive(false);
+    setRegistrationsOffline(false);
     setRegistrationsError(null);
     setAccessPass(null);
     setVisibleTicket(null);
@@ -337,6 +343,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
   };
 
+  const ticketHistoryMatchesAccount = Boolean(user?.public_id) && registrationsOwner === user?.public_id;
+
   const ticketHistoryPanel = user ? (
     <Panel>
       <SectionTitle>Your tickets</SectionTitle>
@@ -346,8 +354,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         </Text>
       ) : null}
       {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>{registrationsError}</Text> : null}
-      {registrationsLoading ? <ActivityIndicator color={palette.green} /> : null}
-      {!registrationsLoading && registrations.length ? registrations.map((ticket) => (
+      {registrationsLoading || !ticketHistoryMatchesAccount ? <ActivityIndicator color={palette.green} /> : null}
+      {!registrationsLoading && ticketHistoryMatchesAccount && registrations.length ? registrations.map((ticket) => (
         <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
           {ticket.event.image_url ? (
             <Image source={{ uri: ticket.event.image_url }} style={{ width: "100%", height: 112, borderRadius: 12 }} resizeMode="cover" />
@@ -403,7 +411,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             <Text style={{ color: palette.muted, fontSize: 12 }}>{ticket.cancellation_message}</Text>
           ) : null}
         </View>
-      )) : registrationsError || registrationsLoading ? null : (
+      )) : registrationsError || registrationsLoading || !ticketHistoryMatchesAccount ? null : (
         <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
       )}
       <ActionButton
