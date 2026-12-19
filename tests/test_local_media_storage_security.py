@@ -369,17 +369,21 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     storage_key = (
         f"kyc/{uuid.UUID(owner_public_id).hex}/raw/private-identity-document.pdf"
     )
-    backend.save(
-        io.BytesIO(b"private identity evidence"),
-        storage_key,
-        "application/pdf",
-    )
-    assert backend.exists(storage_key)
-    stored = backend.get_raw(storage_key)
-    try:
-        assert stored.read() == b"private identity evidence"
-    finally:
-        stored.close()
+    # The backend resolves its configured root through current_app.
+    # Keep this context limited to direct storage calls so it cannot leak
+    # Flask-Login's cached current_user into the HTTP authorization checks.
+    with app.app_context():
+        backend.save(
+            io.BytesIO(b"private identity evidence"),
+            storage_key,
+            "application/pdf",
+        )
+        assert backend.exists(storage_key)
+        stored = backend.get_raw(storage_key)
+        try:
+            assert stored.read() == b"private identity evidence"
+        finally:
+            stored.close()
     url = f"/api/media/files/{storage_key}"
 
     # Anonymous access is denied.
@@ -725,21 +729,25 @@ def test_youtube_media_submission_does_not_expose_validation_exception_details(
     assert response.get_json() == {"error": "Invalid YouTube media details."}
     assert secret_detail not in response.get_data(as_text=True)
 
-def test_unhandled_api_exception_does_not_expose_internal_path_details(app):
+def test_unhandled_api_exception_does_not_expose_internal_path_details(
+    app, monkeypatch
+):
     """Unhandled API failures must not echo exception paths to callers."""
     secret_detail = f"/srv/afcon360/private/kyc/{uuid.uuid4().hex}.pdf"
-    route_path = f"/api/_security-test/{uuid.uuid4().hex}"
-    endpoint = f"_security_test_unhandled_api_error_{uuid.uuid4().hex}"
 
-    def raise_internal_error():
-        raise RuntimeError(f"Unable to open private evidence at {secret_detail}")
+    def raise_internal_error(media_public_id):
+        raise RuntimeError(
+            f"Unable to open private evidence at {secret_detail}"
+        )
 
-    app.add_url_rule(
-        route_path,
-        endpoint=endpoint,
-        view_func=raise_internal_error,
-        methods=["GET"],
+    # Reuse the already-registered media status route. Flask forbids adding
+    # routes after the app has served its first request, which this shared
+    # application fixture may already have done.
+    assert "media.status" in app.view_functions
+    monkeypatch.setitem(
+        app.view_functions, "media.status", raise_internal_error
     )
+    route_path = f"/api/media/status/{uuid.uuid4()}"
 
     response = app.test_client().get(route_path)
 
