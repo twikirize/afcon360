@@ -1927,6 +1927,9 @@ class MarketplaceInvoiceService:
                     "The refund transaction is already allocated with different invoice details.",
                 )
 
+            invoice_metadata = dict(invoice.invoice_metadata or {})
+            invoice_metadata.pop("pending_refund", None)
+            invoice.invoice_metadata = invoice_metadata
             cls.update_invoice_status_from_allocations(invoice)
             # The escrow transfer is already committed in WalletService.
             # Persist its invoice allocation before reporting refund success.
@@ -1939,7 +1942,31 @@ class MarketplaceInvoiceService:
                 "already_processed": True,
             }
 
-        if invoice.status not in {"paid", "partially_paid", "partially_refunded"}:
+        invoice_metadata = (
+            invoice.invoice_metadata
+            if isinstance(invoice.invoice_metadata, dict)
+            else {}
+        )
+        pending_refund = invoice_metadata.get("pending_refund")
+        pending_refund = pending_refund if isinstance(pending_refund, dict) else None
+        if invoice.status == "refund_pending":
+            expected_pending_refund = {
+                "idempotency_key": key,
+                "amount": str(normalized_amount),
+                "currency": normalized_currency,
+                "reason": str(reason or "")[:255],
+                "initiated_by_user_id": int(initiated_by_user_id),
+                "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
+            }
+            if not pending_refund or any(
+                pending_refund.get(field) != value
+                for field, value in expected_pending_refund.items()
+            ):
+                raise MarketplaceInvoiceError(
+                    "refund_in_progress",
+                    "Another refund is already being processed for this invoice. Retry only the original refund request.",
+                )
+        elif invoice.status not in {"paid", "partially_paid", "partially_refunded"}:
             raise MarketplaceInvoiceError(
                 "invoice_not_refundable",
                 "This invoice cannot be refunded in its current state.",
@@ -2005,6 +2032,31 @@ class MarketplaceInvoiceService:
                 "The payer Wallet account is not available for this refund.",
             )
 
+        previous_invoice_status = (
+            pending_refund.get("previous_status")
+            if pending_refund
+            else invoice.status
+        )
+        if invoice.status != "refund_pending":
+            invoice.status = "refund_pending"
+            invoice.invoice_metadata = {
+                **invoice_metadata,
+                "pending_refund": {
+                    "idempotency_key": key,
+                    "amount": str(normalized_amount),
+                    "currency": normalized_currency,
+                    "reason": str(reason or "")[:255],
+                    "initiated_by_user_id": int(initiated_by_user_id),
+                    "original_transaction_id": str(original_transaction_id) if original_transaction_id else None,
+                    "previous_status": previous_invoice_status,
+                    "started_at": datetime.now(timezone.utc).isoformat(),
+                },
+            }
+            # WalletService.transfer opens its own transaction and rolls back
+            # caller-side reads. Persist this per-invoice refund gate first so
+            # a different idempotency key cannot race against the same balance.
+            db.session.commit()
+
         refund_metadata = {
             "marketplace_invoice_id": str(invoice.id),
             "service_code": invoice.service_code,
@@ -2030,11 +2082,27 @@ class MarketplaceInvoiceService:
                 system_initiated=True,
             )
         except InsufficientBalanceError as exc:
+            invoice = cls.get_invoice(invoice_id, for_update=True)
+            invoice_metadata = dict(invoice.invoice_metadata or {})
+            pending_refund = invoice_metadata.get("pending_refund") or {}
+            if pending_refund.get("idempotency_key") == key:
+                invoice_metadata.pop("pending_refund", None)
+                invoice.invoice_metadata = invoice_metadata
+                invoice.status = previous_invoice_status
+                db.session.commit()
             raise MarketplaceInvoiceError(
                 "escrow_insufficient_funds",
                 "Service escrow has insufficient funds for this refund.",
             ) from exc
         except WalletNotFoundError as exc:
+            invoice = cls.get_invoice(invoice_id, for_update=True)
+            invoice_metadata = dict(invoice.invoice_metadata or {})
+            pending_refund = invoice_metadata.get("pending_refund") or {}
+            if pending_refund.get("idempotency_key") == key:
+                invoice_metadata.pop("pending_refund", None)
+                invoice.invoice_metadata = invoice_metadata
+                invoice.status = previous_invoice_status
+                db.session.commit()
             raise MarketplaceInvoiceError(
                 "escrow_missing",
                 "The service escrow account could not be found.",
@@ -2108,9 +2176,10 @@ class MarketplaceInvoiceService:
         ))
         db.session.flush()
 
-        cls.update_invoice_status_from_allocations(invoice)
+        invoice_metadata = dict(invoice.invoice_metadata or {})
+        invoice_metadata.pop("pending_refund", None)
         invoice.invoice_metadata = {
-            **(invoice.invoice_metadata or {}),
+            **invoice_metadata,
             "last_refund": {
                 "amount": str(normalized_amount),
                 "reason": str(reason or "")[:255],
@@ -2119,6 +2188,7 @@ class MarketplaceInvoiceService:
                 "at": datetime.now(timezone.utc).isoformat(),
             },
         }
+        cls.update_invoice_status_from_allocations(invoice)
         # The escrow transfer is already committed in WalletService.
         # Persist the corresponding positive refund allocation before reporting success.
         db.session.commit()
