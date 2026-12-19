@@ -305,7 +305,7 @@ class NativeEventService:
                         400,
                     )
                 import re
-                if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
                     raise NativeEventError(
                         "group_attendee_email_invalid",
                         f"Attendee {index} email address is not valid.",
