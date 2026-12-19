@@ -8,6 +8,7 @@ import os
 import subprocess
 import tempfile
 import logging
+import shutil
 from typing import Tuple
 
 logger = logging.getLogger(__name__)
@@ -87,16 +88,22 @@ class VirusScanner:
             allowed_extension_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789."
             safe_ext = "".join(c for c in ext if c in allowed_extension_chars)[:10]
 
+            # FileStorage and BytesIO are seekable, but object-storage
+            # response bodies (for example S3 StreamingBody) are not. Rewind
+            # when supported; otherwise stream from the current position.
+            try:
+                file_obj.seek(0)
+            except (AttributeError, OSError, ValueError):
+                pass
+
             with tempfile.NamedTemporaryFile(delete=False, suffix=safe_ext) as tmp:
                 tmp_path = tmp.name
-                file_obj.seek(0)
-                while True:
-                    chunk = file_obj.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    tmp.write(chunk)
+                shutil.copyfileobj(file_obj, tmp, length=1024 * 1024)
 
-            file_obj.seek(0)
+            try:
+                file_obj.seek(0)
+            except (AttributeError, OSError, ValueError):
+                pass
 
             # FAIL-CLOSED: ClamAV daemon MUST be responding
             if not cls.is_clamav_daemon_responding():
