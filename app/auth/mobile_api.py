@@ -3928,6 +3928,7 @@ def mobile_wallet_marketplace_invoice_methods(invoice_id):
             settlement_timing=invoice.settlement_timing,
             service_country_code=invoice.service_country_code,
             payer_country_code=invoice.payer_country_code,
+            service_code=invoice.service_code,
         )
         return jsonify({
             "success": True,
