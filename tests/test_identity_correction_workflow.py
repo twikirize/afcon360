@@ -130,14 +130,12 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     """A submitted evidence file is stored as private KYC media and attached to the case."""
     from io import BytesIO
     from app.media.models import Media
-    from app.media.storage import get_storage_backend
     from app.media.utils import virus_scanner
     from app.media.utils.content_moderator import ContentModerator
     from app.media.processors.image import ImageProcessor
     from app.media.utils.perceptual_hash import PerceptualHasher
 
     _attach_verified_profile(app, test_user)
-    upload_calls = []
     storage_calls = []
     scanner_calls = []
 
