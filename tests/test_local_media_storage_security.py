@@ -908,13 +908,21 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
         )
         owner = db.session.merge(test_user)
         uploader = db.session.merge(test_user)
+        media_public_id = str(uuid.uuid4())
+        media_hex = uuid.UUID(media_public_id).hex
+        entity_hex = uuid.UUID(owner.public_id).hex
         storage_key = (
-            f"{public_module}/{uuid.UUID(owner.public_id).hex}/raw/"
+            f"{public_module}/{entity_hex}/private/raw/"
             "private-evidence.pdf"
         )
+        variant_key = (
+            f"{public_module}/{entity_hex}/private/"
+            f"{media_hex}_original.pdf"
+        )
         backend.save(io.BytesIO(b"private evidence"), storage_key, "application/pdf")
+        backend.save(io.BytesIO(b"private processed evidence"), variant_key, "application/pdf")
         media = Media(
-            public_id=str(uuid.uuid4()),
+            public_id=media_public_id,
             module=public_module,
             entity_id=owner.public_id,
             uploaded_by=uploader.id,
@@ -946,6 +954,11 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
     assert owner_response.status_code == 200
     assert owner_response.data == b"private evidence"
     assert owner_response.headers.get("Cache-Control") == "private, no-store"
+
+    variant_response = client.get(f"/api/media/files/{variant_key}")
+    assert variant_response.status_code == 200
+    assert variant_response.data == b"private processed evidence"
+    assert variant_response.headers.get("Cache-Control") == "private, no-store"
 
 
 def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
