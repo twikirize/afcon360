@@ -287,7 +287,7 @@ class TestVirusScannerExtensionSanitization:
 
 
 
-    def test_scan_supports_non_seekable_object_storage_stream(self, monkeypatch, tmp_path):
+    def test_scan_supports_non_seekable_object_storage_stream(self, monkeypatch):
         """S3/OCI response bodies without seek() can still be scanned."""
         import io
 
@@ -303,7 +303,8 @@ class TestVirusScannerExtensionSanitization:
         observed = []
 
         def scan_path(path):
-            observed.append(open(path, "rb").read())
+            with open(path, "rb") as scanned_file:
+                observed.append(scanned_file.read())
             return True, ""
 
         monkeypatch.setattr(
