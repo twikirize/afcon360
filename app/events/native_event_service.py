@@ -632,6 +632,390 @@ class NativeEventService:
             raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
         return cls._serialize_registration(registration, int(user.id))
 
+    @staticmethod
+    def _native_purchase_keys(user_id, event, ticket, idempotency_key):
+        import hashlib
+        import json
+
+        key = str(idempotency_key or "").strip()
+        if not key or len(key) > 100:
+            raise NativeEventError(
+                "idempotency_key_required",
+                "Provide a unique purchase request key of no more than 100 characters.",
+                400,
+            )
+        scope = "|".join((
+            str(int(user_id)),
+            str(int(event.id)),
+            str(int(ticket.id)),
+            "1",
+            "wallet",
+            "",
+            key,
+        ))
+        audit_transaction_id = "TKT-" + hashlib.sha256(scope.encode("utf-8")).hexdigest()[:12].upper()
+        wallet_client_request_id = "NATIVE-EVENT-" + hashlib.sha256(
+            f"{int(user_id)}|{key}".encode("utf-8")
+        ).hexdigest()
+        fingerprint_payload = {
+            "owner_user_id": int(user_id),
+            "event_public_id": str(event.public_id),
+            "ticket_type_id": int(ticket.id),
+            "quantity": 1,
+            "payment_method": "wallet",
+            "amount": str(Decimal(str(ticket.price or "0")).quantize(Decimal("0.01"))),
+            "currency": str(event.currency or "USD").upper(),
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return {
+            "idempotency_key": key,
+            "audit_transaction_id": audit_transaction_id,
+            "wallet_client_request_id": wallet_client_request_id,
+            "purchase_payload_fingerprint": fingerprint,
+        }
+
+    @classmethod
+    def get_paid_ticket_payment_methods(cls, user, *, event_public_id, ticket_token):
+        from app.events.services import EventService
+        from app.events.payment_service import EventPaymentService
+        from app.wallet.models.payment_method import PaymentMethodConfig
+        from app.wallet.services.wallet_service import WalletService
+
+        event = cls._get_public_event(event_public_id)
+        ticket = cls._load_ticket_token(event, ticket_token)
+        gate_error = EventService._registration_gate_error(event, ticket.id)
+        if gate_error:
+            raise NativeEventError("registration_closed", gate_error, 409)
+
+        amount = Decimal(str(ticket.price or "0"))
+        if amount <= Decimal("0"):
+            raise NativeEventError(
+                "ticket_not_paid",
+                "This ticket is free. Use free registration instead.",
+                409,
+            )
+
+        currency = str(event.currency or "USD").upper()
+        payment_service = EventPaymentService()
+        configured_methods = payment_service.get_available_payment_methods(currency, event.id)
+        wallet_method = next(
+            (
+                method for method in configured_methods
+                if str(method.get("id") or "").strip().lower() == "wallet"
+            ),
+            None,
+        )
+        wallet_config = PaymentMethodConfig.get_by_id("wallet")
+        wallet_ready = bool(
+            wallet_method
+            and wallet_method.get("available")
+            and wallet_config
+            and wallet_config.marketplace_collection_implemented
+            and amount >= Decimal(str(wallet_method.get("min_amount") or "0"))
+            and amount <= Decimal(str(wallet_method.get("max_amount") or "0"))
+        )
+
+        status = "unavailable"
+        status_message = "Wallet payment is not enabled for this event and currency."
+        account = None
+        balance = None
+        if wallet_ready:
+            wallet_service = WalletService()
+            account = wallet_service.account_repo.get_by_user_id(int(user.id), currency)
+            if account is None:
+                status_message = f"Set up a {currency} Wallet before purchasing this ticket."
+            elif bool(getattr(account, "is_frozen", False)):
+                status_message = "Your Wallet is frozen. Contact support before purchasing."
+            elif not getattr(user, "transaction_pin_hash", None):
+                status = "needs_pin"
+                status_message = "Set a Transaction PIN in Wallet before purchasing."
+            else:
+                try:
+                    balance = wallet_service.ledger_repo.get_balance(account.id, currency)
+                except Exception as exc:
+                    current_app.logger.warning("Could not verify Events Wallet balance: %s", exc)
+                    balance = None
+                if balance is None:
+                    status_message = "Wallet readiness could not be verified. Try again."
+                elif Decimal(str(balance)) < amount:
+                    status = "low_balance"
+                    status_message = f"Your {currency} Wallet balance is not enough for this ticket."
+                else:
+                    status = "ready"
+                    status_message = "Ready. Your Wallet PIN will be verified securely when you confirm."
+
+        return {
+            "event_public_id": str(event.public_id),
+            "ticket_token": str(ticket_token),
+            "ticket_name": ticket.name,
+            "amount": str(amount),
+            "currency": currency,
+            "payment_methods": [
+                {
+                    "code": "wallet",
+                    "label": "Pamoja Wallet",
+                    "status": status,
+                    "status_message": status_message,
+                },
+                {
+                    "code": "mobile_money",
+                    "label": "Mobile Money",
+                    "status": "unavailable",
+                    "status_message": "Mobile Money ticket settlement is not enabled until collection and ticket reconciliation are fully verified.",
+                },
+            ],
+        }
+
+    @classmethod
+    def purchase_paid_ticket(
+        cls,
+        user,
+        *,
+        event_public_id,
+        ticket_token,
+        payment_method,
+        transaction_pin,
+        idempotency_key,
+    ):
+        from app.events.models import EventRegistration
+        from app.events.services import EventService
+        from app.events.payment_service import EventPaymentService
+        from app.identity.models.user import User
+        from app.wallet.services.wallet_service import WalletService
+
+        method = str(payment_method or "").strip().lower()
+        if method != "wallet":
+            raise NativeEventError(
+                "payment_method_unavailable",
+                "Only Wallet payment is currently available for native paid tickets. No Mobile Money collection was started.",
+                409,
+            )
+
+        event = cls._get_public_event(event_public_id)
+        ticket = cls._load_ticket_token(event, ticket_token)
+        gate_error = EventService._registration_gate_error(event, ticket.id)
+        if gate_error:
+            raise NativeEventError("registration_closed", gate_error, 409)
+
+        amount = Decimal(str(ticket.price or "0"))
+        if amount <= Decimal("0"):
+            raise NativeEventError(
+                "ticket_not_paid",
+                "This ticket is free. Use free registration instead.",
+                409,
+            )
+
+        keys = cls._native_purchase_keys(user.id, event, ticket, idempotency_key)
+
+        # A completed registration is the strongest retry result. Return it
+        # before asking the customer to enter the PIN again.
+        existing = EventRegistration.query.filter_by(
+            event_id=event.id,
+            booked_by_user_id=int(user.id),
+            group_booking_id=keys["idempotency_key"],
+        ).first()
+        if existing is not None:
+            if int(existing.ticket_type_id) != int(ticket.id):
+                raise NativeEventError(
+                    "idempotency_key_conflict",
+                    "This purchase key was already used for a different ticket selection.",
+                    409,
+                )
+            if existing.status == "confirmed" and existing.payment_status == "paid":
+                return {
+                    "status": "completed",
+                    "already_processed": True,
+                    "registration": cls._serialize_registration(existing, int(user.id)),
+                }
+            raise NativeEventError(
+                "purchase_reconciliation_required",
+                "This purchase intent has a registration record that needs reconciliation. Do not start another purchase.",
+                409,
+            )
+
+        readiness = cls.get_paid_ticket_payment_methods(
+            user,
+            event_public_id=event_public_id,
+            ticket_token=ticket_token,
+        )
+        wallet_option = next(
+            item for item in readiness["payment_methods"] if item["code"] == "wallet"
+        )
+        if wallet_option["status"] != "ready":
+            code = "transaction_pin_not_set" if wallet_option["status"] == "needs_pin" else "wallet_not_ready"
+            raise NativeEventError(code, wallet_option["status_message"], 409)
+
+        # Verify the existing canonical Wallet PIN against a locked User row.
+        # Never log, store, or forward the submitted PIN to the payment service.
+        pin = str(transaction_pin or "")
+        if not pin or not pin.isdigit() or len(pin) not in (4, 5, 6):
+            raise NativeEventError(
+                "transaction_pin_invalid",
+                "Enter your 4–6 digit Transaction PIN.",
+                403,
+            )
+        locked_user = User.query.filter_by(id=int(user.id)).with_for_update().first()
+        if locked_user is None:
+            raise NativeEventError("user_not_found", "Your account could not be verified.", 404)
+        if not locked_user.transaction_pin_hash:
+            db.session.rollback()
+            raise NativeEventError(
+                "transaction_pin_not_set",
+                "Set a Transaction PIN in Wallet before purchasing this ticket.",
+                403,
+            )
+        pin_valid = locked_user.verify_transaction_pin(pin, session=db.session)
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        if not pin_valid:
+            raise NativeEventError(
+                "transaction_pin_invalid",
+                "The Transaction PIN is incorrect or locked. No payment was attempted.",
+                403,
+            )
+
+        # PIN is deliberately not passed to EventPaymentService. Its only
+        # purpose is to authorise this server-side operation through the
+        # canonical identity model verifier.
+        result = EventPaymentService().process_ticket_purchase(
+            user_id=int(user.id),
+            event_id=int(event.id),
+            ticket_type_id=int(ticket.id),
+            quantity=1,
+            payment_method="wallet",
+            create_primary_for_payer=True,
+            group_booking_id=keys["idempotency_key"],
+            idempotency_key=keys["idempotency_key"],
+            wallet_client_request_id=keys["wallet_client_request_id"],
+            purchase_payload_fingerprint=keys["purchase_payload_fingerprint"],
+        )
+        if not result.get("success"):
+            code = str(result.get("code") or "ticket_purchase_failed")
+            status_code = 409 if code in {
+                "idempotency_key_conflict",
+                "purchase_pending",
+                "purchase_key_closed",
+            } else 422
+            raise NativeEventError(
+                code,
+                str(result.get("error") or "The ticket purchase could not be completed."),
+                status_code,
+            )
+
+        registration = EventRegistration.query.filter_by(
+            event_id=event.id,
+            booked_by_user_id=int(user.id),
+            group_booking_id=keys["idempotency_key"],
+            ticket_type_id=int(ticket.id),
+        ).first()
+        if (
+            registration is None
+            or str(registration.status or "").lower() != "confirmed"
+            or str(registration.payment_status or "").lower() != "paid"
+        ):
+            raise NativeEventError(
+                "purchase_reconciliation_required",
+                "Wallet payment may have completed, but the ticket registration is not confirmed. Do not retry with a new purchase key; check purchase status or contact support.",
+                503,
+            )
+
+        return {
+            "status": "completed",
+            "already_processed": bool(result.get("already_processed")),
+            "registration": cls._serialize_registration(registration, int(user.id)),
+        }
+
+    @classmethod
+    def get_paid_ticket_purchase_status(
+        cls,
+        user,
+        *,
+        event_public_id,
+        ticket_token,
+        idempotency_key,
+    ):
+        from app.events.models import EventRegistration
+        from app.wallet.models.transaction import TransactionStatus
+        from app.wallet.services.wallet_service import WalletService
+
+        event = cls._get_public_event(event_public_id)
+        ticket = cls._load_ticket_token(event, ticket_token)
+        keys = cls._native_purchase_keys(user.id, event, ticket, idempotency_key)
+
+        registration = EventRegistration.query.filter_by(
+            event_id=event.id,
+            booked_by_user_id=int(user.id),
+            group_booking_id=keys["idempotency_key"],
+        ).first()
+        if registration is not None:
+            if int(registration.ticket_type_id) != int(ticket.id):
+                raise NativeEventError(
+                    "idempotency_key_conflict",
+                    "This purchase key was already used for a different ticket selection.",
+                    409,
+                )
+            if registration.status == "confirmed" and registration.payment_status == "paid":
+                return {
+                    "status": "completed",
+                    "registration_reference": registration.registration_ref,
+                }
+            return {
+                "status": "reconciliation_required",
+                "registration_reference": registration.registration_ref,
+                "message": "The registration exists but is not confirmed as paid. Contact support before retrying.",
+            }
+
+        transaction = WalletService().tx_repo.get_by_client_request_id(
+            keys["wallet_client_request_id"]
+        )
+        if transaction is None:
+            return {
+                "status": "not_found",
+                "message": "No Wallet debit was recorded for this purchase intent.",
+            }
+
+        metadata = transaction.tx_metadata or {}
+        if (
+            int(transaction.user_id or 0) != int(user.id)
+            or Decimal(str(transaction.amount)) != amount
+            or str(transaction.currency or "").upper() != str(event.currency or "USD").upper()
+            or metadata.get("purchase_payload_fingerprint") != keys["purchase_payload_fingerprint"]
+        ):
+            raise NativeEventError(
+                "idempotency_key_conflict",
+                "This purchase key was already used for a different purchase.",
+                409,
+            )
+
+        status = str(getattr(transaction.status, "value", transaction.status) or "").lower()
+        audit_id = keys["audit_transaction_id"]
+        if cls._purchase_was_compensated(int(user.id), audit_id):
+            refund = WalletService().tx_repo.get_by_client_request_id(
+                f"EVT-PAY-REFUND-{audit_id}-{int(user.id)}"
+            )
+            refund_status = str(getattr(refund.status, "value", refund.status) or "").lower() if refund else "unknown"
+            return {
+                "status": "failed",
+                "refund_status": "completed" if refund_status == "completed" else "pending",
+                "message": "The payment was not converted into a ticket. The compensating Wallet return is recorded.",
+            }
+        if status == "completed":
+            return {
+                "status": "reconciliation_required",
+                "message": "Wallet debit is complete but no confirmed ticket registration is recorded. Do not retry; contact support.",
+            }
+        if status == "pending":
+            return {"status": "pending", "message": "The Wallet payment is still being finalised."}
+        return {
+            "status": "failed",
+            "message": "The Wallet payment did not complete. A new purchase intent may be started.",
+        }
+
     @classmethod
     def get_access_pass(cls, user, registration_reference):
         from app.events.models import EventRegistration
