@@ -724,3 +724,27 @@ def test_youtube_media_submission_does_not_expose_validation_exception_details(
     assert response.status_code == 400
     assert response.get_json() == {"error": "Invalid YouTube media details."}
     assert secret_detail not in response.get_data(as_text=True)
+
+def test_unhandled_api_exception_does_not_expose_internal_path_details(app):
+    """Unhandled API failures must not echo exception paths to callers."""
+    secret_detail = f"/srv/afcon360/private/kyc/{uuid.uuid4().hex}.pdf"
+    route_path = f"/api/_security-test/{uuid.uuid4().hex}"
+    endpoint = f"_security_test_unhandled_api_error_{uuid.uuid4().hex}"
+
+    def raise_internal_error():
+        raise RuntimeError(f"Unable to open private evidence at {secret_detail}")
+
+    app.add_url_rule(
+        route_path,
+        endpoint=endpoint,
+        view_func=raise_internal_error,
+        methods=["GET"],
+    )
+
+    response = app.test_client().get(route_path)
+
+    assert response.status_code == 500
+    assert response.get_json() == {
+        "error": "An unexpected server error occurred. Please try again."
+    }
+    assert secret_detail not in response.get_data(as_text=True)
