@@ -68,6 +68,18 @@ def _safe_local_media_storage_key(filename: str):
     return relative.replace(os.sep, "/")
 
 
+def _media_access_urls(media):
+    """Return current, short-lived links for private objects; never reuse stale URLs."""
+    if not getattr(media, "is_public", True) and getattr(media, "storage_key", None):
+        from app.media.storage import get_storage_backend
+
+        backend = get_storage_backend()
+        return {
+            "original": backend.get_url(media.storage_key, expires_in=300)
+        }
+    return media.urls
+
+
 def _media_for_local_storage_key(storage_key: str, components: list[str]):
     """Resolve a local raw/derived object to its media privacy record."""
     from app.media.models import Media
@@ -207,7 +219,7 @@ def status(media_public_id: str):
     return jsonify({
         'media_id': media.public_id,
         'status': media.status,
-        'urls': media.urls,
+        'urls': _media_access_urls(media),
         # Persisted worker exceptions may contain file paths, provider details,
         # or other internals. Keep the response contract but expose only a
         # stable user-facing message for terminal processing failures.
@@ -254,7 +266,7 @@ def get_entity_media(module: str, entity_id: str):
     return jsonify([{
         'media_id': m.public_id,
         'media_type': m.media_type,
-        'urls': _visible_urls(m),
+        'urls': _media_access_urls(m),
         'caption': m.caption,
         'category': (m.processing_metadata or {}).get('photo_category', 'other'),
         'is_cover': m.is_cover,
