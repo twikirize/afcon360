@@ -215,6 +215,29 @@ def _validate_existing_kyc_reference(profile: UserProfile, reference: str):
     }
 
 
+def _validate_case_rows(rows: list[ProfileChangeRequest]) -> str:
+    """Require every field row to represent one complete, consistent case."""
+    if not rows:
+        raise ValueError("Correction case not found.")
+    case_ids = {_case_id_for_row(row) for row in rows}
+    profile_ids = {int(row.user_profile_id) for row in rows}
+    requester_ids = {int(row.requested_by_user_id) for row in rows}
+    statuses = {str(row.status) for row in rows}
+    reasons = {str(row.reason or "") for row in rows}
+    fields = [str(row.field_name) for row in rows]
+    if (
+        len(case_ids) != 1
+        or None in case_ids
+        or len(profile_ids) != 1
+        or len(requester_ids) != 1
+        or len(statuses) != 1
+        or len(reasons) != 1
+        or len(set(fields)) != len(fields)
+    ):
+        raise ValueError("Correction case data is inconsistent.")
+    return next(iter(case_ids))
+
+
 def _case_id_for_row(row: ProfileChangeRequest) -> str | None:
     for entry in row.audit_trail or []:
         if isinstance(entry, dict) and entry.get("case_id"):
@@ -458,11 +481,7 @@ class IdentityCorrectionService:
 
     @staticmethod
     def case_view(rows: list[ProfileChangeRequest]) -> dict:
-        if not rows:
-            raise ValueError("Correction case not found.")
-        case_id = _case_id_for_row(rows[0])
-        if not case_id or any(_case_id_for_row(row) != case_id for row in rows):
-            raise ValueError("Correction case data is inconsistent.")
+        case_id = _validate_case_rows(rows)
         profile = rows[0].user_profile
         target_user = getattr(profile, "user", None)
         requester = db.session.get(__import__(
@@ -505,21 +524,43 @@ class IdentityCorrectionService:
         # Load every row for open cases before applying the presentation
         # limit. Limiting field rows first could truncate a multi-field case at
         # a page boundary and lead a reviewer to approve only part of it.
-        rows = (
+        open_rows = (
             ProfileChangeRequest.query
             .filter(ProfileChangeRequest.status.in_(OPEN_STATUSES))
             .order_by(ProfileChangeRequest.created_at.desc())
             .all()
         )
+        if not open_rows:
+            return []
+
+        candidate_case_ids = {
+            _case_id_for_row(row) for row in open_rows if _case_id_for_row(row)
+        }
+        candidate_profile_ids = {
+            int(row.user_profile_id) for row in open_rows
+        }
+        # Load every field row for each candidate profile, not merely the
+        # currently open rows. Otherwise a partially closed multi-field case
+        # could be presented as a valid subset and reviewed partially.
+        all_candidate_rows = (
+            ProfileChangeRequest.query
+            .filter(ProfileChangeRequest.user_profile_id.in_(candidate_profile_ids))
+            .order_by(ProfileChangeRequest.created_at.desc())
+            .all()
+        )
         grouped = {}
-        for row in rows:
+        for row in all_candidate_rows:
             case_id = _case_id_for_row(row)
-            if case_id:
+            if case_id in candidate_case_ids:
                 grouped.setdefault(case_id, []).append(row)
+
         cases = []
         for case_rows in grouped.values():
             try:
-                cases.append(IdentityCorrectionService.case_view(case_rows))
+                case = IdentityCorrectionService.case_view(case_rows)
+                if case["status"] not in OPEN_STATUSES:
+                    continue
+                cases.append(case)
             except ValueError:
                 continue
         return sorted(
@@ -533,20 +574,16 @@ class IdentityCorrectionService:
         rows: list[ProfileChangeRequest], *, actor, message: str
     ) -> None:
         actor_roles = _effective_actor_roles(actor)
-        if rows and int(rows[0].requested_by_user_id) == int(actor.id):
+        case_id = _validate_case_rows(rows)
+        if int(rows[0].requested_by_user_id) == int(actor.id):
             raise PermissionError("The case initiator cannot review their own correction request.")
         if not actor_roles.intersection({"super_admin", "compliance_officer"}):
             raise PermissionError("Only Compliance Officer or Super Admin may request clarification.")
         message = (message or "").strip()
         if len(message) < 8:
             raise ValueError("A clarification question is required.")
-        case_id = _case_id_for_row(rows[0]) if rows else None
-        if (
-            not case_id
-            or any(_case_id_for_row(row) != case_id for row in rows)
-            or any(row.status not in OPEN_STATUSES for row in rows)
-        ):
-            raise ValueError("This case is no longer awaiting review or contains inconsistent rows.")
+        if any(row.status not in OPEN_STATUSES for row in rows):
+            raise ValueError("This case is no longer awaiting review.")
         for row in rows:
             row.status = "clarification"
             _case_event(row, "clarification_requested", actor.id, case_id=case_id, notes=message)
@@ -564,7 +601,10 @@ class IdentityCorrectionService:
         external_evidence_reference: str | None = None,
     ) -> None:
         rows = IdentityCorrectionService.get_case(profile, case_id)
-        if not rows or any(row.status != "clarification" for row in rows):
+        resolved_case_id = _validate_case_rows(rows)
+        if resolved_case_id != str(case_id) or any(
+            row.status != "clarification" for row in rows
+        ):
             raise ValueError("This case is not awaiting your clarification.")
         message = (message or "").strip()
         if len(message) < 4:
@@ -607,21 +647,15 @@ class IdentityCorrectionService:
     @staticmethod
     def reject_case(rows: list[ProfileChangeRequest], *, actor, reason: str) -> None:
         actor_roles = _effective_actor_roles(actor)
-        if rows and int(rows[0].requested_by_user_id) == int(actor.id):
+        case_id = _validate_case_rows(rows)
+        if int(rows[0].requested_by_user_id) == int(actor.id):
             raise PermissionError("The case initiator cannot reject their own correction request.")
         if not actor_roles.intersection({"super_admin", "compliance_officer"}):
             raise PermissionError("Only Compliance Officer or Super Admin may reject an identity correction.")
         reason = (reason or "").strip()
         if len(reason) < 8:
             raise ValueError("A reason is required when rejecting a correction.")
-        case_id = _case_id_for_row(rows[0]) if rows else None
-        if (
-            not case_id
-            or any(_case_id_for_row(row) != case_id for row in rows)
-            or any(row.user_profile_id != rows[0].user_profile_id for row in rows)
-            or len({row.status for row in rows}) != 1
-            or any(row.status not in OPEN_STATUSES for row in rows)
-        ):
+        if any(row.status not in OPEN_STATUSES for row in rows):
             raise ValueError("This action requires one consistent open correction case.")
         now = datetime.now(timezone.utc)
         for row in rows:
@@ -641,8 +675,7 @@ class IdentityCorrectionService:
         privileged_override: bool = False,
     ) -> UserProfile:
         """Apply approved values atomically while leaving verified status intact."""
-        if not rows:
-            raise ValueError("Correction case not found.")
+        case_id = _validate_case_rows(rows)
         actor_roles = _effective_actor_roles(actor)
         if any(int(row.requested_by_user_id) == int(actor.id) for row in rows):
             raise PermissionError("The person who initiated a correction cannot approve or apply it.")
@@ -658,9 +691,6 @@ class IdentityCorrectionService:
         if privileged_override and len(approval_reason) < 20:
             raise ValueError("A privileged override requires a detailed justification (at least 20 characters).")
 
-        case_id = _case_id_for_row(rows[0])
-        if not case_id or any(_case_id_for_row(row) != case_id for row in rows):
-            raise ValueError("The correction case contains inconsistent field records.")
         external_reference = _case_external_reference(rows)
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
         if not profile:
