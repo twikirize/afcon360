@@ -432,10 +432,10 @@ class NativeEventService:
                     (
                         str(row.full_name or "").strip().casefold(),
                         str(row.email or "").strip().lower(),
-                        str(row.phone or "").strip(),
-                        str(row.nationality or "").strip(),
-                        str(row.id_type or "").strip().lower(),
-                        str(row.id_number or "").strip(),
+                        str(getattr(row, "phone", None) or "").strip(),
+                        str(getattr(row, "nationality", None) or "").strip(),
+                        str(getattr(row, "id_type", None) or "").strip().lower(),
+                        str(getattr(row, "id_number", None) or "").strip(),
                     )
                     for row in existing_group
                     if row.group_index not in (None, 0)
