@@ -213,6 +213,7 @@ class MarketplaceInvoiceService:
         settlement_timing: str = "pay_on_completion",
         service_country_code: Optional[str] = None,
         payer_country_code: Optional[str] = None,
+        service_code: str = "transport",
     ) -> List[Dict[str, Any]]:
         """List only methods Wallet can actually settle for these invoice terms.
 
@@ -223,6 +224,7 @@ class MarketplaceInvoiceService:
         try:
             normalized_currency = _currency(currency)
             timing = str(settlement_timing or "").strip().lower()
+            service = str(service_code or "transport").strip().lower()
             if timing not in _SUPPORTED_SETTLEMENT_TIMINGS:
                 return []
             quote_amount = _money(amount) if amount is not None else None
@@ -236,6 +238,10 @@ class MarketplaceInvoiceService:
             for config in configs:
                 method_id = str(config.method_id or "").strip().lower()
                 if not config.marketplace_collection_implemented:
+                    continue
+                if method_id == "cash" and service != "transport":
+                    # Current cash receipt confirmation is driver/Transport
+                    # specific; do not advertise it to other marketplace services.
                     continue
                 if not config.supports_currency(normalized_currency):
                     continue
@@ -442,6 +448,12 @@ class MarketplaceInvoiceService:
                     "This marketplace reference already has a Wallet invoice with different terms.",
                 )
             return existing
+
+        if method == "cash" and code != "transport":
+            raise MarketplaceInvoiceError(
+                "method_unavailable",
+                "Direct cash receipt is not yet configured for this marketplace service.",
+            )
 
         if method is not None:
             cls._method_config(
