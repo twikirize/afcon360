@@ -70,7 +70,7 @@ const checks = [
     screen.includes('groupRegistrationMode === "third_party"') &&
       screen.includes("attendees.length !== 1") &&
       screen.includes('groupRegistrationMode === "group" ?')],
-  ["Someone Else form supports optional PWA identity fields",
+  ["Free group and Someone Else attendee forms support optional PWA identity fields",
     client.includes('id_type?: "passport" | "national_id" | "drivers_license"') &&
       client.includes("id_number?: string") &&
       screen.includes("Identification (optional)") &&
