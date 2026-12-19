@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Image, Pressable, Text, TextInput, View } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
 import {
   PamojaActionButton as ActionButton,
@@ -12,6 +12,7 @@ import {
 } from "../../src/components/PamojaScreen";
 import { ServiceHeroAccent } from "../../src/components/ServiceHeroAccent";
 import {
+  NativeEventAccessPass,
   NativeEventDetail,
   NativeEventRegistration,
   NativeEventSummary,
@@ -66,7 +67,7 @@ function registrationPrice(registration: NativeEventRegistration): string {
 export default function Events({ dashboardMode = false }: { dashboardMode?: boolean } = {}) {
   const params = useLocalSearchParams<{ query?: string }>();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isOffline } = useAuth();
   const routeQuery = typeof params.query === "string" ? params.query : "";
   const [events, setEvents] = useState<NativeEventSummary[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<NativeEventDetail | null>(null);
@@ -74,49 +75,122 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [visibleTicket, setVisibleTicket] = useState<string | null>(null);
   const [query, setQuery] = useState(routeQuery);
   const [city, setCity] = useState("");
+  const [country, setCountry] = useState("");
+  const [category, setCategory] = useState("");
+  const [hasMoreEvents, setHasMoreEvents] = useState(false);
+  const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [registrationsLoading, setRegistrationsLoading] = useState(true);
   const [registrationsError, setRegistrationsError] = useState<string | null>(null);
+  const [registrationsLive, setRegistrationsLive] = useState(false);
+  const [registrationsOffline, setRegistrationsOffline] = useState(false);
+  const [registrationsHasMore, setRegistrationsHasMore] = useState(false);
+  const [registrationsLoadingMore, setRegistrationsLoadingMore] = useState(false);
+  const [accessPass, setAccessPass] = useState<NativeEventAccessPass | null>(null);
+  const [accessPassLoading, setAccessPassLoading] = useState(false);
+  const [accessPassError, setAccessPassError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
   const [walletAccount, setWalletAccount] = useState<WalletAccount | null>(null);
 
-  const loadEvents = useCallback(async (search: string, destination: string) => {
-    setLoading(true);
+  const loadEvents = useCallback(async (
+    search: string,
+    destination: string,
+    countryFilter: string,
+    categoryFilter: string,
+    offset = 0
+  ) => {
+    if (offset === 0) setLoading(true);
+    else setLoadingMoreEvents(true);
     setError(null);
     try {
       const result = await eventClient.listEvents({
         query: search.trim() || undefined,
         city: destination.trim() || undefined,
+        country: countryFilter.trim() || undefined,
+        category: categoryFilter.trim() || undefined,
         limit: 30,
+        offset,
       });
-      setEvents(result.items ?? []);
+      setEvents(current => offset === 0 ? (result.items ?? []) : [
+        ...current,
+        ...(result.items ?? []).filter(item => !current.some(existing => existing.public_id === item.public_id)),
+      ]);
+      setHasMoreEvents(Boolean(result.has_more));
     } catch (e) {
-      setEvents([]);
+      if (offset === 0) setEvents([]);
       setError(serviceErrorMessage(e, "Events"));
     } finally {
-      setLoading(false);
+      if (offset === 0) setLoading(false);
+      else setLoadingMoreEvents(false);
     }
   }, []);
 
   const loadRegistrations = useCallback(async () => {
-    // Ticket history is the signed-in reader's own record, so it is only
-    // requested when there is one. The published event list above stays open.
-    if (!user?.public_id) { setRegistrations([]); setRegistrationsError(null); setRegistrationsLoading(false); return; }
+    if (!user?.public_id) {
+      setRegistrations([]);
+      setRegistrationsError(null);
+      setRegistrationsLoading(false);
+      setRegistrationsLive(false);
+      setRegistrationsOffline(false);
+      setRegistrationsHasMore(false);
+      setAccessPass(null);
+      setVisibleTicket(null);
+      return;
+    }
+
     setRegistrationsLoading(true);
     setRegistrationsError(null);
+    setAccessPass(null);
+    setVisibleTicket(null);
+    setAccessPassError(null);
+
+    const loadCachedHistory = async () => {
+      try {
+        const cached = await userOfflineRepository.readEventRegistrations(user.public_id);
+        if (cached) {
+          setRegistrations(cached.value.items ?? []);
+          setRegistrationsHasMore(Boolean(cached.value.has_more));
+          setRegistrationsLive(false);
+          setRegistrationsOffline(true);
+          return true;
+        }
+      } catch {
+        // Cache failure is reported below; it never creates a verified state.
+      }
+      return false;
+    };
+
+    if (isOffline) {
+      const found = await loadCachedHistory();
+      if (!found) {
+        setRegistrations([]);
+        setRegistrationsError("Reconnect to load your tickets. No saved ticket history is available.");
+      }
+      setRegistrationsLoading(false);
+      return;
+    }
+
     try {
-      const result = await eventClient.listRegistrations(30, 0);
+      const result = await userOfflineRepository.refreshEventRegistrations(user.public_id, 30, 0);
       setRegistrations(result.items ?? []);
+      setRegistrationsHasMore(Boolean(result.has_more));
+      setRegistrationsLive(true);
+      setRegistrationsOffline(false);
     } catch (e) {
-      setRegistrations([]);
-      setRegistrationsError(serviceErrorMessage(e, "Events"));
+      const found = await loadCachedHistory();
+      if (!found) {
+        setRegistrations([]);
+        setRegistrationsError(serviceErrorMessage(e, "Events"));
+      } else {
+        setRegistrationsError("Showing saved ticket history. Reconnect to verify ticket status and access passes.");
+      }
     } finally {
       setRegistrationsLoading(false);
     }
-  }, [user?.public_id]);
+  }, [user?.public_id, isOffline]);
 
   const loadWalletAccount = useCallback(async () => {
     if (!user?.public_id) { setWalletAccount(null); return; }
@@ -131,10 +205,29 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
   useEffect(() => {
     setQuery(routeQuery);
-    void loadEvents(routeQuery, "");
+    void loadEvents(routeQuery, "", "", "", 0);
     void loadRegistrations();
     void loadWalletAccount();
   }, [routeQuery, loadEvents, loadRegistrations, loadWalletAccount]);
+
+  const loadMoreRegistrations = async () => {
+    if (!user?.public_id || !registrationsLive || !registrationsHasMore || registrationsLoadingMore || isOffline) return;
+    setRegistrationsLoadingMore(true);
+    setRegistrationsError(null);
+    try {
+      const offset = registrations.length;
+      const result = await eventClient.listRegistrations(30, offset);
+      setRegistrations(current => [
+        ...current,
+        ...(result.items ?? []).filter(item => !current.some(existing => existing.registration_reference === item.registration_reference)),
+      ]);
+      setRegistrationsHasMore(Boolean(result.has_more));
+    } catch (e) {
+      setRegistrationsError(serviceErrorMessage(e, "Events"));
+    } finally {
+      setRegistrationsLoadingMore(false);
+    }
+  };
 
   const openEvent = async (event: NativeEventSummary) => {
     setBusy(true);
@@ -149,6 +242,70 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     } finally {
       setBusy(false);
     }
+  };
+
+  const loadMoreEvents = () => {
+    if (!hasMoreEvents || loading || loadingMoreEvents) return;
+    void loadEvents(query, city, country, category, events.length);
+  };
+
+  const showAccessPass = async (registrationReference: string) => {
+    if (!registrationsLive || isOffline) {
+      setAccessPassError("Reconnect to verify this ticket before displaying its entry pass.");
+      return;
+    }
+    if (accessPass?.registration_reference === registrationReference) {
+      setAccessPass(null);
+      setAccessPassError(null);
+      setVisibleTicket(null);
+      return;
+    }
+    setAccessPass(null);
+    setVisibleTicket(registrationReference);
+    setAccessPassError(null);
+    setAccessPassLoading(true);
+    try {
+      const result = await eventClient.getAccessPass(registrationReference);
+      setAccessPass(result);
+    } catch (e) {
+      setVisibleTicket(null);
+      setAccessPassError(serviceErrorMessage(e, "ticket access pass"));
+    } finally {
+      setAccessPassLoading(false);
+    }
+  };
+
+  const cancelFreeRegistration = (ticket: NativeEventRegistration) => {
+    if (!registrationsLive || !ticket.can_cancel) return;
+    Alert.alert(
+      "Cancel free ticket?",
+      "This will cancel the registration and release its ticket. No payment or refund is involved.",
+      [
+        { text: "Keep ticket", style: "cancel" },
+        {
+          text: "Cancel ticket",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              setBusy(true);
+              setError(null);
+              setNotice(null);
+              try {
+                const result = await eventClient.cancelRegistration(ticket.registration_reference);
+                setNotice(result.message);
+                setAccessPass(null);
+                setVisibleTicket(null);
+                await loadRegistrations();
+              } catch (e) {
+                setError(serviceErrorMessage(e, "ticket cancellation"));
+              } finally {
+                setBusy(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
   };
 
   const register = async (ticket: NativeEventTicketType) => {
@@ -182,36 +339,86 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
   const ticketHistoryPanel = user ? (
     <Panel>
-            <SectionTitle>Your tickets</SectionTitle>
-            {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>Ticket history is unavailable: {registrationsError}</Text> : null}
-            {registrationsLoading ? <ActivityIndicator color={palette.green} /> : null}
-            {!registrationsLoading && registrations.length ? registrations.map((ticket) => (
-              <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
-                <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.event.name || "Event ticket"}</Text>
-                <Text style={{ color: palette.muted }}>{ticket.ticket_type} · {ticket.registration_reference}</Text>
-                <Text style={{ color: palette.muted }}>{ticket.event.city}, {ticket.event.country}</Text>
-                <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
-                <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                  <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
-                  <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
-                </View>
-                <ActionButton
-                  label={visibleTicket === ticket.registration_reference ? "Hide QR ticket" : "Show QR ticket"}
-                  onPress={() => setVisibleTicket((current) => current === ticket.registration_reference ? null : ticket.registration_reference)}
-                />
-                {visibleTicket === ticket.registration_reference ? (
-                  <View style={{ alignItems: "center", gap: 8, padding: 12 }}>
-                    <Image source={{ uri: ticket.qr_code }} style={{ width: 220, height: 220 }} resizeMode="contain" />
-                    <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.ticket_number}</Text>
-                    <Text style={{ color: palette.muted, fontSize: 12 }}>Present this QR code at the event entrance.</Text>
-                  </View>
-                ) : null}
-              </View>
-            )) : registrationsError || registrationsLoading ? null : (
-              <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
-            )}
-            <ActionButton label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"} disabled={registrationsLoading} onPress={() => void loadRegistrations()} />
-          </Panel>
+      <SectionTitle>Your tickets</SectionTitle>
+      {registrationsOffline ? (
+        <Text style={{ color: palette.muted, lineHeight: 20 }}>
+          Saved ticket history · not live-verified. QR access and cancellation are disabled until you reconnect.
+        </Text>
+      ) : null}
+      {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>{registrationsError}</Text> : null}
+      {registrationsLoading ? <ActivityIndicator color={palette.green} /> : null}
+      {!registrationsLoading && registrations.length ? registrations.map((ticket) => (
+        <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
+          {ticket.event.image_url ? (
+            <Image source={{ uri: ticket.event.image_url }} style={{ width: "100%", height: 112, borderRadius: 12 }} resizeMode="cover" />
+          ) : null}
+          <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.event.name || "Event ticket"}</Text>
+          <Text style={{ color: palette.muted }}>{ticket.ticket_type} · {ticket.registration_reference}</Text>
+          <Text style={{ color: palette.muted }}>{ticket.event.city}, {ticket.event.country}</Text>
+          {ticket.event.start_date ? (
+            <Text style={{ color: palette.muted }}>
+              {displayDate(ticket.event.start_date, ticket.event.end_date)}
+              {ticket.event.timezone_name ? ` · ${ticket.event.timezone_name}` : ""}
+            </Text>
+          ) : null}
+          <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
+            <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
+          </View>
+          {ticket.status === "confirmed" ? (
+            <ActionButton
+              label={
+                accessPassLoading && visibleTicket === ticket.registration_reference
+                  ? "Verifying ticket…"
+                  : accessPass?.registration_reference === ticket.registration_reference
+                    ? "Hide entry QR"
+                    : "Show secure entry QR"
+              }
+              disabled={!registrationsLive || accessPassLoading || isOffline}
+              onPress={() => void showAccessPass(ticket.registration_reference)}
+            />
+          ) : null}
+          {accessPassError && visibleTicket === ticket.registration_reference ? (
+            <Text style={{ color: "#9A342D", lineHeight: 20 }}>{accessPassError}</Text>
+          ) : null}
+          {accessPass?.registration_reference === ticket.registration_reference ? (
+            <View style={{ alignItems: "center", gap: 8, padding: 12 }}>
+              <Image source={{ uri: accessPass.qr_code }} style={{ width: 220, height: 220 }} resizeMode="contain" />
+              <Text style={{ color: palette.ink, fontWeight: "900" }}>{accessPass.ticket_number}</Text>
+              <Text style={{ color: palette.muted, fontSize: 12 }}>
+                Verified entry pass · {accessPass.event_name}
+                {accessPass.timezone_name ? ` · ${accessPass.timezone_name}` : ""}
+              </Text>
+            </View>
+          ) : null}
+          {ticket.can_cancel && registrationsLive ? (
+            <ActionButton
+              label="Cancel free ticket"
+              disabled={busy || accessPassLoading}
+              onPress={() => cancelFreeRegistration(ticket)}
+            />
+          ) : null}
+          {!ticket.can_cancel && ticket.cancellation_message ? (
+            <Text style={{ color: palette.muted, fontSize: 12 }}>{ticket.cancellation_message}</Text>
+          ) : null}
+        </View>
+      )) : registrationsError || registrationsLoading ? null : (
+        <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
+      )}
+      <ActionButton
+        label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"}
+        disabled={registrationsLoading || isOffline}
+        onPress={() => void loadRegistrations()}
+      />
+      {!registrationsLoading && registrationsHasMore ? (
+        <ActionButton
+          label={registrationsLoadingMore ? "Loading more tickets…" : "Load more tickets"}
+          disabled={registrationsLoadingMore || isOffline || !registrationsLive}
+          onPress={() => void loadMoreRegistrations()}
+        />
+      ) : null}
+    </Panel>
   ) : null;
 
   return (
@@ -234,6 +441,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
       {error ? <Panel><Text style={{ color: "#9A342D", lineHeight: 20 }}>{error}</Text></Panel> : null}
       {notice ? <Panel><Text style={{ color: palette.green, lineHeight: 20, fontWeight: "800" }}>{notice}</Text></Panel> : null}
+      {accessPassError && visibleTicket === null ? (
+        <Panel><Text style={{ color: "#9A342D", lineHeight: 20 }}>{accessPassError}</Text></Panel>
+      ) : null}
 
       <Panel>
         <SectionTitle>Find events</SectionTitle>
@@ -259,7 +469,33 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
           />
         </View>
-        <ActionButton label={loading ? "Searching events…" : "Search events"} disabled={loading || busy} onPress={() => void loadEvents(query, city)} />
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>Country (optional)</Text>
+          <TextInput
+            value={country}
+            onChangeText={setCountry}
+            placeholder="Uganda, Kenya, Tanzania…"
+            placeholderTextColor="#87938C"
+            autoCapitalize="words"
+            style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+          />
+        </View>
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>Category (optional)</Text>
+          <TextInput
+            value={category}
+            onChangeText={setCategory}
+            placeholder="Sports, music, culture…"
+            placeholderTextColor="#87938C"
+            autoCapitalize="words"
+            style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+          />
+        </View>
+        <ActionButton
+          label={loading ? "Searching events…" : "Search events"}
+          disabled={loading || busy}
+          onPress={() => void loadEvents(query, city, country, category, 0)}
+        />
         {loading ? (
           <ActivityIndicator color={palette.green} />
         ) : events.length ? (
@@ -270,23 +506,42 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
               disabled={busy}
               style={{ borderWidth: 1, borderColor: palette.border, borderRadius: 18, padding: 16, gap: 7, backgroundColor: palette.surface }}
             >
+              {event.image_url ? (
+                <Image source={{ uri: event.image_url }} style={{ width: "100%", height: 132, borderRadius: 12 }} resizeMode="cover" />
+              ) : null}
               <Text style={{ color: palette.ink, fontSize: 16, fontWeight: "900" }}>{event.name}</Text>
               <Text style={{ color: palette.muted }}>{event.city}, {event.country}</Text>
-              <Text style={{ color: palette.muted }}>{displayDate(event.start_date, event.end_date)}</Text>
+              <Text style={{ color: palette.muted }}>
+                {displayDate(event.start_date, event.end_date)}
+                {event.timezone_name ? ` · ${event.timezone_name}` : ""}
+              </Text>
               <Text style={{ color: palette.ink, fontWeight: "700" }}>{event.category}</Text>
             </Pressable>
           ))
         ) : error ? null : (
           <Text style={{ color: palette.muted }}>No published events matched that search.</Text>
         )}
+        {hasMoreEvents ? (
+          <ActionButton
+            label={loadingMoreEvents ? "Loading more events…" : "Load more events"}
+            disabled={loading || loadingMoreEvents || busy}
+            onPress={loadMoreEvents}
+          />
+        ) : null}
       </Panel>
 
       {selectedEvent ? (
         <Panel>
           <SectionTitle>{selectedEvent.name}</SectionTitle>
+          {selectedEvent.image_url ? (
+            <Image source={{ uri: selectedEvent.image_url }} style={{ width: "100%", height: 180, borderRadius: 14 }} resizeMode="cover" />
+          ) : null}
           <Text style={{ color: palette.muted, lineHeight: 20 }}>{selectedEvent.description}</Text>
           <Text style={{ color: palette.ink, fontWeight: "700" }}>{selectedEvent.venue ? `${selectedEvent.venue} · ` : ""}{selectedEvent.city}, {selectedEvent.country}</Text>
-          <Text style={{ color: palette.muted }}>{displayDate(selectedEvent.start_date, selectedEvent.end_date)}</Text>
+          <Text style={{ color: palette.muted }}>
+            {displayDate(selectedEvent.start_date, selectedEvent.end_date)}
+            {selectedEvent.timezone_name ? ` · ${selectedEvent.timezone_name}` : ""}
+          </Text>
           <StatusPill tone={selectedEvent.registration.state === "open" ? "green" : "gold"}>
             {selectedEvent.registration.state}
           </StatusPill>
