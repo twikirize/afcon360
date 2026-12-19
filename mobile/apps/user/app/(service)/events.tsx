@@ -719,8 +719,16 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                     <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
                     <ActionButton label="Register a group" disabled={busy} onPress={() => beginGroupRegistration(ticket)} />
                   </>
+                ) : !isFree && ticket.is_available_now && selectedEvent.registration.state === "open" ? (
+                  <ActionButton
+                    label="Paid checkout unavailable"
+                    disabled={busy}
+                    onPress={() => void register(ticket)}
+                  />
                 ) : !isFree ? (
-                  <ActionButton label={busy ? "Loading…" : "Purchase ticket"} disabled={busy} onPress={() => void register(ticket)} />
+                  <Text style={{ color: palette.muted, lineHeight: 18 }}>
+                    Ticket sales are not currently available.
+                  </Text>
                 ) : null}
               </View>
             );
