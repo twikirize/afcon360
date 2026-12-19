@@ -29,8 +29,9 @@ class OCIStorageBackend(StorageBackend):
         """Resolve object ACL from the first namespace component, failing closed."""
         from flask import current_app
 
-        module = storage_key.split('/', 1)[0]
-        if module == "chunks":
+        parts = storage_key.split("/")
+        module = parts[0]
+        if module == "chunks" or "staging" in parts or "private" in parts:
             return "private"
         module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(module)
         if not module_config:
