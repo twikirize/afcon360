@@ -950,7 +950,7 @@ class MarketplaceInvoiceService:
                 "payer": cls._serialize_user(invoice.payer_user_id, include_wallet=True),
                 "payee": cls._resolve_payee(invoice),
                 "platform": {
-                    "escrow_account_id": str(cls._get_transport_escrow_account(invoice.currency).id),
+                    "escrow_account_id": str(cls._get_service_escrow_account(invoice.service_code, invoice.currency).id),
                     "service_type": invoice.service_code,
                 },
             },
@@ -1127,14 +1127,41 @@ class MarketplaceInvoiceService:
 
     @classmethod
     def _ledger_trail(cls, invoice: MarketplaceInvoice) -> Dict[str, Any]:
-        """Full ledger trail for this payment."""
+        """Return all canonical collection and refund transfers allocated to the invoice."""
         from app.wallet.models.transaction import TransactionModel
-        
+
         trail = {"entries": []}
-        
-        if invoice.transaction_id:
+        seen_transaction_ids = set()
+        for allocation in invoice.allocations.all():
+            txn = db.session.get(TransactionModel, allocation.transaction_id)
+            if txn is None or str(txn.id) in seen_transaction_ids:
+                continue
+            seen_transaction_ids.add(str(txn.id))
+            metadata = (
+                allocation.allocation_metadata
+                if isinstance(allocation.allocation_metadata, dict)
+                else {}
+            )
+            allocation_type = str(metadata.get("type") or "payment").lower()
+            trail["entries"].append({
+                "transaction_id": str(txn.id),
+                "type": "refund" if allocation_type == "refund" else txn.tx_type,
+                "status": txn.status,
+                "amount": str(allocation.amount),
+                "currency": allocation.currency,
+                "user_id": txn.user_id,
+                "recipient_user_id": txn.recipient_user_id,
+                "client_request_id": txn.client_request_id,
+                "completed_at": txn.completed_at.isoformat() if txn.completed_at else None,
+                "tx_metadata": txn.tx_metadata,
+                "allocation_metadata": metadata,
+            })
+
+        # Preserve visibility for legacy Transport invoices that have a
+        # canonical transaction reference but no MarketplaceAllocation row.
+        if invoice.transaction_id and str(invoice.transaction_id) not in seen_transaction_ids:
             txn = db.session.get(TransactionModel, invoice.transaction_id)
-            if txn:
+            if txn is not None:
                 trail["entries"].append({
                     "transaction_id": str(txn.id),
                     "type": txn.tx_type,
@@ -1147,25 +1174,7 @@ class MarketplaceInvoiceService:
                     "completed_at": txn.completed_at.isoformat() if txn.completed_at else None,
                     "tx_metadata": txn.tx_metadata,
                 })
-        
-        # Include refund transactions (negative allocations)
-        for alloc in invoice.allocations:
-            if alloc.amount < 0:
-                txn = db.session.get(TransactionModel, alloc.transaction_id)
-                if txn:
-                    trail["entries"].append({
-                        "transaction_id": str(txn.id),
-                        "type": "refund",
-                        "status": txn.status,
-                        "amount": str(abs(alloc.amount)),
-                        "currency": alloc.currency,
-                        "user_id": txn.user_id,
-                        "recipient_user_id": txn.recipient_user_id,
-                        "client_request_id": txn.client_request_id,
-                        "completed_at": txn.completed_at.isoformat() if txn.completed_at else None,
-                        "tx_metadata": txn.tx_metadata,
-                    })
-        
+
         return trail
 
     @staticmethod
@@ -1233,6 +1242,15 @@ class MarketplaceInvoiceService:
             raise MarketplaceInvoiceError(
                 "method_unavailable",
                 "This payment method is not supported for marketplace collection.",
+            )
+
+        in_progress_attempt = invoice.payment_attempts.filter(
+            MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action"))
+        ).first()
+        if in_progress_attempt is not None:
+            raise MarketplaceInvoiceError(
+                "payment_attempt_in_progress",
+                "A Wallet collection attempt is already in progress. Retry it with the same idempotency key or check its status.",
             )
 
         last_attempt = invoice.payment_attempts.order_by(
@@ -1303,6 +1321,17 @@ class MarketplaceInvoiceService:
 
         if attempt.status not in {"created", "pending", "requires_action"}:
             if attempt.status == normalized_status:
+                if normalized_status == "succeeded":
+                    attempt_metadata = (
+                        attempt.attempt_metadata
+                        if isinstance(attempt.attempt_metadata, dict)
+                        else {}
+                    )
+                    if str(attempt_metadata.get("canonical_transaction_id") or "") != str(transaction_id or ""):
+                        raise MarketplaceInvoiceError(
+                            "attempt_completion_conflict",
+                            "This payment attempt was already completed using a different Wallet transaction.",
+                        )
                 return {
                     "attempt_id": str(attempt.id),
                     "status": attempt.status,
@@ -1316,6 +1345,11 @@ class MarketplaceInvoiceService:
 
         invoice = cls.get_invoice(attempt.invoice_id, for_update=True)
         if normalized_status == "succeeded":
+            if str(attempt.payment_method or "").lower() != "wallet":
+                raise MarketplaceInvoiceError(
+                    "provider_collection_not_integrated",
+                    "This payment provider does not yet have a verified marketplace invoice collection integration.",
+                )
             try:
                 parsed_txn_id = uuid.UUID(str(transaction_id))
             except (ValueError, TypeError, AttributeError) as exc:
@@ -1387,6 +1421,9 @@ class MarketplaceInvoiceService:
             db.session.flush()
 
             attempt.status = "succeeded"
+            attempt_meta = dict(attempt.attempt_metadata or {})
+            attempt_meta["canonical_transaction_id"] = str(parsed_txn_id)
+            attempt.attempt_metadata = attempt_meta
             attempt.completed_at = datetime.now(timezone.utc)
             if provider_reference:
                 attempt.provider_reference = provider_reference
@@ -1983,14 +2020,14 @@ class MarketplaceInvoiceService:
                 paid += amount
 
         net_paid = max(paid - refunded, Decimal("0"))
-        if refunded > 0 and net_paid <= Decimal("0"):
-            invoice.status = "refunded"
-        elif refunded > 0:
-            invoice.status = "partially_refunded"
-        elif net_paid >= Decimal(str(invoice.amount)):
+        if net_paid >= Decimal(str(invoice.amount)):
             invoice.status = "paid"
             if not invoice.paid_at:
                 invoice.paid_at = datetime.now(timezone.utc)
+        elif refunded > 0 and net_paid <= Decimal("0"):
+            invoice.status = "refunded"
+        elif refunded > 0:
+            invoice.status = "partially_refunded"
         elif net_paid > 0:
             invoice.status = "partially_paid"
         elif invoice.status in {"paid", "partially_paid", "partially_refunded"}:
