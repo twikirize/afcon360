@@ -309,7 +309,10 @@ class MediaService:
         from datetime import datetime, timezone
 
         media_id = media.id
-        raw_url = backend.get_url(raw_key)
+        raw_url = backend.get_url(
+            raw_key,
+            expires_in=300 if not module_config.get('is_public', True) else None,
+        )
         try:
             db.session.commit()
         except Exception:
