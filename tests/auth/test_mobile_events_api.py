@@ -817,3 +817,170 @@ def test_native_registration_history_serializer_omits_qr_and_scopes_free_cancell
     assert other["can_cancel"] is False
     assert own["event"]["timezone_name"] == "Africa/Kampala"
     assert own["event"]["image_url"] == "https://cdn.example.test/fan-fest.jpg"
+
+
+def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypatch):
+    from app.events import payment_service
+    from app.events.native_event_service import NativeEventService
+    from app.events.models import EventRegistration
+    from app.events.services import EventService
+
+    user = SimpleNamespace(id=920, public_id="native-event-user-920", email="booker@example.test")
+    event = SimpleNamespace(id=921, public_id="event-public-921", status="published")
+    ticket = SimpleNamespace(id=922, price=Decimal("0.00"))
+    group_id = "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1"
+    attendees = [
+        {"name": "Guest One", "email": "guest1@example.test"},
+        {"name": "Guest Two", "email": "guest2@example.test"},
+    ]
+    rows = []
+    purchase_calls = []
+
+    class Query:
+        def __init__(self, filters):
+            self.filters = filters
+
+        def order_by(self, *_args):
+            return self
+
+        def all(self):
+            if "group_booking_id" in self.filters:
+                return list(rows)
+            return []
+
+        def first(self):
+            return None
+
+    class QueryFactory:
+        def filter_by(self, **filters):
+            return Query(filters)
+
+    monkeypatch.setattr(EventRegistration, "query", QueryFactory(), raising=False)
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_type_id: None),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_serialize_registration",
+        staticmethod(lambda row, viewer_user_id=None: {
+            "registration_reference": row.registration_ref,
+            "attendee_name": row.full_name,
+        }),
+    )
+
+    class FakeEventPaymentService:
+        def process_ticket_purchase(self, **kwargs):
+            purchase_calls.append(kwargs)
+            assert kwargs["user_id"] == user.id
+            assert kwargs["create_primary_for_payer"] is True
+            assert kwargs["quantity"] == 1
+            assert kwargs["payment_method"] == "wallet"
+            assert kwargs["group_booking_id"] == group_id
+            assert [item["email"] for item in kwargs["group_attendees"]] == [
+                "guest1@example.test",
+                "guest2@example.test",
+            ]
+            rows.extend([
+                SimpleNamespace(
+                    group_index=0,
+                    user_id=user.id,
+                    ticket_type_id=ticket.id,
+                    status="confirmed",
+                    payment_status="free",
+                    registration_ref="ER-GROUP-BOOKER",
+                    full_name="Booker",
+                    email=user.email,
+                ),
+                SimpleNamespace(
+                    group_index=1,
+                    user_id=None,
+                    ticket_type_id=ticket.id,
+                    status="confirmed",
+                    payment_status="free",
+                    registration_ref="ER-GROUP-GUEST-1",
+                    full_name="Guest One",
+                    email="guest1@example.test",
+                ),
+                SimpleNamespace(
+                    group_index=2,
+                    user_id=None,
+                    ticket_type_id=ticket.id,
+                    status="confirmed",
+                    payment_status="free",
+                    registration_ref="ER-GROUP-GUEST-2",
+                    full_name="Guest Two",
+                    email="guest2@example.test",
+                ),
+            ])
+            return {"success": True}
+
+    monkeypatch.setattr(payment_service, "EventPaymentService", FakeEventPaymentService)
+
+    first = NativeEventService.register_free_ticket(
+        user,
+        event_public_id=event.public_id,
+        ticket_token="signed-free-ticket-921",
+        group_attendees=attendees,
+        group_booking_id=group_id,
+    )
+    second = NativeEventService.register_free_ticket(
+        user,
+        event_public_id=event.public_id,
+        ticket_token="signed-free-ticket-921",
+        group_attendees=attendees,
+        group_booking_id=group_id,
+    )
+
+    assert first["booker_registered"] is True
+    assert len(first["registrations"]) == 3
+    assert second["already_processed"] is True
+    assert len(second["registrations"]) == 3
+    assert len(purchase_calls) == 1
+
+
+def test_native_group_registration_rejects_invalid_group_reference_before_payment(monkeypatch):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.services import EventService
+
+    event = SimpleNamespace(id=923, public_id="event-public-923", status="published")
+    ticket = SimpleNamespace(id=924, price=Decimal("0.00"))
+    user = SimpleNamespace(id=925, public_id="native-event-user-925", email="booker@example.test")
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_type_id: None),
+    )
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.register_free_ticket(
+            user,
+            event_public_id=event.public_id,
+            ticket_token="signed-free-ticket-923",
+            group_attendees=[{"name": "Guest", "email": "guest@example.test"}],
+            group_booking_id="not-a-uuid",
+        )
+
+    assert exc_info.value.code == "group_booking_id_required"
