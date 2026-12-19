@@ -419,6 +419,25 @@ class MarketplaceInvoiceService:
             else:
                 amount_collected += allocated_amount
 
+        if not invoice.allocations and invoice.transaction_id:
+            # Older Transport invoices may have a canonical transaction/status
+            # but predate marketplace allocation rows. Preserve their payment
+            # outcome without changing the ledger source of truth.
+            from app.wallet.models.transaction import TransactionModel
+
+            legacy_transaction = db.session.get(
+                TransactionModel, invoice.transaction_id
+            )
+            if (
+                legacy_transaction is not None
+                and _status_value(legacy_transaction.status) == "completed"
+                and str(legacy_transaction.currency).upper() == str(invoice.currency).upper()
+            ):
+                amount_collected = min(
+                    Decimal(str(legacy_transaction.amount)),
+                    Decimal(str(invoice.amount)),
+                )
+
         if invoice.status == "cash_received":
             amount_collected = Decimal(str(invoice.amount))
         net_collected = max(amount_collected - amount_refunded, Decimal("0"))
