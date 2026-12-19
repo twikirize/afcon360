@@ -95,7 +95,7 @@ def test_marketplace_invoice_payment_is_collected_inside_wallet(client, monkeypa
 
     response = client.post(
         "/api/mobile/v1/wallet/marketplace/invoices/invoice-8802/pay",
-        json={"payment_method": "wallet", "pin": "1234"},
+        json={"payment_method": "wallet", "pin": "1234", "amount": "25000.00"},
         headers={
             "Authorization": "Bearer native-test-token",
             "X-Idempotency-Key": "wallet-marketplace-pay-8802",
@@ -109,6 +109,7 @@ def test_marketplace_invoice_payment_is_collected_inside_wallet(client, monkeypa
         "payer_user_id": user.id,
         "pin": "1234",
         "idempotency_key": "wallet-marketplace-pay-8802",
+        "amount": "25000.00",
     }
     assert "pin" not in response.get_json()["data"]
 
