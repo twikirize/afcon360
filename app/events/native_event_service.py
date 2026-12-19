@@ -482,13 +482,18 @@ class NativeEventService:
         return cls._serialize_registration(registration)
 
     @staticmethod
-    def _serialize_registration(registration):
+    def _serialize_registration(registration, viewer_user_id=None):
         from app.events.services import EventService
 
         event = db.session.get(EventService._get_event_model_class(), registration.event_id)
         status = str(registration.status or "").lower()
         payment_status = str(registration.payment_status or "").lower()
-        can_cancel = status == "confirmed" and payment_status == "free"
+        can_cancel = (
+            viewer_user_id is not None
+            and registration.user_id == int(viewer_user_id)
+            and status == "confirmed"
+            and payment_status == "free"
+        )
         cancellation_message = None
 
         if status != "confirmed":
@@ -552,7 +557,7 @@ class NativeEventService:
         has_more = len(rows) > limit
         rows = rows[:limit]
         return {
-            "items": [cls._serialize_registration(item) for item in rows],
+            "items": [cls._serialize_registration(item, int(user.id)) for item in rows],
             "limit": limit,
             "offset": offset,
             "has_more": has_more,
@@ -571,7 +576,7 @@ class NativeEventService:
         )).first()
         if registration is None:
             raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
-        return cls._serialize_registration(registration)
+        return cls._serialize_registration(registration, int(user.id))
 
     @classmethod
     def get_access_pass(cls, user, registration_reference):
@@ -643,13 +648,13 @@ class NativeEventService:
         from app.events.services import EventService
         from app.events.inventory import increment_capacity
 
+        # Match the PWA attendee contract: only the registered attendee
+        # may cancel their own registration; the person who booked for others
+        # does not gain cancellation authority over those attendees' tickets.
         registration = EventRegistration.query.filter_by(
             registration_ref=str(registration_reference),
-        ).filter(or_(
-            EventRegistration.user_id == int(user.id),
-            EventRegistration.booked_by_user_id == int(user.id),
-            EventRegistration.attendee_user_id == int(user.id),
-        )).with_for_update().first()
+            user_id=int(user.id),
+        ).with_for_update().first()
         if registration is None:
             raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
 
