@@ -1653,7 +1653,18 @@ def staff_identity_correction_evidence(case_id, media_id):
         entity_id=str(case["target_user"].public_id),
         is_deleted=False,
     ).first_or_404()
-    if not media.storage_key:
+    storage_key = str(getattr(media, "storage_key", "") or "")
+    expected_prefix = (
+        f"kyc/{uuid.UUID(str(case['target_user'].public_id)).hex}/raw/"
+    )
+    media_status = str(getattr(media, "status", "") or "").lower()
+    if (
+        not storage_key
+        or getattr(media, "is_public", True) is not False
+        or media_status not in {"pending", "processing", "ready"}
+        or not storage_key.startswith(expected_prefix)
+        or "/staging/" in storage_key
+    ):
         abort(404)
 
     backend = get_storage_backend()
