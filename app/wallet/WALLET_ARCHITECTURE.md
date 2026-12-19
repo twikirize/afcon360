@@ -463,7 +463,9 @@ The existing Wallet marketplace invoice, attempt, allocation, transaction and le
 | `app/accommodation/services/payment_processors/wallet_processor.py` | Legacy/transition processor; marketplace collection belongs to Wallet invoice settlement |
 | `app/accommodation/models/booking_payment.py` | Thin accommodation payment index (linked to TransactionModel via wallet_txn_id) |
 | `app/transport/models.py` | Transport BookingPayment (thin index with wallet_txn_id) |
-| `app/wallet/models/marketplace_invoice.py` | Wallet-owned marketplace invoice, payment attempt and allocation records |\n| `app/wallet/services/marketplace_invoice_service.py` | Wallet-owned invoice creation, eligibility, settlement and payment certificate boundary |\n| `app/events/payment_service.py` | Legacy Event payment orchestration; must transition to Wallet marketplace invoices |
+| `app/wallet/models/marketplace_invoice.py` | Wallet-owned marketplace invoice, payment attempt and allocation records |
+| `app/wallet/services/marketplace_invoice_service.py` | Wallet-owned invoice creation, eligibility, settlement and payment certificate boundary |
+| `app/events/payment_service.py` | Legacy Event payment orchestration; must transition to Wallet marketplace invoices |
 | `scripts/setup_platform_escrow.py` | One-time platform org + all platform accounts creation |
 | `app/admin/owner/routes.py` | Owner-only platform account management routes |
 | `templates/owner/platform_accounts/` | Platform account management templates |
@@ -475,6 +477,7 @@ The existing Wallet marketplace invoice, attempt, allocation, transaction and le
 
 | Date | Change | Author |
 |------|--------|--------|
+| 2026-12-19 | Harmonised cross-module integration around Wallet-owned marketplace invoices. Domain modules create service obligations; Wallet owns checkout, method selection, PIN/provider authorization, settlement and authoritative payment status. Documented current invoice, PIN, provider and Transport-escrow implementation gaps. | Engineering |
 | 2026-07-30 | Added FK constraints to `accounts.user_id` (RESTRICT) and `accounts.frozen_by` (SET NULL). Added `WalletCreationEventModel` for persisted tracker events. Updated `IDGuardMixin` to handle native UUID FK columns (`LedgerEntryModel.transaction_id`, `LedgerEntryModel.account_id`, `TransactionModel.account_id`). Added `get_events_for_account()` and `get_events_for_user()` to `WalletCreationTracker`. Added wallet creation events section to financial account detail template. Fixed sidebar endpoint names (`deposit_page` → `deposit`, `send_page` → `send`, `withdraw_page` → `withdraw`). Fixed UUID slicing in dashboard and account detail templates. | Engineering |
 | 2026-07-28 | Historical baseline: documented direct `WalletService.withdraw()` consumption by Events and a future `payment_events` table. Superseded by the Wallet-owned marketplace invoice contract recorded on 2026-12-19. | Engineering |
 | 2026-07-26 | Added platform account structure: `AccountStatus`, `AccountType`, `account_number`, `account_type`, `status`, `platform_account`, financial controls, and `freeze()`/`unfreeze()` methods to `AccountModel`. Disabled auto-creation in `AccountRepository.get_or_create()`. Added mandatory payment method validation in checkout. Added owner-only platform account management routes and templates. | Engineering |
