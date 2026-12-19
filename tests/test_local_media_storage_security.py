@@ -720,7 +720,7 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
 
 
 def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
-    app, client, test_user, test_admin, monkeypatch
+    app, client, test_user, test_admin
 ):
     """A public module's private media URL is not disclosed by its status endpoint."""
     from app.media.models import Media
@@ -872,16 +872,19 @@ def test_unhandled_api_exception_does_not_expose_internal_path_details(
     assert secret_detail not in response.get_data(as_text=True)
 
 
-def _create_presigned_kyc_media(app, user):
+def _create_presigned_kyc_media(app, user, *, uploader=None):
     from app.media.models import Media
 
     with app.app_context():
         attached_user = db.session.merge(user)
+        attached_uploader = (
+            db.session.merge(uploader) if uploader is not None else attached_user
+        )
         media = Media(
             public_id=str(uuid.uuid4()),
             module="kyc",
             entity_id=attached_user.public_id,
-            uploaded_by=attached_user.id,
+            uploaded_by=attached_uploader.id,
             media_type="document",
             storage_key=f"kyc/{uuid.UUID(attached_user.public_id).hex}/raw/evidence.pdf",
             storage_backend="s3",
@@ -911,6 +914,32 @@ class _FakeObjectStorage:
     def delete(self, key):
         self.deleted.append(key)
         return True
+
+
+
+
+def test_presigned_upload_confirmation_is_limited_to_original_uploader(
+    app, client, test_user, test_admin, monkeypatch
+):
+    """An entity owner who did not create the presigned upload cannot confirm it."""
+    from tests.conftest import _login_client
+    from app.media.utils import virus_scanner
+
+    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(
+        app, test_user, uploader=test_admin
+    )
+    scanner_called = []
+    monkeypatch.setattr(
+        virus_scanner.VirusScanner,
+        "scan",
+        lambda *_args, **_kwargs: scanner_called.append(True) or (True, ""),
+    )
+    _login_client(client, test_user)
+
+    response = client.post(f"/api/media/confirm/{media_public_id}")
+
+    assert response.status_code == 403
+    assert not scanner_called
 
 
 def test_presigned_upload_is_scanned_before_processing(
