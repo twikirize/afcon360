@@ -288,7 +288,7 @@ class NativeAccommodationService:
             batch_size = 100
             # Date-filtered pagination is applied after the authoritative
             # availability service, not before it, so pages contain eligible stays.
-            while len(matches) <= limit:
+            while len(matches) < offset + limit + 1:
                 batch = q.offset(scanned).limit(batch_size).all()
                 if not batch:
                     break
