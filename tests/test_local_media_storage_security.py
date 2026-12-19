@@ -772,3 +772,159 @@ def test_unhandled_api_exception_does_not_expose_internal_path_details(
         "error": "An unexpected server error occurred. Please try again."
     }
     assert secret_detail not in response.get_data(as_text=True)
+
+
+def _create_presigned_kyc_media(app, user):
+    from app.media.models import Media
+
+    with app.app_context():
+        attached_user = db.session.merge(user)
+        media = Media(
+            public_id=str(uuid.uuid4()),
+            module="kyc",
+            entity_id=attached_user.public_id,
+            uploaded_by=attached_user.id,
+            media_type="document",
+            storage_key=f"kyc/{uuid.UUID(attached_user.public_id).hex}/raw/evidence.pdf",
+            storage_backend="s3",
+            original_filename="evidence.pdf",
+            file_size=23,
+            mime_type="application/pdf",
+            status="uploading",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+        return media.public_id, attached_user.id, attached_user.public_id
+
+
+class _FakeObjectStorage:
+    def __init__(self, payload=b"private evidence"):
+        self.payload = payload
+        self.deleted = []
+
+    def exists(self, _key):
+        return True
+
+    def get_raw(self, _key):
+        return io.BytesIO(self.payload)
+
+    def delete(self, key):
+        self.deleted.append(key)
+        return True
+
+
+def test_presigned_upload_is_scanned_before_processing(
+    app, client, test_user, monkeypatch
+):
+    """A direct-to-storage upload cannot enter processing before a clean ClamAV result."""
+    from types import SimpleNamespace
+    from app.media.models import Media
+    from tests.conftest import _login_client
+    from app.media.utils import virus_scanner
+    from app.media import tasks as media_tasks
+
+    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(app, test_user)
+    backend = _FakeObjectStorage(b"direct object upload")
+    scanner_calls = []
+    queued = []
+
+    def scan_stream(stream, filename):
+        scanner_calls.append((stream.read(), filename))
+        return True, ""
+
+    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(virus_scanner.VirusScanner, "scan", scan_stream)
+    monkeypatch.setattr(
+        media_tasks.process_media_task,
+        "delay",
+        lambda media_id: queued.append(media_id) or SimpleNamespace(id="task-clean"),
+    )
+    _login_client(client, test_user)
+
+    response = client.post(f"/api/media/confirm/{media_public_id}")
+
+    assert response.status_code == 202
+    assert scanner_calls == [(b"direct object upload", "evidence.pdf")]
+    assert len(queued) == 1
+    with app.app_context():
+        media = Media.query.filter_by(public_id=media_public_id).one()
+        assert media.status == "pending"
+
+
+def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
+    app, client, test_user, monkeypatch
+):
+    """A scanner outage leaves direct uploads unconfirmed and unprocessable."""
+    from app.media.models import Media
+    from tests.conftest import _login_client
+    from app.media.utils import virus_scanner
+    from app.media import tasks as media_tasks
+
+    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(app, test_user)
+    backend = _FakeObjectStorage()
+    queued = []
+
+    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(
+        virus_scanner.VirusScanner,
+        "scan",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("clamd unavailable")),
+    )
+    monkeypatch.setattr(
+        media_tasks.process_media_task,
+        "delay",
+        lambda media_id: queued.append(media_id),
+    )
+    _login_client(client, test_user)
+
+    response = client.post(f"/api/media/confirm/{media_public_id}")
+
+    assert response.status_code == 503
+    assert not queued
+    with app.app_context():
+        media = Media.query.filter_by(public_id=media_public_id).one()
+        assert media.status == "uploading"
+        assert media.processing_enqueued_at is None
+
+
+def test_presigned_upload_rejects_and_removes_infected_object(
+    app, client, test_user, monkeypatch
+):
+    """An infected pre-signed object is failed and deleted before processing."""
+    from app.media.models import Media
+    from tests.conftest import _login_client
+    from app.media.utils import virus_scanner
+    from app.media import tasks as media_tasks
+
+    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(app, test_user)
+    backend = _FakeObjectStorage(b"infected payload")
+    queued = []
+
+    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(
+        virus_scanner.VirusScanner,
+        "scan",
+        lambda *_args, **_kwargs: (False, "Eicar-Test-Signature"),
+    )
+    monkeypatch.setattr(
+        media_tasks.process_media_task,
+        "delay",
+        lambda media_id: queued.append(media_id),
+    )
+    _login_client(client, test_user)
+
+    response = client.post(f"/api/media/confirm/{media_public_id}")
+
+    assert response.status_code == 400
+    assert not queued
+    assert backend.deleted == [
+        f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/evidence.pdf"
+    ]
+    with app.app_context():
+        media = Media.query.filter_by(public_id=media_public_id).one()
+        assert media.status == "failed"
+        assert media.error_message == "File rejected by security scanning."
+
+
