@@ -245,15 +245,18 @@ class NativeEventService:
         # The inline group path mirrors the PWA attendee form, but is limited
         # to free tickets. The authenticated User is always the booker and the
         # primary attendee; client-supplied user IDs are never accepted.
+        from app.events.constants import MAX_INLINE_GROUP_SIZE
+
         attendees = group_attendees or []
         normalized_attendees = []
         group_id = None
         normalized_group_label = None
+        max_additional_attendees = max(0, int(MAX_INLINE_GROUP_SIZE) - 1)
         if attendees:
-            if not isinstance(attendees, list) or len(attendees) > 24:
+            if not isinstance(attendees, list) or len(attendees) > max_additional_attendees:
                 raise NativeEventError(
                     "invalid_group_attendees",
-                    "A group can include up to 24 additional attendees plus you.",
+                    f"A group can include up to {max_additional_attendees} additional attendees plus you.",
                     400,
                 )
             try:
@@ -268,6 +271,19 @@ class NativeEventService:
 
             if group_label is not None:
                 normalized_group_label = str(group_label).strip()[:100] or None
+
+            owner_emails = {
+                str(getattr(user, "email", "") or "").strip().lower()
+            }
+            try:
+                from app.profile.services.canonical_identity import get_canonical_identity
+                owner_identity = get_canonical_identity(user)
+                owner_emails.add(str(getattr(owner_identity, "email", "") or "").strip().lower())
+            except Exception:
+                # The account email remains a secondary duplicate guard if
+                # optional canonical profile fields are temporarily unavailable.
+                pass
+            owner_emails.discard("")
 
             seen_emails = set()
             for index, attendee in enumerate(attendees, start=1):
@@ -293,6 +309,12 @@ class NativeEventService:
                         "group_attendee_details_invalid",
                         f"Attendee {index} details exceed the allowed length.",
                         400,
+                    )
+                if email in owner_emails:
+                    raise NativeEventError(
+                        "group_attendee_is_booker",
+                        "Use a different email address for each additional attendee; your own account is already included in the group.",
+                        409,
                     )
                 if email in seen_emails:
                     raise NativeEventError(
