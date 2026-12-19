@@ -1045,6 +1045,79 @@ class _FakeObjectStorage:
 
 
 
+
+
+def test_kyc_presign_creates_private_staging_media_record(
+    app, authenticated_client, test_user, monkeypatch
+):
+    """KYC direct uploads start private and use a non-public staging namespace."""
+    from app.media.models import Media
+    from app.media.utils.quota_manager import QuotaManager
+
+    class PresignStorage:
+        def create_presigned_upload(self, storage_key, content_type, expires_in=900):
+            return {
+                "url": "https://object.example.test/presigned",
+                "method": "POST",
+                "fields": {"acl": "private"},
+                "headers": {},
+                "storage_key": storage_key,
+                "content_type": content_type,
+                "expires_in": expires_in,
+            }
+
+    monkeypatch.setattr(
+        "app.media.storage.get_storage_backend",
+        lambda: PresignStorage(),
+    )
+    monkeypatch.setattr(
+        QuotaManager,
+        "enforce_quota",
+        classmethod(lambda cls, *_args, **_kwargs: None),
+    )
+
+    response = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": test_user.public_id,
+            "filename": "identity-document.pdf",
+            "content_type": "application/pdf",
+            "total_size": 1024,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert "/staging/" in body["storage_key"]
+    assert body["fields"]["acl"] == "private"
+    with app.app_context():
+        media = Media.query.filter_by(public_id=body["media_id"]).one()
+        assert media.status == "uploading"
+        assert media.is_public is False
+        assert media.storage_key == body["storage_key"]
+
+
+def test_local_file_route_never_serves_presigned_staging_keys(
+    app, local_backend, test_user
+):
+    """A staged upload remains unavailable through the local file-serving route."""
+    backend, _media_root = local_backend
+    with app.app_context():
+        from app.config import get_config
+        public_module = next(
+            name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
+            if config.get("is_public", False)
+        )
+        staging_key = (
+            f"{public_module}/{uuid.UUID(test_user.public_id).hex}/staging/"
+            "unscanned-upload.pdf"
+        )
+        backend.save(io.BytesIO(b"unscanned"), staging_key, "application/pdf")
+
+    response = app.test_client().get(f"/api/media/files/{staging_key}")
+    assert response.status_code == 404
+
+
 def test_presigned_upload_confirmation_is_limited_to_original_uploader(
     app, client, test_user, test_admin, monkeypatch
 ):
