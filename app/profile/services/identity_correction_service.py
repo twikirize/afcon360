@@ -142,9 +142,20 @@ def _validate_media_evidence(profile: UserProfile, evidence: list[dict] | None) 
             entity_id=str(target_public_id),
             is_deleted=False,
         ).first()
-        if media is None or not getattr(media, "storage_key", None):
+        storage_key = str(getattr(media, "storage_key", "") or "")
+        expected_prefix = f"kyc/{uuid.UUID(str(target_public_id)).hex}/raw/"
+        media_status = str(getattr(media, "status", "") or "").lower()
+        if (
+            media is None
+            or not storage_key
+            or getattr(media, "is_public", True) is not False
+            or media_status not in {"pending", "processing", "ready"}
+            or not storage_key.startswith(expected_prefix)
+            or "/staging/" in storage_key
+        ):
             raise ValueError(
-                "A supporting document is not stored against the affected user's private KYC record."
+                "Supporting evidence must be a private, scanned KYC object stored "
+                "against the affected account and ready for review."
             )
         validated.append({
             "media_id": media.public_id,
