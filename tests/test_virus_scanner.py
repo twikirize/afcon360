@@ -286,6 +286,43 @@ class TestVirusScannerExtensionSanitization:
         assert suffixes == [".pdf"]
 
 
+
+    def test_scan_supports_non_seekable_object_storage_stream(self, monkeypatch, tmp_path):
+        """S3/OCI response bodies without seek() can still be scanned."""
+        import io
+
+        payload = b"private object-storage upload stream"
+
+        class NonSeekableStream:
+            def __init__(self, value):
+                self._stream = io.BytesIO(value)
+
+            def read(self, size=-1):
+                return self._stream.read(size)
+
+        observed = []
+
+        def scan_path(path):
+            observed.append(open(path, "rb").read())
+            return True, ""
+
+        monkeypatch.setattr(
+            VirusScanner,
+            "is_clamav_daemon_responding",
+            classmethod(lambda cls: True),
+        )
+        monkeypatch.setattr(
+            VirusScanner,
+            "scan_with_clamav",
+            classmethod(lambda cls, path: scan_path(path)),
+        )
+
+        result = VirusScanner.scan(NonSeekableStream(payload), "private-evidence.pdf")
+
+        assert result == (True, "")
+        assert observed == [payload]
+
+
 class TestVirusScannerEICAR:
     """Tests for EICAR test file detection (via ClamAV, not signatures)."""
 
