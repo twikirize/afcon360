@@ -360,6 +360,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 await loadRegistrations();
               } catch (e) {
                 if (activeOwnerRef.current === ownerPublicId) {
+                  await loadRegistrations();
                   setError(serviceErrorMessage(e, "ticket cancellation"));
                 }
               } finally {
@@ -519,7 +520,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       // readiness are based on the authoritative registration response.
       await loadRegistrations();
     } catch (e) {
-      if (activeOwnerRef.current === ownerPublicId) setError(serviceErrorMessage(e, "Events"));
+      if (activeOwnerRef.current === ownerPublicId) {
+        // A network timeout may follow a successful server-side registration.
+        // Re-read history before presenting the error so the attendee is not
+        // asked to repeat a registration that already exists.
+        await loadRegistrations();
+        setError(serviceErrorMessage(e, "Events"));
+      }
     } finally {
       if (activeOwnerRef.current === ownerPublicId) setBusy(false);
     }
