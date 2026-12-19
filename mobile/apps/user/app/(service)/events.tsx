@@ -23,8 +23,6 @@ import {
 import { eventClient } from "../../src/services/api";
 import { serviceErrorMessage } from "../../src/services/service-errors";
 import { TicketPurchase } from "../../src/components/events/TicketPurchase";
-import type { WalletAccount } from "@afcon360/mobile-core";
-import { walletClient } from "../../src/services/api";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { userOfflineRepository } from "../../src/offline/repositories";
 
@@ -97,7 +95,6 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
-  const [walletAccount, setWalletAccount] = useState<WalletAccount | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
   const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
   const [groupBookingId, setGroupBookingId] = useState<string | null>(null);
@@ -220,23 +217,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
   }, [user?.public_id, isOffline]);
 
-  const loadWalletAccount = useCallback(async () => {
-    if (!user?.public_id) { setWalletAccount(null); return; }
-    try {
-      const summary = await walletClient.getSummary();
-      const account = summary.accounts?.[0] ?? null;
-      setWalletAccount(account);
-    } catch {
-      setWalletAccount(null);
-    }
-  }, [user?.public_id]);
+
 
   useEffect(() => {
     setQuery(routeQuery);
     void loadEvents(routeQuery, "", "", "", 0);
     void loadRegistrations();
-    void loadWalletAccount();
-  }, [routeQuery, loadEvents, loadRegistrations, loadWalletAccount]);
+  }, [routeQuery, loadEvents, loadRegistrations]);
 
   useEffect(() => {
     const currentOwner = user?.public_id ?? null;
@@ -798,14 +785,7 @@ If you do not already have a ticket for this event, your registration will be in
         <TicketPurchase
           event={selectedEvent}
           ticket={purchaseTicket}
-          selectedAccount={walletAccount ?? undefined}
-          busy={busy}
           onClose={() => setPurchaseTicket(null)}
-          onPurchase={(ticket) => {
-            setPurchaseTicket(null);
-            register(ticket);
-          }}
-          onSetBusy={setBusy}
         />
       )}
 
