@@ -159,6 +159,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     const isCurrentRequest = () => registrationsRequestId.current === requestId;
 
     setRegistrationsLoading(true);
+    setRegistrationsLoadingMore(false);
     setRegistrationsOwner(user.public_id);
     setRegistrations([]);
     setRegistrationsHasMore(false);
@@ -242,22 +243,28 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
   const loadMoreRegistrations = async () => {
     if (!user?.public_id || !registrationsLive || !registrationsHasMore || registrationsLoadingMore || isOffline) return;
+    const ownerPublicId = user.public_id;
+    const requestId = registrationsRequestId.current;
+    const isCurrentRequest = () =>
+      requestId === registrationsRequestId.current &&
+      activeOwnerRef.current === ownerPublicId;
     setRegistrationsLoadingMore(true);
     setRegistrationsError(null);
     try {
       const offset = registrations.length;
-      const requestId = registrationsRequestId.current;
       const result = await eventClient.listRegistrations(30, offset);
-      if (requestId !== registrationsRequestId.current) return;
+      if (!isCurrentRequest()) return;
       setRegistrations(current => [
         ...current,
         ...(result.items ?? []).filter(item => !current.some(existing => existing.registration_reference === item.registration_reference)),
       ]);
       setRegistrationsHasMore(Boolean(result.has_more));
     } catch (e) {
-      setRegistrationsError(serviceErrorMessage(e, "Events"));
+      if (isCurrentRequest()) {
+        setRegistrationsError(serviceErrorMessage(e, "Events"));
+      }
     } finally {
-      setRegistrationsLoadingMore(false);
+      if (isCurrentRequest()) setRegistrationsLoadingMore(false);
     }
   };
 
