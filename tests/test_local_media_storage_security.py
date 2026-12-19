@@ -659,6 +659,22 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
 
 
 
+
+
+def test_local_file_route_rejects_unknown_media_module(app, local_backend):
+    """A namespace absent from MEDIA_MODULE_CONFIG cannot fall through as public."""
+    backend, _media_root = local_backend
+    storage_key = f"unregistered/{uuid.uuid4().hex}/raw/probe.txt"
+    backend.save(
+        io.BytesIO(b"must not be served"),
+        storage_key,
+        "text/plain",
+    )
+
+    response = app.test_client().get(f"/api/media/files/{storage_key}")
+    assert response.status_code == 404
+
+
 def test_local_file_route_path_boundary_rejects_parent_traversal(app):
     from app.media.routes import _safe_local_media_storage_key
 
