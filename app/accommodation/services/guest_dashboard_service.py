@@ -60,6 +60,7 @@ class GuestDashboardService:
                     AccommodationBooking.guest_user_id == user_id,
                     AccommodationBooking.primary_guest_id == user_id,
                     AccommodationBooking.booked_by_user_id == user_id,
+                    AccommodationBooking.booking_owner_id == user_id,
                 ),
                 AccommodationBooking.is_deleted == False,  # noqa: E712
             )
