@@ -690,6 +690,7 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
         captured.update(kwargs)
         return {
             "group_booking_id": "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1",
+            "include_booker": False,
             "registrations": [
                 {"registration_reference": "ER-GROUP-001"},
                 {"registration_reference": "ER-GROUP-002"},
@@ -720,6 +721,7 @@ def test_native_free_group_registration_passes_authenticated_owner_and_attendees
     assert captured["ticket_token"] == "signed-free-ticket-910"
     assert captured["group_attendees"] == attendees
     assert captured["group_booking_id"] == "a7fcdabc-8a3c-4c0e-9a8d-9d3e91a0c0e1"
+    assert captured["include_booker"] is False
     assert captured["include_booker"] is False
     assert response.get_json()["data"]["booker_registered"] is True
 
