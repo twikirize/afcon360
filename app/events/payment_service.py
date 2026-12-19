@@ -550,7 +550,10 @@ class EventPaymentService:
                 )
                 db.session.commit()
                 reserved_result = existing_native_result(reserved)
-                if reserved_result is not None:
+                if (
+                    reserved_result is not None
+                    and reserved_result.get("code") != "purchase_pending"
+                ):
                     return reserved_result
 
             balance = wallet_service.ledger_repo.get_balance(account.id, currency)
