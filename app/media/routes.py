@@ -968,8 +968,13 @@ def presign(module: str):
         return jsonify({'error': f"Unknown module: {module}"}), 400
 
     max_size = module_config.get('max_size', 20 * 1024 * 1024)
+    if total_size <= 0:
+        return jsonify({'error': 'File size must be greater than zero.'}), 400
     if total_size > max_size:
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
+    allowed_types = module_config.get('allowed_types', [])
+    if content_type not in allowed_types:
+        return jsonify({'error': 'This file type is not allowed for this media module.'}), 400
 
     try:
         from app.media.utils.quota_manager import QuotaManager
