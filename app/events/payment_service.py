@@ -468,7 +468,7 @@ class EventPaymentService:
                     "error": "A purchase payload fingerprint is required for native payment retries.",
                 }
 
-            def existing_native_result(transaction):
+            def existing_native_result(transaction, *, retry_pending=False):
                 if transaction is None or not wallet_client_request_id:
                     return None
                 metadata = transaction.tx_metadata or {}
@@ -498,6 +498,8 @@ class EventPaymentService:
                         "already_processed": True,
                     }
                 if transaction_status == "pending":
+                    if retry_pending:
+                        return None
                     return {
                         "success": False,
                         "code": "purchase_pending",
@@ -517,7 +519,7 @@ class EventPaymentService:
 
             if wallet_client_request_id:
                 existing = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
-                reused = existing_native_result(existing)
+                reused = existing_native_result(existing, retry_pending=True)
                 if reused is not None:
                     return reused
 
@@ -549,11 +551,8 @@ class EventPaymentService:
                     metadata=wallet_metadata,
                 )
                 db.session.commit()
-                reserved_result = existing_native_result(reserved)
-                if (
-                    reserved_result is not None
-                    and reserved_result.get("code") != "purchase_pending"
-                ):
+                reserved_result = existing_native_result(reserved, retry_pending=True)
+                if reserved_result is not None:
                     return reserved_result
 
             balance = wallet_service.ledger_repo.get_balance(account.id, currency)
@@ -601,6 +600,15 @@ class EventPaymentService:
             # have resolved any concurrent request using the same intent.
             if wallet_client_request_id:
                 existing_after = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
+                if (
+                    existing_after is not None
+                    and str(getattr(existing_after.status, "value", existing_after.status)).lower() == "pending"
+                    and debit_result.get("status") != "success"
+                ):
+                    from app.wallet.models.transaction import TransactionStatus
+                    existing_after.status = TransactionStatus.FAILED
+                    db.session.commit()
+                    existing_after = wallet_service.tx_repo.get_by_client_request_id(client_request_id)
                 reused_after = existing_native_result(existing_after)
                 if reused_after is not None:
                     if reused_after.get("success"):
