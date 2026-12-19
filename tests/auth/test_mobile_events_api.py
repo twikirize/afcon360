@@ -422,7 +422,7 @@ def test_native_free_group_registration_rejects_non_list_attendees(client, monke
 
 
 def test_native_free_group_registration_reuses_existing_group_reference_without_duplicates(monkeypatch):
-    from app.events.models import EventRegistration
+    from app.events.models import Event, EventRegistration
     from app.events.native_event_service import NativeEventService
     from app.events.payment_service import EventPaymentService
     from app.events.services import EventService
@@ -430,6 +430,18 @@ def test_native_free_group_registration_reuses_existing_group_reference_without_
     user = SimpleNamespace(id=914, public_id="native-event-user-914", email="booker914@example.test")
     event = SimpleNamespace(id=9140, public_id="event-public-914")
     ticket = SimpleNamespace(id=9141, price=Decimal("0"))
+
+    class FakeEventLockQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return event
+
+    monkeypatch.setattr(Event, "query", FakeEventLockQuery())
 
     monkeypatch.setattr(
         NativeEventService,
@@ -563,7 +575,7 @@ def test_native_free_group_registration_rejects_booker_email_as_guest(monkeypatc
 
 
 def test_native_free_group_registration_adds_guests_when_booker_already_has_ticket(monkeypatch):
-    from app.events.models import EventRegistration
+    from app.events.models import Event, EventRegistration
     from app.events.native_event_service import NativeEventService
     from app.events.payment_service import EventPaymentService
     from app.events.services import EventService
@@ -572,6 +584,18 @@ def test_native_free_group_registration_adds_guests_when_booker_already_has_tick
     event = SimpleNamespace(id=9160, public_id="event-public-916")
     ticket = SimpleNamespace(id=9161, price=Decimal("0"))
     existing_primary = SimpleNamespace(event_id=event.id, user_id=user.id, registration_ref="ER-EXISTING-916")
+
+    class FakeEventLockQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return event
+
+    monkeypatch.setattr(Event, "query", FakeEventLockQuery())
 
     monkeypatch.setattr(NativeEventService, "_get_public_event", classmethod(lambda cls, _public_id: event))
     monkeypatch.setattr(NativeEventService, "_load_ticket_token", classmethod(lambda cls, _event, _token: ticket))
