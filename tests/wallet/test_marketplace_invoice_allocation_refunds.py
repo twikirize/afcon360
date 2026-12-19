@@ -67,3 +67,29 @@ def test_invoice_status_becomes_refunded_when_all_collected_funds_are_refunded()
     MarketplaceInvoiceService.update_invoice_status_from_allocations(invoice)
 
     assert invoice.status == "refunded"
+
+
+def test_invoice_status_returns_paid_after_refund_is_fully_recollected():
+    invoice = SimpleNamespace(
+        amount=Decimal("100.00"),
+        status="partially_refunded",
+        paid_at=None,
+        allocations=[
+            SimpleNamespace(
+                amount=Decimal("100.00"),
+                allocation_metadata={"type": "payment"},
+            ),
+            SimpleNamespace(
+                amount=Decimal("25.00"),
+                allocation_metadata={"type": "refund"},
+            ),
+            SimpleNamespace(
+                amount=Decimal("25.00"),
+                allocation_metadata={"type": "payment"},
+            ),
+        ],
+    )
+
+    MarketplaceInvoiceService.update_invoice_status_from_allocations(invoice)
+
+    assert invoice.status == "paid"
