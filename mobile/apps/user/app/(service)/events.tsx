@@ -101,6 +101,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const groupOwnerRef = useRef<string | null>(user?.public_id ?? null);
   const registrationsRequestId = useRef(0);
   const accessPassRequestId = useRef(0);
+  const activeOwnerRef = useRef<string | null>(user?.public_id ?? null);
+  activeOwnerRef.current = user?.public_id ?? null;
 
   const loadEvents = useCallback(async (
     search: string,
@@ -232,6 +234,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupTicket(null);
       setGroupAttendees([]);
       setGroupBookingId(null);
+      setBusy(false);
+      setPurchaseTicket(null);
     }
   }, [user?.public_id]);
 
@@ -260,6 +264,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setBusy(true);
     setError(null);
     setNotice(null);
+    setGroupTicket(null);
+    setGroupAttendees([]);
+    setGroupBookingId(null);
     setSelectedEvent(null);
     try {
       const detail = await eventClient.getEvent(event.public_id);
@@ -328,19 +335,33 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           style: "destructive",
           onPress: () => {
             void (async () => {
+              const ownerPublicId = user?.public_id ?? null;
+              const requestId = registrationsRequestId.current;
+              if (!ownerPublicId) return;
               setBusy(true);
               setError(null);
               setNotice(null);
               try {
                 const result = await eventClient.cancelRegistration(ticket.registration_reference);
+                if (
+                  requestId !== registrationsRequestId.current ||
+                  activeOwnerRef.current !== ownerPublicId
+                ) return;
                 setNotice(result.message);
                 setAccessPass(null);
                 setVisibleTicket(null);
+                setBusy(false);
                 await loadRegistrations();
               } catch (e) {
-                setError(serviceErrorMessage(e, "ticket cancellation"));
+                if (
+                  requestId === registrationsRequestId.current &&
+                  activeOwnerRef.current === ownerPublicId
+                ) setError(serviceErrorMessage(e, "ticket cancellation"));
               } finally {
-                setBusy(false);
+                if (
+                  requestId === registrationsRequestId.current &&
+                  activeOwnerRef.current === ownerPublicId
+                ) setBusy(false);
               }
             })();
           },
@@ -377,6 +398,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
     if (!selectedEvent || !groupTicket || !groupBookingId) return;
 
+    const ownerPublicId = user.public_id;
+    const requestId = registrationsRequestId.current;
     const attendees = groupAttendees.map(attendee => ({
       name: attendee.name.trim(),
       email: attendee.email.trim().toLowerCase(),
@@ -406,6 +429,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         groupTicket.ticket_token,
         { attendees, groupBookingId }
       );
+      if (
+        requestId !== registrationsRequestId.current ||
+        activeOwnerRef.current !== ownerPublicId
+      ) return;
       const registrations = "registrations" in result ? result.registrations : [result];
       if (!registrations.length) {
         throw new Error("AFCON360 could not verify the group ticket registrations.");
@@ -421,11 +448,19 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupBookingId(null);
       await loadRegistrations();
     } catch (e) {
-      setError(serviceErrorMessage(e, "group registration"));
-      // Keep the group reference and entered guests so a retry reuses the
-      // exact same free-registration intent.
+      if (
+        requestId === registrationsRequestId.current &&
+        activeOwnerRef.current === ownerPublicId
+      ) {
+        setError(serviceErrorMessage(e, "group registration"));
+      }
+      // Keep the group reference and entered guests after an ordinary network
+      // failure so a retry reuses the exact same free-registration intent.
     } finally {
-      setBusy(false);
+      if (
+        requestId === registrationsRequestId.current &&
+        activeOwnerRef.current === ownerPublicId
+      ) setBusy(false);
     }
   };
 
@@ -444,6 +479,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       return;
     }
 
+    const ownerPublicId = user.public_id;
+    const requestId = registrationsRequestId.current;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -452,6 +489,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         selectedEvent.public_id,
         ticket.ticket_token
       );
+      if (
+        requestId !== registrationsRequestId.current ||
+        activeOwnerRef.current !== ownerPublicId
+      ) return;
       if ("registrations" in result) {
         setNotice(`Your group registration is confirmed. ${result.registrations.length} tickets are registered.`);
       } else {
@@ -462,9 +503,15 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       // readiness are based on the authoritative registration response.
       await loadRegistrations();
     } catch (e) {
-      setError(serviceErrorMessage(e, "Events"));
+      if (
+        requestId === registrationsRequestId.current &&
+        activeOwnerRef.current === ownerPublicId
+      ) setError(serviceErrorMessage(e, "Events"));
     } finally {
-      setBusy(false);
+      if (
+        requestId === registrationsRequestId.current &&
+        activeOwnerRef.current === ownerPublicId
+      ) setBusy(false);
     }
   };
 
@@ -695,7 +742,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 {canRegister ? (
                   <>
                     <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
-                    <ActionButton label="Register yourself and a group" disabled={busy} onPress={() => beginGroupRegistration(ticket)} />
+                    <ActionButton label="Register a group" disabled={busy} onPress={() => beginGroupRegistration(ticket)} />
                   </>
                 ) : !isFree ? (
                   <ActionButton label={busy ? "Loading…" : "Purchase ticket"} disabled={busy} onPress={() => void register(ticket)} />
@@ -710,7 +757,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
       {groupTicket && selectedEvent ? (
         <Panel>
-          <SectionTitle>Register yourself and a group</SectionTitle>
+          <SectionTitle>Register a group</SectionTitle>
           <Text style={{ color: palette.muted, lineHeight: 20 }}>
 If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only.
           </Text>
