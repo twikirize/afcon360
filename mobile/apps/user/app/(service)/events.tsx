@@ -520,6 +520,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
             <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
+            <StatusPill tone={ticket.event_phase === "upcoming" || ticket.event_phase === "in_progress" ? "green" : "gold"}>
+              {String(ticket.event_phase ?? "unknown").replace(/_/g, " ")}
+            </StatusPill>
           </View>
           {ticket.status === "confirmed" ? (
             <ActionButton
