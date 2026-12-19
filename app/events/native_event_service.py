@@ -222,6 +222,7 @@ class NativeEventService:
         group_attendees=None,
         group_booking_id=None,
         group_label=None,
+        include_booker=None,
     ):
         event = cls._get_public_event(event_public_id)
         ticket = cls._load_ticket_token(event, ticket_token)
@@ -251,12 +252,18 @@ class NativeEventService:
         normalized_attendees = []
         group_id = None
         normalized_group_label = None
-        max_additional_attendees = max(0, int(MAX_INLINE_GROUP_SIZE) - 1)
+        max_group_attendees = max(1, int(MAX_INLINE_GROUP_SIZE))
+        if include_booker is not None and not isinstance(include_booker, bool):
+            raise NativeEventError(
+                "invalid_booker_attendance",
+                "Booker attendance must be a boolean when supplied.",
+                400,
+            )
         if attendees:
-            if not isinstance(attendees, list) or len(attendees) > max_additional_attendees:
+            if not isinstance(attendees, list) or len(attendees) > max_group_attendees:
                 raise NativeEventError(
                     "invalid_group_attendees",
-                    f"A group can include up to {max_additional_attendees} additional attendees plus you.",
+                    f"A booking can include up to {max_group_attendees} guest attendees.",
                     400,
                 )
             try:
@@ -392,6 +399,7 @@ class NativeEventService:
                 same_request = (
                     len(existing_group) == expected_count
                     and existing_guests == expected_guests
+                    and (include_booker is None or booker_in_group is include_booker)
                     and all(
                         row.ticket_type_id == int(ticket.id)
                         and row.status == "confirmed"
@@ -416,7 +424,24 @@ class NativeEventService:
                 event_id=event.id,
                 user_id=int(user.id),
             ).first()
-            create_primary_for_payer = existing_primary is None
+            create_primary_for_payer = (
+                existing_primary is None
+                if include_booker is None
+                else include_booker
+            )
+            if create_primary_for_payer and existing_primary is not None:
+                raise NativeEventError(
+                    "booker_already_registered",
+                    "You already have a ticket for this event and cannot register yourself twice.",
+                    409,
+                )
+            total_attendees = len(normalized_attendees) + (1 if create_primary_for_payer else 0)
+            if total_attendees > int(MAX_INLINE_GROUP_SIZE):
+                raise NativeEventError(
+                    "group_too_large",
+                    f"A booking can include up to {int(MAX_INLINE_GROUP_SIZE)} total attendees.",
+                    400,
+                )
 
             result = EventPaymentService().process_ticket_purchase(
                 user_id=int(user.id),
