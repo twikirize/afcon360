@@ -82,6 +82,8 @@ export type NativeEventAttendeeInput = {
   email: string;
   phone?: string;
   nationality?: string;
+  id_type?: "passport" | "national_id" | "drivers_license";
+  id_number?: string;
 };
 
 export type NativeEventGroupRegistration = {
