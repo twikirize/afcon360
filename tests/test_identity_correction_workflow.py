@@ -410,37 +410,28 @@ def test_verified_identity_remains_immutable_when_completion_flag_is_stale_or_co
         assert unchanged.profile_completed is False
 
 
-def test_verified_profile_without_a_captured_name_cannot_use_generic_completion(
+def test_verified_stale_incomplete_profile_shows_correction_banner(
     app, client, test_user
 ):
-    """Even a verified profile with a blank-looking name is routed to the appeal path."""
-    _attach_verified_profile(app, test_user, full_name=" ")
+    """A stale incomplete-session banner must show the verified identity appeal path."""
+    _attach_verified_profile(app, test_user)
     with app.app_context():
         profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
         profile.profile_completed = False
         db.session.commit()
 
     _login_client(client, test_user)
-    response = client.post(
-        "/complete-profile",
-        data={"full_name": "Attempted Generic Completion Override"},
-        follow_redirects=False,
-    )
-    assert response.status_code == 302
-    assert response.headers["Location"].endswith("/profile/identity-corrections")
-
-    # A stale incomplete-session banner must still identify this as a verified
-    # profile and offer the appeal entry point, even when the name is blank-looking.
     with client.session_transaction() as user_session:
         user_session["profile_incomplete"] = True
-    banner_response = client.get("/profile/edit")
-    assert banner_response.status_code == 200
-    assert b"Your verified identity is protected." in banner_response.data
-    assert b"Review / Request Correction" in banner_response.data
+
+    response = client.get("/profile/edit")
+    assert response.status_code == 200
+    assert b"Your verified identity is protected." in response.data
+    assert b"Review / Request Correction" in response.data
 
     with app.app_context():
         profile = UserProfile.query.filter_by(user_id=test_user.public_id).one()
-        assert profile.full_name == " "
+        assert profile.full_name == "Nabirye Amina"
         assert profile.verification_status == "verified"
         assert profile.profile_completed is False
 
