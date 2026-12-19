@@ -40,6 +40,43 @@ def _attach_verified_profile(app, user, *, full_name="Nabirye Amina", dob=date(1
         return attached_user.public_id, profile.id, evidence_reference
 
 
+
+
+def test_unverified_customer_can_complete_profile_before_verification(
+    app, client, test_user
+):
+    """The generic profile-completion flow remains available to unverified users."""
+    with app.app_context():
+        user = db.session.merge(test_user)
+        profile = UserProfile(
+            user_id=user.public_id,
+            full_name="Pending Original Name",
+            verification_status="pending",
+            profile_completed=False,
+        )
+        db.session.add(profile)
+        db.session.commit()
+        profile_id = profile.id
+
+    _login_client(client, test_user)
+    response = client.post(
+        "/complete-profile",
+        data={
+            "full_name": "Updated Pending Name",
+            "phone_number": "+256700000123",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 302
+
+    with app.app_context():
+        updated = db.session.get(UserProfile, profile_id)
+        assert updated.full_name == "Updated Pending Name"
+        assert updated.phone_number == "+256700000123"
+        assert updated.profile_completed is True
+        assert updated.verification_status == "pending"
+
+
 def test_verified_customer_can_open_a_multi_field_correction_case(app, authenticated_client, test_user):
     _, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
 
