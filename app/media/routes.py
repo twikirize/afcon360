@@ -1008,6 +1008,11 @@ def confirm_upload(media_public_id: str):
         }), 503
 
     if not is_clean:
+        current_app.logger.warning(
+            "Direct-upload malware scan rejected media %s: %s",
+            media.public_id,
+            threat or "Unknown threat",
+        )
         media.status = 'failed'
         media.error_message = 'File rejected by security scanning.'
         media.failed_at = datetime.now(timezone.utc)
