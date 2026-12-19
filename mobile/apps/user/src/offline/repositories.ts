@@ -120,7 +120,11 @@ export const userOfflineRepository = {
     // The Home summary is read-only. Do not cache ticket QR payloads.
     const summary: NativeEventRegistrationList = {
       ...response,
-      items: (response.items ?? []).map(item => ({ ...item, qr_code: "" })),
+      items: (response.items ?? []).map(item => {
+        // Strip a legacy QR field even if an older server still includes it.
+        const { qr_code: _legacyQr, ...safeItem } = item as typeof item & { qr_code?: string };
+        return safeItem;
+      }),
     };
     await saveBestEffort(
       await scopeFor(userPublicId),
