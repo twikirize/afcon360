@@ -156,6 +156,29 @@ def test_native_event_ticket_history_is_scoped_to_bearer_user(client, monkeypatc
     assert captured["owner"] is user
     assert captured["limit"] == 5
     assert captured["offset"] == 10
+    assert "no-store" in response.headers["Cache-Control"]
+    assert response.headers["Vary"] == "Authorization"
+
+
+def test_native_event_ticket_detail_is_private_and_not_cacheable(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+
+    user = SimpleNamespace(id=916, public_id="native-event-user-916")
+    _authenticated_mobile_user(monkeypatch, user)
+    monkeypatch.setattr(
+        NativeEventService,
+        "get_registration",
+        lambda _owner, reference: {"registration_reference": reference, "status": "confirmed"},
+    )
+
+    response = client.get(
+        "/api/mobile/v1/events/registrations/ER-PRIVATE-916",
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    assert response.headers["Vary"] == "Authorization"
 
 
 def test_native_event_ticket_detail_hides_other_users_registrations(client, monkeypatch):
