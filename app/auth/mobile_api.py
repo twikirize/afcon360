@@ -2976,7 +2976,10 @@ def mobile_event_registrations():
             limit=request.args.get("limit", 20, type=int),
             offset=request.args.get("offset", 0, type=int),
         )
-        return jsonify({"success": True, "data": result}), 200
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
     except Exception:
         db.session.rollback()
         logger.exception("Native event ticket history failed")
@@ -3031,7 +3034,10 @@ def mobile_event_registration(registration_reference):
     from app.events.native_event_service import NativeEventError, NativeEventService
     try:
         result = NativeEventService.get_registration(_native_events_user(), registration_reference)
-        return jsonify({"success": True, "data": result}), 200
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
     except NativeEventError as exc:
         return _error(exc.code, exc.message, exc.status_code)
     except Exception:
