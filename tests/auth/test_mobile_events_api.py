@@ -1510,7 +1510,7 @@ def test_native_paid_purchase_status_accepts_expired_signed_selection_for_reconc
     from app.events import native_event_service
     from app.events.models import Event, EventRegistration, TicketType
     from app.events.native_event_service import NativeEventService
-    from app.wallet import services as wallet_services
+    from app.wallet.services import wallet_service as wallet_service_module
 
     owner = SimpleNamespace(id=970, public_id="native-paid-owner-970")
     event = SimpleNamespace(
@@ -1586,7 +1586,7 @@ def test_native_paid_purchase_status_accepts_expired_signed_selection_for_reconc
             "audit_transaction_id": "TKT-STATUS-970",
         }),
     )
-    monkeypatch.setattr(wallet_services.wallet_service, "WalletService", FakeWallet, raising=False)
+    monkeypatch.setattr(wallet_service_module, "WalletService", FakeWallet)
 
     result = NativeEventService.get_paid_ticket_purchase_status(
         owner,
