@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import * as Crypto from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Image, Pressable, Text, TextInput, View } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
@@ -13,6 +14,7 @@ import {
 import { ServiceHeroAccent } from "../../src/components/ServiceHeroAccent";
 import {
   NativeEventAccessPass,
+  NativeEventAttendeeInput,
   NativeEventDetail,
   NativeEventRegistration,
   NativeEventSummary,
@@ -95,6 +97,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [notice, setNotice] = useState<string | null>(null);
   const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
   const [walletAccount, setWalletAccount] = useState<WalletAccount | null>(null);
+  const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
+  const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
+  const [groupBookingId, setGroupBookingId] = useState<string | null>(null);
+  const groupOwnerRef = useRef<string | null>(user?.public_id ?? null);
   const registrationsRequestId = useRef(0);
   const accessPassRequestId = useRef(0);
 
@@ -231,6 +237,16 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     void loadWalletAccount();
   }, [routeQuery, loadEvents, loadRegistrations, loadWalletAccount]);
 
+  useEffect(() => {
+    const currentOwner = user?.public_id ?? null;
+    if (groupOwnerRef.current !== currentOwner) {
+      groupOwnerRef.current = currentOwner;
+      setGroupTicket(null);
+      setGroupAttendees([]);
+      setGroupBookingId(null);
+    }
+  }, [user?.public_id]);
+
   const loadMoreRegistrations = async () => {
     if (!user?.public_id || !registrationsLive || !registrationsHasMore || registrationsLoadingMore || isOffline) return;
     setRegistrationsLoadingMore(true);
@@ -345,6 +361,83 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     );
   };
 
+  const beginGroupRegistration = (ticket: NativeEventTicketType) => {
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    setError(null);
+    setGroupTicket(ticket);
+    setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
+    setGroupBookingId(Crypto.randomUUID());
+  };
+
+  const updateGroupAttendee = (
+    index: number,
+    field: keyof NativeEventAttendeeInput,
+    value: string
+  ) => {
+    setGroupAttendees(current => current.map((attendee, currentIndex) =>
+      currentIndex === index ? { ...attendee, [field]: value } : attendee
+    ));
+  };
+
+  const submitGroupRegistration = async () => {
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    if (!selectedEvent || !groupTicket || !groupBookingId) return;
+
+    const attendees = groupAttendees.map(attendee => ({
+      name: attendee.name.trim(),
+      email: attendee.email.trim().toLowerCase(),
+      phone: attendee.phone?.trim() || "",
+      nationality: attendee.nationality?.trim() || "",
+    }));
+    if (
+      attendees.length < 1 ||
+      attendees.length > 24 ||
+      attendees.some(attendee => !attendee.name || !attendee.email)
+    ) {
+      setError("Enter a name and email address for every additional attendee. A group can contain up to 24 guests plus you.");
+      return;
+    }
+    const emails = attendees.map(attendee => attendee.email);
+    if (new Set(emails).size !== emails.length) {
+      setError("Each additional attendee must use a different email address.");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await eventClient.registerFreeTicket(
+        selectedEvent.public_id,
+        groupTicket.ticket_token,
+        { attendees, groupBookingId }
+      );
+      const registrations = "registrations" in result ? result.registrations : [result];
+      if (!registrations.length) {
+        throw new Error("AFCON360 could not verify the group ticket registrations.");
+      }
+      setNotice(
+        `Your group registration is confirmed. ${registrations.length} tickets are registered under your account.`
+      );
+      setGroupTicket(null);
+      setGroupAttendees([]);
+      setGroupBookingId(null);
+      await loadRegistrations();
+    } catch (e) {
+      setError(serviceErrorMessage(e, "group registration"));
+      // Keep the group reference and entered guests so a retry reuses the
+      // exact same free-registration intent.
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const register = async (ticket: NativeEventTicketType) => {
     if (!selectedEvent) return;
     // templates/events/public/landing.html renders "Register Now" for every
@@ -361,12 +454,17 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setNotice(null);
     try {
       const result = await eventClient.registerFreeTicket(selectedEvent.public_id, ticket.ticket_token);
-      setNotice(`Your free ticket is confirmed. Reference: ${result.registration_reference}.`);
-      setVisibleTicket(result.registration_reference);
-      setRegistrations((current) => [
-        result,
-        ...current.filter((item) => item.registration_reference !== result.registration_reference),
-      ]);
+      if ("registrations" in result) {
+        setNotice(`Your group registration is confirmed. ${result.registrations.length} tickets are registered.`);
+        await loadRegistrations();
+      } else {
+        setNotice(`Your free ticket is confirmed. Reference: ${result.registration_reference}.`);
+        setVisibleTicket(result.registration_reference);
+        setRegistrations((current) => [
+          result,
+          ...current.filter((item) => item.registration_reference !== result.registration_reference),
+        ]);
+      }
     } catch (e) {
       setError(serviceErrorMessage(e, "Events"));
     } finally {
@@ -599,7 +697,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                   {ticket.is_available_now ? "Available now" : "Not currently available"}
                 </StatusPill>
                 {canRegister ? (
-                  <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy} onPress={() => void register(ticket)} />
+                  <>
+                    <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
+                    <ActionButton label="Register yourself and a group" disabled={busy} onPress={() => beginGroupRegistration(ticket)} />
+                  </>
                 ) : !isFree ? (
                   <ActionButton label={busy ? "Loading…" : "Purchase ticket"} disabled={busy} onPress={() => void register(ticket)} />
                 ) : null}
@@ -608,6 +709,84 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           }) : (
             <Text style={{ color: palette.muted }}>No ticket types are currently published for this event.</Text>
           )}
+        </Panel>
+      ) : null}
+
+      {groupTicket && selectedEvent ? (
+        <Panel>
+          <SectionTitle>Register yourself and a group</SectionTitle>
+          <Text style={{ color: palette.muted, lineHeight: 20 }}>
+            You will be registered as the booker and first attendee. Add up to 24 other people. Each guest needs a name and email address. This group flow is for free tickets only.
+          </Text>
+          <Text style={{ color: palette.ink, fontWeight: "800" }}>{groupTicket.name} · {selectedEvent.name}</Text>
+          {groupAttendees.map((attendee, index) => (
+            <View key={`group-attendee-${index}`} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 12, gap: 7 }}>
+              <Text style={{ color: palette.ink, fontWeight: "900" }}>Additional attendee {index + 1}</Text>
+              <TextInput
+                value={attendee.name}
+                onChangeText={value => updateGroupAttendee(index, "name", value)}
+                placeholder="Full name"
+                placeholderTextColor="#87938C"
+                autoCapitalize="words"
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <TextInput
+                value={attendee.email}
+                onChangeText={value => updateGroupAttendee(index, "email", value)}
+                placeholder="Email address"
+                placeholderTextColor="#87938C"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <TextInput
+                value={attendee.phone ?? ""}
+                onChangeText={value => updateGroupAttendee(index, "phone", value)}
+                placeholder="Phone (optional)"
+                placeholderTextColor="#87938C"
+                keyboardType="phone-pad"
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <TextInput
+                value={attendee.nationality ?? ""}
+                onChangeText={value => updateGroupAttendee(index, "nationality", value)}
+                placeholder="Nationality (optional)"
+                placeholderTextColor="#87938C"
+                autoCapitalize="words"
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              {groupAttendees.length > 1 ? (
+                <ActionButton
+                  label={`Remove attendee ${index + 1}`}
+                  disabled={busy}
+                  onPress={() => setGroupAttendees(current => current.filter((_, currentIndex) => currentIndex !== index))}
+                />
+              ) : null}
+            </View>
+          ))}
+          <ActionButton
+            label="Add another attendee"
+            disabled={busy || groupAttendees.length >= 24}
+            onPress={() => setGroupAttendees(current => [
+              ...current,
+              { name: "", email: "", phone: "", nationality: "" },
+            ])}
+          />
+          <ActionButton
+            label={busy ? "Registering group…" : `Confirm group registration · ${groupAttendees.length + 1} tickets`}
+            disabled={busy || groupAttendees.length < 1 || groupAttendees.some(item => !item.name.trim() || !item.email.trim())}
+            onPress={() => void submitGroupRegistration()}
+          />
+          <ActionButton
+            label="Cancel group setup"
+            disabled={busy}
+            onPress={() => {
+              setGroupTicket(null);
+              setGroupAttendees([]);
+              setGroupBookingId(null);
+            }}
+          />
         </Panel>
       ) : null}
 
