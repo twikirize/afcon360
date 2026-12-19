@@ -220,6 +220,48 @@ class EventPaymentService:
             if not payment_result.get("success"):
                 return payment_result
 
+            # A second concurrent native request can reach this point after
+            # the first request completed the Wallet debit but before its
+            # registration commit became visible. It must never reserve a
+            # second seat or create a second registration. Return the existing
+            # confirmed registration if it is already committed; otherwise
+            # expose reconciliation-required and let the first request finish.
+            if wallet_client_request_id and payment_result.get("already_processed"):
+                from app.events.models import EventRegistration
+
+                existing_rows = EventRegistration.query.filter_by(
+                    event_id=event_id,
+                    booked_by_user_id=int(user_id),
+                    group_booking_id=group_booking_id,
+                ).order_by(EventRegistration.group_index.asc()).all()
+                confirmed_rows = [
+                    row for row in existing_rows
+                    if int(row.ticket_type_id) == int(ticket_type_id)
+                    and str(row.status or "").lower() == "confirmed"
+                    and str(row.payment_status or "").lower() == "paid"
+                ]
+                if len(confirmed_rows) == expected_registrations:
+                    return {
+                        "success": True,
+                        "already_processed": True,
+                        "payment_reference": payment_result.get("payment_reference"),
+                        "audit_transaction_id": audit_transaction_id,
+                        "amount": float(total_price),
+                        "currency": str(event.currency or "USD").upper(),
+                        "registrations": [
+                            {"registration_ref": row.registration_ref}
+                            for row in confirmed_rows
+                        ],
+                    }
+                return {
+                    "success": False,
+                    "code": "purchase_reconciliation_required",
+                    "error": (
+                        "This purchase key already has a completed Wallet debit, "
+                        "but its ticket registration is not yet confirmed. Do not pay again."
+                    ),
+                }
+
             # Atomic capacity reservation BEFORE creating registrations so we
             # never oversell. Mirrors the reserve-then-pay invariant; on
             # exhaustion we compensate with a refund instead of leaving a seat
@@ -612,6 +654,14 @@ class EventPaymentService:
                 reused_after = existing_native_result(existing_after)
                 if reused_after is not None:
                     if reused_after.get("success"):
+                        # The post-debit lookup confirms that the durable
+                        # transaction is completed. Preserve WalletService's
+                        # own result to distinguish the first debit from a
+                        # concurrent/replayed request that found it already
+                        # completed before entering withdraw().
+                        reused_after["already_processed"] = bool(
+                            debit_result.get("already_processed")
+                        )
                         new_balance = wallet_service.ledger_repo.get_balance(account.id, currency)
                         AuditService.financial(
                             transaction_id=audit_transaction_id,
