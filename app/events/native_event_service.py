@@ -510,6 +510,29 @@ class NativeEventService:
         return cls._serialize_registration(registration)
 
     @staticmethod
+    def _event_phase(event):
+        """Classify an event using its own venue timezone, never the device clock."""
+        if event is None:
+            return "unknown"
+        status = str(getattr(getattr(event, "status", None), "value", getattr(event, "status", ""))).lower()
+        if status in {"cancelled", "suspended", "paused", "archived", "deleted"}:
+            return "cancelled"
+        if status == "completed":
+            return "past"
+        if not event.start_date:
+            return "undated"
+        try:
+            today = event.local_today()
+        except Exception:
+            return "unknown"
+        last_day = event.end_date or event.start_date
+        if today > last_day:
+            return "past"
+        if today >= event.start_date:
+            return "in_progress"
+        return "upcoming"
+
+    @staticmethod
     def _serialize_registration(registration, viewer_user_id=None):
         from app.events.services import EventService
 
@@ -548,6 +571,7 @@ class NativeEventService:
         return {
             "registration_reference": registration.registration_ref,
             "ticket_number": registration.ticket_number,
+            "event_phase": NativeEventService._event_phase(event),
             "event": {
                 "public_id": str(event.public_id) if event else None,
                 "name": event.name if event else None,
