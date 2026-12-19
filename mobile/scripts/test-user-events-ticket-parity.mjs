@@ -80,6 +80,9 @@ const checks = [
       !client.includes("purchaseTicket(") &&
       !client.includes("getPaidTicketPurchaseStatus") &&
       !client.includes("/purchase-status")],
+  ["Events screen cannot turn paid checkout responses into confirmed ticket history",
+    !screen.includes("onSetBusy={setBusy}") &&
+      !screen.includes("onPurchase={(registration)")],
   ["Native client exposes on-demand access-pass and cancellation requests",
     client.includes("/access-pass") && client.includes("/cancel")],
   ["Offline ticket history strips legacy QR credentials before persistence",
