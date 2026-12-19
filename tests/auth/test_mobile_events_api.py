@@ -1114,3 +1114,124 @@ def test_native_event_phase_uses_the_venue_local_calendar_day():
         end_date=date(2026, 12, 21),
         local_today=venue_today,
     )) == "cancelled"
+
+
+def test_native_access_pass_issues_qr_only_for_owner_confirmed_paid_registration_on_published_event(monkeypatch):
+    from datetime import date
+    from app.extensions import db
+    from app.events.constants import EventStatus
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventService
+    from app.events.services import EventService
+
+    registration = SimpleNamespace(
+        event_id=9200,
+        registration_ref="ER-PAID-920",
+        ticket_number="TKT-PAID-920",
+        status="confirmed",
+        payment_status="paid",
+        qr_token="stored-qr-token",
+    )
+
+    class FakeQuery:
+        def filter_by(self, **kwargs):
+            assert kwargs == {"registration_ref": "ER-PAID-920"}
+            return self
+
+        def filter(self, *_args):
+            return self
+
+        def first(self):
+            return registration
+
+    event = SimpleNamespace(
+        status=EventStatus.PUBLISHED,
+        is_deleted=False,
+        name="Published Event",
+        start_date=date(2026, 12, 20),
+        end_date=date(2026, 12, 20),
+        timezone_name="Africa/Kampala",
+        local_today=lambda: date(2026, 12, 19),
+    )
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery())
+    monkeypatch.setattr(db.session, "get", lambda _model, _identity: event)
+    monkeypatch.setattr(
+        EventService,
+        "_generate_qr_code",
+        staticmethod(lambda token, reference: f"qr:{token}:{reference}"),
+    )
+
+    result = NativeEventService.get_access_pass(
+        SimpleNamespace(id=920),
+        "ER-PAID-920",
+    )
+
+    assert result["status"] == "valid"
+    assert result["qr_code"] == "qr:stored-qr-token:ER-PAID-920"
+    assert result["timezone_name"] == "Africa/Kampala"
+
+
+def test_native_group_booker_cannot_cancel_another_attendees_free_ticket(monkeypatch):
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventError, NativeEventService
+
+    captured = {}
+
+    class FakeQuery:
+        def filter_by(self, **kwargs):
+            captured.update(kwargs)
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return None
+
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery())
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.cancel_registration(
+            SimpleNamespace(id=921),
+            "ER-GROUP-GUEST-921",
+        )
+
+    assert captured == {
+        "registration_ref": "ER-GROUP-GUEST-921",
+        "user_id": 921,
+    }
+    assert exc_info.value.code == "registration_not_found"
+    assert exc_info.value.status_code == 404
+
+
+def test_native_paid_ticket_cancellation_does_not_claim_or_attempt_a_refund(monkeypatch):
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventError, NativeEventService
+
+    registration = SimpleNamespace(
+        registration_ref="ER-PAID-CANCEL-922",
+        user_id=922,
+        status="confirmed",
+        payment_status="paid",
+    )
+
+    class FakeQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return registration
+
+    monkeypatch.setattr(EventRegistration, "query", FakeQuery())
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.cancel_registration(
+            SimpleNamespace(id=922),
+            "ER-PAID-CANCEL-922",
+        )
+
+    assert exc_info.value.code == "paid_cancellation_unavailable"
+    assert exc_info.value.status_code == 409
