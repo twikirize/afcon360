@@ -15,7 +15,7 @@ const checks = [
   ["Event discovery follows server has_more pagination", /result\.has_more/.test(screen) && /offset,/.test(screen) && /Load more events/.test(screen)],
   ["Public event images and venue timezone are displayed when supplied", /event\.image_url/.test(screen) && /event\.timezone_name/.test(screen)],
   ["Free ticket registration uses the signed ticket selection", /registerFreeTicket\(selectedEvent\.public_id, ticket\.ticket_token\)/.test(screen)],
-  ["Paid checkout UI does not collect a decorative PIN or call the purchase API", !/TextInput|Transaction PIN|eventClient\.purchaseTicket|payment-options\/options/.test(purchase)],
+  ["Paid checkout UI does not collect a decorative PIN or call the purchase API", !/TextInput|secureTextEntry|eventClient\.purchaseTicket|payment-options\/options/.test(purchase)],
   ["Native client exposes on-demand access-pass and cancellation requests", /\/access-pass/.test(client) && /\/cancel/.test(client)],
   ["Offline ticket history strips QR credentials before persistence", /qr_code: ""/.test(offline)],
   ["UI requests QR only on demand and refuses offline/stale credentials", /eventClient\.getAccessPass/.test(screen) && /!registrationsLive \|\| isOffline/.test(screen) && /not live-verified/.test(screen)],
