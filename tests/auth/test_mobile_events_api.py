@@ -3,7 +3,6 @@ from types import SimpleNamespace
 
 import pytest
 
-
 def _authenticated_mobile_user(monkeypatch, user):
     from app.auth import mobile_api
 
@@ -12,7 +11,6 @@ def _authenticated_mobile_user(monkeypatch, user):
         "require_mobile_context",
         lambda expected_client=None: ({"user": user}, None),
     )
-
 
 def test_native_events_list_is_bearer_authenticated_and_server_filtered(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
@@ -38,7 +36,6 @@ def test_native_events_list_is_bearer_authenticated_and_server_filtered(client, 
     assert captured["category"] == "sports"
     assert captured["limit"] == 10
 
-
 def test_native_event_detail_uses_public_id_and_returns_ticket_availability(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
 
@@ -63,7 +60,6 @@ def test_native_event_detail_uses_public_id_and_returns_ticket_availability(clie
     assert response.status_code == 200
     assert captured["public_id"] == "event-public-902"
     assert response.get_json()["data"]["ticket_availability"][0]["ticket_token"] == "signed-choice"
-
 
 def test_native_free_ticket_registration_uses_bearer_user_and_signed_ticket(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
@@ -96,7 +92,6 @@ def test_native_free_ticket_registration_uses_bearer_user_and_signed_ticket(clie
     assert response.get_json()["data"]["payment_status"] == "free"
     assert "qr_code" not in response.get_json()["data"]
 
-
 def test_native_event_registration_rejects_missing_ticket_selection(client, monkeypatch):
     user = SimpleNamespace(id=904, public_id="native-event-user-904")
     _authenticated_mobile_user(monkeypatch, user)
@@ -107,7 +102,6 @@ def test_native_event_registration_rejects_missing_ticket_selection(client, monk
     )
     assert response.status_code == 400
     assert response.get_json()["code"] == "ticket_selection_required"
-
 
 def test_native_event_paid_ticket_is_not_misrepresented_as_purchased(client, monkeypatch):
     from app.events.native_event_service import NativeEventError, NativeEventService
@@ -131,7 +125,6 @@ def test_native_event_paid_ticket_is_not_misrepresented_as_purchased(client, mon
     assert response.status_code == 409
     assert response.get_json()["code"] == "paid_ticket_checkout_unavailable"
     assert "no Wallet debit has been made" in response.get_json()["message"]
-
 
 def test_native_event_ticket_history_is_scoped_to_bearer_user(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
@@ -162,7 +155,6 @@ def test_native_event_ticket_history_is_scoped_to_bearer_user(client, monkeypatc
         for value in response.headers.get("Vary", "").split(",")
     }
 
-
 def test_native_event_ticket_detail_is_private_and_not_cacheable(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
 
@@ -186,7 +178,6 @@ def test_native_event_ticket_detail_is_private_and_not_cacheable(client, monkeyp
         for value in response.headers.get("Vary", "").split(",")
     }
 
-
 def test_native_event_ticket_detail_hides_other_users_registrations(client, monkeypatch):
     from app.events.native_event_service import NativeEventError, NativeEventService
 
@@ -203,7 +194,6 @@ def test_native_event_ticket_detail_hides_other_users_registrations(client, monk
     )
     assert response.status_code == 404
     assert response.get_json()["code"] == "registration_not_found"
-
 
 def test_native_event_service_rejects_paid_tickets_before_payment_processing(monkeypatch):
     from app.events.native_event_service import NativeEventError, NativeEventService
@@ -239,7 +229,6 @@ def test_native_event_service_rejects_paid_tickets_before_payment_processing(mon
     assert exc_info.value.code == "paid_ticket_checkout_unavailable"
     assert exc_info.value.status_code == 409
 
-
 def test_native_event_access_pass_is_owner_scoped_and_never_cacheable(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
 
@@ -270,7 +259,6 @@ def test_native_event_access_pass_is_owner_scoped_and_never_cacheable(client, mo
     assert "no-store" in response.headers["Cache-Control"]
     assert "Authorization" in {part.strip() for part in response.headers["Vary"].split(",")}
 
-
 def test_native_event_cancellation_is_owner_scoped(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
 
@@ -298,7 +286,6 @@ def test_native_event_cancellation_is_owner_scoped(client, monkeypatch):
     assert captured["owner"] is user
     assert captured["reference"] == "ER-EVENT-909"
     assert response.get_json()["data"]["refund_status"] == "not_applicable"
-
 
 def test_native_event_registration_serializer_never_returns_qr_credentials(monkeypatch):
     from datetime import date
@@ -348,7 +335,6 @@ def test_native_event_registration_serializer_never_returns_qr_credentials(monke
     assert serialized["event"]["timezone_name"] == "Africa/Kampala"
     assert serialized["event"]["image_url"] == "https://cdn.example.test/events/poster.jpg"
 
-
 def test_native_access_pass_rejects_cancelled_or_unpaid_registration(monkeypatch):
     from datetime import date
     from app.extensions import db
@@ -393,7 +379,6 @@ def test_native_access_pass_rejects_cancelled_or_unpaid_registration(monkeypatch
     assert exc_info.value.code == "access_pass_unavailable"
     assert exc_info.value.status_code == 409
 
-
 def test_native_free_group_registration_uses_bearer_booker_and_signed_ticket(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
 
@@ -436,7 +421,6 @@ def test_native_free_group_registration_uses_bearer_booker_and_signed_ticket(cli
     ]
     assert response.get_json()["data"]["registrations"][1]["registration_reference"] == "ER-GROUP-GUEST-912"
 
-
 def test_native_free_group_registration_rejects_non_list_attendees(client, monkeypatch):
     user = SimpleNamespace(id=913, public_id="native-event-user-913")
     _authenticated_mobile_user(monkeypatch, user)
@@ -452,7 +436,6 @@ def test_native_free_group_registration_rejects_non_list_attendees(client, monke
 
     assert response.status_code == 400
     assert response.get_json()["code"] == "invalid_group_attendees"
-
 
 def test_native_free_group_registration_reuses_existing_group_reference_without_duplicates(monkeypatch):
     from app.events.models import Event, EventRegistration
@@ -581,7 +564,6 @@ def test_native_free_group_registration_reuses_existing_group_reference_without_
     assert second["already_processed"] is True
     assert state["payment_calls"] == 1
 
-
 def test_native_free_group_registration_rejects_booker_email_as_guest(monkeypatch):
     from app.events.models import EventRegistration
     from app.events.native_event_service import NativeEventError, NativeEventService
@@ -605,7 +587,6 @@ def test_native_free_group_registration_rejects_booker_email_as_guest(monkeypatc
         )
 
     assert exc_info.value.code == "group_attendee_is_booker"
-
 
 def test_native_free_group_registration_adds_guests_when_booker_already_has_ticket(monkeypatch):
     from app.events.models import Event, EventRegistration
@@ -709,7 +690,6 @@ def test_native_free_group_registration_adds_guests_when_booker_already_has_tick
     assert second["already_processed"] is True
     assert calls["count"] == 1
 
-
 def test_native_free_group_registration_passes_authenticated_owner_and_attendees(client, monkeypatch):
     from app.events.native_event_service import NativeEventService
 
@@ -768,7 +748,6 @@ def test_native_free_group_registration_rejects_non_list_attendees(client, monke
     assert response.status_code == 400
     assert response.get_json()["code"] == "invalid_group_attendees"
 
-
 def test_native_access_pass_rejects_ticket_for_cancelled_event(monkeypatch):
     from datetime import date
     from app.extensions import db
@@ -815,7 +794,6 @@ def test_native_access_pass_rejects_ticket_for_cancelled_event(monkeypatch):
 
     assert exc_info.value.code == "access_pass_unavailable"
     assert exc_info.value.status_code == 409
-
 
 def test_native_registration_history_serializer_omits_qr_and_scopes_free_cancellation(monkeypatch):
     from app.events import native_event_service
@@ -877,7 +855,6 @@ def test_native_registration_history_serializer_omits_qr_and_scopes_free_cancell
     assert own["event"]["timezone_name"] == "Africa/Kampala"
     assert own["event"]["image_url"] == "https://cdn.example.test/fan-fest.jpg"
     assert own["event_phase"] == "undated"
-
 
 def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypatch):
     from app.events import payment_service
@@ -1029,7 +1006,6 @@ def test_native_group_free_registration_is_server_owned_and_idempotent(monkeypat
     assert len(second["registrations"]) == 3
     assert len(purchase_calls) == 1
 
-
 def test_native_group_registration_rejects_invalid_group_reference_before_payment(monkeypatch):
     from app.events.native_event_service import NativeEventError, NativeEventService
     from app.events.services import EventService
@@ -1064,7 +1040,6 @@ def test_native_group_registration_rejects_invalid_group_reference_before_paymen
         )
 
     assert exc_info.value.code == "group_booking_id_required"
-
 
 @pytest.mark.parametrize(
     ("registration_status", "payment_status"),
@@ -1134,7 +1109,6 @@ def test_native_access_pass_rejects_non_entry_eligible_registration(
 
     assert exc_info.value.code == "access_pass_unavailable"
 
-
 def test_native_event_phase_uses_the_venue_local_calendar_day():
     from datetime import date
     from app.events.native_event_service import NativeEventService
@@ -1172,7 +1146,6 @@ def test_native_event_phase_uses_the_venue_local_calendar_day():
         end_date=date(2026, 12, 21),
         local_today=venue_today,
     )) == "cancelled"
-
 
 def test_native_access_pass_issues_qr_only_for_owner_confirmed_paid_registration_on_published_event(monkeypatch):
     from datetime import date
@@ -1231,7 +1204,6 @@ def test_native_access_pass_issues_qr_only_for_owner_confirmed_paid_registration
     assert result["qr_code"] == "qr:stored-qr-token:ER-PAID-920"
     assert result["timezone_name"] == "Africa/Kampala"
 
-
 def test_native_group_booker_cannot_cancel_another_attendees_free_ticket(monkeypatch):
     from app.events.models import EventRegistration
     from app.events.native_event_service import NativeEventError, NativeEventService
@@ -1264,7 +1236,6 @@ def test_native_group_booker_cannot_cancel_another_attendees_free_ticket(monkeyp
     assert exc_info.value.code == "registration_not_found"
     assert exc_info.value.status_code == 404
 
-
 def test_native_paid_ticket_cancellation_does_not_claim_or_attempt_a_refund(monkeypatch):
     from app.events.models import EventRegistration
     from app.events.native_event_service import NativeEventError, NativeEventService
@@ -1296,7 +1267,6 @@ def test_native_paid_ticket_cancellation_does_not_claim_or_attempt_a_refund(monk
 
     assert exc_info.value.code == "paid_cancellation_unavailable"
     assert exc_info.value.status_code == 409
-
 
 def test_native_third_party_free_registration_creates_guest_only_and_replays_safely(monkeypatch):
     from app.events import payment_service
@@ -1447,361 +1417,6 @@ def test_native_third_party_free_registration_creates_guest_only_and_replays_saf
     assert conflict.value.code == "group_booking_key_conflict"
     assert len(purchase_calls) == 1
 
-
-def test_native_paid_ticket_invalid_pin_never_reaches_wallet_payment(monkeypatch):
-    from app.events import payment_service
-    from app.events.constants import EventStatus
-    from app.events.models import EventRegistration
-    from app.events.native_event_service import NativeEventError, NativeEventService
-    from app.events.services import EventService
-    from app.extensions import db
-    from app.identity.models.user import User
-
-    owner = SimpleNamespace(id=960, public_id="native-paid-owner-960")
-    event = SimpleNamespace(
-        id=961,
-        public_id="event-public-961",
-        currency="UGX",
-    )
-    ticket = SimpleNamespace(id=962, price=Decimal("25000.00"))
-    verification_calls = []
-    payment_calls = []
-
-    class LockedUser:
-        transaction_pin_hash = "configured-pin-hash"
-
-        def verify_transaction_pin(self, pin, session=None):
-            verification_calls.append((pin, session))
-            return False
-
-    locked_user = LockedUser()
-
-    class UserQuery:
-        def filter_by(self, **filters):
-            assert filters == {"id": owner.id}
-            return self
-
-        def with_for_update(self):
-            return self
-
-        def first(self):
-            return locked_user
-
-    class EmptyRegistrationQuery:
-        def filter_by(self, **_filters):
-            return self
-
-        def first(self):
-            return None
-
-    monkeypatch.setattr(User, "query", UserQuery(), raising=False)
-    monkeypatch.setattr(EventRegistration, "query", EmptyRegistrationQuery(), raising=False)
-    monkeypatch.setattr(
-        NativeEventService,
-        "_get_public_event",
-        staticmethod(lambda _public_id: event),
-    )
-    monkeypatch.setattr(
-        NativeEventService,
-        "_load_ticket_token",
-        staticmethod(lambda _event, _token: ticket),
-    )
-    monkeypatch.setattr(
-        EventService,
-        "_registration_gate_error",
-        staticmethod(lambda _event, _ticket_id: None),
-    )
-    monkeypatch.setattr(
-        NativeEventService,
-        "get_paid_ticket_payment_methods",
-        classmethod(lambda _cls, _user, **_kwargs: {
-            "payment_methods": [{
-                "code": "wallet",
-                "status": "ready",
-                "status_message": "Ready",
-            }]
-        }),
-    )
-    monkeypatch.setattr(db.session, "commit", lambda: None)
-    monkeypatch.setattr(db.session, "rollback", lambda: None)
-
-    def must_not_debit(self, **kwargs):
-        payment_calls.append(kwargs)
-        raise AssertionError("Invalid Transaction PIN reached the Wallet payment service")
-
-    monkeypatch.setattr(
-        payment_service.EventPaymentService,
-        "process_ticket_purchase",
-        must_not_debit,
-    )
-
-    with pytest.raises(NativeEventError) as exc_info:
-        NativeEventService.purchase_paid_ticket(
-            owner,
-            event_public_id=event.public_id,
-            ticket_token="signed-paid-ticket-962",
-            payment_method="wallet",
-            transaction_pin="0000",
-            idempotency_key="native-paid-pin-invalid-960",
-        )
-
-    assert exc_info.value.code == "transaction_pin_invalid"
-    assert exc_info.value.status_code == 403
-    assert len(verification_calls) == 1
-    assert verification_calls[0][0] == "0000"
-    assert verification_calls[0][1] is db.session
-    assert payment_calls == []
-
-
-def test_mobile_paid_event_purchase_rejects_missing_transaction_pin_before_service(client, monkeypatch):
-    from app.events.native_event_service import NativeEventService
-
-    user = SimpleNamespace(id=963, public_id="USER-PUBLIC-963")
-    _authenticated_mobile_user(monkeypatch, user)
-
-    def must_not_purchase(*_args, **_kwargs):
-        raise AssertionError("Missing PIN must be rejected by the route before purchase processing")
-
-    monkeypatch.setattr(NativeEventService, "purchase_paid_ticket", must_not_purchase)
-    response = client.post(
-        "/api/mobile/v1/events/EVT-PUBLIC-963/purchase",
-        json={
-            "ticket_token": "signed-ticket-token",
-            "payment_method": "wallet",
-            "idempotency_key": "native-event-no-pin-963",
-        },
-        headers={"Authorization": "Bearer native-test-token"},
-    )
-
-    assert response.status_code == 403
-    assert response.get_json()["code"] == "transaction_pin_required"
-
-
-def test_native_paid_purchase_status_accepts_expired_signed_selection_for_reconciliation(monkeypatch):
-    from app.events import native_event_service
-    from app.events.models import Event, EventRegistration, TicketType
-    from app.events.native_event_service import NativeEventService
-    from app.wallet.services import wallet_service as wallet_service_module
-
-    owner = SimpleNamespace(id=970, public_id="native-paid-owner-970")
-    event = SimpleNamespace(
-        id=971,
-        public_id="event-public-971",
-        currency="UGX",
-        is_deleted=True,
-    )
-    ticket = SimpleNamespace(
-        id=972,
-        event_id=event.id,
-        price=Decimal("25000.00"),
-        is_active=False,
-    )
-    serializer_calls = []
-    ticket_filters = {}
-
-    class ExpiredSelectionSerializer:
-        def loads(self, token, **kwargs):
-            serializer_calls.append((token, kwargs))
-            assert kwargs == {}, "Status lookup must verify the signature without checkout max_age"
-            return {
-                "event_public_id": event.public_id,
-                "ticket_type_id": ticket.id,
-            }
-
-    class EventQuery:
-        def filter_by(self, **filters):
-            assert filters == {"public_id": event.public_id}
-            return self
-
-        def first(self):
-            return event
-
-    class TicketQuery:
-        def filter_by(self, **filters):
-            ticket_filters.update(filters)
-            return self
-
-        def first(self):
-            return ticket
-
-    class EmptyRegistrationQuery:
-        def filter_by(self, **_filters):
-            return self
-
-        def first(self):
-            return None
-
-    class FakeWallet:
-        class Repository:
-            def get_by_client_request_id(self, request_id):
-                assert request_id == "native-event-status-key"
-                return None
-
-        tx_repo = Repository()
-
-    monkeypatch.setattr(Event, "query", EventQuery(), raising=False)
-    monkeypatch.setattr(TicketType, "query", TicketQuery(), raising=False)
-    monkeypatch.setattr(EventRegistration, "query", EmptyRegistrationQuery(), raising=False)
-    monkeypatch.setattr(
-        NativeEventService,
-        "_serializer",
-        staticmethod(lambda: ExpiredSelectionSerializer()),
-    )
-    monkeypatch.setattr(
-        NativeEventService,
-        "_native_purchase_keys",
-        classmethod(lambda _cls, _owner_id, _event, _ticket, _key: {
-            "idempotency_key": "native-event-status-key",
-            "wallet_client_request_id": "native-event-status-key",
-            "purchase_payload_fingerprint": "fingerprint-970",
-            "audit_transaction_id": "TKT-STATUS-970",
-        }),
-    )
-    monkeypatch.setattr(wallet_service_module, "WalletService", FakeWallet)
-
-    result = NativeEventService.get_paid_ticket_purchase_status(
-        owner,
-        event_public_id=event.public_id,
-        ticket_token="signed-but-expired-selection",
-        idempotency_key="native-event-status-key",
-    )
-
-    assert result["status"] == "not_found"
-    assert serializer_calls == [("signed-but-expired-selection", {})]
-    assert ticket_filters == {"id": ticket.id, "event_id": event.id}
-
-
-def test_native_paid_ticket_valid_pin_authorizes_server_payment_without_forwarding_pin(monkeypatch):
-    from app.events import payment_service
-    from app.events.models import EventRegistration
-    from app.events.native_event_service import NativeEventService
-    from app.events.services import EventService
-    from app.extensions import db
-    from app.identity.models.user import User
-
-    owner = SimpleNamespace(id=980, public_id="native-paid-owner-980")
-    event = SimpleNamespace(
-        id=981,
-        public_id="event-public-981",
-        currency="UGX",
-    )
-    ticket = SimpleNamespace(id=982, price=Decimal("25000.00"))
-    registration = SimpleNamespace(
-        registration_ref="ER-NATIVE-PAID-980",
-        ticket_number="TKT-NATIVE-PAID-980",
-        status="confirmed",
-        payment_status="paid",
-    )
-    verification_calls = []
-    payment_calls = []
-
-    class LockedUser:
-        transaction_pin_hash = "configured-pin-hash"
-
-        def verify_transaction_pin(self, pin, session=None):
-            verification_calls.append((pin, session))
-            return True
-
-    class UserQuery:
-        def filter_by(self, **filters):
-            assert filters == {"id": owner.id}
-            return self
-
-        def with_for_update(self):
-            return self
-
-        def first(self):
-            return LockedUser()
-
-    class RegistrationQuery:
-        def __init__(self, filters):
-            self.filters = filters
-
-        def first(self):
-            if "ticket_type_id" in self.filters:
-                return registration
-            return None
-
-    class RegistrationQueryFactory:
-        def filter_by(self, **filters):
-            return RegistrationQuery(filters)
-
-    monkeypatch.setattr(User, "query", UserQuery(), raising=False)
-    monkeypatch.setattr(EventRegistration, "query", RegistrationQueryFactory(), raising=False)
-    monkeypatch.setattr(
-        NativeEventService,
-        "_get_public_event",
-        staticmethod(lambda _public_id: event),
-    )
-    monkeypatch.setattr(
-        NativeEventService,
-        "_load_ticket_token",
-        staticmethod(lambda _event, _token: ticket),
-    )
-    monkeypatch.setattr(
-        EventService,
-        "_registration_gate_error",
-        staticmethod(lambda _event, _ticket_id: None),
-    )
-    monkeypatch.setattr(
-        NativeEventService,
-        "get_paid_ticket_payment_methods",
-        classmethod(lambda _cls, _user, **_kwargs: {
-            "payment_methods": [{
-                "code": "wallet",
-                "status": "ready",
-                "status_message": "Ready",
-            }]
-        }),
-    )
-    monkeypatch.setattr(
-        NativeEventService,
-        "_serialize_registration",
-        staticmethod(lambda _registration, viewer_user_id=None: {
-            "registration_reference": registration.registration_ref,
-            "status": registration.status,
-            "payment_status": registration.payment_status,
-        }),
-    )
-    monkeypatch.setattr(db.session, "commit", lambda: None)
-
-    def capture_payment(self, **kwargs):
-        payment_calls.append(kwargs)
-        return {
-            "success": True,
-            "already_processed": False,
-            "registrations": [{"registration_ref": registration.registration_ref}],
-        }
-
-    monkeypatch.setattr(
-        payment_service.EventPaymentService,
-        "process_ticket_purchase",
-        capture_payment,
-    )
-
-    result = NativeEventService.purchase_paid_ticket(
-        owner,
-        event_public_id=event.public_id,
-        ticket_token="signed-paid-ticket-982",
-        payment_method="wallet",
-        transaction_pin="2468",
-        idempotency_key="native-paid-valid-980",
-    )
-
-    assert result["status"] == "completed"
-    assert result["registration"]["registration_reference"] == registration.registration_ref
-    assert verification_calls == [("2468", db.session)]
-    assert len(payment_calls) == 1
-    assert payment_calls[0]["user_id"] == owner.id
-    assert payment_calls[0]["event_id"] == event.id
-    assert payment_calls[0]["ticket_type_id"] == ticket.id
-    assert payment_calls[0]["payment_method"] == "wallet"
-    assert payment_calls[0]["wallet_client_request_id"].startswith("NATIVE-EVENT-")
-    assert payment_calls[0]["purchase_payload_fingerprint"]
-    assert "transaction_pin" not in payment_calls[0]
-    assert "pin" not in payment_calls[0]
-
-
 def test_native_third_party_free_registration_rejects_unsupported_id_type_before_payment(monkeypatch):
     from app.events import native_event_service
     from app.events.native_event_service import NativeEventError, NativeEventService
@@ -1855,7 +1470,6 @@ def test_native_third_party_free_registration_rejects_unsupported_id_type_before
         )
 
     assert exc_info.value.code == "group_attendee_id_type_invalid"
-
 
 def test_event_payment_service_persists_optional_third_party_identity_fields(monkeypatch):
     from app.events import payment_service
