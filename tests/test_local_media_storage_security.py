@@ -896,7 +896,7 @@ def test_oci_presigned_put_fallback_is_also_private(app, monkeypatch):
 
 
 def test_private_media_file_in_public_module_is_not_publicly_served(
-    app, local_backend, test_user, test_admin
+    app, client, local_backend, test_user, test_admin
 ):
     """Per-item privacy must be enforced even when its module is public."""
     from app.media.models import Media
@@ -943,7 +943,6 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
         owner_public_id = owner.public_id
         key = storage_key
 
-    client = app.test_client()
     anonymous_response = client.get(f"/api/media/files/{key}")
     assert anonymous_response.status_code == 404
 
