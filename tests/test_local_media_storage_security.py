@@ -1281,6 +1281,33 @@ def test_kyc_presign_creates_private_staging_media_record(
         assert media.storage_key == body["storage_key"]
 
 
+def test_presign_rejects_nonpositive_size_and_unapproved_content_type(
+    app, authenticated_client
+):
+    """Direct uploads must stay within module MIME and positive-size policy."""
+    invalid_size = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": "00000000-0000-4000-8000-000000000001",
+            "filename": "identity-document.pdf",
+            "content_type": "application/pdf",
+            "total_size": 0,
+        },
+    )
+    assert invalid_size.status_code == 400
+
+    invalid_type = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": "00000000-0000-4000-8000-000000000001",
+            "filename": "identity-document.exe",
+            "content_type": "application/x-msdownload",
+            "total_size": 1024,
+        },
+    )
+    assert invalid_type.status_code == 400
+
+
 def test_local_file_route_never_serves_presigned_staging_keys(
     app, local_backend, test_user
 ):
@@ -1398,8 +1425,11 @@ def test_presigned_upload_is_scanned_before_processing(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(app, test_user)
-    backend = _FakeObjectStorage(b"direct object upload")
+    payload = b"%PDF-1.4\nidentity evidence\n%%EOF"
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
+        app, test_user, file_size=len(payload)
+    )
+    backend = _FakeObjectStorage(payload)
     scanner_calls = []
     queued = []
 
@@ -1419,7 +1449,7 @@ def test_presigned_upload_is_scanned_before_processing(
     response = client.post(f"/api/media/confirm/{media_public_id}")
 
     assert response.status_code == 202
-    assert scanner_calls == [(b"direct object upload", "evidence.pdf")]
+    assert scanner_calls == [(payload, "evidence.pdf")]
     assert len(queued) == 1
     staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
     final_key = (
@@ -1445,8 +1475,11 @@ def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(app, test_user)
-    backend = _FakeObjectStorage()
+    payload = b"%PDF-1.4\nprivate evidence\n%%EOF"
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
+        app, test_user, file_size=len(payload)
+    )
+    backend = _FakeObjectStorage(payload)
     queued = []
 
     monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
@@ -1483,8 +1516,11 @@ def test_presigned_upload_rejects_and_removes_infected_object(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(app, test_user)
-    backend = _FakeObjectStorage(b"infected payload")
+    payload = b"%PDF-1.4\ninfected payload\n%%EOF"
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
+        app, test_user, file_size=len(payload)
+    )
+    backend = _FakeObjectStorage(payload)
     queued = []
 
     monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
