@@ -1797,3 +1797,72 @@ def test_native_third_party_free_registration_rejects_unsupported_id_type_before
         )
 
     assert exc_info.value.code == "group_attendee_id_type_invalid"
+
+
+def test_event_payment_service_persists_optional_third_party_identity_fields(monkeypatch):
+    from app.events import payment_service
+    from app.events.models import Event, TicketType
+    from app.events.payment_service import EventPaymentService
+
+    created = []
+
+    class FakeRegistration:
+        id = 1
+
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+            created.append(self)
+
+        def generate_refs(self, slug, sequence):
+            self.registration_ref = f"ER-{slug}-{sequence:08d}"
+            self.ticket_number = f"TKT-{slug}-{sequence:08d}"
+            self.qr_token = "test-qr-token"
+
+    class FakeCountQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def scalar(self):
+            return 0
+
+    class FakeTicket:
+        price = Decimal("0.00")
+
+    class FakeEvent:
+        slug = "GUEST-EVENT"
+
+    monkeypatch.setattr(payment_service, "EventRegistration", FakeRegistration)
+    monkeypatch.setattr(
+        payment_service.db.session,
+        "get",
+        lambda model, _id: FakeTicket() if model is TicketType else FakeEvent() if model is Event else None,
+    )
+    monkeypatch.setattr(payment_service.db.session, "query", lambda *_args: FakeCountQuery())
+    monkeypatch.setattr(payment_service.db.session, "add", lambda _row: None)
+    monkeypatch.setattr(payment_service.db.session, "flush", lambda: None)
+
+    result = EventPaymentService.__new__(EventPaymentService)._create_single_registration(
+        user_id=None,
+        event_id=990,
+        ticket_type_id=991,
+        payment_reference=None,
+        attendee_data={
+            "name": "Guest Attendee",
+            "email": "guest@example.test",
+            "phone": "+256700000000",
+            "nationality": "UG",
+            "id_type": "passport",
+            "id_number": "P1234567",
+        },
+        booked_by_user_id=992,
+        booking_type="third_party",
+        group_booking_id="8fc1cd47-76ad-4c16-85d1-1d4a9e48c9c3",
+        group_index=1,
+    )
+
+    assert len(created) == 1
+    assert created[0].id_type == "passport"
+    assert created[0].id_number == "P1234567"
+    assert created[0].full_name == "Guest Attendee"
+    assert created[0].email == "guest@example.test"
+    assert result["registration_ref"] == "ER-GUEST-EVENT-00000001"
