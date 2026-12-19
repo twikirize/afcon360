@@ -365,6 +365,81 @@ class MarketplaceInvoiceService:
             query = query.with_for_update()
         return query.first()
 
+    @classmethod
+    def get_service_financial_outcome(
+        cls,
+        *,
+        service_code: str,
+        service_reference: str,
+        invoice_id: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Return the financial facts a marketplace service needs for fulfilment.
+
+        This deliberately omits payment methods, providers, PIN details, wallet
+        account identifiers and transaction internals. The service remains the
+        authority for its own fulfilment/entitlement policy.
+        """
+        code = str(service_code or "").strip().lower()
+        reference = str(service_reference or "").strip()
+        if not code or not reference:
+            raise MarketplaceInvoiceError(
+                "invalid_service_reference",
+                "A service code and reference are required.",
+            )
+
+        if invoice_id is not None:
+            invoice = cls.get_invoice(invoice_id, for_update=False)
+            if (
+                invoice.service_code != code
+                or invoice.service_reference != reference
+            ):
+                raise MarketplaceInvoiceError(
+                    "invoice_not_found",
+                    "Wallet invoice not found for this service reference.",
+                )
+        else:
+            invoice = cls.find_invoice(code, reference)
+            if invoice is None:
+                raise MarketplaceInvoiceError(
+                    "invoice_not_found",
+                    "Wallet invoice not found for this service reference.",
+                )
+
+        amount_collected = Decimal("0")
+        amount_refunded = Decimal("0")
+        for allocation in invoice.allocations:
+            allocated_amount = Decimal(str(allocation.amount or 0))
+            allocation_metadata = (
+                allocation.allocation_metadata
+                if isinstance(allocation.allocation_metadata, dict)
+                else {}
+            )
+            if allocation_metadata.get("type") == "refund":
+                amount_refunded += allocated_amount
+            else:
+                amount_collected += allocated_amount
+
+        if invoice.status == "cash_received":
+            amount_collected = Decimal(str(invoice.amount))
+        net_collected = max(amount_collected - amount_refunded, Decimal("0"))
+        outstanding = max(
+            Decimal(str(invoice.amount)) - net_collected,
+            Decimal("0"),
+        )
+        return {
+            "invoice_id": str(invoice.id),
+            "service_code": code,
+            "service_reference": reference,
+            "status": str(invoice.status),
+            "currency": str(invoice.currency),
+            "invoice_amount": str(invoice.amount),
+            "amount_collected": str(amount_collected),
+            "amount_refunded": str(amount_refunded),
+            "net_collected_amount": str(net_collected),
+            "outstanding_amount": str(outstanding),
+            "paid_at": invoice.paid_at.isoformat() if invoice.paid_at else None,
+        }
+
     @staticmethod
     def _immutable_terms_match(
         invoice: MarketplaceInvoice,
