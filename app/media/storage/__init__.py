@@ -26,6 +26,10 @@ class StorageBackend:
         """Return file-like object for reading (used by image processor)."""
         raise NotImplementedError
 
+    def promote_upload(self, staging_key: str, final_key: str, content_type: str):
+        """Promote a privately staged, scanned upload to its final visibility."""
+        raise NotImplementedError
+
     def create_presigned_upload(self, storage_key: str, content_type: str,
                                 expires_in: int = 900):
         """
