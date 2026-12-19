@@ -11,6 +11,8 @@ export type NativeEventSummary = {
   venue: string | null;
   start_date: string | null;
   end_date: string | null;
+  timezone_name: string | null;
+  image_url: string | null;
   currency: string;
   featured: boolean;
   registration_required: boolean;
@@ -52,7 +54,7 @@ export type NativeEventList = {
 export type NativeEventRegistration = {
   registration_reference: string;
   ticket_number: string;
-  qr_code: string;
+  event_phase?: "upcoming" | "in_progress" | "past" | "cancelled" | "unavailable" | "undated" | "unknown";
   event: {
     public_id: string | null;
     name: string | null;
@@ -60,6 +62,8 @@ export type NativeEventRegistration = {
     country: string | null;
     start_date: string | null;
     end_date: string | null;
+    timezone_name?: string | null;
+    image_url?: string | null;
   };
   ticket_type: string;
   attendee_name: string;
@@ -68,40 +72,49 @@ export type NativeEventRegistration = {
   amount: string;
   currency: string;
   created_at: string | null;
+  can_cancel?: boolean;
+  cancellation_message?: string | null;
+  refund_status?: string;
 };
 
-export type NativeEventTicketPurchase = {
+export type NativeEventAttendeeInput = {
+  name: string;
+  email: string;
+  phone?: string;
+  nationality?: string;
+  id_type?: "passport" | "national_id" | "drivers_license";
+  id_number?: string;
+};
+
+export type NativeEventGroupRegistration = {
+  group_booking_id: string;
+  registrations: NativeEventRegistration[];
+  booker_registered: boolean;
+  already_processed: boolean;
+};
+
+export type NativeEventAccessPass = {
   registration_reference: string;
   ticket_number: string;
+  event_name: string;
+  event_date: string | null;
+  timezone_name: string | null;
+  status: "valid";
   qr_code: string;
-  amount: string;
-  currency: string;
-  payment_reference: string;
-  status: string;
 };
 
-export type NativeEventPurchaseInitiateResponse = {
-  status: "pending" | "completed";
+export type NativeEventCancellation = {
+  registration_reference: string;
+  status: "cancelled";
+  refund_status: "not_applicable" | "pending" | "completed" | "failed" | "not_started";
   message: string;
-  reference: string;
-  provider_reference: string;
-  audit_transaction_id: string;
-  expires_in: number;
-};
-
-export type NativeEventPurchaseInput = {
-  eventPublicId: string;
-  ticketToken: string;
-  paymentMethod: string;
-  mobileMoneyOperator?: string;
-  mobileMoneyPhone?: string;
-  idempotencyKey: string;
 };
 
 export type NativeEventRegistrationList = {
   items: NativeEventRegistration[];
   limit: number;
   offset: number;
+  has_more: boolean;
 };
 
 type Envelope<T> = {
@@ -145,12 +158,31 @@ export class MobileEventClient {
     );
   }
 
-  registerFreeTicket(eventPublicId: string, ticketToken: string): Promise<NativeEventRegistration> {
-    return this.unwrap<NativeEventRegistration>(
+  registerFreeTicket(
+    eventPublicId: string,
+    ticketToken: string,
+    group?: {
+      attendees: NativeEventAttendeeInput[];
+      groupBookingId: string;
+      groupLabel?: string;
+      includeBooker?: boolean;
+    }
+  ): Promise<NativeEventRegistration | NativeEventGroupRegistration> {
+    return this.unwrap<NativeEventRegistration | NativeEventGroupRegistration>(
       `/api/mobile/v1/events/${encodeURIComponent(eventPublicId)}/registrations`,
       {
         method: "POST",
-        body: { ticket_token: ticketToken },
+        body: {
+          ticket_token: ticketToken,
+          ...(group
+            ? {
+                group_attendees: group.attendees,
+                group_booking_id: group.groupBookingId,
+                group_label: group.groupLabel,
+                include_booker: group.includeBooker,
+              }
+            : {}),
+        },
       }
     );
   }
@@ -166,19 +198,18 @@ export class MobileEventClient {
     );
   }
 
-  purchaseTicket(input: NativeEventPurchaseInput): Promise<NativeEventTicketPurchase | NativeEventPurchaseInitiateResponse> {
-    return this.unwrap<NativeEventTicketPurchase | NativeEventPurchaseInitiateResponse>(
-      `/api/mobile/v1/events/${encodeURIComponent(input.eventPublicId)}/purchase`,
-      {
-        method: "POST",
-        body: {
-          ticket_token: input.ticketToken,
-          payment_method: input.paymentMethod,
-          mobile_money_operator: input.mobileMoneyOperator,
-          mobile_money_phone: input.mobileMoneyPhone,
-          idempotency_key: input.idempotencyKey,
-        },
-      }
+  getAccessPass(reference: string): Promise<NativeEventAccessPass> {
+    return this.unwrap<NativeEventAccessPass>(
+      `/api/mobile/v1/events/registrations/${encodeURIComponent(reference)}/access-pass`
     );
   }
+
+  cancelRegistration(reference: string): Promise<NativeEventCancellation> {
+    return this.unwrap<NativeEventCancellation>(
+      `/api/mobile/v1/events/registrations/${encodeURIComponent(reference)}/cancel`,
+      { method: "POST", body: {} }
+    );
+  }
+
+
 }

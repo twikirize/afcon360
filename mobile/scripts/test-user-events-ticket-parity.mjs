@@ -1,0 +1,129 @@
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const screen = read("../apps/user/app/(service)/events.tsx");
+const workspaceRoute = read("../apps/user/app/(workspace)/events.tsx");
+const serviceRoute = read("../apps/user/app/(service)/events.tsx");
+const purchase = read("../apps/user/src/components/events/TicketPurchase.tsx");
+const client = read("../packages/core/src/events/event-client.ts");
+const offline = read("../apps/user/src/offline/repositories.ts");
+const openEventStart = screen.indexOf("const openEvent = async");
+const openEventEnd = screen.indexOf("const loadMoreEvents", openEventStart);
+const openEventBody = screen.slice(openEventStart, openEventEnd);
+
+const checks = [
+  ["Dashboard Events uses the shared attendee Events screen",
+    workspaceRoute.includes("<EventsScreen dashboardMode />")],
+  ["Regular Events route remains the same attendee screen",
+    serviceRoute.includes("export default function Events")],
+  ["Ticket history is preserved in Dashboard and regular Events",
+    screen.includes("{dashboardMode ? ticketHistoryPanel : null}") &&
+      screen.includes("{!dashboardMode ? ticketHistoryPanel : null}")],
+  ["Event discovery sends city, country and category filters with pagination",
+    screen.includes("city: destination.trim()") &&
+      screen.includes("country: countryFilter.trim()") &&
+      screen.includes("category: categoryFilter.trim()") &&
+      screen.includes("limit: 30") &&
+      screen.includes("offset,")],
+  ["Event discovery follows server has_more pagination",
+    screen.includes("Boolean(result.has_more)") &&
+      screen.includes("Load more events") &&
+      screen.includes("events.length")],
+  ["Ticket history can filter by server-derived upcoming and past event phase",
+    screen.includes('"all" | "upcoming" | "past"') &&
+      screen.includes('ticket.event_phase === "upcoming"') &&
+      screen.includes('ticket.event_phase === "past"') &&
+      screen.includes("All tickets")],
+  ["Public event images and venue timezone are displayed when supplied",
+    screen.includes("event.image_url") &&
+      screen.includes("selectedEvent.image_url") &&
+      screen.includes("event.timezone_name") &&
+      screen.includes("selectedEvent.timezone_name")],
+  ["Ticket history displays the Events backend's venue-local timeline phase",
+    client.includes('"upcoming" | "in_progress" | "past"') &&
+      screen.includes("ticket.event_phase")],
+  ["Free registration uses the signed server ticket selection",
+    screen.includes("eventClient.registerFreeTicket(") &&
+      screen.includes("selectedEvent.public_id,") &&
+      screen.includes("ticket.ticket_token")],
+  ["Free group registration sends attendee details with a stable group reference",
+    client.includes("group_attendees: group.attendees") &&
+      client.includes("group_booking_id: group.groupBookingId") &&
+      screen.includes("Crypto.randomUUID()")],
+  ["Free group registration enforces the attendee limit and required name/email",
+    screen.includes("attendees.length > 24") &&
+      screen.includes("!attendee.name || !attendee.email") &&
+      screen.includes("groupAttendees.length >= 24")],
+  ["Group attendee state is cleared when the signed-in account changes",
+    screen.includes("groupOwnerRef.current !== currentOwner") &&
+      screen.includes("setGroupAttendees([])") &&
+      screen.includes("setGroupBookingId(null)")],
+  ["PWA-equivalent Someone Else registration is available separately from group booking",
+    screen.includes("Register someone else") &&
+      screen.includes("Register a group") &&
+      screen.includes("beginThirdPartyRegistration")],
+  ["Guest-only registration explicitly excludes the authenticated booker",
+    client.includes("include_booker: group.includeBooker") &&
+      screen.includes('includeBooker: isThirdPartyOnly ? false : undefined') &&
+      screen.includes("The ticket for")],
+  ["Third-party registration allows exactly one guest and does not add group-only guests",
+    screen.includes('groupRegistrationMode === "third_party"') &&
+      screen.includes("attendees.length !== 1") &&
+      screen.includes('groupRegistrationMode === "group" ?')],
+  ["Free group and Someone Else attendee forms support optional PWA identity fields",
+    client.includes('id_type?: "passport" | "national_id" | "drivers_license"') &&
+      client.includes("id_number?: string") &&
+      screen.includes("Identification (optional)") &&
+      screen.includes('attendee.id_number ?? ""') &&
+      screen.includes('updateGroupAttendee(index, "id_number", value)')],
+  ["Paid checkout remains visibly unavailable and does not collect or submit a PIN",
+    purchase.includes("Paid ticket purchase unavailable") &&
+      purchase.includes("No PIN was requested") &&
+      !purchase.includes("<TextInput") &&
+      !purchase.includes("<WalletField") &&
+      !purchase.includes("secureTextEntry") &&
+      !purchase.includes("transactionPin") &&
+      !purchase.includes("purchaseTicket(")],
+  ["Native Event client does not expose unapproved paid-purchase APIs",
+    !client.includes("getPaidTicketPaymentMethods") &&
+      !client.includes("purchaseTicket(") &&
+      !client.includes("getPaidTicketPurchaseStatus") &&
+      !client.includes("/purchase-status")],
+  ["Events screen cannot turn paid checkout responses into confirmed ticket history",
+    !screen.includes("onSetBusy={setBusy}") &&
+      !screen.includes("onPurchase={(registration)")],
+  ["Native client exposes on-demand access-pass and cancellation requests",
+    client.includes("/access-pass") && client.includes("/cancel")],
+  ["Offline ticket history strips legacy QR credentials before persistence",
+    offline.includes("qr_code: _legacyQr") && offline.includes("return safeItem")],
+  ["UI requests QR only on demand and refuses offline/stale credentials",
+    screen.includes("eventClient.getAccessPass(registrationReference)") &&
+      screen.includes("!registrationsLive || isOffline") &&
+      screen.includes("not live-verified")],
+  ["Free-ticket cancellation requires live server eligibility",
+    screen.includes("ticket.can_cancel && registrationsLive") &&
+      screen.includes("eventClient.cancelRegistration(ticket.registration_reference)")],
+  ["Account transitions clear ticket and QR state and discard late attendee writes",
+    screen.includes("setRegistrationsOwner(null)") &&
+      screen.includes("setAccessPass(null)") &&
+      screen.includes("setVisibleTicket(null)") &&
+      screen.includes("activeOwnerRef.current !== ownerPublicId") &&
+      screen.includes("[user?.public_id, isOffline]")],
+  ["Opening another event clears unfinished group attendee details",
+    openEventStart >= 0 && openEventEnd > openEventStart &&
+      openEventBody.includes("setGroupTicket(null)") &&
+      openEventBody.includes("setGroupAttendees([])") &&
+      openEventBody.includes("setGroupBookingId(null)")],
+  ["Ambiguous self-registration and cancellation outcomes refresh authoritative ticket history",
+    screen.includes("network timeout may follow a successful server-side registration") &&
+      screen.includes('await loadRegistrations();\n        setError(serviceErrorMessage(e, "Events"));') &&
+      screen.includes('await loadRegistrations();\n                  setError(serviceErrorMessage(e, "ticket cancellation"));')],
+];
+
+let failed = false;
+for (const [label, passed] of checks) {
+  console.log((passed ? "PASS " : "FAIL ") + label);
+  if (!passed) failed = true;
+}
+if (failed) process.exit(1);
+console.log("PASS " + checks.length + " native Events/Tickets parity contract checks");

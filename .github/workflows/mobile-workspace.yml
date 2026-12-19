@@ -282,6 +282,8 @@ jobs:
         run: pnpm navigation:check
       - name: Verify native User Accommodation/Stays parity contracts
         run: node scripts/test-user-accommodation-parity.mjs
+      - name: Verify native User Events/Tickets parity contracts
+        run: node scripts/test-user-events-ticket-parity.mjs
       - name: Verify OTA-only changes reuse native-compatible APKs
         run: node scripts/check-user-ota-delivery-policy.mjs
       - name: Verify User workspace header and Home presentation contracts

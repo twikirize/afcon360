@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import * as Crypto from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ActivityIndicator, Image, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Image, Pressable, Text, TextInput, View } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
 import {
   PamojaActionButton as ActionButton,
@@ -12,6 +13,8 @@ import {
 } from "../../src/components/PamojaScreen";
 import { ServiceHeroAccent } from "../../src/components/ServiceHeroAccent";
 import {
+  NativeEventAccessPass,
+  NativeEventAttendeeInput,
   NativeEventDetail,
   NativeEventRegistration,
   NativeEventSummary,
@@ -20,9 +23,8 @@ import {
 import { eventClient } from "../../src/services/api";
 import { serviceErrorMessage } from "../../src/services/service-errors";
 import { TicketPurchase } from "../../src/components/events/TicketPurchase";
-import type { WalletAccount } from "@afcon360/mobile-core";
-import { walletClient } from "../../src/services/api";
 import { useAuth } from "../../src/auth/AuthProvider";
+import { userOfflineRepository } from "../../src/offline/repositories";
 
 const palette = {
   ...basePalette,
@@ -66,80 +68,215 @@ function registrationPrice(registration: NativeEventRegistration): string {
 export default function Events({ dashboardMode = false }: { dashboardMode?: boolean } = {}) {
   const params = useLocalSearchParams<{ query?: string }>();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isOffline } = useAuth();
   const routeQuery = typeof params.query === "string" ? params.query : "";
   const [events, setEvents] = useState<NativeEventSummary[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<NativeEventDetail | null>(null);
   const [registrations, setRegistrations] = useState<NativeEventRegistration[]>([]);
+  const [ticketHistoryFilter, setTicketHistoryFilter] = useState<"all" | "upcoming" | "past">("all");
+  const [registrationsOwner, setRegistrationsOwner] = useState<string | null>(user?.public_id ?? null);
   const [visibleTicket, setVisibleTicket] = useState<string | null>(null);
   const [query, setQuery] = useState(routeQuery);
   const [city, setCity] = useState("");
+  const [country, setCountry] = useState("");
+  const [category, setCategory] = useState("");
+  const [hasMoreEvents, setHasMoreEvents] = useState(false);
+  const [loadingMoreEvents, setLoadingMoreEvents] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [registrationsLoading, setRegistrationsLoading] = useState(true);
   const [registrationsError, setRegistrationsError] = useState<string | null>(null);
+  const [registrationsLive, setRegistrationsLive] = useState(false);
+  const [registrationsOffline, setRegistrationsOffline] = useState(false);
+  const [registrationsHasMore, setRegistrationsHasMore] = useState(false);
+  const [registrationsLoadingMore, setRegistrationsLoadingMore] = useState(false);
+  const [accessPass, setAccessPass] = useState<NativeEventAccessPass | null>(null);
+  const [accessPassLoading, setAccessPassLoading] = useState(false);
+  const [accessPassError, setAccessPassError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
-  const [walletAccount, setWalletAccount] = useState<WalletAccount | null>(null);
+  const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
+  const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
+  const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
+  const [groupBookingId, setGroupBookingId] = useState<string | null>(null);
+  const groupOwnerRef = useRef<string | null>(user?.public_id ?? null);
+  const registrationsRequestId = useRef(0);
+  const accessPassRequestId = useRef(0);
+  const activeOwnerRef = useRef<string | null>(user?.public_id ?? null);
+  activeOwnerRef.current = user?.public_id ?? null;
 
-  const loadEvents = useCallback(async (search: string, destination: string) => {
-    setLoading(true);
+  const loadEvents = useCallback(async (
+    search: string,
+    destination: string,
+    countryFilter: string,
+    categoryFilter: string,
+    offset = 0
+  ) => {
+    if (offset === 0) setLoading(true);
+    else setLoadingMoreEvents(true);
     setError(null);
     try {
       const result = await eventClient.listEvents({
         query: search.trim() || undefined,
         city: destination.trim() || undefined,
+        country: countryFilter.trim() || undefined,
+        category: categoryFilter.trim() || undefined,
         limit: 30,
+        offset,
       });
-      setEvents(result.items ?? []);
+      setEvents(current => offset === 0 ? (result.items ?? []) : [
+        ...current,
+        ...(result.items ?? []).filter(item => !current.some(existing => existing.public_id === item.public_id)),
+      ]);
+      setHasMoreEvents(Boolean(result.has_more));
     } catch (e) {
-      setEvents([]);
+      if (offset === 0) setEvents([]);
       setError(serviceErrorMessage(e, "Events"));
     } finally {
-      setLoading(false);
+      if (offset === 0) setLoading(false);
+      else setLoadingMoreEvents(false);
     }
   }, []);
 
   const loadRegistrations = useCallback(async () => {
-    // Ticket history is the signed-in reader's own record, so it is only
-    // requested when there is one. The published event list above stays open.
-    if (!user?.public_id) { setRegistrations([]); setRegistrationsError(null); setRegistrationsLoading(false); return; }
-    setRegistrationsLoading(true);
-    setRegistrationsError(null);
-    try {
-      const result = await eventClient.listRegistrations(30, 0);
-      setRegistrations(result.items ?? []);
-    } catch (e) {
-      setRegistrations([]);
-      setRegistrationsError(serviceErrorMessage(e, "Events"));
-    } finally {
-      setRegistrationsLoading(false);
-    }
-  }, [user?.public_id]);
+    const requestId = ++registrationsRequestId.current;
+    accessPassRequestId.current += 1;
 
-  const loadWalletAccount = useCallback(async () => {
-    if (!user?.public_id) { setWalletAccount(null); return; }
-    try {
-      const summary = await walletClient.getSummary();
-      const account = summary.accounts?.[0] ?? null;
-      setWalletAccount(account);
-    } catch {
-      setWalletAccount(null);
+    if (!user?.public_id) {
+      setRegistrations([]);
+      setRegistrationsError(null);
+      setRegistrationsLoading(false);
+      setRegistrationsLive(false);
+      setRegistrationsOffline(false);
+      setRegistrationsHasMore(false);
+      setRegistrationsOwner(null);
+      setAccessPass(null);
+      setAccessPassLoading(false);
+      setVisibleTicket(null);
+      return;
     }
-  }, [user?.public_id]);
+
+    const isCurrentRequest = () => registrationsRequestId.current === requestId;
+
+    setRegistrationsLoading(true);
+    setRegistrationsLoadingMore(false);
+    setRegistrationsOwner(user.public_id);
+    setRegistrations([]);
+    setRegistrationsHasMore(false);
+    setRegistrationsLive(false);
+    setRegistrationsOffline(false);
+    setRegistrationsError(null);
+    setAccessPass(null);
+    setAccessPassLoading(false);
+    setVisibleTicket(null);
+    setAccessPassError(null);
+
+    const loadCachedHistory = async () => {
+      try {
+        const cached = await userOfflineRepository.readEventRegistrations(user.public_id);
+        if (!isCurrentRequest()) return false;
+        if (cached) {
+          setRegistrations(cached.value.items ?? []);
+          setRegistrationsHasMore(Boolean(cached.value.has_more));
+          setRegistrationsLive(false);
+          setRegistrationsOffline(true);
+          return true;
+        }
+      } catch {
+        // Cache failure is reported below; it never creates a verified state.
+      }
+      return false;
+    };
+
+    if (isOffline) {
+      const found = await loadCachedHistory();
+      if (!isCurrentRequest()) return;
+      if (!found) {
+        setRegistrations([]);
+        setRegistrationsError("Reconnect to load your tickets. No saved ticket history is available.");
+      }
+      setRegistrationsLoading(false);
+      return;
+    }
+
+    try {
+      const result = await userOfflineRepository.refreshEventRegistrations(user.public_id, 30, 0);
+      if (!isCurrentRequest()) return;
+      setRegistrations(result.items ?? []);
+      setRegistrationsHasMore(Boolean(result.has_more));
+      setRegistrationsLive(true);
+      setRegistrationsOffline(false);
+    } catch (e) {
+      if (!isCurrentRequest()) return;
+      const found = await loadCachedHistory();
+      if (!isCurrentRequest()) return;
+      if (!found) {
+        setRegistrations([]);
+        setRegistrationsError(serviceErrorMessage(e, "Events"));
+      } else {
+        setRegistrationsError("Showing saved ticket history. Reconnect to verify ticket status and access passes.");
+      }
+    } finally {
+      if (isCurrentRequest()) setRegistrationsLoading(false);
+    }
+  }, [user?.public_id, isOffline]);
+
+
 
   useEffect(() => {
     setQuery(routeQuery);
-    void loadEvents(routeQuery, "");
+    void loadEvents(routeQuery, "", "", "", 0);
     void loadRegistrations();
-    void loadWalletAccount();
-  }, [routeQuery, loadEvents, loadRegistrations, loadWalletAccount]);
+  }, [routeQuery, loadEvents, loadRegistrations]);
+
+  useEffect(() => {
+    const currentOwner = user?.public_id ?? null;
+    if (groupOwnerRef.current !== currentOwner) {
+      groupOwnerRef.current = currentOwner;
+      setGroupTicket(null);
+      setGroupRegistrationMode("group");
+      setGroupAttendees([]);
+      setGroupBookingId(null);
+      setBusy(false);
+      setPurchaseTicket(null);
+    }
+  }, [user?.public_id]);
+
+  const loadMoreRegistrations = async () => {
+    if (!user?.public_id || !registrationsLive || !registrationsHasMore || registrationsLoadingMore || isOffline) return;
+    const ownerPublicId = user.public_id;
+    const requestId = registrationsRequestId.current;
+    const isCurrentRequest = () =>
+      requestId === registrationsRequestId.current &&
+      activeOwnerRef.current === ownerPublicId;
+    setRegistrationsLoadingMore(true);
+    setRegistrationsError(null);
+    try {
+      const offset = registrations.length;
+      const result = await eventClient.listRegistrations(30, offset);
+      if (!isCurrentRequest()) return;
+      setRegistrations(current => [
+        ...current,
+        ...(result.items ?? []).filter(item => !current.some(existing => existing.registration_reference === item.registration_reference)),
+      ]);
+      setRegistrationsHasMore(Boolean(result.has_more));
+    } catch (e) {
+      if (isCurrentRequest()) {
+        setRegistrationsError(serviceErrorMessage(e, "Events"));
+      }
+    } finally {
+      if (isCurrentRequest()) setRegistrationsLoadingMore(false);
+    }
+  };
 
   const openEvent = async (event: NativeEventSummary) => {
     setBusy(true);
     setError(null);
     setNotice(null);
+    setGroupTicket(null);
+    setGroupAttendees([]);
+    setGroupBookingId(null);
     setSelectedEvent(null);
     try {
       const detail = await eventClient.getEvent(event.public_id);
@@ -151,67 +288,389 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
   };
 
-  const register = async (ticket: NativeEventTicketType) => {
-    if (!selectedEvent) return;
-    // templates/events/public/landing.html renders "Register Now" for every
-    // visitor and leaves the session requirement to events.register
-    // (@login_required). Reproduce that: show the action, gate the commit.
-    if (!user?.public_id) { router.push("/login" as never); return; }
-    if (Number(ticket.price) > 0) {
-      // Paid ticket - show purchase flow (backend PR #46 required)
-      setPurchaseTicket(ticket);
+  const loadMoreEvents = () => {
+    if (!hasMoreEvents || loading || loadingMoreEvents) return;
+    void loadEvents(query, city, country, category, events.length);
+  };
+
+  const showAccessPass = async (registrationReference: string) => {
+    if (!registrationsLive || isOffline) {
+      setAccessPassError("Reconnect to verify this ticket before displaying its entry pass.");
       return;
     }
+    if (accessPass?.registration_reference === registrationReference) {
+      accessPassRequestId.current += 1;
+      setAccessPass(null);
+      setAccessPassLoading(false);
+      setAccessPassError(null);
+      setVisibleTicket(null);
+      return;
+    }
+    const requestId = ++accessPassRequestId.current;
+    const parentRequestId = registrationsRequestId.current;
+    setAccessPass(null);
+    setVisibleTicket(registrationReference);
+    setAccessPassError(null);
+    setAccessPassLoading(true);
+    try {
+      const result = await eventClient.getAccessPass(registrationReference);
+      if (
+        requestId === accessPassRequestId.current &&
+        parentRequestId === registrationsRequestId.current
+      ) {
+        setAccessPass(result);
+      }
+    } catch (e) {
+      if (
+        requestId === accessPassRequestId.current &&
+        parentRequestId === registrationsRequestId.current
+      ) {
+        setVisibleTicket(null);
+        setAccessPassError(serviceErrorMessage(e, "ticket access pass"));
+      }
+    } finally {
+      if (requestId === accessPassRequestId.current) setAccessPassLoading(false);
+    }
+  };
+
+  const cancelFreeRegistration = (ticket: NativeEventRegistration) => {
+    if (!registrationsLive || !ticket.can_cancel) return;
+    Alert.alert(
+      "Cancel free ticket?",
+      "This will cancel the registration and release its ticket. No payment or refund is involved.",
+      [
+        { text: "Keep ticket", style: "cancel" },
+        {
+          text: "Cancel ticket",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const ownerPublicId = user?.public_id ?? null;
+              if (!ownerPublicId) return;
+              setBusy(true);
+              setError(null);
+              setNotice(null);
+              try {
+                const result = await eventClient.cancelRegistration(ticket.registration_reference);
+                if (activeOwnerRef.current !== ownerPublicId) return;
+                setNotice(result.message);
+                setAccessPass(null);
+                setVisibleTicket(null);
+                setBusy(false);
+                await loadRegistrations();
+              } catch (e) {
+                if (activeOwnerRef.current === ownerPublicId) {
+                  await loadRegistrations();
+                  setError(serviceErrorMessage(e, "ticket cancellation"));
+                }
+              } finally {
+                if (activeOwnerRef.current === ownerPublicId) setBusy(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  };
+
+  const beginGroupRegistration = (ticket: NativeEventTicketType) => {
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    setError(null);
+    setGroupRegistrationMode("group");
+    setGroupTicket(ticket);
+    setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
+    setGroupBookingId(Crypto.randomUUID());
+  };
+
+  const beginThirdPartyRegistration = (ticket: NativeEventTicketType) => {
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    setError(null);
+    setGroupRegistrationMode("third_party");
+    setGroupTicket(ticket);
+    setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
+    setGroupBookingId(Crypto.randomUUID());
+  };
+
+  const updateGroupAttendee = (
+    index: number,
+    field: keyof NativeEventAttendeeInput,
+    value: string
+  ) => {
+    setGroupAttendees(current => current.map((attendee, currentIndex) => {
+      if (currentIndex !== index) return attendee;
+      switch (field) {
+        case "name": return { ...attendee, name: value };
+        case "email": return { ...attendee, email: value };
+        case "phone": return { ...attendee, phone: value };
+        case "nationality": return { ...attendee, nationality: value };
+        case "id_type":
+          return {
+            ...attendee,
+            id_type: value === "passport" || value === "national_id" || value === "drivers_license"
+              ? value
+              : undefined,
+          };
+        case "id_number": return { ...attendee, id_number: value };
+        default: return attendee;
+      }
+    }));
+  };
+
+  const submitGroupRegistration = async () => {
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    if (!selectedEvent || !groupTicket || !groupBookingId) return;
+
+    const ownerPublicId = user.public_id;
+    const attendees = groupAttendees.map(attendee => ({
+      name: attendee.name.trim(),
+      email: attendee.email.trim().toLowerCase(),
+      phone: attendee.phone?.trim() || "",
+      nationality: attendee.nationality?.trim() || "",
+      id_type: attendee.id_type,
+      id_number: attendee.id_number?.trim() || "",
+    }));
+    const isThirdPartyOnly = groupRegistrationMode === "third_party";
+    if (
+      attendees.length < 1 ||
+      attendees.length > 24 ||
+      (isThirdPartyOnly && attendees.length !== 1) ||
+      attendees.some(attendee => !attendee.name || !attendee.email)
+    ) {
+      setError(
+        isThirdPartyOnly
+          ? "Enter the guest's name and email address."
+          : "Enter a name and email address for every additional attendee. A group can contain up to 24 guests plus you."
+      );
+      return;
+    }
+    const emails = attendees.map(attendee => attendee.email);
+    if (new Set(emails).size !== emails.length) {
+      setError("Each additional attendee must use a different email address.");
+      return;
+    }
+
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const result = await eventClient.registerFreeTicket(selectedEvent.public_id, ticket.ticket_token);
-      setNotice(`Your free ticket is confirmed. Reference: ${result.registration_reference}.`);
-      setVisibleTicket(result.registration_reference);
-      setRegistrations((current) => [
-        result,
-        ...current.filter((item) => item.registration_reference !== result.registration_reference),
-      ]);
+      const result = await eventClient.registerFreeTicket(
+        selectedEvent.public_id,
+        groupTicket.ticket_token,
+        {
+          attendees,
+          groupBookingId,
+          includeBooker: isThirdPartyOnly ? false : undefined,
+        }
+      );
+      if (activeOwnerRef.current !== ownerPublicId) return;
+      const registrations = "registrations" in result ? result.registrations : [result];
+      if (!registrations.length) {
+        throw new Error("AFCON360 could not verify the group ticket registrations.");
+      }
+      const bookerIncluded = "registrations" in result ? result.booker_registered : true;
+      const guestCount = bookerIncluded ? Math.max(0, registrations.length - 1) : registrations.length;
+      if (isThirdPartyOnly) {
+        setNotice(`The ticket for ${attendees[0].name} is confirmed. You are not registered for this event.`);
+      } else {
+        setNotice(bookerIncluded
+          ? `Your ticket and ${guestCount} guest ticket${guestCount === 1 ? "" : "s"} are confirmed.`
+          : `${guestCount} additional guest ticket${guestCount === 1 ? "" : "s"} are confirmed. Your existing ticket is unchanged.`
+        );
+      }
+      setGroupTicket(null);
+      setGroupRegistrationMode("group");
+      setGroupAttendees([]);
+      setGroupBookingId(null);
+      await loadRegistrations();
     } catch (e) {
-      setError(serviceErrorMessage(e, "Events"));
+      if (activeOwnerRef.current === ownerPublicId) {
+        setError(serviceErrorMessage(e, "group registration"));
+      }
+      // Keep the group reference and entered guests after an ordinary network
+      // failure so a retry reuses the exact same free-registration intent.
     } finally {
-      setBusy(false);
+      if (activeOwnerRef.current === ownerPublicId) setBusy(false);
     }
   };
 
+  const register = async (ticket: NativeEventTicketType) => {
+    if (!selectedEvent) return;
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    if (!ticket.is_available_now || selectedEvent.registration.state !== "open") {
+      setError("This ticket is not currently available for registration. Refresh the event details and try again.");
+      return;
+    }
+    if (Number(ticket.price) > 0) {
+      setPurchaseTicket(ticket);
+      return;
+    }
+
+    const ownerPublicId = user.public_id;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await eventClient.registerFreeTicket(
+        selectedEvent.public_id,
+        ticket.ticket_token
+      );
+      if (activeOwnerRef.current !== ownerPublicId) return;
+      if ("registrations" in result) {
+        setNotice(`Your group registration is confirmed. ${result.registrations.length} tickets are registered.`);
+      } else {
+        setNotice(`Your free ticket is confirmed. Reference: ${result.registration_reference}.`);
+      }
+      // Do not create a local "confirmed" ticket snapshot. Refresh from the
+      // owner-scoped server record so cancellation eligibility and access-pass
+      // readiness are based on the authoritative registration response.
+      await loadRegistrations();
+    } catch (e) {
+      if (activeOwnerRef.current === ownerPublicId) {
+        // A network timeout may follow a successful server-side registration.
+        // Re-read history before presenting the error so the attendee is not
+        // asked to repeat a registration that already exists.
+        await loadRegistrations();
+        setError(serviceErrorMessage(e, "Events"));
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerPublicId) setBusy(false);
+    }
+  };
+
+  const ticketHistoryMatchesAccount = Boolean(user?.public_id) && registrationsOwner === user?.public_id;
+  const ticketHistoryItems = registrations.filter(ticket => {
+    if (ticketHistoryFilter === "all") return true;
+    if (ticketHistoryFilter === "upcoming") {
+      return ticket.event_phase === "upcoming" || ticket.event_phase === "in_progress";
+    }
+    return ticket.event_phase === "past";
+  });
+
   const ticketHistoryPanel = user ? (
     <Panel>
-            <SectionTitle>Your tickets</SectionTitle>
-            {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>Ticket history is unavailable: {registrationsError}</Text> : null}
-            {registrationsLoading ? <ActivityIndicator color={palette.green} /> : null}
-            {!registrationsLoading && registrations.length ? registrations.map((ticket) => (
-              <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
-                <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.event.name || "Event ticket"}</Text>
-                <Text style={{ color: palette.muted }}>{ticket.ticket_type} · {ticket.registration_reference}</Text>
-                <Text style={{ color: palette.muted }}>{ticket.event.city}, {ticket.event.country}</Text>
-                <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
-                <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                  <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
-                  <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
-                </View>
-                <ActionButton
-                  label={visibleTicket === ticket.registration_reference ? "Hide QR ticket" : "Show QR ticket"}
-                  onPress={() => setVisibleTicket((current) => current === ticket.registration_reference ? null : ticket.registration_reference)}
-                />
-                {visibleTicket === ticket.registration_reference ? (
-                  <View style={{ alignItems: "center", gap: 8, padding: 12 }}>
-                    <Image source={{ uri: ticket.qr_code }} style={{ width: 220, height: 220 }} resizeMode="contain" />
-                    <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.ticket_number}</Text>
-                    <Text style={{ color: palette.muted, fontSize: 12 }}>Present this QR code at the event entrance.</Text>
-                  </View>
-                ) : null}
-              </View>
-            )) : registrationsError || registrationsLoading ? null : (
-              <Text style={{ color: palette.muted }}>Your confirmed event tickets will appear here.</Text>
-            )}
-            <ActionButton label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"} disabled={registrationsLoading} onPress={() => void loadRegistrations()} />
-          </Panel>
+      <SectionTitle>Your tickets</SectionTitle>
+      {registrationsOffline ? (
+        <Text style={{ color: palette.muted, lineHeight: 20 }}>
+          Saved ticket history · not live-verified. QR access and cancellation are disabled until you reconnect.
+        </Text>
+      ) : null}
+      <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+        {(["all", "upcoming", "past"] as const).map(filter => (
+          <Pressable
+            key={filter}
+            accessibilityRole="button"
+            accessibilityState={{ selected: ticketHistoryFilter === filter }}
+            onPress={() => setTicketHistoryFilter(filter)}
+            style={{
+              borderWidth: 1,
+              borderColor: ticketHistoryFilter === filter ? palette.green : palette.border,
+              backgroundColor: ticketHistoryFilter === filter ? palette.greenSoft : palette.surface,
+              borderRadius: 999,
+              paddingHorizontal: 12,
+              paddingVertical: 7,
+            }}
+          >
+            <Text style={{ color: ticketHistoryFilter === filter ? palette.greenDark : palette.muted, fontWeight: "800", fontSize: 12 }}>
+              {filter === "all" ? "All tickets" : filter === "upcoming" ? "Upcoming" : "Past"}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      {registrationsError ? <Text style={{ color: "#9A342D", lineHeight: 20 }}>{registrationsError}</Text> : null}
+      {registrationsLoading || !ticketHistoryMatchesAccount ? <ActivityIndicator color={palette.green} /> : null}
+      {!registrationsLoading && ticketHistoryMatchesAccount && ticketHistoryItems.length ? ticketHistoryItems.map((ticket) => (
+        <View key={ticket.registration_reference} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 10, gap: 6 }}>
+          {ticket.event.image_url ? (
+            <Image source={{ uri: ticket.event.image_url }} style={{ width: "100%", height: 112, borderRadius: 12 }} resizeMode="cover" />
+          ) : null}
+          <Text style={{ color: palette.ink, fontWeight: "900" }}>{ticket.event.name || "Event ticket"}</Text>
+          <Text style={{ color: palette.muted }}>{ticket.ticket_type} · {ticket.registration_reference}</Text>
+          <Text style={{ color: palette.muted }}>{ticket.event.city}, {ticket.event.country}</Text>
+          {ticket.event.start_date ? (
+            <Text style={{ color: palette.muted }}>
+              {displayDate(ticket.event.start_date, ticket.event.end_date)}
+              {ticket.event.timezone_name ? ` · ${ticket.event.timezone_name}` : ""}
+            </Text>
+          ) : null}
+          <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
+            <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
+            <StatusPill tone={ticket.event_phase === "upcoming" || ticket.event_phase === "in_progress" ? "green" : "gold"}>
+              {String(ticket.event_phase ?? "unknown").replace(/_/g, " ")}
+            </StatusPill>
+          </View>
+          {ticket.status === "confirmed" && (ticket.payment_status === "free" || ticket.payment_status === "paid") ? (
+            <ActionButton
+              label={
+                accessPassLoading && visibleTicket === ticket.registration_reference
+                  ? "Verifying ticket…"
+                  : accessPass?.registration_reference === ticket.registration_reference
+                    ? "Hide entry QR"
+                    : "Show secure entry QR"
+              }
+              disabled={!registrationsLive || accessPassLoading || isOffline}
+              onPress={() => void showAccessPass(ticket.registration_reference)}
+            />
+          ) : null}
+          {accessPassError && visibleTicket === ticket.registration_reference ? (
+            <Text style={{ color: "#9A342D", lineHeight: 20 }}>{accessPassError}</Text>
+          ) : null}
+          {accessPass?.registration_reference === ticket.registration_reference ? (
+            <View style={{ alignItems: "center", gap: 8, padding: 12 }}>
+              <Image source={{ uri: accessPass.qr_code }} style={{ width: 220, height: 220 }} resizeMode="contain" />
+              <Text style={{ color: palette.ink, fontWeight: "900" }}>{accessPass.ticket_number}</Text>
+              <Text style={{ color: palette.muted, fontSize: 12 }}>
+                Verified entry pass · {accessPass.event_name}
+                {accessPass.timezone_name ? ` · ${accessPass.timezone_name}` : ""}
+              </Text>
+            </View>
+          ) : null}
+          {ticket.can_cancel && registrationsLive ? (
+            <ActionButton
+              label="Cancel free ticket"
+              disabled={busy || accessPassLoading}
+              onPress={() => cancelFreeRegistration(ticket)}
+            />
+          ) : null}
+          {!ticket.can_cancel && ticket.cancellation_message ? (
+            <Text style={{ color: palette.muted, fontSize: 12 }}>{ticket.cancellation_message}</Text>
+          ) : null}
+        </View>
+      )) : registrationsError || registrationsLoading || !ticketHistoryMatchesAccount ? null : (
+        <Text style={{ color: palette.muted }}>
+          {registrations.length
+            ? ticketHistoryFilter === "upcoming" ? "You have no upcoming event tickets."
+              : ticketHistoryFilter === "past" ? "You have no past event tickets."
+                : "No event registrations yet."
+            : "Your confirmed event tickets will appear here."}
+        </Text>
+      )}
+      <ActionButton
+        label={registrationsLoading ? "Refreshing tickets…" : "Refresh tickets"}
+        disabled={registrationsLoading || isOffline}
+        onPress={() => void loadRegistrations()}
+      />
+      {!registrationsLoading && registrationsHasMore ? (
+        <ActionButton
+          label={registrationsLoadingMore ? "Loading more tickets…" : "Load more tickets"}
+          disabled={registrationsLoadingMore || isOffline || !registrationsLive}
+          onPress={() => void loadMoreRegistrations()}
+        />
+      ) : null}
+    </Panel>
   ) : null;
 
   return (
@@ -234,6 +693,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
       {error ? <Panel><Text style={{ color: "#9A342D", lineHeight: 20 }}>{error}</Text></Panel> : null}
       {notice ? <Panel><Text style={{ color: palette.green, lineHeight: 20, fontWeight: "800" }}>{notice}</Text></Panel> : null}
+      {accessPassError && visibleTicket === null ? (
+        <Panel><Text style={{ color: "#9A342D", lineHeight: 20 }}>{accessPassError}</Text></Panel>
+      ) : null}
 
       <Panel>
         <SectionTitle>Find events</SectionTitle>
@@ -259,7 +721,33 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
           />
         </View>
-        <ActionButton label={loading ? "Searching events…" : "Search events"} disabled={loading || busy} onPress={() => void loadEvents(query, city)} />
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>Country (optional)</Text>
+          <TextInput
+            value={country}
+            onChangeText={setCountry}
+            placeholder="Uganda, Kenya, Tanzania…"
+            placeholderTextColor="#87938C"
+            autoCapitalize="words"
+            style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+          />
+        </View>
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>Category (optional)</Text>
+          <TextInput
+            value={category}
+            onChangeText={setCategory}
+            placeholder="Sports, music, culture…"
+            placeholderTextColor="#87938C"
+            autoCapitalize="words"
+            style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+          />
+        </View>
+        <ActionButton
+          label={loading ? "Searching events…" : "Search events"}
+          disabled={loading || busy}
+          onPress={() => void loadEvents(query, city, country, category, 0)}
+        />
         {loading ? (
           <ActivityIndicator color={palette.green} />
         ) : events.length ? (
@@ -270,23 +758,42 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
               disabled={busy}
               style={{ borderWidth: 1, borderColor: palette.border, borderRadius: 18, padding: 16, gap: 7, backgroundColor: palette.surface }}
             >
+              {event.image_url ? (
+                <Image source={{ uri: event.image_url }} style={{ width: "100%", height: 132, borderRadius: 12 }} resizeMode="cover" />
+              ) : null}
               <Text style={{ color: palette.ink, fontSize: 16, fontWeight: "900" }}>{event.name}</Text>
               <Text style={{ color: palette.muted }}>{event.city}, {event.country}</Text>
-              <Text style={{ color: palette.muted }}>{displayDate(event.start_date, event.end_date)}</Text>
+              <Text style={{ color: palette.muted }}>
+                {displayDate(event.start_date, event.end_date)}
+                {event.timezone_name ? ` · ${event.timezone_name}` : ""}
+              </Text>
               <Text style={{ color: palette.ink, fontWeight: "700" }}>{event.category}</Text>
             </Pressable>
           ))
         ) : error ? null : (
           <Text style={{ color: palette.muted }}>No published events matched that search.</Text>
         )}
+        {hasMoreEvents ? (
+          <ActionButton
+            label={loadingMoreEvents ? "Loading more events…" : "Load more events"}
+            disabled={loading || loadingMoreEvents || busy}
+            onPress={loadMoreEvents}
+          />
+        ) : null}
       </Panel>
 
       {selectedEvent ? (
         <Panel>
           <SectionTitle>{selectedEvent.name}</SectionTitle>
+          {selectedEvent.image_url ? (
+            <Image source={{ uri: selectedEvent.image_url }} style={{ width: "100%", height: 180, borderRadius: 14 }} resizeMode="cover" />
+          ) : null}
           <Text style={{ color: palette.muted, lineHeight: 20 }}>{selectedEvent.description}</Text>
           <Text style={{ color: palette.ink, fontWeight: "700" }}>{selectedEvent.venue ? `${selectedEvent.venue} · ` : ""}{selectedEvent.city}, {selectedEvent.country}</Text>
-          <Text style={{ color: palette.muted }}>{displayDate(selectedEvent.start_date, selectedEvent.end_date)}</Text>
+          <Text style={{ color: palette.muted }}>
+            {displayDate(selectedEvent.start_date, selectedEvent.end_date)}
+            {selectedEvent.timezone_name ? ` · ${selectedEvent.timezone_name}` : ""}
+          </Text>
           <StatusPill tone={selectedEvent.registration.state === "open" ? "green" : "gold"}>
             {selectedEvent.registration.state}
           </StatusPill>
@@ -305,9 +812,21 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                   {ticket.is_available_now ? "Available now" : "Not currently available"}
                 </StatusPill>
                 {canRegister ? (
-                  <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy} onPress={() => void register(ticket)} />
+                  <>
+                    <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
+                    <ActionButton label="Register someone else" disabled={busy || Boolean(groupTicket)} onPress={() => beginThirdPartyRegistration(ticket)} />
+                    <ActionButton label="Register a group" disabled={busy || Boolean(groupTicket)} onPress={() => beginGroupRegistration(ticket)} />
+                  </>
+                ) : !isFree && ticket.is_available_now && selectedEvent.registration.state === "open" ? (
+                  <ActionButton
+                    label="Paid checkout unavailable"
+                    disabled={busy}
+                    onPress={() => void register(ticket)}
+                  />
                 ) : !isFree ? (
-                  <ActionButton label={busy ? "Loading…" : "Purchase ticket"} disabled={busy} onPress={() => void register(ticket)} />
+                  <Text style={{ color: palette.muted, lineHeight: 18 }}>
+                    Ticket sales are not currently available.
+                  </Text>
                 ) : null}
               </View>
             );
@@ -317,18 +836,149 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         </Panel>
       ) : null}
 
-      {purchaseTicket && selectedEvent && (
+      {groupTicket && selectedEvent ? (
+        <Panel>
+          <SectionTitle>{groupRegistrationMode === "third_party" ? "Register someone else" : "Register a group"}</SectionTitle>
+          <Text style={{ color: palette.muted, lineHeight: 20 }}>
+            {groupRegistrationMode === "third_party"
+              ? "Register one attendee without creating a ticket for yourself. The ticket will be linked to this booking and appear in your ticket history."
+              : "If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only."}
+          </Text>
+          <Text style={{ color: palette.ink, fontWeight: "800" }}>{groupTicket.name} · {selectedEvent.name}</Text>
+          {groupAttendees.map((attendee, index) => (
+            <View key={`group-attendee-${index}`} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 12, gap: 7 }}>
+              <Text style={{ color: palette.ink, fontWeight: "900" }}>
+                {groupRegistrationMode === "third_party" ? "Attendee details" : `Additional attendee ${index + 1}`}
+              </Text>
+              <TextInput
+                value={attendee.name}
+                onChangeText={value => updateGroupAttendee(index, "name", value)}
+                placeholder="Full name"
+                placeholderTextColor="#87938C"
+                autoCapitalize="words"
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <TextInput
+                value={attendee.email}
+                onChangeText={value => updateGroupAttendee(index, "email", value)}
+                placeholder="Email address"
+                placeholderTextColor="#87938C"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <TextInput
+                value={attendee.phone ?? ""}
+                onChangeText={value => updateGroupAttendee(index, "phone", value)}
+                placeholder="Phone (optional)"
+                placeholderTextColor="#87938C"
+                keyboardType="phone-pad"
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <TextInput
+                value={attendee.nationality ?? ""}
+                onChangeText={value => updateGroupAttendee(index, "nationality", value)}
+                placeholder="Nationality (optional)"
+                placeholderTextColor="#87938C"
+                autoCapitalize="words"
+                style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+              />
+              <View style={{ gap: 7, paddingTop: 4 }}>
+                  <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>
+                    Identification (optional)
+                  </Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                    {([
+                      { value: "passport", label: "Passport" },
+                      { value: "national_id", label: "National ID" },
+                      { value: "drivers_license", label: "Driver's licence" },
+                    ] as const).map(option => (
+                      <Pressable
+                        key={option.value}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: attendee.id_type === option.value }}
+                        onPress={() => updateGroupAttendee(index, "id_type", option.value)}
+                        style={{
+                          borderWidth: 1,
+                          borderColor: attendee.id_type === option.value ? palette.green : palette.border,
+                          backgroundColor: attendee.id_type === option.value ? palette.greenSoft : palette.surface,
+                          borderRadius: 999,
+                          paddingHorizontal: 11,
+                          paddingVertical: 7,
+                        }}
+                      >
+                        <Text style={{ color: attendee.id_type === option.value ? palette.greenDark : palette.muted, fontWeight: "700", fontSize: 12 }}>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setGroupAttendees(current => current.map((item, currentIndex) =>
+                        currentIndex === index ? { ...item, id_type: undefined, id_number: "" } : item
+                      ))}
+                      style={{ borderWidth: 1, borderColor: palette.border, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7 }}
+                    >
+                      <Text style={{ color: palette.muted, fontWeight: "700", fontSize: 12 }}>No ID</Text>
+                    </Pressable>
+                  </View>
+                  <TextInput
+                    value={attendee.id_number ?? ""}
+                    onChangeText={value => updateGroupAttendee(index, "id_number", value)}
+                    placeholder="ID number (optional)"
+                    placeholderTextColor="#87938C"
+                    autoCapitalize="characters"
+                    style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+                  />
+              </View>
+              {groupRegistrationMode === "group" && groupAttendees.length > 1 ? (
+                <ActionButton
+                  label={`Remove attendee ${index + 1}`}
+                  disabled={busy}
+                  onPress={() => setGroupAttendees(current => current.filter((_, currentIndex) => currentIndex !== index))}
+                />
+              ) : null}
+            </View>
+          ))}
+          {groupRegistrationMode === "group" ? (
+            <ActionButton
+              label="Add another attendee"
+              disabled={busy || groupAttendees.length >= 24}
+              onPress={() => setGroupAttendees(current => [
+                ...current,
+                { name: "", email: "", phone: "", nationality: "" },
+              ])}
+            />
+          ) : null}
+          <ActionButton
+            label={busy
+              ? groupRegistrationMode === "third_party" ? "Registering attendee…" : "Registering group…"
+              : groupRegistrationMode === "third_party" ? "Confirm guest registration" : "Confirm group registration"}
+            disabled={busy || groupAttendees.length < 1 ||
+              (groupRegistrationMode === "third_party" && groupAttendees.length !== 1) ||
+              groupAttendees.some(item => !item.name.trim() || !item.email.trim())}
+            onPress={() => void submitGroupRegistration()}
+          />
+          <ActionButton
+            label="Cancel registration setup"
+            disabled={busy}
+            onPress={() => {
+              setGroupTicket(null);
+              setGroupRegistrationMode("group");
+              setGroupAttendees([]);
+              setGroupBookingId(null);
+            }}
+          />
+        </Panel>
+      ) : null}
+
+      {purchaseTicket && selectedEvent && user?.public_id && (
         <TicketPurchase
+          key={`${selectedEvent.public_id}:${purchaseTicket.ticket_token}`}
           event={selectedEvent}
           ticket={purchaseTicket}
-          selectedAccount={walletAccount ?? undefined}
-          busy={busy}
           onClose={() => setPurchaseTicket(null)}
-          onPurchase={(ticket) => {
-            setPurchaseTicket(null);
-            register(ticket);
-          }}
-          onSetBusy={setBusy}
         />
       )}
 

@@ -112,13 +112,19 @@ export const userOfflineRepository = {
   },
 
   async refreshEventRegistrations(
-    userPublicId: string
+    userPublicId: string,
+    limit = 50,
+    offset = 0
   ): Promise<NativeEventRegistrationList> {
-    const response = await eventClient.listRegistrations(50, 0);
+    const response = await eventClient.listRegistrations(limit, offset);
     // The Home summary is read-only. Do not cache ticket QR payloads.
     const summary: NativeEventRegistrationList = {
       ...response,
-      items: (response.items ?? []).map(item => ({ ...item, qr_code: "" })),
+      items: (response.items ?? []).map(item => {
+        // Strip a legacy QR field even if an older server still includes it.
+        const { qr_code: _legacyQr, ...safeItem } = item as typeof item & { qr_code?: string };
+        return safeItem;
+      }),
     };
     await saveBestEffort(
       await scopeFor(userPublicId),
