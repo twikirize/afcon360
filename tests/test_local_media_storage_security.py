@@ -840,11 +840,15 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
 
         staging_key = f"{public_module}/{uuid.uuid4().hex}/staging/scan-first.pdf"
         presigned = backend.create_presigned_upload(
-            staging_key, "application/pdf"
+            staging_key,
+            "application/pdf",
+            expected_size=1024,
+            max_size=10 * 1024 * 1024,
         )
         assert presigned["method"] == "POST"
         assert client.presigned_posts[0]["Fields"]["acl"] == "private"
         assert {"acl": "private"} in client.presigned_posts[0]["Conditions"]
+        assert ["content-length-range", 1024, 1024] in client.presigned_posts[0]["Conditions"]
 
         # The final public URL is not granted until after a server-side copy
         # following a clean ClamAV verdict.
@@ -867,32 +871,46 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
         assert client.copies[-1]["ACL"] == "private"
 
 
-def test_oci_presigned_put_fallback_is_also_private(app, monkeypatch):
-    """If POST signing is unavailable, the PUT signature still requires private ACL."""
+def test_oci_refuses_unbounded_put_fallback_when_secure_post_is_unavailable(app, monkeypatch):
+    """Secure direct uploads fail closed rather than falling back to unconstrained PUT."""
     from app.media.storage.oci import OCIStorageBackend
 
     class FakeOCIClient:
         def generate_presigned_post(self, **_kwargs):
             raise NotImplementedError("POST signing unsupported")
 
-        def generate_presigned_url(self, operation, Params, ExpiresIn):
-            self.params = (operation, Params.copy(), ExpiresIn)
-            return "https://object.example.test/presigned-put"
-
-    client = FakeOCIClient()
     backend = OCIStorageBackend()
-    monkeypatch.setattr(backend, "_get_client", lambda: client)
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeOCIClient())
 
     with app.app_context():
         app.config["OCI_BUCKET_NAME"] = "test-bucket"
-        app.config["OCI_ENDPOINT_URL"] = "https://object.example.test"
         staging_key = f"kyc/{uuid.uuid4().hex}/staging/evidence.pdf"
-        target = backend.create_presigned_upload(staging_key, "application/pdf")
+        with pytest.raises(NotImplementedError, match="Secure size-bound presigned POST"):
+            backend.create_presigned_upload(
+                staging_key,
+                "application/pdf",
+                expected_size=1024,
+                max_size=10 * 1024 * 1024,
+            )
 
-    assert target["method"] == "PUT"
-    assert client.params[0] == "put_object"
-    assert client.params[1]["ACL"] == "private"
-    assert target["headers"]["x-amz-acl"] == "private"
+
+def test_oci_storage_reports_authoritative_object_metadata(app, monkeypatch):
+    from app.media.storage.oci import OCIStorageBackend
+
+    class FakeOCIClient:
+        def head_object(self, **kwargs):
+            assert kwargs["Bucket"] == "test-bucket"
+            assert kwargs["Key"] == "kyc/private/staging/identity.pdf"
+            return {"ContentLength": 2048, "ContentType": "application/pdf"}
+
+    backend = OCIStorageBackend()
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeOCIClient())
+    with app.app_context():
+        app.config["OCI_BUCKET_NAME"] = "test-bucket"
+        assert backend.get_metadata("kyc/private/staging/identity.pdf") == {
+            "ContentLength": 2048,
+            "ContentType": "application/pdf",
+        }
 
 
 def test_private_media_file_in_public_module_is_not_publicly_served(
@@ -1143,7 +1161,9 @@ def test_unhandled_api_exception_does_not_expose_internal_path_details(
     assert secret_detail not in response.get_data(as_text=True)
 
 
-def _create_presigned_kyc_media(app, user, *, uploader=None):
+def _create_presigned_kyc_media(
+    app, user, *, uploader=None, file_size=23, mime_type="application/pdf"
+):
     from app.media.models import Media
 
     with app.app_context():
@@ -1160,8 +1180,8 @@ def _create_presigned_kyc_media(app, user, *, uploader=None):
             storage_key=f"kyc/{uuid.UUID(attached_user.public_id).hex}/staging/evidence.pdf",
             storage_backend="s3",
             original_filename="evidence.pdf",
-            file_size=23,
-            mime_type="application/pdf",
+            file_size=file_size,
+            mime_type=mime_type,
             status="uploading",
             is_public=False,
             urls={},
@@ -1172,13 +1192,20 @@ def _create_presigned_kyc_media(app, user, *, uploader=None):
 
 
 class _FakeObjectStorage:
-    def __init__(self, payload=b"private evidence"):
+    def __init__(self, payload=b"private evidence", content_type="application/pdf"):
         self.payload = payload
+        self.content_type = content_type
         self.deleted = []
         self.promoted = []
 
     def exists(self, _key):
         return True
+
+    def get_metadata(self, _key):
+        return {
+            "ContentLength": len(self.payload),
+            "ContentType": self.content_type,
+        }
 
     def get_raw(self, _key):
         return io.BytesIO(self.payload)
@@ -1204,7 +1231,12 @@ def test_kyc_presign_creates_private_staging_media_record(
     from app.media.utils.quota_manager import QuotaManager
 
     class PresignStorage:
-        def create_presigned_upload(self, storage_key, content_type, expires_in=900):
+        def create_presigned_upload(
+            self, storage_key, content_type, expires_in=900,
+            expected_size=None, max_size=None,
+        ):
+            assert expected_size == 1024
+            assert max_size == app.config["MEDIA_MODULE_CONFIG"]["kyc"]["max_size"]
             return {
                 "url": "https://object.example.test/presigned",
                 "method": "POST",
@@ -1292,6 +1324,68 @@ def test_presigned_upload_confirmation_is_limited_to_original_uploader(
 
     assert response.status_code == 403
     assert not scanner_called
+
+
+
+def test_presigned_upload_rejects_actual_size_mismatch_before_scanning(
+    app, client, test_user, monkeypatch
+):
+    payload = b"%PDF-1.4\nactual bytes\n%%EOF"
+    declared_size = len(payload) + 1
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
+        app, test_user, file_size=declared_size
+    )
+    backend = _FakeObjectStorage(payload)
+    scanner_calls = []
+
+    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(
+        "app.media.utils.virus_scanner.VirusScanner.scan",
+        lambda *_args, **_kwargs: scanner_calls.append(True) or (True, ""),
+    )
+    _login_client(client, test_user)
+
+    response = client.post(f"/api/media/confirm/{media_public_id}")
+
+    assert response.status_code == 400
+    assert scanner_calls == []
+    assert backend.promoted == []
+    assert backend.deleted == [
+        f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
+    ]
+
+
+def test_presigned_upload_rejects_content_signature_mismatch_before_promotion(
+    app, client, test_user, monkeypatch
+):
+    payload = b"not actually a PDF document"
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
+        app, test_user, file_size=len(payload)
+    )
+    backend = _FakeObjectStorage(payload, content_type="application/pdf")
+    queued = []
+
+    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr(
+        "app.media.utils.virus_scanner.VirusScanner.scan",
+        lambda *_args, **_kwargs: (True, ""),
+    )
+    from app.media import tasks as media_tasks
+    monkeypatch.setattr(
+        media_tasks.process_media_task,
+        "delay",
+        lambda media_id: queued.append(media_id),
+    )
+    _login_client(client, test_user)
+
+    response = client.post(f"/api/media/confirm/{media_public_id}")
+
+    assert response.status_code == 400
+    assert not queued
+    assert backend.promoted == []
+    assert backend.deleted == [
+        f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
+    ]
 
 
 def test_presigned_upload_is_scanned_before_processing(
