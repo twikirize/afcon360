@@ -1375,3 +1375,132 @@ def test_native_third_party_free_registration_creates_guest_only_and_replays_saf
     assert replay["already_processed"] is True
     assert replay["booker_registered"] is False
     assert len(purchase_calls) == 1
+
+
+def test_native_paid_ticket_invalid_pin_never_reaches_wallet_payment(monkeypatch):
+    from app.events import payment_service
+    from app.events.constants import EventStatus
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.services import EventService
+    from app.extensions import db
+    from app.identity.models.user import User
+
+    owner = SimpleNamespace(id=960, public_id="native-paid-owner-960")
+    event = SimpleNamespace(
+        id=961,
+        public_id="event-public-961",
+        currency="UGX",
+    )
+    ticket = SimpleNamespace(id=962, price=Decimal("25000.00"))
+    verification_calls = []
+    payment_calls = []
+
+    class LockedUser:
+        transaction_pin_hash = "configured-pin-hash"
+
+        def verify_transaction_pin(self, pin, session=None):
+            verification_calls.append((pin, session))
+            return False
+
+    locked_user = LockedUser()
+
+    class UserQuery:
+        def filter_by(self, **filters):
+            assert filters == {"id": owner.id}
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return locked_user
+
+    class EmptyRegistrationQuery:
+        def filter_by(self, **_filters):
+            return self
+
+        def first(self):
+            return None
+
+    monkeypatch.setattr(User, "query", UserQuery(), raising=False)
+    monkeypatch.setattr(EventRegistration, "query", EmptyRegistrationQuery(), raising=False)
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_id: None),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "get_paid_ticket_payment_methods",
+        classmethod(lambda _cls, _user, **_kwargs: {
+            "payment_methods": [{
+                "code": "wallet",
+                "status": "ready",
+                "status_message": "Ready",
+            }]
+        }),
+    )
+    monkeypatch.setattr(db.session, "commit", lambda: None)
+    monkeypatch.setattr(db.session, "rollback", lambda: None)
+
+    def must_not_debit(self, **kwargs):
+        payment_calls.append(kwargs)
+        raise AssertionError("Invalid Transaction PIN reached the Wallet payment service")
+
+    monkeypatch.setattr(
+        payment_service.EventPaymentService,
+        "process_ticket_purchase",
+        must_not_debit,
+    )
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.purchase_paid_ticket(
+            owner,
+            event_public_id=event.public_id,
+            ticket_token="signed-paid-ticket-962",
+            payment_method="wallet",
+            transaction_pin="0000",
+            idempotency_key="native-paid-pin-invalid-960",
+        )
+
+    assert exc_info.value.code == "transaction_pin_invalid"
+    assert exc_info.value.status_code == 403
+    assert len(verification_calls) == 1
+    assert verification_calls[0][0] == "0000"
+    assert verification_calls[0][1] is db.session
+    assert payment_calls == []
+
+
+def test_mobile_paid_event_purchase_rejects_missing_transaction_pin_before_service(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+
+    user = SimpleNamespace(id=963, public_id="USER-PUBLIC-963")
+    _authenticated_mobile_user(monkeypatch, user)
+
+    def must_not_purchase(*_args, **_kwargs):
+        raise AssertionError("Missing PIN must be rejected by the route before purchase processing")
+
+    monkeypatch.setattr(NativeEventService, "purchase_paid_ticket", must_not_purchase)
+    response = client.post(
+        "/api/mobile/v1/events/EVT-PUBLIC-963/purchase",
+        json={
+            "ticket_token": "signed-ticket-token",
+            "payment_method": "wallet",
+            "idempotency_key": "native-event-no-pin-963",
+        },
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "transaction_pin_required"
