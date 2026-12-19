@@ -117,7 +117,7 @@ class AndroidOtaDnsReadinessTests(unittest.TestCase):
 class DashboardBundleGateTests(unittest.TestCase):
     def test_current_pr_bundle_must_expose_dashboard_tab(self) -> None:
         journey.require_current_dashboard_tab(
-            "THE WORLD, OPEN TO YOU\\nDashboard\\nExplore\\nWallet\\nAccount"
+            "THE WORLD, OPEN TO YOU\nDashboard\nExplore\nWallet\nAccount"
         )
 
     def test_stale_embedded_activity_bundle_is_rejected(self) -> None:
@@ -126,7 +126,7 @@ class DashboardBundleGateTests(unittest.TestCase):
             "Stale embedded JavaScript bundle detected.*Activity",
         ):
             journey.require_current_dashboard_tab(
-                "THE WORLD, OPEN TO YOU\\nHome\\nActivity\\nExplore\\nWallet\\nAccount"
+                "THE WORLD, OPEN TO YOU\nHome\nActivity\nExplore\nWallet\nAccount"
             )
 
     def test_missing_dashboard_never_uses_old_activity_tab_position(self) -> None:

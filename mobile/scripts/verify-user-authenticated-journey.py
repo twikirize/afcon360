@@ -1530,7 +1530,7 @@ def wait_for_android_hostname_resolution(
             timeout=8,
         )
         match = re.search(
-            rf"(?im)^PING\\s+{re.escape(hostname)}\\s+\\((?P<address>[^)]+)\\)",
+            rf"(?im)^PING\s+{re.escape(hostname)}\s+\((?P<address>[^)]+)\)",
             last_probe,
         )
         if match:
@@ -1550,9 +1550,9 @@ def wait_for_android_hostname_resolution(
 
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     (EVIDENCE / "ota-dns-readiness.txt").write_text(
-        f"hostname={hostname}\\n"
-        f"stable_checks_required={stable_checks}\\n"
-        f"last_probe_output:\\n{last_probe}\\n",
+        f"hostname={hostname}\n"
+        f"stable_checks_required={stable_checks}\n"
+        f"last_probe_output:\n{last_probe}\n",
         encoding="utf-8",
     )
     raise RuntimeError(
