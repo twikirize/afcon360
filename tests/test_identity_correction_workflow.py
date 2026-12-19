@@ -122,6 +122,113 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
         ("id_number", "NEW-IDENTITY-NUMBER"),
     ],
 )
+
+
+def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
+    app, authenticated_client, test_user, monkeypatch
+):
+    """A submitted evidence file is stored as private KYC media and attached to the case."""
+    from io import BytesIO
+    from app.media.models import Media
+    from app.media.storage import get_storage_backend
+    from app.media.utils import virus_scanner
+    from app.media.utils.content_moderator import ContentModerator
+    from app.media.processors.image import ImageProcessor
+    from app.media.utils.perceptual_hash import PerceptualHasher
+
+    _attach_verified_profile(app, test_user)
+    upload_calls = []
+    storage_calls = []
+    scanner_calls = []
+
+    class FakeStorage:
+        def save(self, file_obj, storage_key, content_type):
+            storage_calls.append((storage_key, content_type, file_obj.read()))
+            return f"/api/media/files/{storage_key}"
+
+        def get_url(self, storage_key, expires_in=None):
+            return f"https://signed.example.test/{storage_key}?expires={expires_in}"
+
+    monkeypatch.setattr(
+        "app.media.storage.get_storage_backend",
+        lambda: FakeStorage(),
+    )
+    monkeypatch.setattr(
+        virus_scanner.VirusScanner,
+        "scan",
+        classmethod(
+            lambda _cls, file_obj, filename="upload": (
+                scanner_calls.append(filename) or (True, "")
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        ContentModerator,
+        "moderate",
+        classmethod(lambda _cls, *_args, **_kwargs: (True, "")),
+    )
+    monkeypatch.setattr(
+        ImageProcessor,
+        "is_animated",
+        classmethod(lambda _cls, *_args, **_kwargs: False),
+    )
+    monkeypatch.setattr(
+        PerceptualHasher,
+        "compute",
+        classmethod(lambda _cls, *_args, **_kwargs: None),
+    )
+
+    response = authenticated_client.post(
+        "/profile/identity-corrections",
+        data={
+            "fields": ["full_name"],
+            "new_full_name": "Amina Nabirye",
+            "reason": "The name order on my verified profile differs from the official identity document.",
+            "evidence_files": (
+                BytesIO(b"%PDF-1.4\nidentity evidence\n%%EOF"),
+                "identity-evidence.pdf",
+                "application/pdf",
+            ),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert scanner_calls == ["identity-evidence.pdf"]
+    assert len(storage_calls) == 1
+    storage_key, mime_type, stored_bytes = storage_calls[0]
+    assert storage_key.startswith(
+        f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/"
+    )
+    assert mime_type == "application/pdf"
+    assert stored_bytes.startswith(b"%PDF-1.4")
+
+    with app.app_context():
+        media = Media.query.filter_by(
+            module="kyc",
+            entity_id=test_user.public_id,
+            original_filename="identity-evidence.pdf",
+        ).one()
+        assert media.is_public is False
+        assert media.storage_key == storage_key
+
+        rows = ProfileChangeRequest.query.filter_by(
+            user_profile_id=UserProfile.query.filter_by(
+                user_id=test_user.public_id
+            ).one().id,
+            field_name="full_name",
+        ).all()
+        assert len(rows) == 1
+        submitted_event = next(
+            event for event in (rows[0].audit_trail or [])
+            if isinstance(event, dict) and event.get("action") == "case_submitted"
+        )
+        assert len(submitted_event["evidence"]) == 1
+        assert submitted_event["evidence"][0]["media_id"] == media.public_id
+
+
+
 def test_kyc_document_identifiers_cannot_use_profile_correction_workflow(
     app, test_user, field_name, proposed_value
 ):
