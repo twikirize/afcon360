@@ -221,3 +221,47 @@ def test_marketplace_attempt_blocks_a_second_concurrent_collection_key(monkeypat
         )
 
     assert exc.value.code == "payment_attempt_in_progress"
+
+
+def test_refund_pending_invoice_only_allows_same_idempotency_request():
+    import pytest
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    invoice = SimpleNamespace(
+        status="refund_pending",
+        invoice_metadata={
+            "pending_refund": {
+                "idempotency_key": "refund-request-001",
+                "amount": "25.00",
+                "currency": "UGX",
+                "reason": "Cancelled event",
+                "initiated_by_user_id": 77,
+                "original_transaction_id": None,
+                "previous_status": "paid",
+            }
+        },
+    )
+
+    metadata, pending = MarketplaceInvoiceService._validate_refund_state(
+        invoice,
+        idempotency_key="refund-request-001",
+        amount=Decimal("25.00"),
+        currency="UGX",
+        reason="Cancelled event",
+        initiated_by_user_id=77,
+        original_transaction_id=None,
+    )
+    assert metadata["pending_refund"] == pending
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService._validate_refund_state(
+            invoice,
+            idempotency_key="different-refund-request",
+            amount=Decimal("25.00"),
+            currency="UGX",
+            reason="Cancelled event",
+            initiated_by_user_id=77,
+            original_transaction_id=None,
+        )
+
+    assert exc.value.code == "refund_in_progress"
