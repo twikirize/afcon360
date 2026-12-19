@@ -402,9 +402,24 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     field: keyof NativeEventAttendeeInput,
     value: string
   ) => {
-    setGroupAttendees(current => current.map((attendee, currentIndex) =>
-      currentIndex === index ? { ...attendee, [field]: value } : attendee
-    ));
+    setGroupAttendees(current => current.map((attendee, currentIndex) => {
+      if (currentIndex !== index) return attendee;
+      switch (field) {
+        case "name": return { ...attendee, name: value };
+        case "email": return { ...attendee, email: value };
+        case "phone": return { ...attendee, phone: value };
+        case "nationality": return { ...attendee, nationality: value };
+        case "id_type":
+          return {
+            ...attendee,
+            id_type: value === "passport" || value === "national_id" || value === "drivers_license"
+              ? value
+              : undefined,
+          };
+        case "id_number": return { ...attendee, id_number: value };
+        default: return attendee;
+      }
+    }));
   };
 
   const submitGroupRegistration = async () => {
