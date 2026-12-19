@@ -452,7 +452,10 @@ def serve_local_file(filename: str):
         abort(404)
 
     module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(components[0])
-    if module_config and not module_config.get('is_public', True):
+    if not module_config:
+        # Unknown namespaces must not inherit the public-module default.
+        abort(404)
+    if not module_config.get('is_public', True):
         if len(components) < 3 or not getattr(current_user, 'is_authenticated', False):
             abort(404)
         try:
@@ -483,7 +486,7 @@ def serve_local_file(filename: str):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if lower_name.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
         response.headers['Content-Disposition'] = 'inline'
-    if module_config and not module_config.get('is_public', True):
+    if not module_config.get('is_public', True):
         response.headers['Cache-Control'] = 'private, no-store'
     return response
 
