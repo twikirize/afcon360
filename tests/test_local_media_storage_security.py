@@ -1103,7 +1103,6 @@ def test_local_file_route_never_serves_presigned_staging_keys(
     """A staged upload remains unavailable through the local file-serving route."""
     backend, _media_root = local_backend
     with app.app_context():
-        from app.config import get_config
         public_module = next(
             name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
             if config.get("is_public", False)
