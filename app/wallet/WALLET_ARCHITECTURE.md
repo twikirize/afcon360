@@ -297,14 +297,17 @@ User selects payment method
 
 ### 10.1 Wallet as Source of Truth
 
-Wallet owns every actual movement of money. Accommodation, transport, events, and any future module must treat wallet as the **single source of truth** for financial events.
+Wallet owns the complete financial lifecycle: payment authorization, provider/payment-method handling, money collection and movement, reconciliation, refunds, and the canonical ledger. Marketplace modules own their service obligations and fulfilment rules. They request Wallet-owned invoices and consume Wallet's reconciled payment outcomes; they do not independently move money or decide the financial truth.
 
 ```
 Wallet Module (source of truth)
 ├── TransactionModel      ← immutable record of every financial event
 ├── LedgerEntryModel      ← double-entry records
 ├── AccountModel          ← balances derived from ledger
-└── PaymentMethodConfig   ← global payment catalogue
+├── PaymentMethodConfig   ← global payment catalogue
+├── MarketplaceInvoice   ← service obligation and reconciled payment state
+├── MarketplacePaymentAttempt ← each collection attempt
+└── MarketplaceAllocation ← links reconciled Wallet transactions to invoices
 
 Accommodation             Transport             Events
 ├── AccommodationBooking  ├── Booking           ├── EventRegistration
@@ -318,7 +321,7 @@ Accommodation             Transport             Events
     └── retry_count        ← module-specific
 ```
 
-**Rule:** Every module stores only `wallet_txn_id` as the canonical reference. All amount, currency, gateway, and status reads must come from `TransactionModel` via that ID. Module-specific payment tables are thin indexes, not ledgers.
+**Rule:** A marketplace module may retain the Wallet invoice ID, canonical Wallet transaction reference(s), and a local payment-status projection needed by its service workflow. The Wallet invoice, payment attempts, allocations, transactions, and ledger remain the financial source of truth. Modules must not copy, mutate, or independently reconcile financial facts. A module's service/entitlement state is separate from the invoice state and remains that module's responsibility.
 
 ### 10.2 Accommodation Integration
 
@@ -333,11 +336,39 @@ Accommodation             Transport             Events
 - `BookingPayment` is the thin module index: `booking_id`, `wallet_txn_id`, `payment_reference`, `payment_status`
 - `TransportPaymentService.process_payment()` must call `WalletService.withdraw()` for wallet payments before updating the booking
 
-### 10.4 Events Integration
+### 10.4 Events Integration — Adopted Wallet Invoice Boundary
 
-- `EventRegistration.wallet_txn_id` → `TransactionModel.external_reference`
-- `EventPaymentService` already calls `WalletService.withdraw()` for wallet payments
-- No separate payment ledger table; `EventRegistration` itself is the thin wrapper
+**Events owns the event obligation and ticket decision. Wallet owns payment and reconciliation.**
+
+**Events responsibilities**
+- Validate the event, ticket type, attendee, published price and currency.
+- Calculate the amount owed and create an idempotent Wallet marketplace invoice using the payer and stable Event/ticket reference.
+- Define the event's fulfilment policy: full payment required, or an explicitly permitted deposit/instalment/partial-payment threshold.
+- Consume Wallet's verified invoice status and reconciled amounts, then decide whether to keep a registration pending, confirm it, issue/withhold a ticket, release inventory, cancel a registration or revoke access under the event's own rules.
+- Issue ticket numbers and QR/access credentials only when the event's own eligibility and payment policy permit it.
+
+**Wallet responsibilities**
+- Own payment-method availability and payer selection, transaction PIN and authorization, Wallet balance/funds checks, Mobile Money/card/provider initiation, provider verification, callbacks, reconciliation, canonical transactions, ledger entries, invoice allocations and refunds.
+- Report the financial result to Events, including invoice status, amount received/allocated, amount outstanding, currency, and canonical invoice/transaction references.
+- Keep payment-attempt state distinct from invoice state; a provider request accepted or a payment attempt pending is not proof that the invoice is paid.
+
+**Payment outcome versus ticket entitlement**
+
+Wallet reports the financial facts; it does not decide whether an Event ticket should be issued. Relevant invoice outcomes include:
+- `pending`: collection is in progress or awaits provider confirmation; not paid.
+- `due`: the invoice remains unpaid and payable.
+- `partially_paid`: some amount has been reconciled, with the received and outstanding amounts reported; the invoice is not fully paid.
+- `paid`: the full invoice amount has been reconciled and allocated.
+- `failed` or `cancelled`: no successful full settlement; retry/cancellation handling follows invoice state.
+- `refunded` or `partially_refunded`: Wallet has reconciled the refund amount and reports the remaining paid amount.
+
+Events applies its policy to those outcomes. For a full-payment ticket, only a matching `paid` invoice satisfies the payment requirement. For an event that explicitly permits deposits or instalments, Events may treat a particular `partially_paid` amount as meeting its own threshold and confirm the corresponding entitlement. Otherwise the registration remains pending or is cancelled/released according to event rules. Wallet must never issue, withhold, cancel or revoke an Event ticket itself.
+
+**Prohibited Events payment behavior**
+
+Events must not call `WalletService.withdraw()`, `WalletService.deposit()`, `WalletService.transfer()`, `MobileMoneyService`, or any provider SDK directly for an Event purchase/refund. It must not verify or store the Wallet transaction PIN, reconcile provider callbacks, create compensating financial entries, or mark the Wallet invoice paid. Those actions belong to Wallet. A free Event registration has no Wallet invoice.
+
+**Implementation status:** The current `app/events/payment_service.py` still contains a legacy direct-debit/provider flow. That code is not the adopted design and must not be extended. Replace it with Wallet invoice creation/status consumption in a separate, verified implementation. The Wallet marketplace invoice lifecycle must support Events' pay-now and any approved partial-payment policy before paid-ticket checkout is enabled.
 
 ### 10.5 Migration Path to Unified Ledger
 
@@ -383,7 +414,7 @@ Because accommodation and transport now store only thin indexes with `wallet_txn
 | `app/accommodation/services/payment_processors/wallet_processor.py` | Checkout wallet charging |
 | `app/accommodation/models/booking_payment.py` | Thin accommodation payment index (linked to TransactionModel via wallet_txn_id) |
 | `app/transport/models.py` | Transport BookingPayment (thin index with wallet_txn_id) |
-| `app/events/payment_service.py` | Event ticket payment via WalletService.withdraw() |
+| `app/events/payment_service.py` | Legacy direct debit/provider path; migrate to Wallet marketplace invoices and Event-owned ticket fulfilment decisions |
 | `scripts/setup_platform_escrow.py` | One-time platform org + all platform accounts creation |
 | `app/admin/owner/routes.py` | Owner-only platform account management routes |
 | `templates/owner/platform_accounts/` | Platform account management templates |
@@ -395,6 +426,7 @@ Because accommodation and transport now store only thin indexes with `wallet_txn
 
 | Date | Change | Author |
 |------|--------|--------|
+| 2026-12-19 | Clarified adopted Events marketplace invoice boundary: Wallet handles collection and reconciliation and reports paid/unpaid/partial/refund outcomes; Events alone applies ticket entitlement rules. Events must not call Wallet deposit/withdraw or provider APIs directly. | Engineering |
 | 2026-07-30 | Added FK constraints to `accounts.user_id` (RESTRICT) and `accounts.frozen_by` (SET NULL). Added `WalletCreationEventModel` for persisted tracker events. Updated `IDGuardMixin` to handle native UUID FK columns (`LedgerEntryModel.transaction_id`, `LedgerEntryModel.account_id`, `TransactionModel.account_id`). Added `get_events_for_account()` and `get_events_for_user()` to `WalletCreationTracker`. Added wallet creation events section to financial account detail template. Fixed sidebar endpoint names (`deposit_page` → `deposit`, `send_page` → `send`, `withdraw_page` → `withdraw`). Fixed UUID slicing in dashboard and account detail templates. | Engineering |
 | 2026-07-28 | Added cross-module payment integration section. Wallet is now the single source of truth for all financial events. Accommodation and transport use thin payment indexes linked via `wallet_txn_id`. Events consumes `WalletService.withdraw()` directly. Documented migration path to unified `payment_events` table. | Engineering |
 | 2026-07-26 | Added platform account structure: `AccountStatus`, `AccountType`, `account_number`, `account_type`, `status`, `platform_account`, financial controls, and `freeze()`/`unfreeze()` methods to `AccountModel`. Disabled auto-creation in `AccountRepository.get_or_create()`. Added mandatory payment method validation in checkout. Added owner-only platform account management routes and templates. | Engineering |
