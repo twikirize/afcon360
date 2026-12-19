@@ -50,6 +50,16 @@ class NativeEventService:
 
     @staticmethod
     def _event_summary(event):
+        metadata = event.event_metadata if isinstance(event.event_metadata, dict) else {}
+        image_url = next(
+            (
+                str(metadata.get(key)).strip()
+                for key in ("flyer_url", "flyer", "poster_url", "banner_image", "cover_image", "image_url")
+                if isinstance(metadata.get(key), str)
+                and str(metadata.get(key)).strip().startswith(("https://", "http://"))
+            ),
+            None,
+        )
         return {
             "public_id": str(event.public_id),
             "slug": event.slug,
@@ -61,6 +71,8 @@ class NativeEventService:
             "venue": event.venue,
             "start_date": event.start_date.isoformat() if event.start_date else None,
             "end_date": event.end_date.isoformat() if event.end_date else None,
+            "timezone_name": event.timezone_name,
+            "image_url": image_url,
             "currency": str(event.currency or "USD").upper(),
             "featured": bool(event.featured),
             "registration_required": bool(event.registration_required),
@@ -250,11 +262,37 @@ class NativeEventService:
     @staticmethod
     def _serialize_registration(registration):
         from app.events.services import EventService
+
         event = db.session.get(EventService._get_event_model_class(), registration.event_id)
+        status = str(registration.status or "").lower()
+        payment_status = str(registration.payment_status or "").lower()
+        can_cancel = status == "confirmed" and payment_status == "free"
+        cancellation_message = None
+
+        if status != "confirmed":
+            can_cancel = False
+            cancellation_message = (
+                "This registration has already been cancelled."
+                if status == "cancelled"
+                else "This ticket is no longer eligible for cancellation."
+            )
+        elif payment_status != "free":
+            can_cancel = False
+            cancellation_message = (
+                "Paid-ticket cancellation is unavailable until its refund workflow is approved."
+            )
+        elif event and event.start_date:
+            try:
+                if event.start_date < event.local_today():
+                    can_cancel = False
+                    cancellation_message = "This event has already started."
+            except Exception:
+                can_cancel = False
+                cancellation_message = "Cancellation eligibility cannot be verified right now."
+
         return {
             "registration_reference": registration.registration_ref,
             "ticket_number": registration.ticket_number,
-            "qr_code": EventService._generate_qr_code(registration.qr_token, registration.registration_ref),
             "event": {
                 "public_id": str(event.public_id) if event else None,
                 "name": event.name if event else None,
@@ -262,6 +300,8 @@ class NativeEventService:
                 "country": event.country if event else None,
                 "start_date": event.start_date.isoformat() if event and event.start_date else None,
                 "end_date": event.end_date.isoformat() if event and event.end_date else None,
+                "timezone_name": event.timezone_name if event else None,
+                "image_url": NativeEventService._event_summary(event).get("image_url") if event else None,
             },
             "ticket_type": registration.ticket_type,
             "attendee_name": registration.full_name,
@@ -270,11 +310,15 @@ class NativeEventService:
             "amount": str(registration.registration_fee or Decimal("0")),
             "currency": str(event.currency if event else "USD").upper(),
             "created_at": registration.created_at.isoformat() if registration.created_at else None,
+            "can_cancel": can_cancel,
+            "cancellation_message": cancellation_message,
+            "refund_status": "not_applicable" if payment_status == "free" else "not_started",
         }
 
     @classmethod
     def list_registrations(cls, user, *, limit=20, offset=0):
         from app.events.models import EventRegistration
+
         limit = max(1, min(int(limit or 20), 50))
         offset = max(0, int(offset or 0))
         q = EventRegistration.query.filter(or_(
@@ -282,16 +326,20 @@ class NativeEventService:
             EventRegistration.booked_by_user_id == int(user.id),
             EventRegistration.attendee_user_id == int(user.id),
         ))
-        rows = q.order_by(EventRegistration.created_at.desc()).offset(offset).limit(limit).all()
+        rows = q.order_by(EventRegistration.created_at.desc()).offset(offset).limit(limit + 1).all()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
         return {
             "items": [cls._serialize_registration(item) for item in rows],
             "limit": limit,
             "offset": offset,
+            "has_more": has_more,
         }
 
     @classmethod
     def get_registration(cls, user, registration_reference):
         from app.events.models import EventRegistration
+
         registration = EventRegistration.query.filter_by(
             registration_ref=str(registration_reference),
         ).filter(or_(
@@ -302,3 +350,133 @@ class NativeEventService:
         if registration is None:
             raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
         return cls._serialize_registration(registration)
+
+    @classmethod
+    def get_access_pass(cls, user, registration_reference):
+        from app.events.models import EventRegistration
+        from app.events.services import EventService
+
+        registration = EventRegistration.query.filter_by(
+            registration_ref=str(registration_reference),
+        ).filter(or_(
+            EventRegistration.user_id == int(user.id),
+            EventRegistration.booked_by_user_id == int(user.id),
+            EventRegistration.attendee_user_id == int(user.id),
+        )).first()
+        if registration is None:
+            raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
+
+        status = str(registration.status or "").lower()
+        payment_status = str(registration.payment_status or "").lower()
+        if status != "confirmed" or payment_status not in {"free", "paid"}:
+            raise NativeEventError(
+                "access_pass_unavailable",
+                "This registration is not currently eligible for an entry pass.",
+                409,
+            )
+
+        event = db.session.get(EventService._get_event_model_class(), registration.event_id)
+        if event is None or bool(getattr(event, "is_deleted", False)):
+            raise NativeEventError("access_pass_unavailable", "The event is no longer available.", 409)
+
+        try:
+            today = event.local_today()
+        except Exception as exc:
+            raise NativeEventError(
+                "access_pass_unavailable",
+                "The event's local date cannot be verified right now.",
+                503,
+            ) from exc
+
+        if event.end_date and today > event.end_date:
+            raise NativeEventError(
+                "access_pass_expired",
+                "This event has ended; its entry pass is no longer available.",
+                409,
+            )
+
+        if not registration.qr_token:
+            raise NativeEventError(
+                "access_pass_unavailable",
+                "The entry pass has not been issued for this registration.",
+                409,
+            )
+
+        return {
+            "registration_reference": registration.registration_ref,
+            "ticket_number": registration.ticket_number,
+            "event_name": event.name,
+            "event_date": event.start_date.isoformat() if event.start_date else None,
+            "timezone_name": event.timezone_name,
+            "status": "valid",
+            "qr_code": EventService._generate_qr_code(
+                registration.qr_token,
+                registration.registration_ref,
+            ),
+        }
+
+    @classmethod
+    def cancel_registration(cls, user, registration_reference):
+        from app.events.models import EventRegistration, TicketType
+        from app.events.services import EventService
+        from app.events.inventory import increment_capacity
+
+        registration = EventRegistration.query.filter_by(
+            registration_ref=str(registration_reference),
+        ).filter(or_(
+            EventRegistration.user_id == int(user.id),
+            EventRegistration.booked_by_user_id == int(user.id),
+            EventRegistration.attendee_user_id == int(user.id),
+        )).with_for_update().first()
+        if registration is None:
+            raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
+
+        status = str(registration.status or "").lower()
+        payment_status = str(registration.payment_status or "").lower()
+        if status == "cancelled":
+            raise NativeEventError("already_cancelled", "This registration is already cancelled.", 409)
+        if status == "checked_in":
+            raise NativeEventError("ticket_already_used", "A checked-in ticket cannot be cancelled.", 409)
+        if status != "confirmed":
+            raise NativeEventError("cancellation_unavailable", "This registration is not eligible for cancellation.", 409)
+        if payment_status != "free":
+            raise NativeEventError(
+                "paid_cancellation_unavailable",
+                "Paid-ticket cancellation is unavailable until an approved refund workflow is available. No cancellation or refund was made.",
+                409,
+            )
+
+        event = db.session.get(EventService._get_event_model_class(), registration.event_id)
+        if event is None or bool(getattr(event, "is_deleted", False)):
+            raise NativeEventError("event_unavailable", "The event is no longer available.", 409)
+        if event.start_date:
+            try:
+                if event.start_date < event.local_today():
+                    raise NativeEventError("event_already_started", "This event has already started.", 409)
+            except NativeEventError:
+                raise
+            except Exception as exc:
+                raise NativeEventError(
+                    "cancellation_unavailable",
+                    "The event's local date cannot be verified right now.",
+                    503,
+                ) from exc
+
+        registration.status = "cancelled"
+        ticket_type = db.session.get(TicketType, registration.ticket_type_id) if registration.ticket_type_id else None
+        if ticket_type and ticket_type.capacity and ticket_type.capacity > 0:
+            increment_capacity(ticket_type.id, 1)
+
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+
+        EventService.invalidate_registration_availability(event)
+        return {
+            "registration_reference": registration.registration_ref,
+            "status": "cancelled",
+            "refund_status": "not_applicable",
+            "message": "Your free ticket registration has been cancelled.",
+        }
