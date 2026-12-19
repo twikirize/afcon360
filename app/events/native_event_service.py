@@ -429,12 +429,26 @@ class NativeEventService:
                     for row in existing_group
                 )
                 existing_guests = {
-                    (str(row.full_name or "").strip().casefold(), str(row.email or "").strip().lower())
+                    (
+                        str(row.full_name or "").strip().casefold(),
+                        str(row.email or "").strip().lower(),
+                        str(row.phone or "").strip(),
+                        str(row.nationality or "").strip(),
+                        str(row.id_type or "").strip().lower(),
+                        str(row.id_number or "").strip(),
+                    )
                     for row in existing_group
                     if row.group_index not in (None, 0)
                 }
                 expected_guests = {
-                    (row["name"].casefold(), row["email"])
+                    (
+                        row["name"].casefold(),
+                        row["email"],
+                        str(row.get("phone") or "").strip(),
+                        str(row.get("nationality") or "").strip(),
+                        str(row.get("id_type") or "").strip().lower(),
+                        str(row.get("id_number") or "").strip(),
+                    )
                     for row in normalized_attendees
                 }
                 expected_count = len(normalized_attendees) + (1 if booker_in_group else 0)
