@@ -1170,6 +1170,37 @@ def _notify_identity_correction(profile, notification_type, title, message, case
         )
 
 
+def _identity_correction_storage_key(media, target_public_id):
+    """Rebuild, rather than trust, the object key used by the evidence reader."""
+    from app.media.service import MediaService
+
+    try:
+        module, canonical_entity_id = MediaService.validate_storage_identity(
+            "kyc", str(target_public_id)
+        )
+        safe_filename = MediaService.validate_storage_filename(
+            getattr(media, "original_filename", None) or "identity-evidence"
+        )
+    except (TypeError, ValueError):
+        return None
+
+    digest = str(getattr(media, "sha256_hash", "") or "").lower()
+    if (
+        len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        return None
+
+    canonical_key = (
+        f"{module}/{uuid.UUID(canonical_entity_id).hex}/raw/"
+        f"{digest[:16]}_{safe_filename}"
+    )
+    stored_key = getattr(media, "storage_key", None)
+    if not isinstance(stored_key, str) or stored_key != canonical_key:
+        return None
+    return canonical_key
+
+
 def _identity_correction_uploads(target_user, uploader):
     """Store evidence through the existing scanned KYC media pipeline."""
     from app.media.service import MediaService
@@ -1654,17 +1685,15 @@ def staff_identity_correction_evidence(case_id, media_id):
         entity_id=str(case["target_user"].public_id),
         is_deleted=False,
     ).first_or_404()
-    storage_key = str(getattr(media, "storage_key", "") or "")
-    expected_prefix = (
-        f"kyc/{uuid.UUID(str(case['target_user'].public_id)).hex}/raw/"
+    storage_key = _identity_correction_storage_key(
+        media,
+        case["target_user"].public_id,
     )
     media_status = str(getattr(media, "status", "") or "").lower()
     if (
         not storage_key
         or getattr(media, "is_public", True) is not False
         or media_status not in {"pending", "processing", "ready"}
-        or not storage_key.startswith(expected_prefix)
-        or "/staging/" in storage_key
     ):
         abort(404)
 
@@ -1682,7 +1711,7 @@ def staff_identity_correction_evidence(case_id, media_id):
     if current_app.config.get("STORAGE_TYPE") == "local":
         try:
             response = send_file(
-                backend.get_raw(media.storage_key),
+                backend.get_raw(storage_key),
                 mimetype=media.mime_type or "application/octet-stream",
                 as_attachment=True,
                 download_name=media.original_filename or "identity-evidence",
@@ -1696,4 +1725,4 @@ def staff_identity_correction_evidence(case_id, media_id):
 
     # Production object storage is private. Issue a short-lived signed URL
     # only after checking staff role, case membership and target ownership.
-    return redirect(backend.get_url(media.storage_key, expires_in=300))
+    return redirect(backend.get_url(storage_key, expires_in=300))
