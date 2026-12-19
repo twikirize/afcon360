@@ -192,8 +192,16 @@ def _process_photo(media, backend) -> Dict[str, Any]:
         media.module, media.entity_id
     )
     safe_media_id = uuid.UUID(media.public_id).hex
+    from flask import current_app
+    module_public_default = current_app.config.get(
+        "MEDIA_MODULE_CONFIG", {}
+    ).get(safe_module, {}).get("is_public", True)
+    private_segment = (
+        "/private" if not media.is_public and module_public_default else ""
+    )
     prefix = (
-        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}/{safe_media_id}"
+        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}"
+        f"{private_segment}/{safe_media_id}"
     )
 
     # Extract metadata if needed
