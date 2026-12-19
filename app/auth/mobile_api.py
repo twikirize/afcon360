@@ -3917,10 +3917,14 @@ def mobile_wallet_marketplace_invoice_methods(invoice_id):
     user = _native_wallet_user()
     try:
         invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        requested_amount = request.args.get("amount")
+        amount_due = MarketplaceInvoiceService._validated_collection_amount(
+            invoice, requested_amount
+        )
         methods = MarketplaceInvoiceService.list_available_methods(
             payer_user_id=user.id,
             currency=invoice.currency,
-            amount=invoice.outstanding_amount,
+            amount=amount_due,
             settlement_timing=invoice.settlement_timing,
             service_country_code=invoice.service_country_code,
             payer_country_code=invoice.payer_country_code,
@@ -3930,7 +3934,8 @@ def mobile_wallet_marketplace_invoice_methods(invoice_id):
             "data": {
                 "invoice_id": str(invoice.id),
                 "currency": invoice.currency,
-                "amount_due": str(invoice.outstanding_amount),
+                "amount_due": str(amount_due),
+                "outstanding_amount": str(invoice.outstanding_amount),
                 "methods": methods,
             },
         }), 200
@@ -3957,6 +3962,7 @@ def mobile_wallet_marketplace_invoice_pay(invoice_id):
     data = request.get_json(silent=True) or {}
     payment_method = str(data.get("payment_method") or "").strip().lower()
     pin = data.get("pin")
+    requested_amount = data.get("amount")
     idempotency_key = str(
         request.headers.get("Idempotency-Key")
         or request.headers.get("X-Idempotency-Key")
@@ -3981,6 +3987,7 @@ def mobile_wallet_marketplace_invoice_pay(invoice_id):
             payer_user_id=int(user.id),
             pin=pin,
             idempotency_key=idempotency_key,
+            amount=requested_amount,
         )
         return jsonify({"success": True, "data": result}), 200
     except MarketplaceInvoiceError as exc:
@@ -3992,6 +3999,12 @@ def mobile_wallet_marketplace_invoice_pay(invoice_id):
             "transaction_pin_setup_required": 403,
             "transaction_pin_invalid": 403,
             "insufficient_funds": 409,
+            "partial_payment_not_allowed": 409,
+            "partial_payment_below_minimum": 409,
+            "amount_exceeds_outstanding": 409,
+            "payment_attempt_in_progress": 409,
+            "attempt_idempotency_conflict": 409,
+            "attempt_not_retriable": 409,
             "wallet_account_missing": 409,
             "wallet_account_unavailable": 409,
             "method_not_integrated": 409,
