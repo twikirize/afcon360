@@ -904,26 +904,15 @@ jobs:
           set -euo pipefail
           FINGERPRINT="$(node ../../scripts/user-native-fingerprint.cjs)"
           test -n "$FINGERPRINT"
-          # The native fingerprint covers native runtime inputs. The separate JS
-          # source hash makes the embedded Metro bundle part of APK reuse eligibility:
-          # a JS-only PR change must not inherit an APK whose embedded route tree is stale.
-          JS_FINGERPRINT="$(
-            git -C ../.. ls-files -z -- \
-              apps/user packages package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
-              metro.config.js babel.config.js |
-              sort -z |
-              xargs -0 sha256sum |
-              sha256sum | awk '{print $1}'
-          )"
-          test -n "$JS_FINGERPRINT"
+          # The APK cache tracks native runtime/build inputs only. OTA-compatible
+          # JS/TS source changes use the isolated E2E update channel and must reuse
+          # a verified binary when its native fingerprint, recipe and channel match.
           # Bump the recipe version only when the disposable APK build recipe
           # changes (manifest override, SDK/build tools, signing mode or Gradle task).
-          KEY="afcon360-user-e2e-apk-recipe-${AFCON360_USER_E2E_APK_RECIPE_VERSION}-channel-${AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT-js-$JS_FINGERPRINT"
+          KEY="afcon360-user-e2e-apk-recipe-${AFCON360_USER_E2E_APK_RECIPE_VERSION}-channel-${AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"
           echo "fingerprint=$FINGERPRINT" >> "$GITHUB_OUTPUT"
-          echo "js_fingerprint=$JS_FINGERPRINT" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
           echo "Native Android fingerprint: $FINGERPRINT"
-          echo "Embedded JavaScript source fingerprint: $JS_FINGERPRINT"
           echo "Reusable APK cache key: $KEY"
       - name: Restore native-fingerprint-keyed User E2E APK
         id: user-apk-cache
@@ -938,7 +927,6 @@ jobs:
         env:
           USER_APK_CACHE_MATCHED_KEY: ${{ steps.user-apk-cache.outputs.cache-matched-key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
-          USER_APK_JS_FINGERPRINT: ${{ steps.user-apk-key.outputs.js_fingerprint }}
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
           # Only an explicit operator override can bypass the native-fingerprint cache decision.
           FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true }}
@@ -961,12 +949,6 @@ jobs:
           EXPECTED_SHA="$(sed -n 's/^apk_sha256=//p' "$INFO" | head -n 1)"
           ACTUAL_SHA="$(sha256sum "$APK" | awk '{print $1}')"
           test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$ACTUAL_SHA" || exit 0
-
-          CACHED_JS_FINGERPRINT="$(sed -n 's/^js_bundle_fingerprint=//p' "$INFO" | head -n 1)"
-          if [ "$CACHED_JS_FINGERPRINT" != "$USER_APK_JS_FINGERPRINT" ]; then
-            echo "Cached APK embeds a different JavaScript source bundle; build the current PR source."
-            exit 0
-          fi
 
           CACHED_E2E_CHANNEL="$(sed -n 's/^e2e_update_channel=//p' "$INFO" | head -n 1)"
           if [ "$CACHED_E2E_CHANNEL" != "$AFCON360_USER_E2E_UPDATE_CHANNEL" ]; then
@@ -1278,7 +1260,6 @@ jobs:
         env:
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
-          USER_APK_JS_FINGERPRINT: ${{ steps.user-apk-key.outputs.js_fingerprint }}
           USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
         run: |
           set -euo pipefail
@@ -1305,7 +1286,6 @@ jobs:
           cache_key=$USER_APK_CACHE_KEY
           e2e_update_channel=$USER_E2E_UPDATE_CHANNEL
           native_fingerprint=$USER_APK_NATIVE_FINGERPRINT
-          js_bundle_fingerprint=$USER_APK_JS_FINGERPRINT
           apk_sha256=$APK_SHA256
           EOF
       - name: Persist fresh User APK immediately

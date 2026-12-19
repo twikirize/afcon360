@@ -68,6 +68,11 @@ The website navigation includes Home, Events, Wallet, Rides, Stays, Tourism, Bec
 - The authenticated Android device journey remains a release gate; passing static checks/CI alone is not device acceptance.
 
 
-## Android E2E bundle provenance
+## Android E2E OTA startup and bundle provenance
 
-The reusable User E2E APK cache is valid only when both the native Android fingerprint and the source fingerprint of the embedded User JavaScript bundle match the current checkout. A JavaScript-only navigation change therefore invalidates the cached APK and triggers a fresh local CI APK build; the test must not depend on EAS Update or emulator DNS to obtain the PR's tab tree. The authenticated journey checks that Dashboard is visible on the first Home screen and fails closed if an older embedded bundle still exposes Activity. A missing Dashboard label must never be replaced with a positional tap into the legacy tab slot.
+- The reusable User E2E APK cache remains keyed by the isolated E2E channel, Expo native fingerprint and build recipe. Do not include the JavaScript source commit/hash in the APK cache key: JavaScript/TypeScript navigation changes must use the lane-scoped EAS Update and reuse a compatible APK.
+- The primary CI job publishes the current bundle to the PR-isolated E2E channel before the Android matrix starts. The matrix installs the exact verified APK and checks that the current update is loaded by looking for the Dashboard tab on the first Home screen.
+- Before first app launch, the Android journey waits for two consecutive successful DNS resolutions of `u.expo.dev`. This prevents an early emulator DNS failure from silently making the app use the older embedded JS bundle.
+- If the EAS Update host cannot be resolved within the bounded readiness window, the journey records an infrastructure failure; it does not rebuild the APK or count the embedded fallback as proof that the current OTA update was tested.
+- The journey fails closed if the first Home screen still exposes the legacy Activity tab. A missing Dashboard label must never be replaced with a positional tap into the legacy tab slot.
+- A native rebuild is considered only when the native fingerprint/build recipe is incompatible, no verified compatible APK exists, or an operator explicitly requests a candidate rebuild after the required test gates.

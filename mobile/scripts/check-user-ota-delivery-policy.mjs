@@ -37,12 +37,10 @@ const checks = [
     "Pull requests must use the native-fingerprint cache decision instead of forcing an APK build."
   ],
   [
-    workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT-js-$JS_FINGERPRINT") &&
-      workflow.includes("js_fingerprint=$JS_FINGERPRINT") &&
-      workflow.includes("js_bundle_fingerprint=$USER_APK_JS_FINGERPRINT") &&
-      workflow.includes('CACHED_JS_FINGERPRINT') &&
-      workflow.includes('!= "$USER_APK_JS_FINGERPRINT"'),
-    "The APK cache key and metadata must include the embedded JS source fingerprint so JS-only changes cannot reuse a stale tab tree."
+    workflow.includes('KEY="afcon360-user-e2e-apk-recipe-${AFCON360_USER_E2E_APK_RECIPE_VERSION}-channel-${AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"') &&
+      !workflow.includes("JS_FINGERPRINT") &&
+      !workflow.includes("js_bundle_fingerprint="),
+    "The APK cache must remain keyed by E2E lane, native fingerprint and build recipe only; OTA-compatible JS changes must not force a native APK rebuild."
   ],
   [
     workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
@@ -80,6 +78,12 @@ const checks = [
     workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
       workflow.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease"),
     "The disposable APK build must be conditional on the compatible APK cache being unavailable."
+  ],
+  [
+    journeySource.includes("wait_for_android_hostname_resolution(\"u.expo.dev\")") &&
+      journeySource.includes("ANDROID_OTA_DNS_READY") &&
+      journeySource.includes("ANDROID_TEST_INFRA_FAILURE"),
+    "The Android journey must prove Expo Updates DNS is available before its first OTA check and report a bounded infrastructure failure when it is not."
   ],
   [
     journeySource.includes("require_current_dashboard_tab(initial_home_text)") &&

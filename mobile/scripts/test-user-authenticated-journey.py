@@ -51,6 +51,69 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class AndroidOtaDnsReadinessTests(unittest.TestCase):
+    def test_waits_for_two_dns_resolutions_before_app_launch(self) -> None:
+        output = "PING u.expo.dev (203.0.113.10) 56(84) bytes of data."
+        with (
+            patch.object(journey, "run_adb", side_effect=[output, output]) as adb,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            address = journey.wait_for_android_hostname_resolution(
+                "u.expo.dev",
+                timeout=10,
+                stable_checks=2,
+            )
+
+        self.assertEqual(address, "203.0.113.10")
+        self.assertEqual(adb.call_count, 2)
+        self.assertEqual(
+            adb.call_args_list[0].args,
+            ("shell", "ping", "-c", "1", "-W", "2", "u.expo.dev"),
+        )
+        self.assertEqual(adb.call_args_list[0].kwargs, {"check": False, "timeout": 8})
+
+    def test_transient_dns_failure_retries_until_hostname_resolves(self) -> None:
+        output = "PING u.expo.dev (203.0.113.10) 56(84) bytes of data."
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                side_effect=["ping: bad address 'u.expo.dev'", output, output],
+            ) as adb,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0, 4.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            address = journey.wait_for_android_hostname_resolution(
+                "u.expo.dev",
+                timeout=10,
+                stable_checks=2,
+            )
+
+        self.assertEqual(address, "203.0.113.10")
+        self.assertEqual(adb.call_count, 3)
+
+    def test_dns_never_ready_fails_as_infrastructure_not_app_success(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as temp_dir, (
+            patch.object(journey, "EVIDENCE", Path(temp_dir)),
+            patch.object(journey, "run_adb", return_value="ping: bad address 'u.expo.dev'"),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "ANDROID_TEST_INFRA_FAILURE.*could not resolve.*u\\.expo\\.dev",
+            ):
+                journey.wait_for_android_hostname_resolution(
+                    "u.expo.dev",
+                    timeout=1,
+                    stable_checks=2,
+                )
+            self.assertTrue((Path(temp_dir) / "ota-dns-readiness.txt").is_file())
+
+
 class DashboardBundleGateTests(unittest.TestCase):
     def test_current_pr_bundle_must_expose_dashboard_tab(self) -> None:
         journey.require_current_dashboard_tab(

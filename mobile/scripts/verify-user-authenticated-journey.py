@@ -1501,6 +1501,68 @@ def wait_for_android_package_manager(timeout: int = 120, stable_checks: int = 3)
     )
 
 
+def wait_for_android_hostname_resolution(
+    hostname: str = "u.expo.dev",
+    timeout: int = 120,
+    stable_checks: int = 2,
+) -> str:
+    """Wait until the emulator can resolve the EAS Update host before app startup.
+
+    Expo Updates checks on launch. If Android reports boot complete while its
+    DNS resolver is not yet ready, the app immediately falls back to its
+    embedded JS bundle and does not prove the newly published OTA update loaded.
+    Confirm DNS first, then let the normal ON_LOAD update check run in the app.
+    ICMP echo replies are not required; only the DNS-resolved address in ping's
+    initial line is used as the readiness signal.
+    """
+    if not hostname or stable_checks < 1 or timeout < 1:
+        raise ValueError("Hostname, timeout and stable_checks must be valid.")
+
+    deadline = time.monotonic() + timeout
+    consecutive_ready = 0
+    resolved_address = ""
+    last_probe = "DNS probe has not run."
+
+    while time.monotonic() < deadline:
+        last_probe = run_adb(
+            "shell", "ping", "-c", "1", "-W", "2", hostname,
+            check=False,
+            timeout=8,
+        )
+        match = re.search(
+            rf"(?im)^PING\\s+{re.escape(hostname)}\\s+\\((?P<address>[^)]+)\\)",
+            last_probe,
+        )
+        if match:
+            resolved_address = match.group("address").strip()
+            consecutive_ready += 1
+            if consecutive_ready >= stable_checks:
+                print(
+                    "ANDROID_OTA_DNS_READY: "
+                    f"{hostname} resolved to {resolved_address} "
+                    f"({stable_checks} consecutive checks).",
+                    flush=True,
+                )
+                return resolved_address
+        else:
+            consecutive_ready = 0
+        time.sleep(2)
+
+    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    (EVIDENCE / "ota-dns-readiness.txt").write_text(
+        f"hostname={hostname}\\n"
+        f"stable_checks_required={stable_checks}\\n"
+        f"last_probe_output:\\n{last_probe}\\n",
+        encoding="utf-8",
+    )
+    raise RuntimeError(
+        "ANDROID_TEST_INFRA_FAILURE: the Android emulator could not resolve "
+        f"{hostname!r} within {timeout}s. The E2E OTA update cannot be verified; "
+        "the journey will not count the APK's embedded fallback bundle as a pass. "
+        f"Last DNS probe: {last_probe[-1200:]}"
+    )
+
+
 def install_user_apk_with_retries(apk_path: str, attempts: int = 3) -> None:
     """Retry only when Android's Package Manager Binder service has broken."""
     for attempt in range(1, attempts + 1):
@@ -1559,6 +1621,10 @@ def main() -> None:
     wait_for_android_package_manager()
     run_adb("reverse", "tcp:5000", "tcp:5000")
     install_user_apk_with_retries(APK_PATH)
+    # The current E2E update is already published to this APK's isolated channel.
+    # Wait for emulator DNS before ON_LOAD so a transient boot-time resolver race
+    # cannot silently leave the test running the older embedded JS bundle.
+    wait_for_android_hostname_resolution("u.expo.dev")
     # Location is deliberately not pre-granted before launch. RideScreen raises
     # Android's while-in-use prompt when the booking screen first opens and the
     # journey answers that sheet on screen; see resolve_android_location_prompt.
