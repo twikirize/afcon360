@@ -1071,6 +1071,9 @@ def test_native_access_pass_rejects_non_entry_eligible_registration(
         def filter(self, *_expressions):
             return self
 
+        def with_for_update(self):
+            return self
+
         def first(self):
             return registration
 
