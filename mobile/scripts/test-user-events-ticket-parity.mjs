@@ -21,7 +21,7 @@ const checks = [
 
   ["Paid checkout UI does not collect a decorative PIN or call the purchase API", !/TextInput|secureTextEntry|eventClient\.purchaseTicket|payment-options\/options/.test(purchase)],
   ["Native client exposes on-demand access-pass and cancellation requests", /\/access-pass/.test(client) && /\/cancel/.test(client)],
-  ["Offline ticket history strips QR credentials before persistence", /qr_code: ""/.test(offline)],
+  ["Offline ticket history strips legacy QR credentials before persistence", /qr_code: _legacyQr/.test(offline) && /return safeItem/.test(offline)],
   ["UI requests QR only on demand and refuses offline/stale credentials", /eventClient\.getAccessPass/.test(screen) && /!registrationsLive \|\| isOffline/.test(screen) && /not live-verified/.test(screen)],
   ["Free-ticket cancellation requires live server eligibility", /ticket\.can_cancel && registrationsLive/.test(screen) && /eventClient\.cancelRegistration/.test(screen)],
   ["Account changes clear ticket and QR state", /setAccessPass\(null\)/.test(screen) && /setVisibleTicket\(null\)/.test(screen) && /\[user\?\.public_id, isOffline\]/.test(screen)],
