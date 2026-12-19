@@ -2418,6 +2418,15 @@ def create_app(config_object=None) -> Flask:
         """Inject CSRF token directly to ensure it's not double-encoded"""
         from flask_wtf.csrf import generate_csrf
 
+        # Respect WTF_CSRF_ENABLED setting - don't generate token if CSRF is disabled
+        if not app.config.get("WTF_CSRF_ENABLED", True):
+            def csrf_token_func():
+                return ""
+            return {
+                'raw_csrf_token': "",
+                'csrf_token': csrf_token_func
+            }
+
         # Get the token once
         token = generate_csrf()
 
