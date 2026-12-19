@@ -1108,7 +1108,9 @@ class MarketplaceInvoiceService:
         elif method == "wallet":
             base.update({
                 "collection_type": "digital",
-                "escrow_account_id": str(cls._get_transport_escrow_account(invoice.currency).id),
+                "escrow_account_id": str(
+                    cls._get_service_escrow_account(invoice.service_code, invoice.currency).id
+                ),
                 "requires_payout": True,  # separate driver payout flow
             })
         elif method.startswith("mobile_money_"):
