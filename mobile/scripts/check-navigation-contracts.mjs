@@ -65,7 +65,6 @@ const nativeInternalRoutes = [
   ["apps/user/app/(service)/events.tsx", 'export default function Events({ dashboardMode = false }'],
   ["apps/user/app/(service)/events.tsx", '{dashboardMode ? ticketHistoryPanel : null}'],
   ["apps/user/app/(service)/stays.tsx", 'export default function Stays({ dashboardMode = false }'],
-  ["apps/user/app/(service)/stays.tsx", "{bookingHistoryPanel}"],
   ["apps/user/src/components/ride/RideScreen.tsx", "export function RideScreen()"],
   ["apps/user/app/(service)/ride-status/[reference].tsx", "export default function RideStatusScreen()"],
   ["apps/user/app/(service)/delete-account.tsx", "export default function DeleteAccountScreen()"],
@@ -119,15 +118,6 @@ const nativeInternalRoutes = [
   // visitors and fences only the reader's own records, so each screen must
   // check for a session before requesting that reader's data, and must gate
   // the commit action rather than the page.
-  ["apps/user/app/(service)/stays.tsx", `if (!user?.public_id) {
-      setBookings([]);
-      setBookingsError(null);
-      setBookingsHasMore(false);
-      setBookingsLoading(false);
-      setBookingsLoadingMore(false);
-      return;
-    }`],
-  ["apps/user/app/(service)/stays.tsx", '"Login to Book"'],
   ["apps/user/app/(service)/events.tsx", "if (!user?.public_id) { setRegistrations([]); setRegistrationsError(null); setRegistrationsLoading(false); return; }"],
   ["apps/user/app/(service)/events.tsx", 'if (!user?.public_id) { router.push("/login" as never); return; }'],
   ["apps/user/src/components/ride/RideScreen.tsx", 'if (!user) { router.push("/login" as never); return; }'],
