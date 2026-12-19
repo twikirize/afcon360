@@ -661,6 +661,104 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
 
 
 
+
+
+
+def test_private_media_file_in_public_module_is_not_publicly_served(
+    app, local_backend, test_user, test_admin
+):
+    """Per-item privacy must be enforced even when its module is public."""
+    from app.media.models import Media
+    from tests.conftest import _login_client
+
+    backend, _media_root = local_backend
+    with app.app_context():
+        public_module = next(
+            name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
+            if config.get("is_public", True) and name not in {"kyc", "accommodation"}
+        )
+        owner = db.session.merge(test_user)
+        uploader = db.session.merge(test_user)
+        storage_key = (
+            f"{public_module}/{uuid.UUID(owner.public_id).hex}/raw/"
+            "private-evidence.pdf"
+        )
+        backend.save(io.BytesIO(b"private evidence"), storage_key, "application/pdf")
+        media = Media(
+            public_id=str(uuid.uuid4()),
+            module=public_module,
+            entity_id=owner.public_id,
+            uploaded_by=uploader.id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            original_filename="private-evidence.pdf",
+            file_size=len(b"private evidence"),
+            mime_type="application/pdf",
+            status="ready",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+        owner_public_id = owner.public_id
+        key = storage_key
+
+    client = app.test_client()
+    anonymous_response = client.get(f"/api/media/files/{key}")
+    assert anonymous_response.status_code == 404
+
+    _login_client(client, test_admin)
+    other_user_response = client.get(f"/api/media/files/{key}")
+    assert other_user_response.status_code == 404
+
+    _login_client(client, test_user)
+    owner_response = client.get(f"/api/media/files/{key}")
+    assert owner_response.status_code == 200
+    assert owner_response.data == b"private evidence"
+    assert owner_response.headers.get("Cache-Control") == "private, no-store"
+
+
+def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
+    app, client, test_user, test_admin, monkeypatch
+):
+    """A public module's private media URL is not disclosed by its status endpoint."""
+    from app.media.models import Media
+    from tests.conftest import _login_client
+
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        media = Media(
+            public_id=str(uuid.uuid4()),
+            module="tourism",
+            entity_id=owner.public_id,
+            uploaded_by=owner.id,
+            media_type="photo",
+            storage_key=f"tourism/{uuid.UUID(owner.public_id).hex}/raw/private.jpg",
+            storage_backend="local",
+            original_filename="private.jpg",
+            file_size=10,
+            mime_type="image/jpeg",
+            status="ready",
+            is_public=False,
+            urls={"original": "https://private.example.test/private.jpg"},
+        )
+        db.session.add(media)
+        db.session.commit()
+        media_public_id = media.public_id
+
+    _login_client(client, test_admin)
+    response = client.get(f"/api/media/status/{media_public_id}")
+    assert response.status_code == 404
+
+    _login_client(client, test_user)
+    owner_response = client.get(f"/api/media/status/{media_public_id}")
+    assert owner_response.status_code == 200
+    assert owner_response.get_json()["urls"] == {
+        "original": "https://private.example.test/private.jpg"
+    }
+
+
 def test_local_file_route_rejects_unknown_media_module(app, local_backend):
     """A namespace absent from MEDIA_MODULE_CONFIG cannot fall through as public."""
     backend, _media_root = local_backend
