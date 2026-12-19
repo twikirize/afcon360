@@ -3108,7 +3108,7 @@ def mobile_event_purchase_ticket(event_public_id):
     # settlement. No PIN is read here and no payment service is invoked.
     return _error(
         "paid_ticket_checkout_unavailable",
-        "Paid Events checkout is unavailable until Wallet-owned invoice authorization and settlement are enabled. No PIN was collected and no Wallet debit was attempted.",
+        "Paid Events checkout is unavailable until Wallet-owned invoice authorization and settlement are enabled. The PIN was not processed and no Wallet debit was attempted.",
         409,
     )
 
