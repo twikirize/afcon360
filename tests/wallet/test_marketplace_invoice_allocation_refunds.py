@@ -265,3 +265,80 @@ def test_refund_pending_invoice_only_allows_same_idempotency_request():
         )
 
     assert exc.value.code == "refund_in_progress"
+
+
+def test_service_financial_outcome_contains_facts_but_hides_payment_rail(monkeypatch):
+    from datetime import datetime, timezone
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        service_code="events",
+        service_reference="ticket-order-42",
+        status="partially_refunded",
+        currency="UGX",
+        amount=Decimal("100.00"),
+        allocations=[
+            SimpleNamespace(
+                amount=Decimal("60.00"),
+                allocation_metadata={"type": "payment", "payment_method": "wallet"},
+            ),
+            SimpleNamespace(
+                amount=Decimal("10.00"),
+                allocation_metadata={"type": "refund"},
+            ),
+        ],
+        transaction_id=None,
+        paid_at=datetime.now(timezone.utc),
+        payment_method="wallet",
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "find_invoice",
+        staticmethod(lambda service_code, service_reference: invoice),
+    )
+
+    outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+        service_code="events",
+        service_reference="ticket-order-42",
+    )
+
+    assert outcome == {
+        "invoice_id": str(invoice.id),
+        "service_code": "events",
+        "service_reference": "ticket-order-42",
+        "status": "partially_refunded",
+        "currency": "UGX",
+        "invoice_amount": "100.00",
+        "amount_collected": "60.00",
+        "amount_refunded": "10.00",
+        "net_collected_amount": "50.00",
+        "outstanding_amount": "50.00",
+        "paid_at": invoice.paid_at.isoformat(),
+    }
+    assert "payment_method" not in outcome
+    assert "provider" not in outcome
+    assert "transaction_id" not in outcome
+
+
+def test_service_financial_outcome_rejects_an_invoice_from_another_service(monkeypatch):
+    import pytest
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        service_code="transport",
+        service_reference="booking-ref-1",
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "find_invoice",
+        staticmethod(lambda service_code, service_reference: invoice),
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.get_service_financial_outcome(
+            service_code="events",
+            service_reference="booking-ref-1",
+        )
+
+    assert exc.value.code == "invoice_not_found"
