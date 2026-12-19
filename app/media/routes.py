@@ -955,7 +955,7 @@ def presign(module: str):
         # SHA-256 unknown pre-upload; use a random key to avoid collisions.
         storage_entity_id = _uuid.UUID(entity_id).hex
         storage_key = (
-            f"{module}/{storage_entity_id}/raw/"
+            f"{module}/{storage_entity_id}/staging/"
             f"{_uuid.uuid4().hex}_{safe_filename}"
         )
         target = backend.create_presigned_upload(
@@ -1075,6 +1075,68 @@ def confirm_upload(media_public_id: str):
                 exc_info=True,
             )
         return jsonify({'error': 'File rejected by security scanning.'}), 400
+
+    # Direct uploads live under a private staging key. Publish/copy to the
+    # canonical raw namespace only after ClamAV has confirmed the bytes clean.
+    storage_parts = media.storage_key.split("/")
+    if len(storage_parts) < 4 or storage_parts[2] != "staging":
+        current_app.logger.warning(
+            "Rejecting legacy or non-staged pre-signed media confirmation %s",
+            media.public_id,
+        )
+        media.status = "failed"
+        media.error_message = "Direct upload must be repeated through the secure upload flow."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove legacy direct-upload object %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({
+            'error': 'Please restart this upload using the secure upload flow.'
+        }), 409
+
+    staging_key = media.storage_key
+    try:
+        from app.media.service import MediaService
+        safe_filename = MediaService.validate_storage_filename(
+            media.original_filename or "upload"
+        )
+        final_key = (
+            f"{media.module}/{uuid_lib.UUID(media.entity_id).hex}/raw/"
+            f"{uuid_lib.UUID(media.public_id).hex}_{safe_filename}"
+        )
+        backend.promote_upload(
+            staging_key,
+            final_key,
+            media.mime_type or "application/octet-stream",
+        )
+        media.storage_key = final_key
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.warning(
+            "Could not promote scanned direct-upload object for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            'error': 'The scanned upload could not be published yet. Please retry confirmation.'
+        }), 503
+
+    try:
+        backend.delete(staging_key)
+    except Exception:
+        # The staging object remains private, so cleanup failure cannot expose it.
+        current_app.logger.error(
+            "Could not remove private staging object for media %s",
+            media.public_id,
+            exc_info=True,
+        )
 
     media.status = 'pending'
     media.processing_enqueued_at = datetime.now(timezone.utc)
