@@ -613,6 +613,15 @@ class NativeEventService:
         if event is None or bool(getattr(event, "is_deleted", False)):
             raise NativeEventError("access_pass_unavailable", "The event is no longer available.", 409)
 
+        from app.events.constants import EventStatus
+        event_status = str(getattr(event, "status", "") or "").lower()
+        if event_status != EventStatus.PUBLISHED.value:
+            raise NativeEventError(
+                "access_pass_unavailable",
+                "This event is paused, cancelled, or otherwise not accepting entry passes.",
+                409,
+            )
+
         try:
             today = event.local_today()
         except Exception as exc:
