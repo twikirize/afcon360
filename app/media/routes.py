@@ -609,8 +609,13 @@ def init_chunked_upload():
         return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     max_size = module_config.get('max_size', 20 * 1024 * 1024)
+    if total_size <= 0:
+        return jsonify({'error': 'File size must be greater than zero.'}), 400
     if total_size > max_size:
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
+    allowed_types = module_config.get('allowed_types', [])
+    if content_type not in allowed_types:
+        return jsonify({'error': 'This file type is not allowed for this media module.'}), 400
     try:
         QuotaManager.enforce_quota(current_user.id, total_size, module)
     except ValueError:
@@ -931,8 +936,14 @@ def presign(module: str):
     data = request.get_json(silent=True) or request.form
     entity_id = data.get('entity_id')
     filename = data.get('filename')
-    content_type = data.get('content_type', 'application/octet-stream')
-    total_size = int(data.get('total_size', 0))
+    content_type = (
+        (data.get('content_type', 'application/octet-stream') or "")
+        .split(";")[0].strip().lower()
+    )
+    try:
+        total_size = int(data.get('total_size', 0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'total_size must be a positive integer'}), 400
     category = data.get('category', 'other')
 
     if not all([entity_id, filename]):
@@ -985,7 +996,11 @@ def presign(module: str):
             f"{_uuid.uuid4().hex}_{safe_filename}"
         )
         target = backend.create_presigned_upload(
-            storage_key, content_type, expires_in=900
+            storage_key,
+            content_type,
+            expires_in=900,
+            expected_size=total_size,
+            max_size=max_size,
         )
     except NotImplementedError:
         return jsonify({'error': 'pre-signed upload not supported for this storage backend'}), 501
@@ -1056,6 +1071,51 @@ def confirm_upload(media_public_id: str):
     if not media.storage_key or not backend.exists(media.storage_key):
         return jsonify({'error': 'File not found in storage'}), 409
 
+    module_config = current_app.config.get("MEDIA_MODULE_CONFIG", {}).get(media.module) or {}
+    max_size = int(module_config.get("max_size", 20 * 1024 * 1024))
+    try:
+        metadata = backend.get_metadata(media.storage_key)
+        actual_size = int(metadata.get("ContentLength"))
+        stored_content_type = (
+            (metadata.get("ContentType") or "").split(";")[0].strip().lower()
+        )
+    except Exception:
+        current_app.logger.warning(
+            "Could not verify staged object metadata for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            "error": "The uploaded file could not be verified yet. Please retry confirmation."
+        }), 503
+
+    allowed_types = module_config.get("allowed_types", [])
+    declared_content_type = (
+        (media.mime_type or "").split(";")[0].strip().lower()
+    )
+    if (
+        actual_size <= 0
+        or actual_size != media.file_size
+        or actual_size > max_size
+        or stored_content_type != declared_content_type
+        or stored_content_type not in allowed_types
+    ):
+        media.status = "failed"
+        media.error_message = "Uploaded file metadata did not match the authorized upload."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove upload with invalid metadata for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({
+            "error": "The uploaded file did not match its authorized size or file type."
+        }), 400
+
     try:
         from app.media.utils.virus_scanner import VirusScanner
         stored_file = backend.get_raw(media.storage_key)
@@ -1102,6 +1162,46 @@ def confirm_upload(media_public_id: str):
                 exc_info=True,
             )
         return jsonify({'error': 'File rejected by security scanning.'}), 400
+
+    # Provider MIME metadata is supplied by the uploader and is not proof
+    # of the bytes. Verify the actual content signature before promotion.
+    try:
+        from app.media.validators import sniff_type
+
+        header_stream = backend.get_raw(media.storage_key)
+        try:
+            signature = header_stream.read(32)
+        finally:
+            close_header_stream = getattr(header_stream, "close", None)
+            if callable(close_header_stream):
+                close_header_stream()
+        actual_content_type = sniff_type(signature)
+    except Exception:
+        current_app.logger.warning(
+            "Could not inspect staged upload signature for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            "error": "The uploaded file type could not be verified yet. Please retry confirmation."
+        }), 503
+
+    if actual_content_type != declared_content_type or actual_content_type not in allowed_types:
+        media.status = "failed"
+        media.error_message = "Uploaded file signature did not match its declared type."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove upload with invalid content signature for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({
+            "error": "The uploaded file content did not match its declared file type."
+        }), 400
 
     # Direct uploads live under a private staging key. Publish/copy to the
     # canonical raw namespace only after ClamAV has confirmed the bytes clean.
