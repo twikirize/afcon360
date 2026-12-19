@@ -420,6 +420,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       email: attendee.email.trim().toLowerCase(),
       phone: attendee.phone?.trim() || "",
       nationality: attendee.nationality?.trim() || "",
+      id_type: attendee.id_type,
+      id_number: attendee.id_number?.trim() || "",
     }));
     const isThirdPartyOnly = groupRegistrationMode === "third_party";
     if (
@@ -867,6 +869,56 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 autoCapitalize="words"
                 style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
               />
+              {groupRegistrationMode === "third_party" ? (
+                <View style={{ gap: 7, paddingTop: 4 }}>
+                  <Text style={{ color: palette.ink, fontWeight: "700", fontSize: 13 }}>
+                    Identification (optional)
+                  </Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+                    {([
+                      { value: "passport", label: "Passport" },
+                      { value: "national_id", label: "National ID" },
+                      { value: "drivers_license", label: "Driver's licence" },
+                    ] as const).map(option => (
+                      <Pressable
+                        key={option.value}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: attendee.id_type === option.value }}
+                        onPress={() => updateGroupAttendee(index, "id_type", option.value)}
+                        style={{
+                          borderWidth: 1,
+                          borderColor: attendee.id_type === option.value ? palette.green : palette.border,
+                          backgroundColor: attendee.id_type === option.value ? palette.greenSoft : palette.surface,
+                          borderRadius: 999,
+                          paddingHorizontal: 11,
+                          paddingVertical: 7,
+                        }}
+                      >
+                        <Text style={{ color: attendee.id_type === option.value ? palette.greenDark : palette.muted, fontWeight: "700", fontSize: 12 }}>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setGroupAttendees(current => current.map((item, currentIndex) =>
+                        currentIndex === index ? { ...item, id_type: undefined, id_number: "" } : item
+                      ))}
+                      style={{ borderWidth: 1, borderColor: palette.border, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7 }}
+                    >
+                      <Text style={{ color: palette.muted, fontWeight: "700", fontSize: 12 }}>No ID</Text>
+                    </Pressable>
+                  </View>
+                  <TextInput
+                    value={attendee.id_number ?? ""}
+                    onChangeText={value => updateGroupAttendee(index, "id_number", value)}
+                    placeholder="ID number (optional)"
+                    placeholderTextColor="#87938C"
+                    autoCapitalize="characters"
+                    style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
+                  />
+                </View>
+              ) : null}
               {groupRegistrationMode === "group" && groupAttendees.length > 1 ? (
                 <ActionButton
                   label={`Remove attendee ${index + 1}`}
