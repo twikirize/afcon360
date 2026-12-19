@@ -93,3 +93,54 @@ def test_invoice_status_returns_paid_after_refund_is_fully_recollected():
     MarketplaceInvoiceService.update_invoice_status_from_allocations(invoice)
 
     assert invoice.status == "paid"
+
+
+def test_service_invoice_policy_allows_partial_payment_at_or_above_minimum():
+    invoice = SimpleNamespace(
+        outstanding_amount=Decimal("100.00"),
+        invoice_metadata={
+            "collection_policy": {
+                "allow_partial_payment": True,
+                "minimum_payment_amount": "25.00",
+            }
+        },
+    )
+
+    assert MarketplaceInvoiceService._validated_collection_amount(
+        invoice, "25.00"
+    ) == Decimal("25.00")
+
+
+def test_service_invoice_policy_rejects_partial_payment_below_minimum():
+    import pytest
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    invoice = SimpleNamespace(
+        outstanding_amount=Decimal("100.00"),
+        invoice_metadata={
+            "collection_policy": {
+                "allow_partial_payment": True,
+                "minimum_payment_amount": "25.00",
+            }
+        },
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService._validated_collection_amount(invoice, "20.00")
+
+    assert exc.value.code == "partial_payment_below_minimum"
+
+
+def test_service_invoice_policy_rejects_partial_payment_when_not_authorized():
+    import pytest
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    invoice = SimpleNamespace(
+        outstanding_amount=Decimal("100.00"),
+        invoice_metadata={"collection_policy": {"allow_partial_payment": False}},
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService._validated_collection_amount(invoice, "20.00")
+
+    assert exc.value.code == "partial_payment_not_allowed"
