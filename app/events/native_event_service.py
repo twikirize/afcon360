@@ -515,8 +515,10 @@ class NativeEventService:
         if event is None:
             return "unknown"
         status = str(getattr(getattr(event, "status", None), "value", getattr(event, "status", ""))).lower()
-        if status in {"cancelled", "suspended", "paused", "archived", "deleted"}:
+        if status == "cancelled":
             return "cancelled"
+        if status in {"suspended", "paused", "archived", "deleted"}:
+            return "unavailable"
         if status == "completed":
             return "past"
         if not event.start_date:
