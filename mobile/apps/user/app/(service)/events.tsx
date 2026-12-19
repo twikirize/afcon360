@@ -470,10 +470,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         selectedEvent.public_id,
         ticket.ticket_token
       );
-      if (
-        requestId !== registrationsRequestId.current ||
-        activeOwnerRef.current !== ownerPublicId
-      ) return;
+      if (activeOwnerRef.current !== ownerPublicId) return;
       if ("registrations" in result) {
         setNotice(`Your group registration is confirmed. ${result.registrations.length} tickets are registered.`);
       } else {
