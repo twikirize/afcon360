@@ -216,17 +216,8 @@ class LocalStorageBackend(StorageBackend):
         current = base_path
 
         for component in components[:-1]:
-            safe_component = secure_filename(component)
-            if (
-                re.fullmatch(
-                    self._SAFE_COMPONENT_PATTERN, component, flags=re.ASCII
-                ) is None
-                or not safe_component
-                or safe_component != component
-            ):
-                raise ValueError("Local media directory name is not safe.")
-
-            candidate = safe_join(current, component)
+            safe_component = self._safe_component(component)
+            candidate = safe_join(current, safe_component)
             if candidate is None:
                 raise ValueError("Local media path escapes the media root.")
             resolved_candidate = os.path.normpath(os.path.realpath(candidate))
