@@ -1893,5 +1893,3 @@ class MarketplaceInvoiceService:
             invoice.status = "partially_paid"
         elif invoice.status in {"paid", "partially_paid", "partially_refunded"}:
             invoice.status = "due"
-            elif invoice.status == "due" and net_paid > 0:
-                invoice.status = "partially_paid"
