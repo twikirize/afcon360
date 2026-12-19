@@ -588,6 +588,100 @@ def test_native_free_group_registration_rejects_booker_email_as_guest(monkeypatc
 
     assert exc_info.value.code == "group_attendee_is_booker"
 
+@pytest.mark.parametrize(
+    "email",
+    [
+        "not-an-email",
+        "guest@@example.test",
+        "@example.test",
+        "guest@example",
+        "guest@.example.test",
+        "guest@example.test.",
+        "guest@exa mple.test",
+    ],
+)
+def test_native_free_group_registration_rejects_malformed_guest_email(monkeypatch, email):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.services import EventService
+
+    user = SimpleNamespace(
+        id=917,
+        public_id="native-event-user-917",
+        email="booker917@example.test",
+    )
+    event = SimpleNamespace(id=9170, public_id="event-public-917")
+    ticket = SimpleNamespace(id=9171, price=Decimal("0"))
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        classmethod(lambda cls, _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        classmethod(lambda cls, _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        lambda _event, _ticket_id: None,
+    )
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.register_free_ticket(
+            user,
+            event_public_id=event.public_id,
+            ticket_token="signed-free-group-ticket",
+            group_attendees=[{"name": "Guest", "email": email}],
+            group_booking_id="4f9baf2b-29ed-4855-aee8-61f6d00f0917",
+        )
+
+    assert exc_info.value.code == "group_attendee_email_invalid"
+    assert exc_info.value.status_code == 400
+
+
+def test_native_free_group_registration_rejects_oversized_guest_email_before_format_validation(monkeypatch):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.services import EventService
+
+    user = SimpleNamespace(
+        id=918,
+        public_id="native-event-user-918",
+        email="booker918@example.test",
+    )
+    event = SimpleNamespace(id=9180, public_id="event-public-918")
+    ticket = SimpleNamespace(id=9181, price=Decimal("0"))
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        classmethod(lambda cls, _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        classmethod(lambda cls, _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        lambda _event, _ticket_id: None,
+    )
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.register_free_ticket(
+            user,
+            event_public_id=event.public_id,
+            ticket_token="signed-free-group-ticket",
+            group_attendees=[{"name": "Guest", "email": ("a" * 256) + "@example.test"}],
+            group_booking_id="f7fcfab3-20be-4a99-9a3b-c66eeb481918",
+        )
+
+    assert exc_info.value.code == "group_attendee_details_invalid"
+    assert exc_info.value.status_code == 400
+
+
 def test_native_free_group_registration_adds_guests_when_booker_already_has_ticket(monkeypatch):
     from app.events.models import Event, EventRegistration
     from app.events.native_event_service import NativeEventService
