@@ -252,7 +252,7 @@ class NativeEventService:
         if price > Decimal("0"):
             raise NativeEventError(
                 "paid_ticket_checkout_unavailable",
-                "This ticket requires payment. Native paid-ticket checkout is being completed; no Wallet debit has been made.",
+                "This ticket requires payment. Paid checkout is unavailable until Wallet-owned invoice authorization and settlement are enabled; no Wallet debit was attempted.",
                 409,
             )
 
