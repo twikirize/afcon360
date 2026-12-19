@@ -96,7 +96,8 @@ class AndroidOtaDnsReadinessTests(unittest.TestCase):
     def test_dns_never_ready_fails_as_infrastructure_not_app_success(self) -> None:
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as temp_dir, (
+        with (
+            TemporaryDirectory() as temp_dir,
             patch.object(journey, "EVIDENCE", Path(temp_dir)),
             patch.object(journey, "run_adb", return_value="ping: bad address 'u.expo.dev'"),
             patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
