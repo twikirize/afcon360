@@ -197,7 +197,7 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     assert len(storage_calls) == 1
     storage_key, mime_type, stored_bytes = storage_calls[0]
     assert storage_key.startswith(
-        f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/"
+        f"kyc/{uuid.UUID(user_public_id).hex}/raw/"
     )
     assert mime_type == "application/pdf"
     assert stored_bytes.startswith(b"%PDF-1.4")
@@ -205,7 +205,7 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     with app.app_context():
         media = Media.query.filter_by(
             module="kyc",
-            entity_id=test_user.public_id,
+            entity_id=user_public_id,
             original_filename="identity-evidence.pdf",
         ).one()
         assert media.is_public is False
@@ -213,7 +213,7 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
 
         rows = ProfileChangeRequest.query.filter_by(
             user_profile_id=UserProfile.query.filter_by(
-                user_id=test_user.public_id
+                user_id=user_public_id
             ).one().id,
             field_name="full_name",
         ).all()
@@ -598,6 +598,7 @@ def test_authorized_staff_roles_can_initiate_verified_identity_corrections(
     public_id, profile_id, evidence_reference = _attach_verified_profile(app, test_user)
     with app.app_context():
         profile = db.session.get(UserProfile, profile_id)
+        target_user = db.session.query(User).filter_by(public_id=public_id).one()
         role = get_or_create_role(role_name, commit=False)
         uid = uuid.uuid4().hex[:12]
         actor = User(
@@ -613,7 +614,7 @@ def test_authorized_staff_roles_can_initiate_verified_identity_corrections(
         db.session.flush()
 
         assert role_name in actor.role_names
-        assert actor.id != test_user.id
+        assert actor.id != target_user.id
         assert actor.public_id != public_id
 
         case_id = IdentityCorrectionService.create_case(
