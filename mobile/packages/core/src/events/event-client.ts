@@ -54,6 +54,7 @@ export type NativeEventList = {
 export type NativeEventRegistration = {
   registration_reference: string;
   ticket_number: string;
+  event_phase?: "upcoming" | "in_progress" | "past" | "cancelled" | "undated" | "unknown";
   event: {
     public_id: string | null;
     name: string | null;
