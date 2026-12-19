@@ -708,9 +708,10 @@ def tap_text(
                         time.sleep(0.7)
                         return
 
-            last_diagnostics = [
-                f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
-            ]
+            if not (allow_tab_bar and value == "Dashboard" and not matches):
+                last_diagnostics = [
+                    f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
+                ]
         except Exception as error:
             last_diagnostics = [f"{type(error).__name__}: {error}"]
         time.sleep(0.5)

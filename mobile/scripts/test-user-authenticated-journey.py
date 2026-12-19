@@ -96,7 +96,8 @@ class AndroidOtaDnsReadinessTests(unittest.TestCase):
     def test_dns_never_ready_fails_as_infrastructure_not_app_success(self) -> None:
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as temp_dir, (
+        with (
+            TemporaryDirectory() as temp_dir,
             patch.object(journey, "EVIDENCE", Path(temp_dir)),
             patch.object(journey, "run_adb", return_value="ping: bad address 'u.expo.dev'"),
             patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
@@ -994,5 +995,3 @@ class RiderLocationPromptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
-# Regression coverage includes Android OTA DNS readiness and stale Dashboard bundle rejection.
