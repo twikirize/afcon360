@@ -31,6 +31,9 @@ const checks = [
       screen.includes("selectedEvent.image_url") &&
       screen.includes("event.timezone_name") &&
       screen.includes("selectedEvent.timezone_name")],
+  ["Ticket history displays the Events backend's venue-local timeline phase",
+    client.includes('"upcoming" | "in_progress" | "past"') &&
+      screen.includes("ticket.event_phase")],
   ["Free registration uses the signed server ticket selection",
     screen.includes("eventClient.registerFreeTicket(") &&
       screen.includes("selectedEvent.public_id,") &&
