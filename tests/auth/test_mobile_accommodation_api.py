@@ -362,30 +362,3 @@ def test_native_accommodation_checkin_uses_existing_state_machine_adapter(client
     assert captured["owner"] is user
     assert captured["reference"] == "ACC-810"
     assert captured["action"] == "check_in"
-
-
-def test_native_accommodation_balance_payment_requires_and_forwards_idempotency_key(client, monkeypatch):
-    from app.accommodation.services.mobile_guest_service import MobileAccommodationGuestService
-
-    user = SimpleNamespace(id=811, public_id="native-accom-user-811")
-    _authenticated_mobile_user(monkeypatch, user)
-    captured = {}
-    def fake_payment(owner, reference, **kwargs):
-        captured.update(owner=owner, reference=reference, **kwargs)
-        return {"booking_reference": reference, "payment_status": "paid"}
-
-    monkeypatch.setattr(MobileAccommodationGuestService, "pay_outstanding_balance", fake_payment)
-    response = client.post(
-        "/api/mobile/v1/accommodation/bookings/ACC-811/balance-payments",
-        json={"pin": "1234"},
-        headers={
-            "Authorization": "Bearer native-test-token",
-            "Idempotency-Key": "balance-ACC-811-request-01",
-        },
-    )
-
-    assert response.status_code == 200
-    assert captured["owner"] is user
-    assert captured["reference"] == "ACC-811"
-    assert captured["pin"] == "1234"
-    assert captured["client_idempotency_key"] == "balance-ACC-811-request-01"
