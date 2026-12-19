@@ -15,6 +15,14 @@ const appConfig = fs.readFileSync(
   path.join(mobileRoot, "apps/user/app.config.ts"),
   "utf8"
 );
+const journeySource = fs.readFileSync(
+  path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
+  "utf8"
+);
+const journeyTests = fs.readFileSync(
+  path.join(mobileRoot, "scripts/test-user-authenticated-journey.py"),
+  "utf8"
+);
 
 const channelEnvLine = "AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}";
 
@@ -33,8 +41,11 @@ const checks = [
     "Pull requests must use the native-fingerprint cache decision instead of forcing an APK build."
   ],
   [
-    workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT"),
-    "The APK cache key must include the stable embedded E2E channel and native fingerprint."
+    workflow.includes("afcon360-user-e2e-apk-recipe-") &&
+      workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT") &&
+      !workflow.includes("JS_FINGERPRINT") &&
+      !workflow.includes("js_bundle_fingerprint="),
+    "The APK cache key must use the stable E2E channel, native fingerprint and recipe only; JS bundle changes must not force a native APK rebuild."
   ],
   [
     workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
@@ -74,7 +85,29 @@ const checks = [
     workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
       workflow.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease"),
     "The disposable APK build must be conditional on the compatible APK cache being unavailable."
-  ]
+  ],
+  [
+    workflow.includes("group: afcon360-user-e2e-shared-channel") &&
+      workflow.includes("cancel-in-progress: false"),
+    "The stable E2E channel must be serialized while a PR branch is mapped and tested."
+  ],
+  [
+    journeySource.includes('wait_for_android_hostname_resolution("u.expo.dev")') &&
+      journeySource.includes("ANDROID_OTA_DNS_READY") &&
+      journeySource.includes("ANDROID_TEST_INFRA_FAILURE"),
+    "The Android journey must prove OTA DNS readiness before app launch and fail as infrastructure when DNS never resolves."
+  ],
+  [
+    journeySource.includes("require_current_dashboard_tab(initial_home_text)") &&
+      journeySource.includes("refusing positional fallback because it could tap the legacy Activity tab"),
+    "The journey must reject a stale embedded Activity bundle before any Dashboard coordinate fallback."
+  ],
+  [
+    journeyTests.includes("test_waits_for_two_dns_resolutions_before_app_launch") &&
+      journeyTests.includes("test_transient_dns_failure_retries_until_hostname_resolves") &&
+      journeyTests.includes("test_dns_never_ready_fails_as_infrastructure_not_app_success"),
+    "The OTA DNS readiness helper must have success, retry and bounded-failure unit tests."
+  ],
 ];
 
 let failed = false;

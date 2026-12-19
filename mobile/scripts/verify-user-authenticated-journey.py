@@ -143,6 +143,19 @@ def visible_text() -> str:
     return tree_text(dump_tree())
 
 
+def require_current_dashboard_tab(home_text: str) -> None:
+    """Reject a cached embedded bundle that predates the PR's Dashboard tabs."""
+    if "Dashboard" in home_text:
+        return
+    visible_legacy_tab = "Activity" if "Activity" in home_text else "Dashboard label absent"
+    raise AssertionError(
+        "Stale embedded JavaScript bundle detected before the authenticated journey: "
+        "the PR requires a visible Dashboard tab, but the launched APK shows "
+        f"{visible_legacy_tab}. The current-source E2E APK must be rebuilt or its "
+        "compatible update loaded; refusing to continue with positional tab taps."
+    )
+
+
 def resumed_activity_from_dump(activity_dump: str) -> str:
     """Return Android's currently resumed Activity across old and new API formats."""
     lines = activity_dump.splitlines()
@@ -539,14 +552,13 @@ def tap_text(
     regular_tap_limit_y = int(screen_height * 0.85)
     tab_bar_top_y = regular_tap_limit_y
     system_navigation_top_y = int(screen_height * 0.96)
+    # Drawer choices must stay above the persistent app bottom bar. They are
+    # intentionally not part of the lower app-content exceptions: a drawer may
+    # contain labels such as Wallet and Account that also exist in the primary
+    # bar, and selecting the latter would silently leave the workspace.
     tap_limit_y = (
         system_navigation_top_y
-        if (
-            allow_tab_bar
-            or allow_bottom_action
-            or allow_drawer_footer
-            or allow_drawer_navigation
-        )
+        if (allow_tab_bar or allow_bottom_action or allow_drawer_footer)
         else regular_tap_limit_y
     )
 
@@ -592,10 +604,9 @@ def tap_text(
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
-                        elif allow_drawer_footer or allow_bottom_action or allow_drawer_navigation:
-                            # These exceptions are independently constrained by
-                            # their exact labels above and may reach app content
-                            # below 85%, but never Android system navigation.
+                        elif allow_drawer_footer or allow_bottom_action:
+                            # The exact footer/action labels may reach app
+                            # content below 85%, but never Android system UI.
                             if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
                                 depth += 1
@@ -645,7 +656,7 @@ def tap_text(
                     allowed_region = (
                         "app tab-bar band" if allow_tab_bar
                         else "app area above system navigation" if allow_bottom_action
-                        else "workspace drawer area above system navigation" if allow_drawer_navigation
+                        else "workspace drawer area above the primary bottom navigation" if allow_drawer_navigation
                         else "content area"
                     )
                     last_diagnostics = [
@@ -671,28 +682,36 @@ def tap_text(
             # no clickable ancestor detected (common with React Native tab bars).
             # Calculate tap coordinates based on tab label and screen width.
             if allow_tab_bar:
-                tab_order = ["Home", "Explore", "Activity", "Wallet", "Account"]
-                if value in tab_order:
-                    tab_index = tab_order.index(value)
-                    # Each tab is 1/5 of screen width; tap center of tab.
-                    tab_center_x = int(screen_width * (tab_index + 0.5) / len(tab_order))
-                    tab_center_y = int((tab_bar_top_y + system_navigation_top_y) / 2)
-                    print(
-                        "ANDROID_TAP_TARGET (tab bar fallback): "
-                        + json.dumps({
-                            "label": value,
-                            "tab_index": tab_index,
-                            "center": [tab_center_x, tab_center_y],
-                        }, sort_keys=True),
-                        flush=True,
-                    )
-                    run_adb("shell", "input", "tap", str(tab_center_x), str(tab_center_y))
-                    time.sleep(0.7)
-                    return
+                if value == "Dashboard" and not matches:
+                    # Never map a missing Dashboard label onto the old Activity
+                    # slot by position: that hides a stale embedded JS/OTA failure.
+                    last_diagnostics = [
+                        "Dashboard tab label is absent; refusing positional fallback because it could tap the legacy Activity tab from a stale embedded bundle"
+                    ]
+                else:
+                    tab_order = ["Home", "Dashboard", "Explore", "Wallet", "Account"]
+                    if value in tab_order:
+                        tab_index = tab_order.index(value)
+                        # Each tab is 1/5 of screen width; tap center of tab.
+                        tab_center_x = int(screen_width * (tab_index + 0.5) / len(tab_order))
+                        tab_center_y = int((tab_bar_top_y + system_navigation_top_y) / 2)
+                        print(
+                            "ANDROID_TAP_TARGET (tab bar fallback): "
+                            + json.dumps({
+                                "label": value,
+                                "tab_index": tab_index,
+                                "center": [tab_center_x, tab_center_y],
+                            }, sort_keys=True),
+                            flush=True,
+                        )
+                        run_adb("shell", "input", "tap", str(tab_center_x), str(tab_center_y))
+                        time.sleep(0.7)
+                        return
 
-            last_diagnostics = [
-                f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
-            ]
+            if not (allow_tab_bar and value == "Dashboard" and not matches):
+                last_diagnostics = [
+                    f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
+                ]
         except Exception as error:
             last_diagnostics = [f"{type(error).__name__}: {error}"]
         time.sleep(0.5)
@@ -1483,6 +1502,68 @@ def wait_for_android_package_manager(timeout: int = 120, stable_checks: int = 3)
     )
 
 
+def wait_for_android_hostname_resolution(
+    hostname: str = "u.expo.dev",
+    timeout: int = 120,
+    stable_checks: int = 2,
+) -> str:
+    """Wait until the emulator can resolve the EAS Update host before app startup.
+
+    Expo Updates checks on launch. If Android reports boot complete while its
+    DNS resolver is not yet ready, the app immediately falls back to its
+    embedded JS bundle and does not prove the newly published OTA update loaded.
+    Confirm DNS first, then let the normal ON_LOAD update check run in the app.
+    ICMP echo replies are not required; only the DNS-resolved address in ping's
+    initial line is used as the readiness signal.
+    """
+    if not hostname or stable_checks < 1 or timeout < 1:
+        raise ValueError("Hostname, timeout and stable_checks must be valid.")
+
+    deadline = time.monotonic() + timeout
+    consecutive_ready = 0
+    resolved_address = ""
+    last_probe = "DNS probe has not run."
+
+    while time.monotonic() < deadline:
+        last_probe = run_adb(
+            "shell", "ping", "-c", "1", "-W", "2", hostname,
+            check=False,
+            timeout=8,
+        )
+        match = re.search(
+            rf"(?im)^PING\s+{re.escape(hostname)}\s+\((?P<address>[^)]+)\)",
+            last_probe,
+        )
+        if match:
+            resolved_address = match.group("address").strip()
+            consecutive_ready += 1
+            if consecutive_ready >= stable_checks:
+                print(
+                    "ANDROID_OTA_DNS_READY: "
+                    f"{hostname} resolved to {resolved_address} "
+                    f"({stable_checks} consecutive checks).",
+                    flush=True,
+                )
+                return resolved_address
+        else:
+            consecutive_ready = 0
+        time.sleep(2)
+
+    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    (EVIDENCE / "ota-dns-readiness.txt").write_text(
+        f"hostname={hostname}\n"
+        f"stable_checks_required={stable_checks}\n"
+        f"last_probe_output:\n{last_probe}\n",
+        encoding="utf-8",
+    )
+    raise RuntimeError(
+        "ANDROID_TEST_INFRA_FAILURE: the Android emulator could not resolve "
+        f"{hostname!r} within {timeout}s. The E2E OTA update cannot be verified; "
+        "the journey will not count the APK's embedded fallback bundle as a pass. "
+        f"Last DNS probe: {last_probe[-1200:]}"
+    )
+
+
 def install_user_apk_with_retries(apk_path: str, attempts: int = 3) -> None:
     """Retry only when Android's Package Manager Binder service has broken."""
     for attempt in range(1, attempts + 1):
@@ -1541,12 +1622,22 @@ def main() -> None:
     wait_for_android_package_manager()
     run_adb("reverse", "tcp:5000", "tcp:5000")
     install_user_apk_with_retries(APK_PATH)
+    # The current E2E update is already published to this APK's isolated channel.
+    # Wait for emulator DNS before ON_LOAD so a transient boot-time resolver race
+    # cannot silently leave the test running the older embedded JS bundle.
+    wait_for_android_hostname_resolution("u.expo.dev")
     # Location is deliberately not pre-granted before launch. RideScreen raises
     # Android's while-in-use prompt when the booking screen first opens and the
     # journey answers that sheet on screen; see resolve_android_location_prompt.
     run_adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
 
-    wait_for_text("Make every", "THE WORLD, OPEN TO YOU", timeout=45, label="signed-out curated Pamoja Home")
+    initial_home_text = wait_for_text(
+        "Make every",
+        "THE WORLD, OPEN TO YOU",
+        timeout=45,
+        label="signed-out curated Pamoja Home",
+    )
+    require_current_dashboard_tab(initial_home_text)
 
     # A signed-out user can browse the public Wallet page. Authentication is
     # deliberately requested from the Account tab, not forced at app launch.
@@ -1607,13 +1698,13 @@ def main() -> None:
     if workspace_visual_audit:
         # Exercise the workspace with a genuinely empty activity feed before
         # creating the isolated next-ride visual fixture.
-        tap_text_scrolling("Open full dashboard")
+        tap_text("Dashboard", last=True, allow_tab_bar=True)
         wait_for_text(
             "Trips",
             "Make room for what’s next.",
             "Plan a trip",
-            "Latest",
-            "View activity",
+            "Latest rides",
+            "View all trips",
             timeout=45,
             label="workspace Home without an upcoming ride",
         )
@@ -1655,7 +1746,7 @@ def main() -> None:
         try:
             tap_text("Account", last=True, allow_tab_bar=True)
             wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
-            tap_text_scrolling("Open full dashboard")
+            tap_text("Dashboard", last=True, allow_tab_bar=True)
             wait_for_text(
                 "Your next ride",
                 "Pamoja E2E Pickup",
@@ -1731,7 +1822,7 @@ def main() -> None:
                             timeout=35,
                             label="authenticated Account after wide-screen Activity recreation",
                         )
-                    tap_text_scrolling("Open full dashboard")
+                    tap_text("Dashboard", last=True, allow_tab_bar=True)
 
                 wait_for_text(
                     "Trips",
@@ -1764,11 +1855,23 @@ def main() -> None:
             label="regular app Home after workspace visual audit",
         )
 
-    mark_stage("activity_navigation_started")
-    tap_text("Activity", last=True, allow_tab_bar=True)
-    wait_for_text("Your rides and bookings.", "No rides yet", timeout=35, label="authenticated ride activity")
-    save_screen("03-activity")
-    mark_stage("activity_screen")
+    mark_stage("dashboard_navigation_started")
+    tap_text("Dashboard", last=True, allow_tab_bar=True)
+    wait_for_text("Trips", "Latest rides", "View all trips", timeout=35, label="primary Dashboard workspace")
+    tap_text_scrolling("View all trips")
+    rides_screen_text = wait_for_text(
+        "My Trips",
+        "No trips yet",
+        "Book a Ride",
+        timeout=35,
+        label="authenticated Dashboard Rides history",
+    )
+    if "0 trips" in rides_screen_text:
+        raise AssertionError(
+            "An empty Rides feed must display 'No trips yet', not a numeric zero count."
+        )
+    save_screen("03-dashboard-rides")
+    mark_stage("dashboard_rides")
 
     mark_stage("wallet_navigation_started")
     tap_text("Wallet", last=True, allow_tab_bar=True)
@@ -2102,7 +2205,7 @@ def main() -> None:
 
     print(
         "USER_ANDROID_E2E_UI_PASS: signed-out Home and Wallet guest, Account-tab sign-in, "
-        "authenticated Home/Activity/Wallet/Account, Explore, Ride, Stays, Events, "
+        "authenticated Home/Dashboard-Rides/Wallet/Account, Explore, Ride, Stays, Events, "
         "process-death session restore, in-place logout and public Home after sign-out.",
         flush=True,
     )
