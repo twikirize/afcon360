@@ -680,11 +680,15 @@ class EventPaymentService:
         email = None
         phone = None
         nationality = None
+        id_type = None
+        id_number = None
         if attendee_data:
             full_name = attendee_data.get("name") or attendee_data.get("full_name")
             email = attendee_data.get("email")
             phone = attendee_data.get("phone")
             nationality = attendee_data.get("nationality")
+            id_type = attendee_data.get("id_type")
+            id_number = attendee_data.get("id_number")
         else:
             user = db.session.get(User, user_id)
             if user:
@@ -713,6 +717,8 @@ class EventPaymentService:
             email=(email or "").lower(),
             phone=phone,
             nationality=nationality,
+            id_type=id_type,
+            id_number=id_number,
             payment_status="free" if is_free_registration else "paid",
             status="confirmed",
             registered_by=booking_type,
