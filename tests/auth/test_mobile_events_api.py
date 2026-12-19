@@ -1271,7 +1271,12 @@ def test_native_third_party_free_registration_creates_guest_only_and_replays_saf
     event = SimpleNamespace(id=951, public_id="event-public-951", status="published")
     ticket = SimpleNamespace(id=952, price=Decimal("0.00"))
     booking_id = "b7bca155-4d64-4baf-8ee7-b9c743e72a11"
-    attendees = [{"name": "Guest Attendee", "email": "guest@example.test"}]
+    attendees = [{
+        "name": "Guest Attendee",
+        "email": "guest@example.test",
+        "id_type": "passport",
+        "id_number": "P1234567",
+    }]
     rows = []
     purchase_calls = []
 
@@ -1341,6 +1346,8 @@ def test_native_third_party_free_registration_creates_guest_only_and_replays_saf
             assert kwargs["create_primary_for_payer"] is False
             assert kwargs["group_booking_id"] == booking_id
             assert kwargs["group_attendees"][0]["email"] == "guest@example.test"
+            assert kwargs["group_attendees"][0]["id_type"] == "passport"
+            assert kwargs["group_attendees"][0]["id_number"] == "P1234567"
             rows.append(SimpleNamespace(
                 event_id=event.id,
                 booked_by_user_id=user.id,
@@ -1735,3 +1742,58 @@ def test_native_paid_ticket_valid_pin_authorizes_server_payment_without_forwardi
     assert payment_calls[0]["purchase_payload_fingerprint"]
     assert "transaction_pin" not in payment_calls[0]
     assert "pin" not in payment_calls[0]
+
+
+def test_native_third_party_free_registration_rejects_unsupported_id_type_before_payment(monkeypatch):
+    from app.events import native_event_service
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.services import EventService
+
+    event = SimpleNamespace(id=983, public_id="event-public-983", status="published")
+    ticket = SimpleNamespace(id=984, price=Decimal("0.00"))
+    user = SimpleNamespace(id=985, public_id="native-event-user-985", email="booker@example.test")
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventService,
+        "_registration_gate_error",
+        staticmethod(lambda _event, _ticket_id: None),
+    )
+
+    class EventLockQuery:
+        def with_for_update(self):
+            return self
+        def first(self):
+            return event
+    class EventQuery:
+        def filter_by(self, **_filters):
+            return EventLockQuery()
+    monkeypatch.setattr(native_event_service, "db", native_event_service.db)
+    from app.events.models import Event, EventRegistration
+    monkeypatch.setattr(Event, "query", EventQuery(), raising=False)
+
+    with pytest.raises(NativeEventError) as exc_info:
+        NativeEventService.register_free_ticket(
+            user,
+            event_public_id=event.public_id,
+            ticket_token="signed-third-party-ticket-983",
+            group_attendees=[{
+                "name": "Guest",
+                "email": "guest983@example.test",
+                "id_type": "national_pass",
+                "id_number": "ID-983",
+            }],
+            group_booking_id="8fc1cd47-76ad-4c16-85d1-1d4a9e48c9c3",
+            include_booker=False,
+        )
+
+    assert exc_info.value.code == "group_attendee_id_type_invalid"
