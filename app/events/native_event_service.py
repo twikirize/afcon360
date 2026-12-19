@@ -741,6 +741,15 @@ class NativeEventService:
                 409,
             )
 
+        # A published event without a start date has no verifiable entry
+        # window. Fail closed rather than issuing a reusable QR credential.
+        if not event.start_date:
+            raise NativeEventError(
+                "access_pass_unavailable",
+                "The event's start date cannot be verified, so its entry pass is unavailable.",
+                409,
+            )
+
         try:
             today = event.local_today()
         except Exception as exc:
