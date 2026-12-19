@@ -333,6 +333,8 @@ class NativeEventService:
                 email = str(attendee.get("email") or "").strip().lower()
                 phone = str(attendee.get("phone") or "").strip()
                 nationality = str(attendee.get("nationality") or "").strip()
+                id_type = str(attendee.get("id_type") or "").strip().lower()
+                id_number = str(attendee.get("id_number") or "").strip()
 
                 if not name or not email:
                     raise NativeEventError(
@@ -347,10 +349,19 @@ class NativeEventService:
                         f"Attendee {index} email address is not valid.",
                         400,
                     )
-                if len(name) > 255 or len(email) > 255 or len(phone) > 50 or len(nationality) > 64:
+                if (
+                    len(name) > 255 or len(email) > 255 or len(phone) > 50
+                    or len(nationality) > 64 or len(id_type) > 30 or len(id_number) > 100
+                ):
                     raise NativeEventError(
                         "group_attendee_details_invalid",
                         f"Attendee {index} details exceed the allowed length.",
+                        400,
+                    )
+                if id_type and id_type not in {"passport", "national_id", "drivers_license"}:
+                    raise NativeEventError(
+                        "group_attendee_id_type_invalid",
+                        f"Attendee {index} identification type is not supported.",
                         400,
                     )
                 if email in owner_emails:
@@ -371,6 +382,8 @@ class NativeEventService:
                     "email": email,
                     "phone": phone,
                     "nationality": nationality,
+                    "id_type": id_type or None,
+                    "id_number": id_number or None,
                     "group_index": index,
                 })
         elif group_booking_id:
