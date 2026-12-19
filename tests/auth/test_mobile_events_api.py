@@ -756,3 +756,64 @@ def test_native_access_pass_rejects_ticket_for_cancelled_event(monkeypatch):
 
     assert exc_info.value.code == "access_pass_unavailable"
     assert exc_info.value.status_code == 409
+
+
+def test_native_registration_history_serializer_omits_qr_and_scopes_free_cancellation(monkeypatch):
+    from app.events import native_event_service
+    from app.events.native_event_service import NativeEventService
+    from app.events.services import EventService
+
+    event = SimpleNamespace(
+        id=912,
+        public_id="event-public-912",
+        slug="afcon-fan-fest",
+        name="AFCON Fan Fest",
+        description="Supporter event",
+        category="sports",
+        city="Kampala",
+        country="Uganda",
+        venue="National Stadium",
+        start_date=None,
+        end_date=None,
+        timezone_name="Africa/Kampala",
+        event_metadata={"banner_image": "https://cdn.example.test/fan-fest.jpg"},
+        currency="UGX",
+        featured=True,
+        registration_required=True,
+        registration_fee=Decimal("0.00"),
+        website=None,
+    )
+    registration = SimpleNamespace(
+        event_id=event.id,
+        registration_ref="ER-FAN-FEST-00000912",
+        ticket_number="TKT-FAN-FEST-00000912",
+        qr_token="private-qr-token",
+        ticket_type="Free Entry",
+        full_name="Attendee",
+        status="confirmed",
+        payment_status="free",
+        registration_fee=Decimal("0.00"),
+        created_at=None,
+        user_id=913,
+    )
+
+    monkeypatch.setattr(
+        EventService,
+        "_get_event_model_class",
+        staticmethod(lambda: object),
+    )
+    monkeypatch.setattr(
+        native_event_service.db.session,
+        "get",
+        lambda _model, _event_id: event,
+    )
+
+    own = NativeEventService._serialize_registration(registration, viewer_user_id=913)
+    other = NativeEventService._serialize_registration(registration, viewer_user_id=914)
+
+    assert "qr_code" not in own
+    assert "qr_token" not in own
+    assert own["can_cancel"] is True
+    assert other["can_cancel"] is False
+    assert own["event"]["timezone_name"] == "Africa/Kampala"
+    assert own["event"]["image_url"] == "https://cdn.example.test/fan-fest.jpg"
