@@ -24,23 +24,58 @@ class OCIStorageBackend(StorageBackend):
             config=BotoConfig(signature_version='s3')
         )
 
+    @staticmethod
+    def _visibility_acl(storage_key: str) -> str:
+        """Resolve object ACL from the first namespace component, failing closed."""
+        from flask import current_app
+
+        parts = storage_key.split("/")
+        module = parts[0]
+        if module == "chunks" or "staging" in parts or "private" in parts:
+            return "private"
+        module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(module)
+        if not module_config:
+            raise ValueError("Unknown media module for object-storage key.")
+        return "public-read" if module_config.get('is_public', False) else "private"
+
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
         from flask import current_app
         client = self._get_client()
         bucket = current_app.config['OCI_BUCKET_NAME']
+        acl = self._visibility_acl(storage_key)
         client.upload_fileobj(
             file_obj,
             bucket,
             storage_key,
             ExtraArgs={
                 'ContentType': content_type,
-                'ACL': 'public-read'  # Accommodation photos are public
+                'ACL': acl,
             }
         )
         cdn_base = current_app.config.get('CDN_BASE_URL', '')
         if cdn_base:
             return f"{cdn_base}/{storage_key}"
         return f"{current_app.config['OCI_ENDPOINT_URL']}/{bucket}/{storage_key}"
+
+    def promote_upload(self, staging_key: str, final_key: str, content_type: str):
+        """Server-side copy a privately staged object after a clean virus scan."""
+        from flask import current_app
+
+        client = self._get_client()
+        bucket = current_app.config['OCI_BUCKET_NAME']
+        acl = self._visibility_acl(final_key)
+        client.copy_object(
+            Bucket=bucket,
+            CopySource={'Bucket': bucket, 'Key': staging_key},
+            Key=final_key,
+            ContentType=content_type,
+            MetadataDirective='REPLACE',
+            ACL=acl,
+        )
+        cdn_base = current_app.config.get('CDN_BASE_URL', '')
+        if cdn_base:
+            return f"{cdn_base}/{final_key}"
+        return f"{current_app.config['OCI_ENDPOINT_URL']}/{bucket}/{final_key}"
 
     def delete(self, storage_key: str) -> bool:
         from flask import current_app
@@ -86,52 +121,71 @@ class OCIStorageBackend(StorageBackend):
         obj = client.get_object(Bucket=bucket, Key=storage_key)
         return obj['Body']
 
-    def create_presigned_upload(self, storage_key: str, content_type: str,
-                                expires_in: int = 900):
+    def get_metadata(self, storage_key: str) -> dict:
+        """Read provider-reported object size and MIME type without downloading bytes."""
+        from flask import current_app
+
+        response = self._get_client().head_object(
+            Bucket=current_app.config["OCI_BUCKET_NAME"],
+            Key=storage_key,
+        )
+        return {
+            "ContentLength": response.get("ContentLength"),
+            "ContentType": response.get("ContentType"),
+        }
+
+    def create_presigned_upload(
+        self,
+        storage_key: str,
+        content_type: str,
+        expires_in: int = 900,
+        expected_size: int | None = None,
+        max_size: int | None = None,
+    ):
         from flask import current_app
         client = self._get_client()
         bucket = current_app.config['OCI_BUCKET_NAME']
 
-        # Private modules (e.g. kyc) must upload with restricted ACL.
-        is_public = current_app.config['MEDIA_MODULE_CONFIG'].get(
-            storage_key.split('/', 1)[0], {}
-        ).get('is_public', True)
-        acl = 'public-read' if is_public else 'private'
+        # Every direct upload begins private, including public modules.
+        # The signed POST policy binds the exact declared byte length. We do
+        # not fall back to PUT because that flow cannot enforce a maximum body
+        # size at the object store before confirmation.
+        self._visibility_acl(storage_key)
+        if (
+            not isinstance(expected_size, int)
+            or isinstance(expected_size, bool)
+            or expected_size <= 0
+        ):
+            raise ValueError("A positive expected upload size is required.")
+        if (
+            not isinstance(max_size, int)
+            or isinstance(max_size, bool)
+            or max_size <= 0
+            or expected_size > max_size
+        ):
+            raise ValueError("The expected upload size exceeds the module limit.")
 
-        # Prefer presigned POST (handles fields + ACL in one signed form).
+        acl = "private"
         try:
             post = client.generate_presigned_post(
                 Bucket=bucket,
                 Key=storage_key,
-                Fields={'Content-Type': content_type, 'acl': acl},
+                Fields={"Content-Type": content_type, "acl": acl},
                 Conditions=[
-                    {'Content-Type': content_type},
-                    {'acl': acl},
-                    ['content-length-range', 1, 100 * 1024 * 1024],
+                    {"Content-Type": content_type},
+                    {"acl": acl},
+                    ["content-length-range", expected_size, expected_size],
                 ],
                 ExpiresIn=expires_in,
             )
-            return {
-                'url': post['url'],
-                'method': 'POST',
-                'fields': post['fields'],
-                'headers': {},
-            }
-        except Exception:
-            # Fallback to presigned PUT if POST is unsupported.
-            url = client.generate_presigned_url(
-                'put_object',
-                Params={
-                    'Bucket': bucket,
-                    'Key': storage_key,
-                    'ContentType': content_type,
-                    'ACL': acl,
-                },
-                ExpiresIn=expires_in,
-            )
-            return {
-                'url': url,
-                'method': 'PUT',
-                'fields': {},
-                'headers': {'Content-Type': content_type, 'x-amz-acl': acl},
-            }
+        except Exception as exc:
+            raise NotImplementedError(
+                "Secure size-bound presigned POST is unavailable for this bucket."
+            ) from exc
+
+        return {
+            "url": post["url"],
+            "method": "POST",
+            "fields": post["fields"],
+            "headers": {},
+        }
