@@ -97,6 +97,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [notice, setNotice] = useState<string | null>(null);
   const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
+  const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
   const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
   const [groupBookingId, setGroupBookingId] = useState<string | null>(null);
   const groupOwnerRef = useRef<string | null>(user?.public_id ?? null);
@@ -234,6 +235,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     if (groupOwnerRef.current !== currentOwner) {
       groupOwnerRef.current = currentOwner;
       setGroupTicket(null);
+      setGroupRegistrationMode("group");
       setGroupAttendees([]);
       setGroupBookingId(null);
       setBusy(false);
@@ -376,6 +378,19 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       return;
     }
     setError(null);
+    setGroupRegistrationMode("group");
+    setGroupTicket(ticket);
+    setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
+    setGroupBookingId(Crypto.randomUUID());
+  };
+
+  const beginThirdPartyRegistration = (ticket: NativeEventTicketType) => {
+    if (!user?.public_id) {
+      router.push("/login" as never);
+      return;
+    }
+    setError(null);
+    setGroupRegistrationMode("third_party");
     setGroupTicket(ticket);
     setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
     setGroupBookingId(Crypto.randomUUID());
@@ -405,12 +420,18 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       phone: attendee.phone?.trim() || "",
       nationality: attendee.nationality?.trim() || "",
     }));
+    const isThirdPartyOnly = groupRegistrationMode === "third_party";
     if (
       attendees.length < 1 ||
       attendees.length > 24 ||
+      (isThirdPartyOnly && attendees.length !== 1) ||
       attendees.some(attendee => !attendee.name || !attendee.email)
     ) {
-      setError("Enter a name and email address for every additional attendee. A group can contain up to 24 guests plus you.");
+      setError(
+        isThirdPartyOnly
+          ? "Enter the guest's name and email address."
+          : "Enter a name and email address for every additional attendee. A group can contain up to 24 guests plus you."
+      );
       return;
     }
     const emails = attendees.map(attendee => attendee.email);
@@ -426,7 +447,11 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       const result = await eventClient.registerFreeTicket(
         selectedEvent.public_id,
         groupTicket.ticket_token,
-        { attendees, groupBookingId }
+        {
+          attendees,
+          groupBookingId,
+          includeBooker: isThirdPartyOnly ? false : undefined,
+        }
       );
       if (activeOwnerRef.current !== ownerPublicId) return;
       const registrations = "registrations" in result ? result.registrations : [result];
@@ -435,11 +460,16 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       }
       const bookerIncluded = "registrations" in result ? result.booker_registered : true;
       const guestCount = bookerIncluded ? Math.max(0, registrations.length - 1) : registrations.length;
-      setNotice(bookerIncluded
-        ? `Your ticket and ${guestCount} guest ticket${guestCount === 1 ? "" : "s"} are confirmed.`
-        : `${guestCount} additional guest ticket${guestCount === 1 ? "" : "s"} are confirmed. Your existing ticket is unchanged.`
-      );
+      if (isThirdPartyOnly) {
+        setNotice(`The ticket for ${attendees[0].name} is confirmed. You are not registered for this event.`);
+      } else {
+        setNotice(bookerIncluded
+          ? `Your ticket and ${guestCount} guest ticket${guestCount === 1 ? "" : "s"} are confirmed.`
+          : `${guestCount} additional guest ticket${guestCount === 1 ? "" : "s"} are confirmed. Your existing ticket is unchanged.`
+        );
+      }
       setGroupTicket(null);
+      setGroupRegistrationMode("group");
       setGroupAttendees([]);
       setGroupBookingId(null);
       await loadRegistrations();
@@ -760,7 +790,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 {canRegister ? (
                   <>
                     <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
-                    <ActionButton label="Register a group" disabled={busy} onPress={() => beginGroupRegistration(ticket)} />
+                    <ActionButton label="Register someone else" disabled={busy || Boolean(groupTicket)} onPress={() => beginThirdPartyRegistration(ticket)} />
+                    <ActionButton label="Register a group" disabled={busy || Boolean(groupTicket)} onPress={() => beginGroupRegistration(ticket)} />
                   </>
                 ) : !isFree && ticket.is_available_now && selectedEvent.registration.state === "open" ? (
                   <ActionButton
@@ -783,14 +814,18 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
       {groupTicket && selectedEvent ? (
         <Panel>
-          <SectionTitle>Register a group</SectionTitle>
+          <SectionTitle>{groupRegistrationMode === "third_party" ? "Register someone else" : "Register a group"}</SectionTitle>
           <Text style={{ color: palette.muted, lineHeight: 20 }}>
-If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only.
+            {groupRegistrationMode === "third_party"
+              ? "Register one attendee without creating a ticket for yourself. The ticket will be linked to this booking and appear in your ticket history."
+              : "If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only."}
           </Text>
           <Text style={{ color: palette.ink, fontWeight: "800" }}>{groupTicket.name} · {selectedEvent.name}</Text>
           {groupAttendees.map((attendee, index) => (
             <View key={`group-attendee-${index}`} style={{ borderTopWidth: 1, borderTopColor: palette.border, paddingTop: 12, gap: 7 }}>
-              <Text style={{ color: palette.ink, fontWeight: "900" }}>Additional attendee {index + 1}</Text>
+              <Text style={{ color: palette.ink, fontWeight: "900" }}>
+                {groupRegistrationMode === "third_party" ? "Attendee details" : `Additional attendee ${index + 1}`}
+              </Text>
               <TextInput
                 value={attendee.name}
                 onChangeText={value => updateGroupAttendee(index, "name", value)}
@@ -825,7 +860,7 @@ If you do not already have a ticket for this event, your registration will be in
                 autoCapitalize="words"
                 style={{ backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: palette.border, borderRadius: 10, padding: 12, color: palette.ink }}
               />
-              {groupAttendees.length > 1 ? (
+              {groupRegistrationMode === "group" && groupAttendees.length > 1 ? (
                 <ActionButton
                   label={`Remove attendee ${index + 1}`}
                   disabled={busy}
@@ -834,24 +869,31 @@ If you do not already have a ticket for this event, your registration will be in
               ) : null}
             </View>
           ))}
+          {groupRegistrationMode === "group" ? (
+            <ActionButton
+              label="Add another attendee"
+              disabled={busy || groupAttendees.length >= 24}
+              onPress={() => setGroupAttendees(current => [
+                ...current,
+                { name: "", email: "", phone: "", nationality: "" },
+              ])}
+            />
+          ) : null}
           <ActionButton
-            label="Add another attendee"
-            disabled={busy || groupAttendees.length >= 24}
-            onPress={() => setGroupAttendees(current => [
-              ...current,
-              { name: "", email: "", phone: "", nationality: "" },
-            ])}
-          />
-          <ActionButton
-            label={busy ? "Registering group…" : `Confirm group registration · ${groupAttendees.length + 1} tickets`}
-            disabled={busy || groupAttendees.length < 1 || groupAttendees.some(item => !item.name.trim() || !item.email.trim())}
+            label={busy
+              ? groupRegistrationMode === "third_party" ? "Registering attendee…" : "Registering group…"
+              : groupRegistrationMode === "third_party" ? "Confirm guest registration" : "Confirm group registration"}
+            disabled={busy || groupAttendees.length < 1 ||
+              (groupRegistrationMode === "third_party" && groupAttendees.length !== 1) ||
+              groupAttendees.some(item => !item.name.trim() || !item.email.trim())}
             onPress={() => void submitGroupRegistration()}
           />
           <ActionButton
-            label="Cancel group setup"
+            label="Cancel registration setup"
             disabled={busy}
             onPress={() => {
               setGroupTicket(null);
+              setGroupRegistrationMode("group");
               setGroupAttendees([]);
               setGroupBookingId(null);
             }}
@@ -865,21 +907,6 @@ If you do not already have a ticket for this event, your registration will be in
           event={selectedEvent}
           ticket={purchaseTicket}
           onClose={() => setPurchaseTicket(null)}
-          onSetBusy={setBusy}
-          onPurchase={(registration) => {
-            const ownerPublicId = user.public_id;
-            setPurchaseTicket(null);
-            if (activeOwnerRef.current !== ownerPublicId) return;
-            setNotice(`Your paid ticket is confirmed. Reference: ${registration.registration_reference}.`);
-            setError(null);
-            setAccessPass(null);
-            setVisibleTicket(null);
-            setRegistrations(current => [
-              registration,
-              ...current.filter(item => item.registration_reference !== registration.registration_reference),
-            ]);
-            void loadRegistrations();
-          }}
         />
       )}
 
