@@ -5,16 +5,12 @@ import {
   PamojaPanel as Panel,
   PamojaSectionTitle as SectionTitle,
 } from "../PamojaScreen";
-import type { NativeEventTicketType, NativeEventDetail, WalletAccount } from "@afcon360/mobile-core";
+import type { NativeEventTicketType, NativeEventDetail } from "@afcon360/mobile-core";
 
 type TicketPurchaseProps = {
   event: NativeEventDetail;
   ticket: NativeEventTicketType;
-  selectedAccount: WalletAccount | undefined;
-  busy: boolean;
   onClose: () => void;
-  onPurchase: (ticket: NativeEventTicketType) => void;
-  onSetBusy: (busy: boolean) => void;
 };
 
 /**
