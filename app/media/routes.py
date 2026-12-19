@@ -239,10 +239,22 @@ def get_entity_media(module: str, entity_id: str):
         # A public module may still contain individually private media rows.
         items = [item for item in items if getattr(item, 'is_public', True)]
 
+    from app.media.storage import get_storage_backend
+    backend = get_storage_backend()
+
+    def _visible_urls(item):
+        if not getattr(item, "is_public", True) and item.storage_key:
+            # Never return the persisted unsigned object URL for a private
+            # object. Mint a short-lived owner link from the authoritative key.
+            return {
+                "original": backend.get_url(item.storage_key, expires_in=300)
+            }
+        return item.urls
+
     return jsonify([{
         'media_id': m.public_id,
         'media_type': m.media_type,
-        'urls': m.urls,
+        'urls': _visible_urls(m),
         'caption': m.caption,
         'category': (m.processing_metadata or {}).get('photo_category', 'other'),
         'is_cover': m.is_cover,
@@ -989,6 +1001,7 @@ def presign(module: str):
         mime_type=content_type,
         file_size=total_size,
         processing_metadata={'photo_category': category},
+        is_public=module_config.get('is_public', True),
         status='uploading',  # awaiting client confirmation of direct upload
     )
     db.session.add(media)
