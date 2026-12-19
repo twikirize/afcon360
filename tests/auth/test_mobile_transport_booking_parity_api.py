@@ -1087,25 +1087,16 @@ def test_mobile_paid_event_mobile_money_purchase_fails_closed_before_provider_co
     assert response.status_code == 409
     assert response.get_json()["code"] == "paid_ticket_checkout_unavailable"
     assert "no payment was attempted" in response.get_json()["message"].lower()
-def test_mobile_paid_event_purchase_retry_returns_existing_ticket_without_recharging(
-    client, monkeypatch, request
+def test_mobile_paid_event_purchase_retry_remains_blocked_until_authorized_checkout(
+    client, monkeypatch
 ):
     from app.events.payment_service import EventPaymentService
 
-    existing = SimpleNamespace(
-        registration_ref="REG-PUBLIC-71",
-        registration_reference="REG-PUBLIC-71",
-        ticket_type_id=19,
-        event_id=71,
-        booked_by_user_id=9801,
-        group_booking_id="native-event-purchase-9801-001",
-    )
     user = SimpleNamespace(id=9801, public_id="USER-PUBLIC-9801")
     _authenticated_mobile_user(monkeypatch, user)
-    _event_purchase_fakes(monkeypatch, request, existing_by_key=existing)
 
     def must_not_charge(self, **kwargs):
-        raise AssertionError("A retry with the same idempotency key must not charge again")
+        raise AssertionError("Disabled native Events checkout must never reach the payment service")
 
     monkeypatch.setattr(EventPaymentService, "process_ticket_purchase", must_not_charge)
     response = client.post(
@@ -1114,10 +1105,11 @@ def test_mobile_paid_event_purchase_retry_returns_existing_ticket_without_rechar
             "ticket_token": "signed-ticket-token",
             "payment_method": "wallet",
             "idempotency_key": "native-event-purchase-9801-001",
+            "transaction_pin": "1234",
         },
         headers={"Authorization": "Bearer native-test-token"},
     )
 
-    assert response.status_code == 200, response.get_data(as_text=True)
-    assert response.get_json()["data"]["registration_reference"] == "REG-PUBLIC-71"
-
+    assert response.status_code == 409, response.get_data(as_text=True)
+    assert response.get_json()["code"] == "paid_ticket_checkout_unavailable"
+    assert "no payment was attempted" in response.get_json()["message"].lower()
