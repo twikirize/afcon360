@@ -1,3 +1,4 @@
+import uuid
 from flask import Blueprint, render_template, redirect, url_for, flash, current_app, request, abort, jsonify, session, g, send_file
 from flask_login import current_user, login_required, logout_user
 from datetime import datetime, timezone
