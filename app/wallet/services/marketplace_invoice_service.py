@@ -405,9 +405,14 @@ class MarketplaceInvoiceService:
                     "Wallet invoice not found for this service reference.",
                 )
 
+        allocations = (
+            invoice.allocations.all()
+            if hasattr(invoice.allocations, "all")
+            else list(invoice.allocations)
+        )
         amount_collected = Decimal("0")
         amount_refunded = Decimal("0")
-        for allocation in invoice.allocations:
+        for allocation in allocations:
             allocated_amount = Decimal(str(allocation.amount or 0))
             allocation_metadata = (
                 allocation.allocation_metadata
@@ -419,7 +424,7 @@ class MarketplaceInvoiceService:
             else:
                 amount_collected += allocated_amount
 
-        if not invoice.allocations and invoice.transaction_id:
+        if not allocations and invoice.transaction_id:
             # Older Transport invoices may have a canonical transaction/status
             # but predate marketplace allocation rows. Preserve their payment
             # outcome without changing the ledger source of truth.
