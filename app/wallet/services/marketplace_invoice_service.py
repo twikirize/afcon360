@@ -1811,8 +1811,9 @@ class MarketplaceInvoiceService:
                 )
 
             cls.update_invoice_status_from_allocations(invoice)
-            if commit:
-                db.session.commit()
+            # The escrow transfer is already committed in WalletService.
+            # Persist its invoice allocation before reporting refund success.
+            db.session.commit()
             return {
                 "invoice_id": str(invoice.id),
                 "status": invoice.status,
@@ -2001,8 +2002,9 @@ class MarketplaceInvoiceService:
                 "at": datetime.now(timezone.utc).isoformat(),
             },
         }
-        if commit:
-            db.session.commit()
+        # The escrow transfer is already committed in WalletService.
+        # Persist the corresponding positive refund allocation before reporting success.
+        db.session.commit()
 
         return {
             "invoice_id": str(invoice.id),
