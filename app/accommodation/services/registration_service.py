@@ -40,6 +40,11 @@ class RegistrationService:
         if RegistrationService.active_count(booking.id) >= int(booking.num_guests or 1):
             raise ValueError("All registration slots are currently filled")
 
+        relationship_type = str(relationship_type or "adult").strip().lower()
+        if relationship_type not in {"primary", "adult", "child", "infant"}:
+            raise ValueError("Choose a valid guest relationship type")
+        if age is not None and not 0 <= int(age) <= 120:
+            raise ValueError("Guest age must be between 0 and 120")
         complete = bool(name and email and phone and id_document_type and id_document_number)
         row = GuestRegistration(
             booking_id=booking.id,
