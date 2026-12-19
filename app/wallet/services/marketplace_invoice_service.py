@@ -1609,6 +1609,11 @@ class MarketplaceInvoiceService:
                 "invoice_no_outstanding_balance",
                 "This invoice has no remaining amount to collect.",
             )
+        if collection_amount > invoice.outstanding_amount:
+            raise MarketplaceInvoiceError(
+                "attempt_reconciliation_required",
+                "The outstanding invoice balance changed while this payment attempt was unresolved. Reconcile the previous attempt before retrying.",
+            )
         cls._method_config(
             "wallet",
             currency=invoice.currency,
