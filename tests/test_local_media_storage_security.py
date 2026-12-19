@@ -666,6 +666,114 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
 
 
 
+
+
+def test_media_service_marks_public_module_upload_private_when_requested(
+    app, test_user, monkeypatch
+):
+    """An internal private-item request changes both the row and the object-key ACL namespace."""
+    import base64
+    from io import BytesIO
+    from werkzeug.datastructures import FileStorage
+    from app.extensions import db
+    from app.media.service import MediaService
+    from app.media.models import Media
+    from app.media.validators import UploadValidator
+    from app.media.processors.image import ImageProcessor
+    from app.media.utils.content_moderator import ContentModerator
+    from app.media.utils.perceptual_hash import PerceptualHasher
+    from app.media.utils.quota_manager import QuotaManager
+    from app.media.utils.virus_scanner import VirusScanner
+
+    public_module = next(
+        name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
+        if config.get("is_public", False)
+    )
+    saved = []
+    raw_url_requests = []
+
+    class FakeStorage:
+        def save(self, file_obj, storage_key, content_type):
+            saved.append((storage_key, content_type))
+            return f"/api/media/files/{storage_key}"
+
+        def get_url(self, storage_key, expires_in=None):
+            raw_url_requests.append((storage_key, expires_in))
+            return f"https://signed.example.test/{storage_key}?expires={expires_in}"
+
+    monkeypatch.setattr(
+        "app.media.storage.get_storage_backend",
+        lambda: FakeStorage(),
+    )
+    monkeypatch.setattr(
+        UploadValidator,
+        "validate",
+        classmethod(lambda _cls, *_args, **_kwargs: (True, None)),
+    )
+    monkeypatch.setattr(
+        "app.media.validators.sniff_type",
+        lambda _header: "image/png",
+    )
+    monkeypatch.setattr(
+        VirusScanner,
+        "scan",
+        classmethod(lambda _cls, *_args, **_kwargs: (True, "")),
+    )
+    monkeypatch.setattr(
+        ContentModerator,
+        "moderate",
+        classmethod(lambda _cls, *_args, **_kwargs: (True, "")),
+    )
+    monkeypatch.setattr(
+        ImageProcessor,
+        "compute_hash",
+        classmethod(lambda _cls, *_args, **_kwargs: "a" * 64),
+    )
+    monkeypatch.setattr(
+        ImageProcessor,
+        "is_animated",
+        classmethod(lambda _cls, *_args, **_kwargs: False),
+    )
+    monkeypatch.setattr(
+        PerceptualHasher,
+        "compute",
+        classmethod(lambda _cls, *_args, **_kwargs: None),
+    )
+    monkeypatch.setattr(
+        QuotaManager,
+        "enforce_quota",
+        classmethod(lambda _cls, *_args, **_kwargs: True),
+    )
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cZcQAAAAASUVORK5CYII="
+    )
+    uploaded = FileStorage(
+        stream=BytesIO(png),
+        filename="private-evidence.png",
+        content_type="image/png",
+    )
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        result = MediaService.upload_photo(
+            file=uploaded,
+            module=public_module,
+            entity_id=user.public_id,
+            uploader_user_id=user.id,
+            process_async=False,
+            is_public=False,
+        )
+        media = Media.query.filter_by(public_id=result["media_id"]).one()
+
+        assert media.is_public is False
+        assert "/private/raw/" in media.storage_key
+        assert saved[0][0] == media.storage_key
+        assert raw_url_requests == [(media.storage_key, 300)]
+        assert result["raw_url"].endswith("?expires=300")
+
+
+
 def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch):
     """OCI objects are private during direct upload; final ACL follows module policy."""
     from app.media.storage.oci import OCIStorageBackend
