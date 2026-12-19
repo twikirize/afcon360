@@ -82,11 +82,8 @@ class VirusScanner:
         """
         tmp_path = None
         try:
-            # Keep user-controlled filename data out of the temp path. The
-            # extension is optional metadata for the scanner, not authority.
-            ext = os.path.splitext(filename or "")[1]
-            allowed_extension_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789."
-            safe_ext = "".join(c for c in ext if c in allowed_extension_chars)[:10]
+            # Uploaded filenames must never influence filesystem paths.
+            # ClamAV scans file content, so use a fixed suffix.
 
             # FileStorage and BytesIO are seekable, but object-storage
             # response bodies (for example S3 StreamingBody) are not. Rewind
@@ -96,7 +93,7 @@ class VirusScanner:
             except (AttributeError, OSError, ValueError):
                 pass
 
-            with tempfile.NamedTemporaryFile(delete=False, suffix=safe_ext) as tmp:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".upload") as tmp:
                 tmp_path = tmp.name
                 shutil.copyfileobj(file_obj, tmp, length=1024 * 1024)
 
