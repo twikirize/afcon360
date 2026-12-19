@@ -298,6 +298,7 @@ def test_native_event_registration_serializer_never_returns_qr_credentials(monke
     )
     registration = SimpleNamespace(
         event_id=100,
+        user_id=910,
         registration_ref="ER-SAFE-EVENT-00000001",
         ticket_number="TKT-SAFE-EVENT-00000001",
         qr_token="secret-qr-token",
@@ -310,7 +311,7 @@ def test_native_event_registration_serializer_never_returns_qr_credentials(monke
     )
     monkeypatch.setattr(db.session, "get", lambda model, _identity: event)
 
-    serialized = NativeEventService._serialize_registration(registration)
+    serialized = NativeEventService._serialize_registration(registration, viewer_user_id=910)
 
     assert "qr_code" not in serialized
     assert "qr_token" not in serialized
