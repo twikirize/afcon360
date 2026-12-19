@@ -336,32 +336,24 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           onPress: () => {
             void (async () => {
               const ownerPublicId = user?.public_id ?? null;
-              const requestId = registrationsRequestId.current;
               if (!ownerPublicId) return;
               setBusy(true);
               setError(null);
               setNotice(null);
               try {
                 const result = await eventClient.cancelRegistration(ticket.registration_reference);
-                if (
-                  requestId !== registrationsRequestId.current ||
-                  activeOwnerRef.current !== ownerPublicId
-                ) return;
+                if (activeOwnerRef.current !== ownerPublicId) return;
                 setNotice(result.message);
                 setAccessPass(null);
                 setVisibleTicket(null);
                 setBusy(false);
                 await loadRegistrations();
               } catch (e) {
-                if (
-                  requestId === registrationsRequestId.current &&
-                  activeOwnerRef.current === ownerPublicId
-                ) setError(serviceErrorMessage(e, "ticket cancellation"));
+                if (activeOwnerRef.current === ownerPublicId) {
+                  setError(serviceErrorMessage(e, "ticket cancellation"));
+                }
               } finally {
-                if (
-                  requestId === registrationsRequestId.current &&
-                  activeOwnerRef.current === ownerPublicId
-                ) setBusy(false);
+                if (activeOwnerRef.current === ownerPublicId) setBusy(false);
               }
             })();
           },
@@ -399,7 +391,6 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     if (!selectedEvent || !groupTicket || !groupBookingId) return;
 
     const ownerPublicId = user.public_id;
-    const requestId = registrationsRequestId.current;
     const attendees = groupAttendees.map(attendee => ({
       name: attendee.name.trim(),
       email: attendee.email.trim().toLowerCase(),
@@ -429,10 +420,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         groupTicket.ticket_token,
         { attendees, groupBookingId }
       );
-      if (
-        requestId !== registrationsRequestId.current ||
-        activeOwnerRef.current !== ownerPublicId
-      ) return;
+      if (activeOwnerRef.current !== ownerPublicId) return;
       const registrations = "registrations" in result ? result.registrations : [result];
       if (!registrations.length) {
         throw new Error("AFCON360 could not verify the group ticket registrations.");
@@ -448,19 +436,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupBookingId(null);
       await loadRegistrations();
     } catch (e) {
-      if (
-        requestId === registrationsRequestId.current &&
-        activeOwnerRef.current === ownerPublicId
-      ) {
+      if (activeOwnerRef.current === ownerPublicId) {
         setError(serviceErrorMessage(e, "group registration"));
       }
       // Keep the group reference and entered guests after an ordinary network
       // failure so a retry reuses the exact same free-registration intent.
     } finally {
-      if (
-        requestId === registrationsRequestId.current &&
-        activeOwnerRef.current === ownerPublicId
-      ) setBusy(false);
+      if (activeOwnerRef.current === ownerPublicId) setBusy(false);
     }
   };
 
@@ -480,7 +462,6 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
 
     const ownerPublicId = user.public_id;
-    const requestId = registrationsRequestId.current;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -503,15 +484,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       // readiness are based on the authoritative registration response.
       await loadRegistrations();
     } catch (e) {
-      if (
-        requestId === registrationsRequestId.current &&
-        activeOwnerRef.current === ownerPublicId
-      ) setError(serviceErrorMessage(e, "Events"));
+      if (activeOwnerRef.current === ownerPublicId) setError(serviceErrorMessage(e, "Events"));
     } finally {
-      if (
-        requestId === registrationsRequestId.current &&
-        activeOwnerRef.current === ownerPublicId
-      ) setBusy(false);
+      if (activeOwnerRef.current === ownerPublicId) setBusy(false);
     }
   };
 
