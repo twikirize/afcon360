@@ -586,9 +586,20 @@ def init_chunked_upload():
     module = data.get('module')
     entity_id = data.get('entity_id')
     filename = (data.get('filename') or '').strip()
+    raw_content_type = data.get('content_type')
+    content_type = (
+        (str(raw_content_type) if raw_content_type is not None else "")
+        .split(";")[0]
+        .strip()
+        .lower()
+    )
+    raw_total_size = data.get("total_size", 0)
+    raw_total_chunks = data.get("total_chunks", 0)
+    if isinstance(raw_total_size, bool) or isinstance(raw_total_chunks, bool):
+        return jsonify({'error': 'total_size and total_chunks must be integers'}), 400
     try:
-        total_size = int(data.get('total_size', 0))
-        total_chunks = int(data.get('total_chunks', 0))
+        total_size = int(raw_total_size)
+        total_chunks = int(raw_total_chunks)
     except (TypeError, ValueError):
         return jsonify({'error': 'total_size and total_chunks must be integers'}), 400
 
@@ -596,6 +607,8 @@ def init_chunked_upload():
         return jsonify({'error': 'Missing required fields'}), 400
     if total_size <= 0 or total_chunks <= 0 or total_chunks > 5000 or total_chunks > total_size:
         return jsonify({'error': 'Invalid upload size or chunk count'}), 400
+    if not content_type:
+        return jsonify({'error': 'A valid content_type is required'}), 400
 
     try:
         module, entity_id = MediaService.validate_storage_identity(module, entity_id)
@@ -613,8 +626,6 @@ def init_chunked_upload():
         return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     max_size = module_config.get('max_size', 20 * 1024 * 1024)
-    if total_size <= 0:
-        return jsonify({'error': 'File size must be greater than zero.'}), 400
     if total_size > max_size:
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
     allowed_types = module_config.get('allowed_types', [])
@@ -635,7 +646,7 @@ def init_chunked_upload():
         module=module,
         entity_id=entity_id,
         filename=filename[:255],
-        content_type=(data.get('content_type') or 'application/octet-stream')[:100],
+        content_type=content_type[:100],
         total_size=total_size,
         total_chunks=total_chunks,
         uploaded_by=current_user.id,
