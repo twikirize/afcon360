@@ -488,40 +488,102 @@ class ProfileChangeRequest(BaseModel):
 # ---------------------------
 @event.listens_for(UserProfile, "before_update")
 def enforce_immutable_after_verification(mapper, connection, target):
-    if target.verification_status == "verified":
-        state = db.inspect(target)
+    # Unverified profiles intentionally remain editable through normal
+    # onboarding/profile routes. This listener is the verified-identity lock.
+    verification_status = getattr(target.verification_status, "value", target.verification_status)
+    if verification_status != "verified":
+        return
 
-        # UserProfile.full_name is NOT NULL and has a non-empty CHECK constraint,
-        # so a persisted verified profile cannot have an uncaptured name. Profile
-        # completion flags must never create an exception to verified identity locks.
-        for field in IMMUTABLE_AFTER_VERIFICATION:
-            hist = state.attrs[field].history
-            if hist.has_changes():
-                # Log audit attempt
-                connection.execute(
-                    UserProfileAudit.__table__.insert().values(  # type: ignore[attr-defined]
-                        user_profile_id=target.id,
-                        field_name=field,
-                        old_value=str(hist.deleted[0]) if hist.deleted else None,
-                        attempted_value=str(hist.added[0]) if hist.added else None,
-                        attempted_at=datetime.now(timezone.utc),
-                        attempted_by_user_id=getattr(target, "_current_user_id", None),
-                    )
-                )
+    state = db.inspect(target)
+    completion_history = state.attrs.profile_completed.history
+    profile_completing = (
+        completion_history.has_changes()
+        and tuple(completion_history.deleted) == (False,)
+        and tuple(completion_history.added) == (True,)
+    )
+    session = state.session
+    correction = (
+        session.info.get("identity_correction_authorization")
+        if session is not None else None
+    )
+    approved_changes = (
+        correction.get("changes")
+        if isinstance(correction, dict) and isinstance(correction.get("changes"), dict)
+        else {}
+    )
 
-                # Log blocked attempt using Forensic Audit
-                from app.audit.forensic_audit import ForensicAuditService
-                ForensicAuditService.log_blocked(
-                    entity_type="user_profile",
-                    entity_id=str(target.id),
-                    action=f"update_{field}",
-                    user_id=getattr(target, "_current_user_id", None),
-                    reason=f"{field} cannot be changed after verification.",
-                    attempted_value=str(hist.added[0]) if hist.added else None,
-                    old_value=str(hist.deleted[0]) if hist.deleted else None
-                )
+    def _audit_compare(value):
+        enum_value = getattr(value, "value", None)
+        if enum_value is not None:
+            return str(enum_value)
+        if hasattr(value, "isoformat"):
+            return value.isoformat()
+        return "" if value is None else str(value)
 
-                raise ValueError(f"{field} cannot be changed after verification.")
+    for field in IMMUTABLE_AFTER_VERIFICATION:
+        history = state.attrs[field].history
+        if not history.has_changes():
+            continue
+
+        attempted_value = history.added[0] if history.added else None
+        approved_value = approved_changes.get(field)
+        approved_by = correction.get("approved_by") if isinstance(correction, dict) else None
+        requested_by = correction.get("requested_by") if isinstance(correction, dict) else None
+
+        # The only exception is a one-flush authorization installed by
+        # IdentityCorrectionService.apply_case after it independently validates
+        # the case, approver, requester, original value, evidence and exact
+        # requested value. The actor marker must match the approving actor.
+        authorized_correction = (
+            isinstance(correction, dict)
+            and correction.get("expires_after_flush") is True
+            and correction.get("profile_id") == target.id
+            and isinstance(correction.get("case_id"), str)
+            and bool(correction.get("case_id").strip())
+            and isinstance(approved_by, int)
+            and isinstance(requested_by, int)
+            and approved_by > 0
+            and requested_by > 0
+            and approved_by != requested_by
+            and approved_by == getattr(target, "_current_user_id", None)
+            and field in approved_changes
+            and _audit_compare(approved_value) == _audit_compare(attempted_value)
+        )
+        if authorized_correction:
+            continue
+
+        attempted_text = str(attempted_value) if attempted_value is not None else None
+        old_value = str(history.deleted[0]) if history.deleted else None
+        reason = f"{field} cannot be changed after verification."
+        if profile_completing:
+            reason += (
+                " The False-to-True profile completion transition does not "
+                "unlock verified identity fields."
+            )
+
+        connection.execute(
+            UserProfileAudit.__table__.insert().values(  # type: ignore[attr-defined]
+                user_profile_id=target.id,
+                field_name=field,
+                old_value=old_value,
+                attempted_value=attempted_text,
+                attempted_at=datetime.now(timezone.utc),
+                attempted_by_user_id=getattr(target, "_current_user_id", None),
+            )
+        )
+
+        from app.audit.forensic_audit import ForensicAuditService
+        ForensicAuditService.log_blocked(
+            entity_type="user_profile",
+            entity_id=str(target.id),
+            action=f"update_{field}",
+            user_id=getattr(target, "_current_user_id", None),
+            reason=reason,
+            attempted_value=attempted_text,
+            old_value=old_value,
+        )
+
+        raise ValueError(f"{field} cannot be changed after verification.")
 
 
 # ---------------------------

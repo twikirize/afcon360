@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Identity correction requests — AFCON360{% endblock %}
+
+{% block styles %}
+<style nonce="{{ csp_nonce }}">
+  .correction-wrap { max-width: 980px; margin: 0 auto; padding: 2rem 1.25rem 4rem; color: var(--text); }
+  .correction-card { background: var(--surface); border: 1px solid var(--surface-3); border-radius: 14px; margin-bottom: 1.25rem; overflow: hidden; }
+  .correction-card-head { padding: 1rem 1.25rem; background: var(--surface-2); border-bottom: 1px solid var(--surface-3); display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; }
+  .correction-card-body { padding: 1.25rem; }
+  .correction-grid { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  .correction-field { border:1px solid var(--surface-3); border-radius:10px; padding:.9rem; min-width:0; }
+  .correction-field label { display:block; font-size:.85rem; font-weight:700; margin-bottom:.45rem; }
+  .correction-field input, .correction-field select, .correction-field textarea { width:100%; padding:.7rem .8rem; border:1px solid var(--surface-3); border-radius:8px; background:var(--surface); color:var(--text); }
+  .correction-field input[type="checkbox"] { width:auto; margin-right:.45rem; }
+  .correction-field .hint { color:var(--text-soft); font-size:.78rem; margin-top:.35rem; }
+  .correction-status { display:inline-block; border:1px solid var(--surface-3); border-radius:999px; padding:.25rem .65rem; font-size:.75rem; font-weight:700; text-transform:capitalize; }
+  .correction-actions { display:flex; gap:.7rem; flex-wrap:wrap; align-items:center; margin-top:1rem; }
+  .correction-submit { background:var(--green,#285b35); border:0; border-radius:8px; color:white; padding:.8rem 1.1rem; font-weight:700; cursor:pointer; }
+  .correction-back { color:var(--text-soft); text-decoration:none; }
+  .correction-notice { background:var(--surface-2); border:1px solid var(--surface-3); border-radius:10px; padding:1rem; line-height:1.55; margin-bottom:1rem; }
+  .case-row { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; padding:.7rem 0; border-bottom:1px solid var(--surface-3); }
+  .case-row:last-child { border-bottom:0; }
+  .case-muted { color:var(--text-soft); font-size:.85rem; }
+  .case-action { border-top:1px solid var(--surface-3); margin-top:1rem; padding-top:1rem; }
+  @media(max-width:650px) { .correction-grid,.case-row { grid-template-columns:1fr; } .correction-wrap { padding:1rem .8rem 3rem; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="correction-wrap">
+  <p><a class="correction-back" href="{{ url_for('profile.edit_profile') }}"><i class="fas fa-arrow-left"></i> Back to Edit Profile</a></p>
+  <h1>Request correction of personal details</h1>
+  <p class="case-muted">Verified identity information is protected. Submit a correction request and the verification team will review your proposed details and supporting evidence. Your current verified details will not change while the case is being reviewed.</p>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <div class="alert alert-{{ 'danger' if category in ['danger','error'] else category }}" role="alert">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+
+  <div class="correction-notice">
+    <strong>Important:</strong> Select every field that needs correction, enter the accurate information as it appears on reliable identity evidence, and explain why the current information is incorrect. Do not submit a request for details that are already correct.
+  </div>
+
+  <section class="correction-card">
+    <div class="correction-card-head">
+      <strong><i class="fas fa-user-shield"></i> Identity correction form</strong>
+      <span class="correction-status">Verified profile — locked</span>
+    </div>
+    <div class="correction-card-body">
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('profile.identity_corrections') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="correction-grid">
+          <div class="correction-field">
+            <label><input type="checkbox" name="fields" value="full_name"> Correct full legal name</label>
+            <div class="case-muted">Current: {{ profile.full_name or 'Not captured' }}</div>
+            <input type="text" name="new_full_name" maxlength="128" autocomplete="name" placeholder="Enter the correct full legal name">
+          </div>
+          <div class="correction-field">
+            <label><input type="checkbox" name="fields" value="date_of_birth"> Correct date of birth</label>
+            <div class="case-muted">Current: {{ profile.date_of_birth.isoformat() if profile.date_of_birth else 'Not captured' }}</div>
+            <input type="date" name="new_date_of_birth" max="{{ now_date if now_date is defined else '' }}">
+          </div>
+          <div class="correction-field">
+            <label><input type="checkbox" name="fields" value="gender"> Correct gender</label>
+            <div class="case-muted">Current: {{ profile.gender.value if profile.gender and profile.gender.value is defined else (profile.gender or 'Not captured') }}</div>
+            <select name="new_gender">
+              <option value="">Select correct value</option>
+              {% for option in gender_options %}
+                <option value="{{ option }}">{{ option|replace('_',' ')|title }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="correction-field">
+            <label><input type="checkbox" name="fields" value="nationality"> Correct nationality</label>
+            <div class="case-muted">Current: {{ profile.nationality or 'Not captured' }}</div>
+            <input type="text" name="new_nationality" maxlength="64" placeholder="Enter the correct nationality">
+          </div>
+        </div>
+
+        <div class="correction-field" style="margin-top:1rem;">
+          <label for="reason">Why do these details need correction?</label>
+          <textarea id="reason" name="reason" rows="4" minlength="12" maxlength="2000" required placeholder="Explain what is incorrect and how the correct information can be verified."></textarea>
+        </div>
+        <div class="correction-field" style="margin-top:1rem;">
+          <label for="evidence_files">Supporting identity evidence</label>
+          <input id="evidence_files" type="file" name="evidence_files" multiple accept="image/*,application/pdf">
+          <div class="hint">Attach up to five clear supporting documents. Files are stored through the existing KYC security and scanning pipeline. Changes to the actual ID type or ID number must go through KYC document replacement and re-verification so the new evidence becomes authoritative.</div>
+          <label for="existing_evidence_reference" style="margin-top:.8rem;">Or identify existing KYC evidence</label>
+          <input id="existing_evidence_reference" type="text" name="existing_evidence_reference" maxlength="200" placeholder="Existing KYC case or evidence reference">
+          <div class="hint">Attach a supporting document or enter a reference_code/verification_id from an approved KYC record belonging to your account. The system verifies ownership and approval status.</div>
+        </div>
+        <div class="correction-actions">
+          <button class="correction-submit" type="submit">Submit correction request</button>
+          <a class="correction-back" href="{{ url_for('profile.edit_profile') }}">Cancel</a>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="correction-card">
+    <div class="correction-card-head">
+      <strong><i class="fas fa-history"></i> Your correction requests</strong>
+      <span class="case-muted">{{ cases|length }} case(s)</span>
+    </div>
+    <div class="correction-card-body">
+      {% if cases %}
+        {% for case in cases %}
+          <article style="padding:0 0 1.2rem; margin-bottom:1.2rem; border-bottom:1px solid var(--surface-3);">
+            <div class="correction-actions" style="justify-content:space-between; margin-top:0;">
+              <strong>Case {{ case.case_id[:8] }}</strong>
+              <span class="correction-status">{{ case.status|replace('_',' ') }}</span>
+            </div>
+            <div class="case-muted">Submitted {{ case.rows[0].created_at.strftime('%d %b %Y, %H:%M') if case.rows[0].created_at else '—' }} · Source: {{ case.source|replace('_',' ')|title }}</div>
+            {% for row in case.rows %}
+              <div class="case-row">
+                <div><strong>{{ field_labels.get(row.field_name, row.field_name|replace('_',' ')|title) }}</strong><div class="case-muted">Current: {{ row.old_value or 'Not captured' }}</div></div>
+                <div><strong>Requested</strong><div>{{ row.requested_value }}</div></div>
+              </div>
+            {% endfor %}
+            <p style="margin-top:.7rem;"><strong>Reason:</strong> {{ case.reason }}</p>
+            {% if case.verified_kyc_reference %}
+              <p class="case-muted"><strong>Linked approved KYC evidence:</strong> {{ case.verified_kyc_reference.record_type or 'Verified record' }} · {{ case.external_evidence_reference }}</p>
+            {% elif case.external_evidence_reference %}
+              <p class="case-muted">Existing KYC reference supplied: {{ case.external_evidence_reference }}</p>
+            {% endif %}
+            {% if case.events %}
+              <details>
+                <summary>Case history</summary>
+                {% for event in case.events %}
+                  <p class="case-muted">{{ event.timestamp }} — {{ event.action|replace('_',' ')|title }}{% if event.notes %}: {{ event.notes }}{% endif %}</p>
+                {% endfor %}
+              </details>
+            {% endif %}
+            {% if case.status == 'clarification' %}
+              <div class="case-action">
+                <strong>The review team needs more information.</strong>
+                <form method="post" enctype="multipart/form-data" action="{{ url_for('profile.identity_correction_respond', case_id=case.case_id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label for="response_{{ case.case_id }}">Your response</label>
+                  <textarea id="response_{{ case.case_id }}" name="response_message" rows="3" required placeholder="Answer the reviewer's question."></textarea>
+                  {% for row in case.rows %}
+                    <label for="response_value_{{ case.case_id }}_{{ row.field_name }}">Updated {{ field_labels.get(row.field_name, row.field_name) }} (optional)</label>
+                    <input id="response_value_{{ case.case_id }}_{{ row.field_name }}" type="text" name="new_{{ row.field_name }}" value="{{ row.requested_value }}">
+                  {% endfor %}
+                  <label for="response_evidence_{{ case.case_id }}">Additional evidence</label>
+                  <input id="response_evidence_{{ case.case_id }}" type="file" name="evidence_files" multiple accept="image/*,application/pdf">
+                  <label for="response_ref_{{ case.case_id }}">Existing KYC evidence reference (optional)</label>
+                  <input id="response_ref_{{ case.case_id }}" type="text" name="existing_evidence_reference" maxlength="200">
+                  <div class="correction-actions"><button class="correction-submit" type="submit">Send clarification</button></div>
+                </form>
+              </div>
+            {% endif %}
+          </article>
+        {% endfor %}
+      {% else %}
+        <p class="case-muted">You have not submitted an identity correction request.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

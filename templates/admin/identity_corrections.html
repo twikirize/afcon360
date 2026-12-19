@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Identity correction review — AFCON360{% endblock %}
+
+{% block styles %}
+<style nonce="{{ csp_nonce }}">
+  .review-wrap { max-width:1200px; margin:0 auto; padding:2rem 1.25rem 4rem; color:var(--text); }
+  .review-card { background:var(--surface); border:1px solid var(--surface-3); border-radius:14px; overflow:hidden; margin-bottom:1.25rem; }
+  .review-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.8rem; padding:1rem 1.25rem; background:var(--surface-2); border-bottom:1px solid var(--surface-3); }
+  .review-body { padding:1.25rem; }
+  .review-grid { display:grid; grid-template-columns:1fr 1fr; gap:1rem; }
+  .review-field { border:1px solid var(--surface-3); border-radius:10px; padding:.85rem; }
+  .review-field label { display:block; font-size:.82rem; font-weight:700; margin-bottom:.45rem; }
+  .review-field input, .review-field select, .review-field textarea { width:100%; padding:.7rem .8rem; border:1px solid var(--surface-3); border-radius:8px; background:var(--surface); color:var(--text); }
+  .review-field input[type="checkbox"] { width:auto; margin-right:.4rem; }
+  .review-muted { color:var(--text-soft); font-size:.84rem; }
+  .review-case { border:1px solid var(--surface-3); border-radius:10px; padding:1rem; margin-bottom:1rem; }
+  .review-row { display:grid; grid-template-columns:1fr 1fr; gap:1rem; padding:.65rem 0; border-bottom:1px solid var(--surface-3); }
+  .review-row:last-child { border-bottom:0; }
+  .review-status { border:1px solid var(--surface-3); border-radius:999px; padding:.25rem .65rem; font-size:.75rem; font-weight:700; text-transform:capitalize; }
+  .review-actions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; margin-top:.9rem; }
+  .review-actions button { border:0; border-radius:8px; padding:.7rem 1rem; font-weight:700; cursor:pointer; }
+  .btn-review { background:var(--green,#285b35); color:#fff; }
+  .btn-warn { background:#92400e; color:#fff; }
+  .btn-danger { background:#991b1b; color:#fff; }
+  .btn-neutral { background:var(--surface-2); color:var(--text); border:1px solid var(--surface-3)!important; }
+  @media(max-width:700px) { .review-grid,.review-row { grid-template-columns:1fr; } .review-wrap { padding:1rem .8rem 3rem; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="review-wrap">
+  <h1>Identity correction & remediation</h1>
+  <p class="review-muted">System Admins may initiate a case. Only Compliance Officers and Super Admins can review, approve, reject or invoke a privileged override. Case initiators cannot approve their own cases.</p>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <div class="alert alert-{{ 'danger' if category in ['danger','error'] else category }}" role="alert">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+
+  <section class="review-card">
+    <div class="review-head"><strong><i class="fas fa-file-circle-plus"></i> Initiate a correction case</strong><span class="review-muted">Customer- or staff-initiated</span></div>
+    <div class="review-body">
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('profile.staff_identity_corrections') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="review-field">
+          <label for="target_public_id">Affected user's public ID</label>
+          <input id="target_public_id" type="text" name="target_public_id" value="{{ prefill_target_public_id or '' }}" required maxlength="64" placeholder="Paste the user's public ID from User Management">
+          <div class="review-muted">Use the public ID shown in the user record. Internal database IDs must not be entered or exposed.</div>
+        </div>
+        <h3 style="margin:1.2rem 0 .8rem;">Select the details requiring correction</h3>
+        <div class="review-grid">
+          <div class="review-field">
+            <label><input type="checkbox" name="fields" value="full_name"> Full legal name</label>
+            <input type="text" name="new_full_name" maxlength="128" placeholder="Correct full legal name">
+          </div>
+          <div class="review-field">
+            <label><input type="checkbox" name="fields" value="date_of_birth"> Date of birth</label>
+            <input type="date" name="new_date_of_birth">
+          </div>
+          <div class="review-field">
+            <label><input type="checkbox" name="fields" value="gender"> Gender</label>
+            <select name="new_gender"><option value="">Select value</option>{% for option in gender_options %}<option value="{{ option }}">{{ option|replace('_',' ')|title }}</option>{% endfor %}</select>
+          </div>
+          <div class="review-field">
+            <label><input type="checkbox" name="fields" value="nationality"> Nationality</label>
+            <input type="text" name="new_nationality" maxlength="64" placeholder="Correct nationality">
+          </div>
+        </div>
+        <div class="review-field" style="margin-top:1rem;">
+          <label for="initiation_reason">Reason for opening this case</label>
+          <textarea id="initiation_reason" name="reason" rows="3" required minlength="12" maxlength="2000" placeholder="Explain the discrepancy, discovery source and why correction is required."></textarea>
+        </div>
+        <div class="review-field" style="margin-top:1rem;">
+          <label for="initiation_evidence">Supporting evidence</label>
+          <input id="initiation_evidence" type="file" name="evidence_files" multiple accept="image/*,application/pdf">
+          <label for="initiation_reference" style="margin-top:.8rem;">Existing KYC evidence reference</label>
+          <input id="initiation_reference" type="text" name="existing_evidence_reference" maxlength="200" placeholder="Existing KYC case/evidence reference">
+          <div class="review-muted">Attach evidence or enter a reference_code/verification_id from an approved KYC record for this account. The system verifies ownership and approval status.</div>
+        </div>
+        <div class="review-actions"><button class="btn-review" type="submit">Open correction case for independent review</button></div>
+      </form>
+    </div>
+  </section>
+
+  <section class="review-card">
+    <div class="review-head">
+      <strong><i class="fas fa-clipboard-check"></i> Open correction cases</strong>
+      <span class="review-muted">{{ cases|length }} case(s)</span>
+    </div>
+    <div class="review-body">
+      {% if cases %}
+        {% for case in cases %}
+          <article class="review-case">
+            <div class="review-head" style="padding:0 0 .8rem; background:transparent; border:0;">
+              <div>
+                <strong>Case {{ case.case_id }}</strong>
+                <div class="review-muted">User: {{ case.target_user.username if case.target_user and case.target_user.username else 'Account holder' }} · {{ case.target_user.public_id if case.target_user else '' }}</div>
+                <div class="review-muted">Initiated by: {{ case.requester.username if case.requester and case.requester.username else 'Account holder' }} · Source: {{ case.source|replace('_',' ')|title }}</div>
+              </div>
+              <span class="review-status">{{ case.status|replace('_',' ') }}</span>
+            </div>
+            <p><strong>Reason:</strong> {{ case.reason }}</p>
+            {% for row in case.rows %}
+              <div class="review-row">
+                <div><strong>{{ field_labels.get(row.field_name, row.field_name|replace('_',' ')|title) }}</strong><div class="review-muted">Current: {{ row.old_value or 'Not captured' }}</div></div>
+                <div><strong>Proposed</strong><div>{{ row.requested_value }}</div></div>
+              </div>
+            {% endfor %}
+            {% if case.verified_kyc_reference %}
+              <p class="review-muted"><strong>Linked approved KYC evidence:</strong> {{ case.verified_kyc_reference.record_type or 'Verified record' }} · {{ case.external_evidence_reference }}</p>
+            {% elif case.external_evidence_reference %}
+              <p class="review-muted">Existing KYC reference supplied: {{ case.external_evidence_reference }}</p>
+            {% endif %}
+            {% if case.evidence %}
+              <div style="margin-top:.8rem;">
+                <strong>Supporting evidence</strong>
+                {% for item in case.evidence %}
+                  <div class="review-muted">
+                    {{ item.filename or 'Supporting document' }}
+                    {% if item.media_id and can_review %} · <a href="{{ url_for('profile.staff_identity_correction_evidence', case_id=case.case_id, media_id=item.media_id) }}" target="_blank" rel="noopener">Open securely</a>{% elif item.media_id %} · Evidence access is restricted to reviewers{% endif %}
+                  </div>
+                {% endfor %}
+              </div>
+            {% endif %}
+            {% if case.events %}
+              <details style="margin-top:.8rem;">
+                <summary>Audit history</summary>
+                {% for event in case.events %}
+                  <p class="review-muted">{{ event.timestamp }} — {{ event.action|replace('_',' ')|title }} · Audit event recorded{% if event.notes %}: {{ event.notes }}{% endif %}</p>
+                {% endfor %}
+              </details>
+            {% endif %}
+
+            {% if can_review %}
+              <form method="post" action="{{ url_for('profile.staff_identity_correction_action', case_id=case.case_id) }}" style="margin-top:1rem;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="review-field">
+                  <label for="review_reason_{{ case.case_id }}">Review note / decision justification</label>
+                  <textarea id="review_reason_{{ case.case_id }}" name="reason" rows="3" required minlength="8" placeholder="Record what you verified, what is missing, or why you are making this decision."></textarea>
+                </div>
+                <div class="review-field" style="margin-top:.9rem;">
+                  <label for="mfa_code_{{ case.case_id }}">Authenticator code (required to approve)</label>
+                  <input id="mfa_code_{{ case.case_id }}" type="text" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit authenticator code">
+                  <div class="review-muted">Approval requires active MFA and a fresh TOTP code. Backup codes are not accepted for identity correction approvals.</div>
+                </div>
+                <div class="review-actions">
+                  <button class="btn-neutral" type="submit" name="action" value="clarify">Request clarification</button>
+                  <button class="btn-danger" type="submit" name="action" value="reject">Reject</button>
+                  <button class="btn-review" type="submit" name="action" value="approve">Approve and apply</button>
+                </div>
+                <div class="review-field" style="margin-top:.9rem;">
+                  <label><input type="checkbox" name="confirm_override" value="yes"> I confirm that a privileged override is necessary and independently justified.</label>
+                  <div class="review-muted">A privileged override still requires supporting evidence, a different actor from the initiator, a detailed justification, and a permanent audit event. It does not disable the ordinary profile lock.</div>
+                  <div class="review-actions"><button class="btn-warn" type="submit" name="action" value="override">Apply privileged override</button></div>
+                </div>
+              </form>
+            {% else %}
+              <p class="review-muted" style="margin-top:1rem;">You may initiate and monitor cases, but only a Compliance Officer or Super Admin can make a decision.</p>
+            {% endif %}
+          </article>
+        {% endfor %}
+      {% else %}
+        <p class="review-muted">There are no open identity correction cases.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}
