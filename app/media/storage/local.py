@@ -7,7 +7,7 @@ import shutil
 import stat
 from pathlib import Path
 
-from werkzeug.utils import secure_filename
+from werkzeug.utils import safe_join, secure_filename
 
 from app.media.storage import StorageBackend
 
@@ -50,8 +50,33 @@ class LocalStorageBackend(StorageBackend):
             pass
         return base_path
 
+    @classmethod
+    def _safe_component(cls, component: str) -> str:
+        """Return one filesystem path segment validated with Werkzeug."""
+        if not isinstance(component, str) or not component:
+            raise ValueError("Invalid local media path component.")
+
+        # safe_join is the path-containment boundary recognized by Werkzeug
+        # and static analysis. Reduce its checked single-segment result to the
+        # component passed to descriptor-relative filesystem operations.
+        safe_path = safe_join(".", component)
+        if safe_path is None:
+            raise ValueError("Local media path component is not contained.")
+
+        safe_component = os.path.basename(safe_path)
+        if (
+            not safe_component
+            or safe_component != component
+            or secure_filename(safe_component) != safe_component
+            or re.fullmatch(
+                cls._SAFE_COMPONENT_PATTERN, safe_component, flags=re.ASCII
+            ) is None
+        ):
+            raise ValueError("Local media path component is not safe.")
+        return safe_component
+
     def _validated_components(self, storage_key: str) -> tuple[str, ...]:
-        """Validate each logical key component using the filename sanitizer."""
+        """Validate each logical key component using Werkzeug path joining."""
         if (
             not isinstance(storage_key, str)
             or not storage_key
@@ -72,14 +97,9 @@ class LocalStorageBackend(StorageBackend):
 
         safe_components = []
         for component in raw_components:
-            safe_component = secure_filename(component)
+            safe_component = self._safe_component(component)
             if (
-                not safe_component
-                or safe_component != component
-                or re.fullmatch(
-                    self._SAFE_COMPONENT_PATTERN, safe_component, flags=re.ASCII
-                ) is None
-                or len(os.fsencode(safe_component)) > self._MAX_COMPONENT_BYTES
+                len(os.fsencode(safe_component)) > self._MAX_COMPONENT_BYTES
                 or safe_component.endswith(".")
             ):
                 raise ValueError("Local media storage key contains an unsafe path component.")
@@ -133,19 +153,11 @@ class LocalStorageBackend(StorageBackend):
         )
         try:
             for component in components[:-1]:
-                safe_component = secure_filename(component)
-                if (
-                    re.fullmatch(
-                        self._SAFE_COMPONENT_PATTERN, component, flags=re.ASCII
-                    ) is None
-                    or not safe_component
-                    or safe_component != component
-                ):
-                    raise ValueError("Local media path component is not safe.")
+                safe_component = self._safe_component(component)
 
                 try:
                     child_fd = os.open(
-                        component,
+                        safe_component,
                         self._directory_flags(),
                         dir_fd=directory_fd,
                     )
@@ -154,7 +166,7 @@ class LocalStorageBackend(StorageBackend):
                         raise
                     try:
                         os.mkdir(
-                            component,
+                            safe_component,
                             mode=0o700,
                             dir_fd=directory_fd,
                         )
@@ -163,7 +175,7 @@ class LocalStorageBackend(StorageBackend):
                         # symlink or file is rejected by the next call.
                         pass
                     child_fd = os.open(
-                        component,
+                        safe_component,
                         self._directory_flags(),
                         dir_fd=directory_fd,
                     )
@@ -177,16 +189,8 @@ class LocalStorageBackend(StorageBackend):
                 os.close(directory_fd)
                 directory_fd = child_fd
 
-            safe_leaf = secure_filename(components[-1])
-            if (
-                re.fullmatch(
-                    self._SAFE_COMPONENT_PATTERN, components[-1], flags=re.ASCII
-                ) is None
-                or not safe_leaf
-                or safe_leaf != components[-1]
-            ):
-                raise ValueError("Local media filename is not safe.")
-            return directory_fd, components[-1]
+            safe_leaf = self._safe_component(components[-1])
+            return directory_fd, safe_leaf
         except Exception:
             os.close(directory_fd)
             raise
@@ -222,7 +226,9 @@ class LocalStorageBackend(StorageBackend):
             ):
                 raise ValueError("Local media directory name is not safe.")
 
-            candidate = os.path.join(current, component)
+            candidate = safe_join(current, component)
+            if candidate is None:
+                raise ValueError("Local media path escapes the media root.")
             resolved_candidate = os.path.normpath(os.path.realpath(candidate))
             try:
                 candidate_is_contained = (
@@ -263,17 +269,10 @@ class LocalStorageBackend(StorageBackend):
             if not current_is_contained or not current.startswith(root_prefix):
                 raise ValueError("Local media storage key resolves outside the media root.")
 
-        safe_leaf = secure_filename(components[-1])
-        if (
-            not safe_leaf
-            or safe_leaf != components[-1]
-            or re.fullmatch(
-                self._SAFE_COMPONENT_PATTERN, components[-1], flags=re.ASCII
-            ) is None
-        ):
-            raise ValueError("Local media filename is not safe.")
-
-        full_path = os.path.join(current, components[-1])
+        safe_leaf = self._safe_component(components[-1])
+        full_path = safe_join(current, safe_leaf)
+        if full_path is None:
+            raise ValueError("Local media path escapes the media root.")
         resolved_path = os.path.normpath(os.path.realpath(full_path))
         try:
             path_is_contained = (
