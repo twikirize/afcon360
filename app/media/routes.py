@@ -84,15 +84,20 @@ def _media_for_local_storage_key(storage_key: str, components: list[str]):
     """Resolve a local raw/derived object to its media privacy record."""
     from app.media.models import Media
 
-    if len(components) >= 4 and components[2] == "raw":
+    raw_index = (
+        3 if len(components) >= 5 and components[2] == "private"
+        else 2
+    )
+    if len(components) > raw_index + 1 and components[raw_index] == "raw":
         return Media.query.filter_by(
             storage_key=storage_key,
             is_deleted=False,
         ).first()
 
     # Image/document variants use {module}/{entity_uuid}/{media_uuid}_{variant}.
-    if len(components) == 3:
-        media_prefix = components[2].split("_", 1)[0]
+    variant_index = 3 if len(components) == 4 and components[2] == "private" else 2
+    if len(components) == variant_index + 1:
+        media_prefix = components[variant_index].split("_", 1)[0]
         if len(media_prefix) == 32:
             try:
                 media_public_id = str(uuid_lib.UUID(hex=media_prefix))
