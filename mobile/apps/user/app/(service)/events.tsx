@@ -423,8 +423,11 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       if (!registrations.length) {
         throw new Error("AFCON360 could not verify the group ticket registrations.");
       }
-      setNotice(
-        `Your group registration is confirmed. ${registrations.length} tickets are registered under your account.`
+      const bookerIncluded = "registrations" in result ? result.booker_registered : true;
+      const guestCount = bookerIncluded ? Math.max(0, registrations.length - 1) : registrations.length;
+      setNotice(bookerIncluded
+        ? `Your ticket and ${guestCount} guest ticket${guestCount === 1 ? "" : "s"} are confirmed.`
+        : `${guestCount} additional guest ticket${guestCount === 1 ? "" : "s"} are confirmed. Your existing ticket is unchanged.`
       );
       setGroupTicket(null);
       setGroupAttendees([]);
@@ -717,7 +720,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         <Panel>
           <SectionTitle>Register yourself and a group</SectionTitle>
           <Text style={{ color: palette.muted, lineHeight: 20 }}>
-            You will be registered as the booker and first attendee. Add up to 24 other people. Each guest needs a name and email address. This group flow is for free tickets only.
+If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only.
           </Text>
           <Text style={{ color: palette.ink, fontWeight: "800" }}>{groupTicket.name} · {selectedEvent.name}</Text>
           {groupAttendees.map((attendee, index) => (
