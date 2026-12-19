@@ -3989,6 +3989,7 @@ def mobile_wallet_marketplace_invoice_pay(invoice_id):
             "invoice_access_denied": 404,
             "invalid_idempotency_key": 400,
             "transaction_pin_required": 403,
+            "transaction_pin_setup_required": 403,
             "transaction_pin_invalid": 403,
             "insufficient_funds": 409,
             "wallet_account_missing": 409,
