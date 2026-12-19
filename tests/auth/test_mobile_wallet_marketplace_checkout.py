@@ -66,6 +66,7 @@ def test_marketplace_invoice_methods_are_returned_by_wallet_for_payer(client, mo
         "settlement_timing": "pay_now",
         "service_country_code": "UG",
         "payer_country_code": "UG",
+        "service_code": "events",
     }
 
 
