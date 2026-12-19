@@ -135,7 +135,7 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     from app.media.processors.image import ImageProcessor
     from app.media.utils.perceptual_hash import PerceptualHasher
 
-    _attach_verified_profile(app, test_user)
+    user_public_id, _profile_id, _evidence_reference = _attach_verified_profile(app, test_user)
     storage_calls = []
     scanner_calls = []
 
