@@ -68,6 +68,27 @@ def _safe_local_media_storage_key(filename: str):
     return relative.replace(os.sep, "/")
 
 
+def _media_for_local_storage_key(storage_key: str, components: list[str]):
+    """Resolve a local raw/derived object to its media privacy record."""
+    from app.media.models import Media
+
+    if len(components) < 4:
+        return None
+    if components[2] == "raw":
+        return Media.query.filter_by(
+            storage_key=storage_key,
+            is_deleted=False,
+        ).first()
+    try:
+        media_public_id = str(uuid_lib.UUID(components[2]))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return Media.query.filter_by(
+        public_id=media_public_id,
+        is_deleted=False,
+    ).first()
+
+
 def _check_media_database_health():
     """Probe database availability without returning driver exception details."""
     from sqlalchemy import literal, select
@@ -172,6 +193,13 @@ def status(media_public_id: str):
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to view this media status'}), 403
+    if (
+        not media.is_public
+        and media.module != "accommodation"
+        and media.uploaded_by != current_user.id
+        and not _is_media_entity_owner(media.entity_id, current_user)
+    ):
+        abort(404)
     return jsonify({
         'media_id': media.public_id,
         'status': media.status,
@@ -455,14 +483,32 @@ def serve_local_file(filename: str):
     if not module_config:
         # Unknown namespaces must not inherit the public-module default.
         abort(404)
-    if not module_config.get('is_public', True):
-        if len(components) < 3 or not getattr(current_user, 'is_authenticated', False):
+
+    media_record = _media_for_local_storage_key(storage_key, components)
+    private_module = not module_config.get('is_public', True)
+    private_record = bool(media_record and not media_record.is_public)
+    if private_module or private_record:
+        if not getattr(current_user, 'is_authenticated', False):
             abort(404)
         try:
             owner_public_id = str(uuid_lib.UUID(components[1]))
         except (ValueError, TypeError, AttributeError):
             abort(404)
-        if not _is_media_entity_owner(owner_public_id, current_user):
+        is_entity_owner = _is_media_entity_owner(owner_public_id, current_user)
+        is_uploader = bool(
+            media_record
+            and media_record.uploaded_by == getattr(current_user, 'id', None)
+        )
+        can_manage_accommodation = bool(
+            media_record
+            and media_record.module == "accommodation"
+            and _can_manage_entity_media(
+                media_record.module,
+                media_record.entity_id,
+                current_user,
+            )
+        )
+        if not (is_entity_owner or is_uploader or can_manage_accommodation):
             abort(404)
 
     from app.media.storage import get_storage_backend
@@ -486,7 +532,7 @@ def serve_local_file(filename: str):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if lower_name.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
         response.headers['Content-Disposition'] = 'inline'
-    if not module_config.get('is_public', True):
+    if private_module or private_record:
         response.headers['Cache-Control'] = 'private, no-store'
     return response
 
@@ -963,6 +1009,8 @@ def confirm_upload(media_public_id: str):
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+    if media.uploaded_by != current_user.id:
+        return jsonify({'error': 'Only the account that uploaded this file can confirm it'}), 403
 
     # Pre-signed uploads bypass MediaService.upload_photo, so this
     # confirmation boundary must scan the stored object before it becomes
