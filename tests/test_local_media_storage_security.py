@@ -970,13 +970,14 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
 
     with app.app_context():
         owner = db.session.merge(test_user)
+        owner_public_id = owner.public_id
         media = Media(
             public_id=str(uuid.uuid4()),
             module="tourism",
-            entity_id=owner.public_id,
+            entity_id=owner_public_id,
             uploaded_by=owner.id,
             media_type="photo",
-            storage_key=f"tourism/{uuid.UUID(owner.public_id).hex}/raw/private.jpg",
+            storage_key=f"tourism/{uuid.UUID(owner_public_id).hex}/raw/private.jpg",
             storage_backend="local",
             original_filename="private.jpg",
             file_size=10,
@@ -1012,7 +1013,7 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
     assert owner_response.get_json()["urls"] == signed_urls
 
     owner_listing = client.get(
-        f"/api/media/entity/tourism/{test_user.public_id}"
+        f"/api/media/entity/tourism/{owner_public_id}"
     )
     assert owner_listing.status_code == 200
     assert owner_listing.get_json()[0]["urls"] == signed_urls
@@ -1213,10 +1214,13 @@ def test_kyc_presign_creates_private_staging_media_record(
         classmethod(lambda cls, *_args, **_kwargs: None),
     )
 
+    with app.app_context():
+        user_public_id = db.session.merge(test_user).public_id
+
     response = authenticated_client.post(
         "/api/media/presign/kyc",
         json={
-            "entity_id": test_user.public_id,
+            "entity_id": user_public_id,
             "filename": "identity-document.pdf",
             "content_type": "application/pdf",
             "total_size": 1024,
@@ -1240,12 +1244,13 @@ def test_local_file_route_never_serves_presigned_staging_keys(
     """A staged upload remains unavailable through the local file-serving route."""
     backend, _media_root = local_backend
     with app.app_context():
+        user_public_id = db.session.merge(test_user).public_id
         public_module = next(
             name for name, config in app.config["MEDIA_MODULE_CONFIG"].items()
             if config.get("is_public", False)
         )
         staging_key = (
-            f"{public_module}/{uuid.UUID(test_user.public_id).hex}/staging/"
+            f"{public_module}/{uuid.UUID(user_public_id).hex}/staging/"
             "unscanned-upload.pdf"
         )
         backend.save(io.BytesIO(b"unscanned"), staging_key, "application/pdf")
@@ -1288,7 +1293,7 @@ def test_presigned_upload_is_scanned_before_processing(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(app, test_user)
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(app, test_user)
     backend = _FakeObjectStorage(b"direct object upload")
     scanner_calls = []
     queued = []
@@ -1311,7 +1316,7 @@ def test_presigned_upload_is_scanned_before_processing(
     assert response.status_code == 202
     assert scanner_calls == [(b"direct object upload", "evidence.pdf")]
     assert len(queued) == 1
-    staging_key = f"kyc/{uuid.UUID(test_user.public_id).hex}/staging/evidence.pdf"
+    staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
     final_key = (
         f"kyc/{uuid.UUID(test_user.public_id).hex}/raw/"
         f"{uuid.UUID(media_public_id).hex}_evidence.pdf"
@@ -1335,7 +1340,7 @@ def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(app, test_user)
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(app, test_user)
     backend = _FakeObjectStorage()
     queued = []
 
@@ -1373,7 +1378,7 @@ def test_presigned_upload_rejects_and_removes_infected_object(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    media_public_id, _user_id, _public_id = _create_presigned_kyc_media(app, test_user)
+    media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(app, test_user)
     backend = _FakeObjectStorage(b"infected payload")
     queued = []
 
@@ -1394,7 +1399,7 @@ def test_presigned_upload_rejects_and_removes_infected_object(
 
     assert response.status_code == 400
     assert not queued
-    staging_key = f"kyc/{uuid.UUID(test_user.public_id).hex}/staging/evidence.pdf"
+    staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
     assert backend.promoted == []
     assert backend.deleted == [staging_key]
     with app.app_context():
