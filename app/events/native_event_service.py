@@ -329,13 +329,6 @@ class NativeEventService:
                         f"Attendee {index} must include a name and email address.",
                         400,
                     )
-                import re
-                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                    raise NativeEventError(
-                        "group_attendee_email_invalid",
-                        f"Attendee {index} email address is not valid.",
-                        400,
-                    )
                 if (
                     len(name) > 255 or len(email) > 255 or len(phone) > 50
                     or len(nationality) > 64 or len(id_type) > 30 or len(id_number) > 100
@@ -343,6 +336,25 @@ class NativeEventService:
                     raise NativeEventError(
                         "group_attendee_details_invalid",
                         f"Attendee {index} details exceed the allowed length.",
+                        400,
+                    )
+
+                # Validate the basic address structure without a backtracking
+                # regex over user-controlled input.
+                local_part, separator, domain = email.partition("@")
+                if (
+                    not separator
+                    or not local_part
+                    or not domain
+                    or "@" in domain
+                    or any(character.isspace() for character in email)
+                    or "." not in domain
+                    or domain.startswith(".")
+                    or domain.endswith(".")
+                ):
+                    raise NativeEventError(
+                        "group_attendee_email_invalid",
+                        f"Attendee {index} email address is not valid.",
                         400,
                     )
                 if id_type and id_type not in {"passport", "national_id", "drivers_license"}:
