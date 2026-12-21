@@ -271,13 +271,16 @@ def attendee_dashboard():
         except Exception:
             pass
 
-        return render_template('events/attendee/attendee_dashboard.html',
+        from datetime import date
+        return render_template('events/attendee/my_registrations.html',
+                           registrations=attendee_data['upcoming_registrations'] + attendee_data['past_registrations'],
                            upcoming_registrations=attendee_data['upcoming_registrations'],
                            past_registrations=attendee_data['past_registrations'],
                            upcoming_count=attendee_data['upcoming_count'],
                            attended_count=attendee_data['attended_count'],
                            total_spent=attendee_data['total_spent'],
-                           wallet=wallet)
+                           wallet_balance=float(wallet.balance) if wallet else 0.0,
+                           current_date=date.today().isoformat())
     except Exception as e:
         logger.error(f"Error loading attendee dashboard: {e}")
         return render_template('events/attendee/attendee_dashboard.html',
@@ -1193,6 +1196,34 @@ def marketplace_payment_return(purchase_reference):
         logger.exception("Events Wallet payment return could not confirm purchase %s", purchase_reference)
         flash("Wallet payment could not be matched to an Event ticket. Do not pay again; refresh your ticket history or contact support.", "danger")
         return redirect("/events")
+
+
+@events_bp.route("/wallet/resume/<string:purchase_reference>")
+@login_required
+@require_fresh_user
+def marketplace_payment_resume(purchase_reference):
+    """Resume the same payer-owned Wallet invoice from the Events dashboard."""
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
+    )
+    try:
+        purchase = EventMarketplaceCheckoutService.get_paid_purchase(
+            current_user,
+            purchase_reference,
+        )
+        return redirect(url_for(
+            "wallet.marketplace_invoice_checkout",
+            invoice_id=purchase["wallet_invoice_id"],
+        ))
+    except EventMarketplaceCheckoutError as exc:
+        flash(exc.message, "warning" if exc.status_code < 500 else "danger")
+        return redirect(url_for("events.attendee_dashboard"))
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not resume Wallet invoice %s for payer %s", purchase_reference, current_user.id)
+        flash("Wallet could not reload this ticket payment. Do not create another purchase; refresh your registrations or contact support.", "danger")
+        return redirect(url_for("events.attendee_dashboard"))
 
 
 @events_bp.route("/wallet/cancel/<string:purchase_reference>")
