@@ -595,6 +595,46 @@ class EventMarketplaceCheckoutService:
                         return {"status": "refunded", "purchase_reference": reference}
                     raise
 
+            if status == "refund_pending":
+                invoice_metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
+                pending_refund = invoice_metadata.get("pending_refund")
+                if not isinstance(pending_refund, dict):
+                    return {
+                        "status": "manual_review",
+                        "purchase_reference": reference,
+                        "invoice_status": status,
+                    }
+                payer_id = int(invoice.payer_user_id)
+                invoice_id = invoice.id
+                refund_reason = str(
+                    pending_refund.get("reason")
+                    or "Retry previously initiated Event ticket refund."
+                )[:255]
+                db.session.rollback()
+                payer = db.session.get(User, payer_id)
+                invoice = MarketplaceInvoiceService.get_invoice(invoice_id, for_update=False)
+                rows = EventRegistration.query.filter_by(
+                    booked_by_user_id=payer_id,
+                    group_booking_id=reference,
+                ).with_for_update().all()
+                if payer is None or not rows:
+                    raise EventMarketplaceCheckoutError(
+                        "purchase_refund_recovery_unavailable",
+                        "The payer or pending Event registrations could not be reloaded for Wallet refund recovery.",
+                        503,
+                    )
+                try:
+                    cls._refund_unfulfillable(
+                        payer,
+                        invoice,
+                        rows,
+                        refund_reason,
+                    )
+                except EventMarketplaceCheckoutError as exc:
+                    if exc.code == "ticket_purchase_refunded":
+                        return {"status": "refunded", "purchase_reference": reference}
+                    raise
+
             if status in {"pending", "due"}:
                 cancellation = MarketplaceInvoiceService.cancel_unpaid_invoice(
                     invoice.id,
