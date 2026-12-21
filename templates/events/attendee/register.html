@@ -551,6 +551,8 @@
                     </div>
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="booking_type" id="booking_type" value="self">
+                    <input type="hidden" name="idempotency_key" value="{{ purchase_idempotency_key }}">
+
                     {% if show_tier_picker %}
                     <input type="hidden" name="ticket_type_id" id="ticket_type_id_hidden">
                     {% elif is_single_free %}
