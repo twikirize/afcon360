@@ -1211,7 +1211,7 @@ def _identity_correction_verify_fresh_totp(actor, code: str) -> bool:
             MFASecret.query.filter_by(
                 user_id=actor.id, mfa_type="totp", is_active=True
             )
-            .with_for_update()
+            .with_for_update(of=MFASecret)
             .first()
         )
         if factor is None:
