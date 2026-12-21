@@ -991,10 +991,14 @@ class MarketplaceInvoiceService:
                 existing_amount = Decimal(str(current_receipt.get("amount") or "0")).quantize(_MONEY_QUANTUM)
             except Exception:
                 existing_amount = None
+            try:
+                existing_collector_id = int(current_receipt.get("collector_user_id") or -1)
+            except (TypeError, ValueError):
+                existing_collector_id = -1
             replay_matches = (
                 current_receipt.get("collection_channel") == "external_cash_to_host"
                 and current_receipt.get("idempotency_key") == idempotency_key
-                and int(current_receipt.get("collector_user_id") or -1) == collector_id
+                and existing_collector_id == collector_id
                 and str(current_receipt.get("collection_point") or "") == point_id
                 and str(current_receipt.get("received_at") or "") == received_at_utc.isoformat()
                 and existing_amount == normalized_amount
