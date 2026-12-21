@@ -273,6 +273,7 @@ def test_wallet_cash_receipt_api_rejects_forged_collector_id(
     with app.app_context():
         collector_id = db.session.merge(test_user).id
         invoice = _create_event_invoice(collector_id)
+        invoice_id = str(invoice.id)
         app.extensions["pamoja_cash_receipt_authorizer"] = _authorize(
             collector_id, "gate-a"
         )
@@ -280,7 +281,7 @@ def test_wallet_cash_receipt_api_rejects_forged_collector_id(
     response = authenticated_client.post(
         "/api/wallet/cash-receipts",
         json={
-            "invoice_id": str(invoice.id),
+            "invoice_id": invoice_id,
             "amount": "50000.00",
             "currency": "UGX",
             "collector_id": collector_id + 1000,
