@@ -477,7 +477,7 @@ class NativeEventService:
                     group_booking_id=normalized_group_id,
                     group_label=normalized_group_label,
                     attendee_user_id=attendee["user_id"] if booking_type != BookingType.SELF.value else None,
-                    group_index=index if normalized_group_id else None,
+                    group_index=(index + (0 if create_booker else 1)) if normalized_group_id else None,
                 )
                 db.session.add(row)
                 registrations.append(row)
@@ -518,7 +518,37 @@ class NativeEventService:
     @staticmethod
     def _serialize_registration(registration, viewer_user_id=None):
         from app.events.services import EventService
+
         event = db.session.get(EventService._get_event_model_class(), registration.event_id)
+        status = str(registration.status or "").lower()
+        payment_status = str(registration.payment_status or "").lower()
+        can_cancel = (
+            viewer_user_id is not None
+            and registration.user_id == int(viewer_user_id)
+            and status == "confirmed"
+            and payment_status == "free"
+        )
+        cancellation_message = None
+        if status != "confirmed":
+            can_cancel = False
+            cancellation_message = (
+                "This registration has already been cancelled."
+                if status == "cancelled"
+                else "This ticket is no longer eligible for cancellation."
+            )
+        elif payment_status != "free":
+            can_cancel = False
+            cancellation_message = "Paid-ticket cancellation is unavailable until its refund workflow is approved."
+        elif event and event.start_date:
+            try:
+                if event.start_date < event.local_today():
+                    can_cancel = False
+                    cancellation_message = "This event has already started."
+            except Exception:
+                can_cancel = False
+                cancellation_message = "Cancellation eligibility cannot be verified right now."
+
+        summary = NativeEventService._event_summary(event) if event else {}
         return {
             "registration_reference": registration.registration_ref,
             "ticket_number": registration.ticket_number,
@@ -529,6 +559,7 @@ class NativeEventService:
                 and str(registration.group_booking_id or "").startswith("EVP-")
                 else None
             ),
+            "event_phase": NativeEventService._event_phase(event),
             "event": {
                 "public_id": str(event.public_id) if event else None,
                 "name": event.name if event else None,
@@ -536,6 +567,8 @@ class NativeEventService:
                 "country": event.country if event else None,
                 "start_date": event.start_date.isoformat() if event and event.start_date else None,
                 "end_date": event.end_date.isoformat() if event and event.end_date else None,
+                "timezone_name": event.timezone_name if event else None,
+                "image_url": summary.get("image_url") if event else None,
             },
             "ticket_type": registration.ticket_type,
             "attendee_name": registration.full_name,
@@ -544,6 +577,9 @@ class NativeEventService:
             "amount": str(registration.registration_fee or Decimal("0")),
             "currency": str(event.currency if event else "USD").upper(),
             "created_at": registration.created_at.isoformat() if registration.created_at else None,
+            "can_cancel": can_cancel,
+            "cancellation_message": cancellation_message,
+            "refund_status": "not_applicable" if payment_status == "free" else "not_started",
         }
 
     @classmethod
@@ -556,11 +592,14 @@ class NativeEventService:
             EventRegistration.booked_by_user_id == int(user.id),
             EventRegistration.attendee_user_id == int(user.id),
         ))
-        rows = q.order_by(EventRegistration.created_at.desc()).offset(offset).limit(limit).all()
+        rows = q.order_by(EventRegistration.created_at.desc()).offset(offset).limit(limit + 1).all()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
         return {
             "items": [cls._serialize_registration(item, int(user.id)) for item in rows],
             "limit": limit,
             "offset": offset,
+            "has_more": has_more,
         }
 
     @classmethod
