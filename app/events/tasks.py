@@ -683,3 +683,112 @@ def release_expired_ticket_holds(
             if self.request.retries < self.max_retries:
                 raise self.retry(exc=e, countdown=60)
             return {"released": 0, "error": str(e)}
+
+@celery_app.task(
+    name="events.expire_stale_wallet_ticket_purchases",
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+    soft_time_limit=300,
+    time_limit=330,
+    acks_late=True,
+)
+def expire_stale_wallet_ticket_purchases(
+    self,
+    batch_size: int = 25,
+    after_purchase_reference: str = "",
+):
+    """Expire only Wallet-backed Event invoices after two hours without payment.
+
+    The task does not release capacity itself. Wallet first cancels an unpaid
+    invoice; a paid invoice is passed through Event fulfilment/refund rules.
+    """
+    batch_size = max(1, min(int(batch_size), 50))
+    cursor = str(after_purchase_reference or "").strip()
+    app = _flask_app()
+    with app.app_context():
+        try:
+            cutoff_time = datetime.now(timezone.utc) - timedelta(hours=2)
+            purchases = (
+                db.session.query(EventRegistration.group_booking_id)
+                .filter(
+                    EventRegistration.payment_status == EventRegistration.PAYMENT_PENDING,
+                    EventRegistration.status == EventRegistration.STATUS_PENDING_PAYMENT,
+                    EventRegistration.created_at <= cutoff_time,
+                    EventRegistration.group_booking_id.like("EVP-%"),
+                    EventRegistration.group_booking_id > cursor,
+                )
+                .distinct()
+                .order_by(EventRegistration.group_booking_id.asc())
+                .limit(batch_size)
+                .all()
+            )
+            db.session.rollback()
+
+            from app.events.marketplace_checkout_service import (
+                EventMarketplaceCheckoutError,
+                EventMarketplaceCheckoutService,
+            )
+
+            results = []
+            for (purchase_reference,) in purchases:
+                try:
+                    outcome = EventMarketplaceCheckoutService.expire_stale_purchase(
+                        purchase_reference,
+                        cutoff_time=cutoff_time,
+                    )
+                    results.append({
+                        "purchase_reference": purchase_reference,
+                        **outcome,
+                    })
+                except EventMarketplaceCheckoutError as exc:
+                    logger.warning(
+                        "Wallet-backed Event purchase expiry deferred for %s: %s",
+                        purchase_reference,
+                        exc.code,
+                    )
+                    results.append({
+                        "purchase_reference": purchase_reference,
+                        "status": "retry",
+                        "error_code": exc.code,
+                    })
+                except Exception:
+                    db.session.rollback()
+                    logger.exception(
+                        "Wallet-backed Event purchase expiry failed for %s",
+                        purchase_reference,
+                    )
+                    results.append({
+                        "purchase_reference": purchase_reference,
+                        "status": "retry",
+                    })
+
+            continuation_queued = False
+            if len(purchases) >= batch_size and purchases:
+                try:
+                    self.apply_async(
+                        kwargs={
+                            "batch_size": batch_size,
+                            "after_purchase_reference": purchases[-1][0],
+                        },
+                        countdown=5,
+                    )
+                    continuation_queued = True
+                except Exception:
+                    logger.exception(
+                        "Could not schedule the next stale Wallet Event purchase batch"
+                    )
+
+            return {
+                "processed": len(results),
+                "results": results,
+                "batch_size": batch_size,
+                "continuation_queued": continuation_queued,
+                "cutoff_time": cutoff_time.isoformat(),
+            }
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception("Stale Wallet Event purchase expiry task failed")
+            if self.request.retries < self.max_retries:
+                raise self.retry(exc=exc, countdown=60)
+            return {"processed": 0, "error": str(exc)}
