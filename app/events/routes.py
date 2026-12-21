@@ -758,7 +758,7 @@ def register(identifier):
         group_label = data.get('group_label', '').strip() or None
 
         # Server-side group size cap (Phase 4.1)
-        if booking_type == BookingType.GROUP.value and not view_model.is_paid_event:
+        if booking_type == BookingType.GROUP.value:
             import json
             group_attendees_data = data.get('group_attendees_data', '[]')
             try:
@@ -784,7 +784,7 @@ def register(identifier):
                              f"Please use the 'Import from spreadsheet' option."
                 }), 400
 
-        if booking_type == BookingType.GROUP.value:
+        if booking_type == BookingType.GROUP.value and not view_model.is_paid_event:
             import json
             from app.events.models import EventRegistration
 
@@ -1171,6 +1171,14 @@ def registration_confirmation(reg_ref):
         if not can_manage_registration(current_user, registration):
             flash('You do not have permission to view this registration', 'danger')
             return redirect(url_for('events.my_registrations'))
+
+        # A pending paid registration is an obligation only, never an entry ticket.
+        if registration.status != "confirmed" or registration.payment_status not in {"free", "paid"}:
+            flash("This ticket has not been issued. Complete Wallet payment and wait for Events confirmation.", "warning")
+            pending_event = db.session.get(Event, registration.event_id)
+            if pending_event:
+                return redirect(url_for("events.landing", identifier=pending_event.slug))
+            return redirect("/events")
         
         # Try to get group data from session first (for immediate feedback)
         session_data = session.get('last_registration')
