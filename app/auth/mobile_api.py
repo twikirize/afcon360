@@ -3098,6 +3098,8 @@ def mobile_event_purchase_ticket(event_public_id):
             "data": {
                 "purchase_reference": purchase["purchase_reference"],
                 "wallet_invoice_id": invoice_id,
+                "event_public_id": purchase["event_public_id"],
+                "event_name": purchase["event_name"],
                 "amount": purchase["amount"],
                 "currency": purchase["currency"],
                 "payment_status": purchase["payment_status"],
