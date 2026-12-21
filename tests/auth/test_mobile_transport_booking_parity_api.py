@@ -948,6 +948,7 @@ def _fake_events_wallet_invoice_purchase(already_processed=False):
         "amount": "50000.00",
         "currency": "UGX",
         "payment_status": "pending",
+        "booker_already_registered": False,
         "registrations": [{
             "registration_reference": "REG-PUBLIC-71",
             "ticket_number": "TKT-PUBLIC-71",
