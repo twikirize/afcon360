@@ -101,6 +101,10 @@ def test_paid_ticket_confirmation_requires_wallet_reconciliation_and_events_inve
     assert "due > 0" in source
     assert "decrement_capacity(" in source
     assert "_refund_unfulfillable(" in source
+    assert 'registration_ref="TMP-" + uuid.uuid4().hex' in source
+    assert 'ticket_number="TMP-" + uuid.uuid4().hex' in source
+    assert 'qr_token="TMP-" + uuid.uuid4().hex' in source
+    assert "reg.generate_refs(event.slug)" in source
     assert 'status="pending_payment"' in source
     assert 'row.status = "confirmed"' in source
 
