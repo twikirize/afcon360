@@ -148,7 +148,92 @@ class EventMarketplaceCheckoutService:
 
             price = _amount(ticket.price)
             currency = str(event.currency or "USD").strip().upper()
+
+            # Fingerprint the submitted intent before applying the booker rule.
+            # This makes a retry resolve the same invoice even when the booker
+            # already has a ticket and is excluded from the billed guest count.
             rows = cls._normalize(user, attendees, include_booker, max_attendees=max_attendees)
+            fingerprint_payload = {
+                "payer": int(user.id),
+                "event": str(event.public_id),
+                "ticket": int(ticket.id),
+                "unit_price": str(price),
+                "currency": currency,
+                "include_booker": bool(include_booker),
+                "attendees": [
+                    {
+                        key: row[key]
+                        for key in (
+                            "kind", "user_id", "name", "email", "phone",
+                            "nationality", "id_type", "id_number",
+                        )
+                    }
+                    for row in rows
+                ],
+            }
+            fingerprint = _digest(fingerprint_payload)
+            nonce = str(request_key or "").strip()
+            if len(nonce) > 255:
+                raise EventMarketplaceCheckoutError(
+                    "idempotency_key_invalid",
+                    "The purchase request key is too long.",
+                    400,
+                )
+            # A supplied idempotency key identifies one purchase intent.
+            # Reusing it with changed attendee/ticket details resolves to the
+            # same reference and is rejected by the stored intent fingerprint.
+            key_digest = _digest(
+                {"payer": int(user.id), "request_key": nonce}
+                if nonce
+                else {"payer": int(user.id), "fingerprint": fingerprint}
+            )
+            reference = "EVP-" + key_digest[:44]
+            invoice_key = "EVENTS-" + key_digest[:48]
+
+            existing_invoice = MarketplaceInvoiceService.find_invoice(
+                "events", reference, for_update=True
+            )
+            if existing_invoice is not None:
+                metadata = (
+                    existing_invoice.invoice_metadata
+                    if isinstance(existing_invoice.invoice_metadata, dict)
+                    else {}
+                )
+                expected_refs = metadata.get("registration_references") or []
+                expected_count = int(
+                    metadata.get("attendee_count") or len(expected_refs)
+                )
+                expected_amount = (price * expected_count).quantize(CENT)
+                if (
+                    int(existing_invoice.payer_user_id) != int(user.id)
+                    or metadata.get("events_purchase_fingerprint") != fingerprint
+                    or int(metadata.get("event_id") or 0) != int(event.id)
+                    or int(metadata.get("ticket_type_id") or 0) != int(ticket.id)
+                    or Decimal(str(existing_invoice.amount)).quantize(CENT) != expected_amount
+                    or str(existing_invoice.currency).upper() != currency
+                ):
+                    raise EventMarketplaceCheckoutError(
+                        "purchase_idempotency_conflict",
+                        "This purchase reference has different ticket or attendee details.",
+                        409,
+                    )
+                existing_rows = EventRegistration.query.filter_by(
+                    booked_by_user_id=int(user.id),
+                    group_booking_id=reference,
+                ).order_by(EventRegistration.group_index.asc()).all()
+                if (
+                    len(existing_rows) != expected_count
+                    or [row.registration_ref for row in existing_rows] != expected_refs
+                ):
+                    raise EventMarketplaceCheckoutError(
+                        "purchase_reconciliation_required",
+                        "The ticket records do not match their Wallet invoice. Contact support before retrying.",
+                        503,
+                    )
+                return cls._response(
+                    existing_invoice, event, reference, existing_rows, True
+                )
+
             existing_booker_registration = EventRegistration.query.filter_by(
                 event_id=event.id,
                 user_id=int(user.id),
@@ -169,46 +254,9 @@ class EventMarketplaceCheckoutService:
                         409,
                     )
                 rows = [row for row in rows if row["kind"] != "booker"]
+
             count = len(rows)
             total = (price * count).quantize(CENT)
-            fingerprint_payload = {
-                "payer": int(user.id), "event": str(event.public_id),
-                "ticket": int(ticket.id), "unit_price": str(price),
-                "currency": currency,
-                "attendees": [{k: r[k] for k in ("kind", "user_id", "name", "email", "phone", "nationality", "id_type", "id_number")} for r in rows],
-            }
-            fingerprint = _digest(fingerprint_payload)
-            nonce = str(request_key or "").strip()
-            if len(nonce) > 255:
-                raise EventMarketplaceCheckoutError("idempotency_key_invalid", "The purchase request key is too long.", 400)
-            # A supplied idempotency key identifies one purchase intent.
-            # Reusing it with changed attendee/ticket details therefore resolves
-            # to the same invoice reference and is rejected by the fingerprint
-            # comparison below, rather than creating a second invoice.
-            key_digest = _digest(
-                {"payer": int(user.id), "request_key": nonce}
-                if nonce
-                else {"payer": int(user.id), "fingerprint": fingerprint}
-            )
-            reference = "EVP-" + key_digest[:44]
-            invoice_key = "EVENTS-" + key_digest[:48]
-
-            existing_invoice = MarketplaceInvoiceService.find_invoice("events", reference, for_update=True)
-            if existing_invoice is not None:
-                metadata = existing_invoice.invoice_metadata if isinstance(existing_invoice.invoice_metadata, dict) else {}
-                if (int(existing_invoice.payer_user_id) != int(user.id)
-                        or metadata.get("events_purchase_fingerprint") != fingerprint
-                        or Decimal(str(existing_invoice.amount)).quantize(CENT) != total
-                        or str(existing_invoice.currency).upper() != currency):
-                    raise EventMarketplaceCheckoutError("purchase_idempotency_conflict", "This purchase reference has different ticket or payer details.", 409)
-                existing_rows = EventRegistration.query.filter_by(
-                    booked_by_user_id=int(user.id), group_booking_id=reference,
-                ).order_by(EventRegistration.group_index.asc()).all()
-                expected = metadata.get("registration_references") or []
-                if len(existing_rows) != count or [r.registration_ref for r in existing_rows] != expected:
-                    raise EventMarketplaceCheckoutError("purchase_reconciliation_required", "The ticket records do not match their Wallet invoice. Contact support before retrying.", 503)
-                return cls._response(existing_invoice, event, reference, existing_rows, True)
-
             for row in rows:
                 if EventRegistration.query.filter_by(event_id=event.id, email=row["email"]).first():
                     raise EventMarketplaceCheckoutError("attendee_already_registered", row["name"] + " is already registered for this event.", 409)
