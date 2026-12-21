@@ -537,7 +537,7 @@ def test_reject_case_refuses_rows_from_multiple_correction_cases(app, test_user)
         second_rows = IdentityCorrectionService.get_case(profile, second_case_id)
         reviewer = SimpleNamespace(id=987658, role_names=["compliance_officer"])
 
-        with pytest.raises(ValueError, match="one consistent open correction case"):
+        with pytest.raises(ValueError, match="case data is inconsistent"):
             IdentityCorrectionService.reject_case(
                 first_rows + second_rows,
                 actor=reviewer,
@@ -831,9 +831,16 @@ def test_system_admin_queue_exposes_only_cases_the_admin_initiated(
         lambda _template, **context: context,
     )
 
+    # Exercise the queue scoping function itself; login/fresh-user/limiter
+    # wrappers are covered by the route authentication contract, not this
+    # focused ownership-filter test.
+    view = profile_routes.staff_identity_corrections
+    while hasattr(view, "__wrapped__"):
+        view = view.__wrapped__
+
     with app.test_request_context("/profile/staff-identity-corrections"):
         g.fresh_user = actor
-        result = profile_routes.staff_identity_corrections()
+        result = view()
 
     assert [case["case_id"] for case in result["cases"]] == ["own-case"]
 
@@ -847,16 +854,18 @@ def test_identity_correction_totp_counter_is_single_use(app, test_user):
 
     secret = "identity-correction-replay-test-secret"
     fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
-    key = f"identity_correction_totp:{test_user.id}:{fingerprint}"
 
     with app.app_context():
+        attached_user = db.session.merge(test_user)
+        actor_id = int(attached_user.id)
+        key = f"identity_correction_totp:{actor_id}:{fingerprint}"
         SystemConfig.query.filter_by(key=key).delete()
         db.session.commit()
 
-        assert _consume_identity_correction_totp_step(test_user.id, secret, 123456)
-        assert not _consume_identity_correction_totp_step(test_user.id, secret, 123456)
-        assert not _consume_identity_correction_totp_step(test_user.id, secret, 123455)
-        assert _consume_identity_correction_totp_step(test_user.id, secret, 123457)
+        assert _consume_identity_correction_totp_step(actor_id, secret, 123456)
+        assert not _consume_identity_correction_totp_step(actor_id, secret, 123456)
+        assert not _consume_identity_correction_totp_step(actor_id, secret, 123455)
+        assert _consume_identity_correction_totp_step(actor_id, secret, 123457)
 
         SystemConfig.query.filter_by(key=key).delete()
         db.session.commit()
