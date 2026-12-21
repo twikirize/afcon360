@@ -1,0 +1,284 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Text, View } from "react-native";
+import type {
+  WalletMarketplaceInvoice,
+  WalletMarketplaceMethod,
+  WalletPinStatus,
+} from "@afcon360/mobile-core";
+import { colors, spacing } from "../../theme/tokens";
+import {
+  PamojaPanel as Panel,
+  PamojaSectionTitle as SectionTitle,
+  PamojaStatusPill as StatusPill,
+} from "../PamojaScreen";
+import { walletClient } from "../../services/api";
+import { WalletPin } from "./WalletPin";
+import { WalletButton, WalletField } from "./WalletUI";
+
+type Props = {
+  invoiceId: string;
+  purchaseReference: string;
+  eventName: string;
+  ticketName: string;
+  onConfirmed: () => Promise<void>;
+  onClose: () => void;
+};
+
+export function MarketplaceInvoiceCheckout({
+  invoiceId,
+  purchaseReference,
+  eventName,
+  ticketName,
+  onConfirmed,
+  onClose,
+}: Props) {
+  const [invoice, setInvoice] = useState<WalletMarketplaceInvoice | null>(null);
+  const [methods, setMethods] = useState<WalletMarketplaceMethod[]>([]);
+  const [pinStatus, setPinStatus] = useState<WalletPinStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [paymentPin, setPaymentPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+
+  const requestKey = useMemo(
+    () => `event-invoice-${invoiceId}`.slice(0, 120),
+    [invoiceId]
+  );
+
+  const loadCheckout = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [invoiceResult, methodsResult, pinResult] = await Promise.all([
+        walletClient.getMarketplaceInvoice(invoiceId),
+        walletClient.getMarketplaceInvoiceMethods(invoiceId),
+        walletClient.getPinStatus(),
+      ]);
+      setInvoice(invoiceResult);
+      setMethods(methodsResult.methods ?? []);
+      setPinStatus(pinResult);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Wallet could not load this invoice.");
+    } finally {
+      setLoading(false);
+    }
+  }, [invoiceId]);
+
+  useEffect(() => {
+    void loadCheckout();
+  }, [loadCheckout]);
+
+  const walletMethod = methods.find(method => method.code === "wallet") ?? null;
+  const isFullyPaid = Boolean(
+    invoice &&
+    invoice.status === "paid" &&
+    Number(invoice.outstanding_amount) <= 0
+  );
+
+  const confirmEventsTicket = useCallback(async () => {
+    if (!isFullyPaid || confirmed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirmed();
+      setConfirmed(true);
+      setNotice("Wallet confirmed full payment and Events has issued your ticket. Your entry QR is available in ticket history.");
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Wallet payment is recorded. Events has not yet confirmed ticket entitlement; do not pay again."
+      );
+      setNotice("Payment is not requested again. Retry verification after Wallet has completed reconciliation.");
+    } finally {
+      setBusy(false);
+    }
+  }, [isFullyPaid, confirmed, busy, onConfirmed]);
+
+  const pay = useCallback(async () => {
+    if (!walletMethod || !pinStatus?.pin_set || pinStatus.locked || !paymentPin.trim()) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await walletClient.payMarketplaceInvoice({
+        invoiceId,
+        pin: paymentPin,
+        idempotencyKey: requestKey,
+      });
+      setPaymentPin("");
+      const latest = await walletClient.getMarketplaceInvoice(invoiceId);
+      setInvoice(latest);
+      if (latest.status === "paid" && Number(latest.outstanding_amount) <= 0) {
+        await onConfirmed();
+        setConfirmed(true);
+        setNotice("Wallet confirmed full payment and Events has issued your ticket. Your entry QR is available in ticket history.");
+      } else {
+        setNotice(
+          result.status === "paid"
+            ? "Wallet recorded payment. Events is waiting for fully reconciled settlement before issuing the ticket."
+            : `Wallet invoice status: ${latest.status}. No Event ticket has been issued yet.`
+        );
+      }
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Wallet could not confirm this payment. Refresh the invoice before trying again."
+      );
+      // Keep the same invoice and request key. Never create a second Events
+      // purchase because a Wallet response was ambiguous.
+      try {
+        const latest = await walletClient.getMarketplaceInvoice(invoiceId);
+        setInvoice(latest);
+        if (latest.status === "paid" && Number(latest.outstanding_amount) <= 0) {
+          setNotice("Wallet shows full payment. Verify the Event ticket; do not pay again.");
+        }
+      } catch {
+        // The next explicit refresh resolves the authoritative invoice state.
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [walletMethod, pinStatus, paymentPin, invoiceId, requestKey, onConfirmed]);
+
+  const updatePin = useCallback(async () => {
+    if (!newPin.trim() || newPin !== confirmPin) {
+      setError("Enter matching new transaction PINs.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await walletClient.setPin({
+        pin: newPin,
+        confirm_pin: confirmPin,
+        ...(pinStatus?.pin_set
+          ? { current_pin: currentPin }
+          : { password: accountPassword }),
+      });
+      setNewPin("");
+      setConfirmPin("");
+      setCurrentPin("");
+      setAccountPassword("");
+      const status = await walletClient.getPinStatus();
+      setPinStatus(status);
+      setNotice("Wallet transaction PIN saved. Continue with payment below.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Wallet could not update your transaction PIN.");
+    } finally {
+      setBusy(false);
+    }
+  }, [newPin, confirmPin, pinStatus, currentPin, accountPassword]);
+
+  return (
+    <Panel>
+      <SectionTitle>Wallet checkout</SectionTitle>
+      <Text style={{ color: colors.text.muted, lineHeight: 20 }}>
+        {eventName} · {ticketName}
+      </Text>
+      <Text style={{ color: colors.text.muted, fontSize: 12 }}>
+        Event purchase reference: {purchaseReference}
+      </Text>
+      {loading ? (
+        <ActivityIndicator color={colors.brand.green} />
+      ) : !invoice ? (
+        <View style={{ gap: spacing.sm }}>
+          {error ? <Text style={{ color: colors.status.danger }}>{error}</Text> : null}
+          <WalletButton label="Retry Wallet invoice" onPress={() => void loadCheckout()} />
+        </View>
+      ) : (
+        <View style={{ gap: spacing.md }}>
+          <View style={{ gap: 4 }}>
+            <Text style={{ color: colors.text.muted, fontSize: 12 }}>Invoice amount</Text>
+            <Text style={{ color: colors.text.ink, fontWeight: "900", fontSize: 23 }}>
+              {invoice.amount} {invoice.currency}
+            </Text>
+            <Text style={{ color: colors.text.muted }}>
+              Outstanding: {invoice.outstanding_amount} {invoice.currency}
+            </Text>
+            <StatusPill tone={isFullyPaid ? "green" : "gold"}>{invoice.status}</StatusPill>
+          </View>
+
+          {isFullyPaid ? (
+            <View style={{ gap: spacing.sm }}>
+              <Text style={{ color: colors.text.ink, lineHeight: 20 }}>
+                Wallet shows the full invoice as paid. Events must still verify the reconciled invoice and confirm ticket entitlement.
+              </Text>
+              <WalletButton
+                label={busy ? "Verifying Event ticket…" : confirmed ? "Ticket confirmed" : "Verify and issue Event ticket"}
+                onPress={() => void confirmEventsTicket()}
+                disabled={busy || confirmed}
+              />
+              <WalletButton label="Refresh invoice" secondary onPress={() => void loadCheckout()} disabled={busy} />
+            </View>
+          ) : !walletMethod ? (
+            <View style={{ gap: spacing.sm }}>
+              <Text style={{ color: colors.text.muted, lineHeight: 20 }}>
+                Wallet has not confirmed an available collection method for this invoice. No payment has been attempted. External providers are not offered unless Wallet has implemented and enabled them.
+              </Text>
+              <WalletButton label="Refresh available methods" onPress={() => void loadCheckout()} disabled={busy} />
+            </View>
+          ) : pinStatus?.locked ? (
+            <Text style={{ color: colors.status.danger, lineHeight: 20 }}>
+              Your Wallet transaction PIN is locked. No payment was attempted. Follow Wallet account recovery before continuing.
+            </Text>
+          ) : !pinStatus?.pin_set ? (
+            <WalletPin
+              pinStatus={pinStatus}
+              newPin={newPin}
+              confirmPin={confirmPin}
+              currentPin={currentPin}
+              accountPassword={accountPassword}
+              busy={busy}
+              error={error}
+              notice={notice}
+              onNewPinChange={setNewPin}
+              onConfirmPinChange={setConfirmPin}
+              onCurrentPinChange={setCurrentPin}
+              onAccountPasswordChange={setAccountPassword}
+              onUpdatePin={() => void updatePin()}
+            />
+          ) : (
+            <View style={{ gap: spacing.sm }}>
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: colors.text.ink, fontWeight: "800" }}>{walletMethod.label}</Text>
+                <Text style={{ color: colors.text.muted, lineHeight: 18 }}>{walletMethod.description}</Text>
+              </View>
+              <WalletField
+                label="Wallet transaction PIN"
+                value={paymentPin}
+                onChangeText={setPaymentPin}
+                placeholder="Enter your Wallet PIN"
+                secureTextEntry
+                keyboardType="numeric"
+              />
+              <WalletButton
+                label={busy ? "Authorizing Wallet payment…" : `Pay ${invoice.outstanding_amount} ${invoice.currency}`}
+                onPress={() => void pay()}
+                disabled={busy || !paymentPin.trim()}
+              />
+              <WalletButton label="Refresh invoice" onPress={() => void loadCheckout()} secondary disabled={busy} />
+            </View>
+          )}
+
+          {notice ? <Text style={{ color: colors.brand.green, lineHeight: 19 }}>{notice}</Text> : null}
+          {error ? <Text style={{ color: colors.status.danger, lineHeight: 19 }}>{error}</Text> : null}
+          <Text style={{ color: colors.text.muted, fontSize: 11, lineHeight: 16 }}>
+            The PIN is sent only to Wallet. Events receives the reconciled invoice outcome, never your PIN or payment credentials.
+          </Text>
+        </View>
+      )}
+      <WalletButton label="Back to event" secondary onPress={onClose} disabled={busy} />
+    </Panel>
+  );
+}
+
+export default MarketplaceInvoiceCheckout;
