@@ -1,10 +1,8 @@
 """
 Shared attendee account management.
 
-Used by EventService and EventMarketplaceCheckoutService so third-party and
-group registration paths share one source of truth for attendee account
-resolution. The older EventPaymentService also references this helper but is
-a legacy payment implementation, not the active paid-ticket checkout path.
+Used by both EventService and EventPaymentService so third-party and group
+registration paths share one source of truth for attendee account resolution.
 
 Account creation is OPTIONAL.  A guest may be registered for an event without
 owning an AFCON360 account.  Callers that only need to link an existing account

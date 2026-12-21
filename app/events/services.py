@@ -2086,18 +2086,10 @@ class EventService:
         Registration = cls._get_registration_class()
         Assignment = cls._get_assignment_class()
 
-        # Include tickets owned by this attendee and tickets the same user
-        # purchased for guests. This lets the payer resume an unpaid Wallet
-        # invoice from the attendee dashboard without exposing it to others.
-        from sqlalchemy import or_
+        # Query 1: Fetch all registrations with their events eagerly loaded (no N+1)
         all_registrations = Registration.query.options(
             joinedload(Registration.event)
-        ).filter(
-            or_(
-                Registration.user_id == int(user_id),
-                Registration.booked_by_user_id == int(user_id),
-            )
-        ).order_by(Registration.created_at.desc()).all()
+        ).filter_by(user_id=user_id).all()
 
         # Query 2: Fetch all assignments for this user in ONE query
         assignments = Assignment.query.filter_by(attendee_id=user_id).all()
@@ -2116,16 +2108,6 @@ class EventService:
                 continue
 
             reg_dict = cls._registration_to_dict_with_assignments(reg, assignment_map)
-            reg_dict["is_purchase_owner"] = bool(
-                reg.booked_by_user_id is not None
-                and int(reg.booked_by_user_id) == int(user_id)
-            )
-            reg_dict["purchase_reference"] = (
-                str(reg.group_booking_id)
-                if reg_dict["is_purchase_owner"]
-                and str(reg.group_booking_id or "").startswith("EVP-")
-                else None
-            )
 
             if event.end_date and event.end_date >= date.today():
                 upcoming_registrations.append(reg_dict)
@@ -2134,8 +2116,7 @@ class EventService:
 
             if reg.status == 'checked_in':
                 attended_count += 1
-            if reg.payment_status in {"paid", "free"} and reg.status in {"confirmed", "checked_in", "attended"}:
-                total_spent += float(reg.registration_fee or 0)
+            total_spent += float(reg.registration_fee or 0)
 
         upcoming_registrations.sort(key=lambda x: x['event']['start_date'] if x['event']['start_date'] else '9999-12-31')
         past_registrations.sort(key=lambda x: x['event']['start_date'] if x['event']['start_date'] else '0000-01-01', reverse=True)

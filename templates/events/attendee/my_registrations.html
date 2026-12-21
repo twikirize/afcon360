@@ -120,17 +120,10 @@
                             </div>
                             <div class="card-footer bg-white">
                                 <div class="btn-group w-100">
-                                    {% if reg.status == 'pending_payment' and reg.payment_status == 'pending' and reg.purchase_reference and reg.is_purchase_owner %}
-                                    <a href="{{ url_for('events.marketplace_payment_resume', purchase_reference=reg.purchase_reference) }}"
-                                       class="btn btn-sm btn-warning">
-                                        <i class="fas fa-wallet"></i> Continue Wallet payment
-                                    </a>
-                                    {% elif reg.status in ['confirmed', 'checked_in', 'attended'] and reg.payment_status in ['free', 'paid'] %}
                                     <a href="{{ url_for('events.registration_confirmation', reg_ref=reg.registration_ref) }}"
                                        class="btn btn-sm btn-primary">
                                         <i class="fas fa-qrcode"></i> View QR Code
                                     </a>
-                                    {% endif %}
                                     <a href="{{ url_for('events.landing', identifier=reg.event.slug) }}"
                                        class="btn btn-sm btn-outline-secondary">
                                         <i class="fas fa-info-circle"></i> Event Details
@@ -201,17 +194,10 @@
                     </div>
                     <div class="card-footer bg-white">
                         <div class="btn-group w-100">
-                            {% if reg.status == 'pending_payment' and reg.payment_status == 'pending' and reg.purchase_reference and reg.is_purchase_owner %}
-                            <a href="{{ url_for('events.marketplace_payment_resume', purchase_reference=reg.purchase_reference) }}"
-                               class="btn btn-sm btn-warning">
-                                <i class="fas fa-wallet"></i> Continue Wallet payment
-                            </a>
-                            {% elif reg.status in ['confirmed', 'checked_in', 'attended'] and reg.payment_status in ['free', 'paid'] %}
                             <a href="{{ url_for('events.registration_confirmation', reg_ref=reg.registration_ref) }}"
                                class="btn btn-sm btn-outline-primary">
                                 <i class="fas fa-qrcode"></i> View QR Code
                             </a>
-                            {% endif %}
                             <a href="{{ url_for('events.landing', identifier=reg.event.slug) }}"
                                class="btn btn-sm btn-outline-secondary">
                                 <i class="fas fa-info-circle"></i> Event Details
