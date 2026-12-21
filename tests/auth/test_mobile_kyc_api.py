@@ -244,3 +244,108 @@ def test_native_kyc_document_binding_does_not_accept_an_unrelated_media_url():
     unrelated_media = _media(user, "media-wrong", "kyc/user/raw/other.pdf")
 
     assert _record_references_media(record, "document", unrelated_media) is False
+
+
+
+def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.audit.forensic_audit import ForensicAuditService
+    from app.kyc import native_api
+    from app.kyc.models import KycRecord
+    from app.kyc.reupload import make_reupload_token, set_individual_reupload_request
+
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    record = _record(
+        user_id=user.id,
+        id=313,
+        status="rejected",
+        compliance_status="rejected",
+        compliance_notes=set_individual_reupload_request(
+            None,
+            "document",
+            "Please upload a clearer scan of this document.",
+            requested_by=909,
+        ),
+        checked_by=909,
+        compliance_reviewed_at=datetime.now(timezone.utc),
+        compliance_reviewed_by=909,
+        rejection_reason="The uploaded image is not clear enough.",
+        scope={},
+    )
+    _authenticate_native_user(monkeypatch, user)
+
+    class RecordQuery:
+        def filter_by(self, **kwargs):
+            assert kwargs == {
+                "id": record.id,
+                "user_id": user.id,
+                "is_deleted": False,
+            }
+            return self
+
+        def first(self):
+            return record
+
+    monkeypatch.setattr(KycRecord, "query", RecordQuery(), raising=False)
+
+    replacement_media = _media(
+        user,
+        "media-replacement-313",
+        "kyc/user/raw/replacement.pdf",
+    )
+    monkeypatch.setattr(
+        native_api,
+        "_upload_private_kyc_file",
+        lambda _file, _user, _key: (
+            replacement_media,
+            replacement_media.public_id,
+            True,
+        ),
+    )
+    monkeypatch.setattr(
+        native_api,
+        "_get_owned_private_media",
+        lambda _user: [replacement_media],
+    )
+    monkeypatch.setattr(
+        ForensicAuditService,
+        "log_attempt",
+        staticmethod(lambda **_kwargs: "audit-replacement"),
+    )
+    monkeypatch.setattr(
+        ForensicAuditService,
+        "log_completion",
+        staticmethod(lambda **_kwargs: None),
+    )
+
+    with client.application.app_context():
+        token = make_reupload_token(
+            kind="individual",
+            entity_id=record.id,
+            owner_public_id=user.public_id,
+            document_key="document",
+        )
+
+    response = client.post(
+        "/api/mobile/v1/kyc/replacements",
+        data={
+            "replacement_token": token,
+            "replacement_file": (BytesIO(b"%PDF-1.7 replacement"), "replacement.pdf"),
+        },
+        headers={"Authorization": "Bearer native-user-token"},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 200
+    assert record.document_url == replacement_media.public_id
+    assert record.scope["_native_kyc_media_v1"]["document"] == replacement_media.public_id
+    assert record.status == "pending"
+    assert record.compliance_status == "pending"
+    assert record.checked_by is None
+    assert record.compliance_reviewed_at is None
+    assert record.compliance_reviewed_by is None
+    assert record.rejection_reason is None
+    assert response.get_json()["data"]["status"] == "pending"
+    assert response.get_json()["data"]["documents"]["document"]["available"] is True
+    assert record.compliance_notes is None
