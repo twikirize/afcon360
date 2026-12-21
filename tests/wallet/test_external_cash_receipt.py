@@ -292,3 +292,26 @@ def test_wallet_cash_receipt_api_rejects_forged_collector_id(
     )
     assert response.status_code == 403
     assert response.get_json()["code"] == "collector_mismatch"
+
+
+def test_wallet_cash_receipt_api_rejects_missing_required_fields(
+    app, authenticated_client, monkeypatch
+):
+    from flask_wtf import csrf as csrf_module
+
+    monkeypatch.setattr(csrf_module, "validate_csrf", lambda _token: None)
+    response = authenticated_client.post(
+        "/api/wallet/cash-receipts",
+        json={"invoice_id": "not-used"},
+        headers={"X-CSRF-Token": "test-csrf"},
+    )
+    assert response.status_code == 400
+    body = response.get_json()
+    assert body["code"] == "missing_fields"
+    assert set(body["fields"]) == {
+        "amount",
+        "currency",
+        "collector_id",
+        "collection_point",
+        "timestamp",
+    }
