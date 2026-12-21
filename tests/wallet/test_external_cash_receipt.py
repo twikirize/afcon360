@@ -218,10 +218,16 @@ def test_external_cash_receipt_requires_server_side_events_authorizer(app, test_
         invoice = _create_event_invoice(payer_id)
 
         with pytest.raises(MarketplaceInvoiceError) as raised:
-            _record(invoice, payer_id, authorize=None)
+            MarketplaceInvoiceService.record_external_cash_receipt(
+                invoice_id=invoice.id,
+                amount="50000.00",
+                currency="UGX",
+                collector_user_id=payer_id,
+                collection_point="gate-a",
+                received_at=datetime.now(timezone.utc).isoformat(),
+                authorize_collector=None,
+            )
 
-        # _record supplies a test authorizer by default; exercise the absent
-        # callback explicitly to prove the Wallet service fails closed.
         assert raised.value.code == "cashier_authorization_unavailable"
 
 
