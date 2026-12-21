@@ -250,3 +250,37 @@ def test_wallet_return_url_rejects_external_and_protocol_relative_redirects():
     assert _safe_wallet_return_url("//attacker.example/collect") is None
     assert _safe_wallet_return_url("/%2f%2fattacker.example/collect") is None
     assert _safe_wallet_return_url("/\\\\attacker.example/collect") is None
+
+
+def test_marketplace_web_checkout_closes_partially_refunded_invoice(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = _invoice(
+        test_user,
+        status="partially_refunded",
+        metadata={"cancel_return_url": "/events/wallet/cancel/EVP-PARTIAL-REFUND"},
+    )
+    invoice.outstanding_amount = Decimal("10000.00")
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: pytest.fail("A partially refunded invoice must not be payable again")),
+    )
+
+    response = authenticated_client.get(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/events/wallet/cancel/EVP-PARTIAL-REFUND"
+    )
