@@ -2125,10 +2125,11 @@ def main() -> None:
     # The disposable E2E database has no published event fixtures. Wait for
     # the explicit empty result so the test proves the Events API finished
     # loading instead of passing on the static page heading alone.
-    wait_for_text(
+    wait_for_text_scrolling(
         "No published events matched that search.",
         timeout=30,
         label="native Events discovery completed",
+        max_swipes=6,
     )
     save_screen("09-events")
     mark_stage("events_screen")
