@@ -955,8 +955,10 @@ def register(identifier):
                     return jsonify({'success': False, 'error': f"Failed to register yourself: {primary_err}"}), 400
                 primary_ref = primary_reg['registration_ref']
                 registrations_created.append(primary_reg)
-            else:
+            elif existing_primary is not None:
                 primary_ref = existing_primary.registration_ref
+            else:
+                primary_ref = None
 
             # 2. Register additional attendees
             next_group_index = 1 if include_booker and not existing_primary else 0
