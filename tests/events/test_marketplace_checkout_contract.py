@@ -218,3 +218,25 @@ def test_pwa_register_resolves_one_ticket_server_side_and_rejects_ambiguous_tier
     assert single_tier < multiple_tiers < selection_required < paid_classification
     assert 'data["ticket_type_id"] = int(active_tiers[0].id)' in source
     assert "Select a ticket type before registering." in source
+
+
+def test_pwa_group_booker_toggle_is_submitted_and_verified_against_canonical_identity():
+    root = Path(__file__).resolve().parents[2]
+    template = (root / "templates" / "events" / "attendee" / "register.html").read_text()
+    routes = (root / "app" / "events" / "routes.py").read_text()
+
+    assert 'name="include_booker" id="include_booker" value="false"' in template
+    assert "bookerInput.value = bookerIncluded ? 'true' : 'false'" in template
+    assert 'include_booker = str(data.get("include_booker") or "").strip().lower()' in routes
+    assert "get_canonical_identity(current_user)" in routes
+    assert '"booker_identity_mismatch"' in routes
+    assert '"booker_inclusion_mismatch"' in routes
+    assert 'include_booker=include_booker' in routes
+
+
+def test_pwa_free_group_does_not_create_the_booker_when_the_toggle_is_off():
+    root = Path(__file__).resolve().parents[2]
+    routes = (root / "app" / "events" / "routes.py").read_text()
+    assert "if include_booker and not existing_primary:" in routes
+    assert "elif existing_primary is not None:" in routes
+    assert "next_group_index = 1 if include_booker and not existing_primary else 0" in routes
