@@ -284,3 +284,36 @@ def test_marketplace_web_checkout_closes_partially_refunded_invoice(
     assert response.headers["Location"].endswith(
         "/events/wallet/cancel/EVP-PARTIAL-REFUND"
     )
+
+
+def test_marketplace_web_checkout_closes_invoice_while_refund_is_pending(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = _invoice(
+        test_user,
+        status="refund_pending",
+        metadata={"cancel_return_url": "/events/wallet/cancel/EVP-REFUND-PENDING"},
+    )
+    invoice.outstanding_amount = Decimal("10000.00")
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: pytest.fail("A refund-pending invoice must not be collected again")),
+    )
+
+    response = authenticated_client.get(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/events/wallet/cancel/EVP-REFUND-PENDING"
+    )
