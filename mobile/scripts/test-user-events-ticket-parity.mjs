@@ -102,7 +102,9 @@ const checks = [
   ["Native client exposes on-demand access-pass and cancellation requests",
     client.includes("/access-pass") && client.includes("/cancel")],
   ["Offline ticket history strips legacy QR credentials before persistence",
-    offline.includes('qr_code: ""')],
+    offline.includes("const { qr_code: _legacyQr, ...safeItem } = item") &&
+      offline.includes("return safeItem as typeof item") &&
+      !offline.includes('qr_code: ""')],
   ["UI requests QR only on demand and refuses offline/stale credentials",
     screen.includes("eventClient.getAccessPass(registrationReference)") &&
       screen.includes("!registrationsLive || isOffline") &&
