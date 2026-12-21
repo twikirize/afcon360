@@ -1107,7 +1107,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             label={busy
               ? groupRegistrationMode === "third_party" ? "Registering attendee…" : "Registering group…"
               : groupRegistrationMode === "third_party" ? "Confirm guest registration" : "Confirm group registration"}
-            disabled={busy || groupAttendees.length < 1 ||
+            disabled={busy || !groupBookingId || groupAttendees.length < 1 ||
               (groupRegistrationMode === "third_party" && groupAttendees.length !== 1) ||
               groupAttendees.some(item => !item.name.trim() || !item.email.trim())}
             onPress={() => void submitGroupRegistration()}
