@@ -369,6 +369,7 @@ def confirm_bulk(identifier):
                     EventMarketplaceCheckoutError,
                     EventMarketplaceCheckoutService,
                 )
+                from app.events.constants import MAX_BULK_GROUP_SIZE
                 try:
                     purchase = EventMarketplaceCheckoutService.create_paid_purchase(
                         current_user,
@@ -378,6 +379,7 @@ def confirm_bulk(identifier):
                         include_booker=False,
                         request_key=group_booking_id,
                         group_label=group_label,
+                        max_attendees=MAX_BULK_GROUP_SIZE,
                     )
                 except EventMarketplaceCheckoutError as exc:
                     return jsonify({
@@ -439,6 +441,7 @@ def confirm_bulk(identifier):
                     EventMarketplaceCheckoutError,
                     EventMarketplaceCheckoutService,
                 )
+                from app.events.constants import MAX_BULK_GROUP_SIZE
                 try:
                     purchase = EventMarketplaceCheckoutService.create_paid_purchase(
                         current_user,
@@ -448,6 +451,7 @@ def confirm_bulk(identifier):
                         include_booker=False,
                         request_key=group_booking_id,
                         group_label=group_label,
+                        max_attendees=MAX_BULK_GROUP_SIZE,
                     )
                 except EventMarketplaceCheckoutError as exc:
                     return jsonify({
