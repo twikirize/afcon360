@@ -1965,7 +1965,7 @@ def marketplace_invoice_checkout(invoice_id):
         cancel_url = _safe_wallet_return_url(metadata.get("cancel_return_url"))
         if invoice.status == "paid" and invoice.outstanding_amount <= Decimal("0"):
             return redirect(success_url or url_for("wallet.wallet_dashboard"))
-        if invoice.status in {"cancelled", "failed", "refunded", "partially_refunded"}:
+        if invoice.status in {"cancelled", "failed", "refunded", "partially_refunded", "refund_pending"}:
             flash("This invoice is no longer payable. Return to the service to review its status.", "warning")
             return redirect(cancel_url or url_for("wallet.wallet_dashboard"))
 
