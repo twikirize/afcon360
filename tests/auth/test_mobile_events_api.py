@@ -242,6 +242,8 @@ def test_native_paid_ticket_purchase_creates_wallet_invoice_without_handling_pin
         return {
             "purchase_reference": "EVP-NATIVE-925",
             "wallet_invoice_id": "wallet-invoice-925",
+            "event_public_id": "event-public-925",
+            "event_name": "Test Event 925",
             "checkout_url": "/wallet/marketplace/invoices/wallet-invoice-925/checkout",
             "amount": "25000.00",
             "currency": "UGX",
