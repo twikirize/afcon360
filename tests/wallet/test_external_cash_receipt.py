@@ -264,6 +264,25 @@ def test_wallet_cash_receipt_api_requires_session_identity_and_events_authorizer
     assert body["data"]["receipt_number"].startswith("PWR-")
 
 
+def test_external_cash_receipt_can_fulfil_unselected_wallet_invoice_without_changing_method(
+    app, test_user
+):
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        invoice = _create_event_invoice(payer_id)
+        invoice.payment_method = "unselected"
+        db.session.commit()
+
+        result = _record(invoice, payer_id)
+
+        stored = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert result["status"] == "cash_received"
+        assert stored.status == "cash_received"
+        assert stored.payment_method == "unselected"
+        assert stored.transaction_id is None
+        assert stored.receipt_metadata["collection_channel"] == "external_cash_to_host"
+
+
 def test_wallet_cash_receipt_api_rejects_forged_collector_id(
     app, authenticated_client, test_user, monkeypatch
 ):
