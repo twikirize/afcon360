@@ -181,7 +181,8 @@ def test_pwa_attendee_dashboard_lists_payer_owned_guest_invoices_for_recovery():
     assert 'reg_dict["is_purchase_owner"] = bool(' in service
     assert 'reg_dict["purchase_reference"] =' in service
     assert 'def marketplace_payment_resume(purchase_reference):' in route
-    assert 'url_for("wallet.marketplace_invoice_checkout"' in route
+    assert '"wallet.marketplace_invoice_checkout"' in route
+    assert 'purchase["wallet_invoice_id"]' in route
     assert "reg.status == 'pending_payment'" in template
     assert "reg.is_purchase_owner" in template
     assert "events.marketplace_payment_resume" in template
