@@ -399,7 +399,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     );
   };
 
-  const beginGroupRegistration = (ticket: NativeEventTicketType) => {
+  const beginGroupRegistration = async (ticket: NativeEventTicketType) => {
     if (!user?.public_id) {
       router.push("/login" as never);
       return;
@@ -408,10 +408,27 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupRegistrationMode("group");
     setGroupTicket(ticket);
     setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
-    setGroupBookingId(Crypto.randomUUID());
+    try {
+      let requestKey = Crypto.randomUUID();
+      if (Number(ticket.price) > 0 && selectedEvent) {
+        const storageKey = await paidPurchaseRequestStoreKey(
+          user.public_id,
+          selectedEvent.public_id,
+          ticket.name
+        );
+        requestKey = await SecureStore.getItemAsync(storageKey) || requestKey;
+        await SecureStore.setItemAsync(storageKey, requestKey);
+      }
+      if (activeOwnerRef.current !== user.public_id) return;
+      setGroupBookingId(requestKey);
+    } catch {
+      setGroupTicket(null);
+      setGroupAttendees([]);
+      setError("Wallet could not safely prepare this purchase request. Try again.");
+    }
   };
 
-  const beginThirdPartyRegistration = (ticket: NativeEventTicketType) => {
+  const beginThirdPartyRegistration = async (ticket: NativeEventTicketType) => {
     if (!user?.public_id) {
       router.push("/login" as never);
       return;
@@ -420,7 +437,24 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupRegistrationMode("third_party");
     setGroupTicket(ticket);
     setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
-    setGroupBookingId(Crypto.randomUUID());
+    try {
+      let requestKey = Crypto.randomUUID();
+      if (Number(ticket.price) > 0 && selectedEvent) {
+        const storageKey = await paidPurchaseRequestStoreKey(
+          user.public_id,
+          selectedEvent.public_id,
+          ticket.name
+        );
+        requestKey = await SecureStore.getItemAsync(storageKey) || requestKey;
+        await SecureStore.setItemAsync(storageKey, requestKey);
+      }
+      if (activeOwnerRef.current !== user.public_id) return;
+      setGroupBookingId(requestKey);
+    } catch {
+      setGroupTicket(null);
+      setGroupAttendees([]);
+      setError("Wallet could not safely prepare this purchase request. Try again.");
+    }
   };
 
   const updateGroupAttendee = (
@@ -932,8 +966,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 {canRegister ? (
                   <>
                     <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
-                    <ActionButton label="Register someone else" disabled={busy || Boolean(groupTicket)} onPress={() => beginThirdPartyRegistration(ticket)} />
-                    <ActionButton label="Register a group" disabled={busy || Boolean(groupTicket)} onPress={() => beginGroupRegistration(ticket)} />
+                    <ActionButton label="Register someone else" disabled={busy || Boolean(groupTicket)} onPress={() => void beginThirdPartyRegistration(ticket)} />
+                    <ActionButton label="Register a group" disabled={busy || Boolean(groupTicket)} onPress={() => void beginGroupRegistration(ticket)} />
                   </>
                 ) : !isFree && ticket.is_available_now && selectedEvent.registration.state === "open" ? (
                   <ActionButton
