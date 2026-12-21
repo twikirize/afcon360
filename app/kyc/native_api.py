@@ -51,6 +51,17 @@ def _record_status(record):
     return str(getattr(value, "value", value)).lower()
 
 
+def _safe_masked_id_number(record):
+    value = str(getattr(record, "id_number_masked", None) or "").strip()
+    if not value:
+        return None
+    if "*" in value or "•" in value:
+        return value
+    if len(value) > 4:
+        return value[:2] + ("*" * (len(value) - 4)) + value[-2:]
+    return "*" * len(value)
+
+
 def _record_media_scope(record):
     scope = getattr(record, "scope", None)
     if not isinstance(scope, dict):
@@ -200,7 +211,7 @@ def _serialize_record(record, user, media_items):
     return {
         "record_type": getattr(record, "record_type", None),
         "id_type": getattr(record, "id_type", None),
-        "id_number_masked": getattr(record, "id_number_masked", None),
+        "id_number_masked": _safe_masked_id_number(record),
         "status": _record_status(record),
         "created_at": _iso(getattr(record, "created_at", None)),
         "updated_at": _iso(getattr(record, "updated_at", None)),
@@ -338,6 +349,15 @@ def _record_conflict(records, id_type):
         if str(getattr(record, "id_type", "") or "").strip().lower() != id_type:
             continue
         status = _record_status(record)
+        replacement = get_individual_reupload_request(
+            getattr(record, "compliance_notes", None)
+        )
+        if replacement and replacement.get("document_key") in {"document", "selfie"}:
+            return (
+                "kyc_replacement_required",
+                "Compliance requested a replacement. Use the replacement action shown on this record.",
+                409,
+            )
         if status in _VERIFIED_REVIEW_STATUSES:
             return (
                 "kyc_already_verified",
@@ -348,15 +368,6 @@ def _record_conflict(records, id_type):
             return (
                 "kyc_already_under_review",
                 "A submission for this document type is already under review.",
-                409,
-            )
-        replacement = get_individual_reupload_request(
-            getattr(record, "compliance_notes", None)
-        )
-        if replacement and replacement.get("document_key") in {"document", "selfie"}:
-            return (
-                "kyc_replacement_required",
-                "Compliance requested a replacement. Use the replacement action shown on this record.",
                 409,
             )
     return None
@@ -418,6 +429,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
         user = _native_user()
         uploaded_media = []
         created_media = []
+        kyc_committed = False
         try:
             id_type = str(request.form.get("id_type") or "").strip().lower()
             if not id_type or id_type not in _accepted_document_types():
@@ -515,6 +527,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
                 user_agent=request.headers.get("User-Agent"),
                 scope=scope,
             )
+            kyc_committed = True
             data = _serialize_record(record, user, uploaded_media)
             response = Response(
                 current_app.json.dumps({"success": True, "data": data}),
@@ -525,7 +538,8 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             return response
         except ValueError:
             db.session.rollback()
-            _cleanup_new_media(created_media, user)
+            if not kyc_committed:
+                _cleanup_new_media(created_media, user)
             return error_response(
                 "kyc_upload_rejected",
                 "The uploaded file could not be accepted. Check its type, size, and image quality.",
@@ -533,7 +547,8 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             )
         except Exception:
             db.session.rollback()
-            _cleanup_new_media(created_media, user)
+            if not kyc_committed:
+                _cleanup_new_media(created_media, user)
             logger.exception(
                 "Native KYC submission failed for account %s",
                 getattr(user, "public_id", "unknown"),
@@ -559,6 +574,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
         user = _native_user()
         uploaded_media = None
         created_media = False
+        replacement_committed = False
         audit_id = None
         token = str(request.form.get("replacement_token") or "").strip()
         try:
@@ -633,15 +649,19 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             record.compliance_reviewed_by = None
             record.rejection_reason = None
             db.session.commit()
-            ForensicAuditService.log_completion(
-                audit_id=audit_id,
-                status="completed",
-                result_details={
-                    "record_id": record.id,
-                    "document_key": document_key,
-                    "media_id": uploaded_media.public_id,
-                },
-            )
+            replacement_committed = True
+            try:
+                ForensicAuditService.log_completion(
+                    audit_id=audit_id,
+                    status="completed",
+                    result_details={
+                        "record_id": record.id,
+                        "document_key": document_key,
+                        "media_id": uploaded_media.public_id,
+                    },
+                )
+            except Exception:
+                logger.exception("Native KYC replacement completion audit failed")
             media_items = _get_owned_private_media(user)
             data = _serialize_record(record, user, media_items)
             response = Response(
@@ -653,7 +673,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             return response
         except ValueError:
             db.session.rollback()
-            if uploaded_media is not None and created_media:
+            if not replacement_committed and uploaded_media is not None and created_media:
                 _cleanup_new_media([uploaded_media], user)
             return error_response(
                 "kyc_replacement_invalid",
@@ -662,9 +682,9 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             )
         except Exception:
             db.session.rollback()
-            if uploaded_media is not None and created_media:
+            if not replacement_committed and uploaded_media is not None and created_media:
                 _cleanup_new_media([uploaded_media], user)
-            if audit_id:
+            if audit_id and not replacement_committed:
                 try:
                     ForensicAuditService.log_completion(
                         audit_id=audit_id,
