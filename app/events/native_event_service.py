@@ -213,7 +213,6 @@ class NativeEventService:
         include_booker=None,
     ):
         """Create a free Events entitlement without invoking any payment service."""
-        import re
         import uuid
         from app.events.models import Event, EventRegistration
         from app.events.constants import EventStatus, BookingType, MAX_INLINE_GROUP_SIZE
@@ -251,13 +250,23 @@ class NativeEventService:
             identity = get_canonical_identity(user)
         except Exception:
             identity = None
+        def valid_email(value):
+            value = str(value or "").strip().lower()
+            if not value or len(value) > 255 or any(character.isspace() for character in value):
+                return False
+            local_part, separator, domain = value.partition("@")
+            return bool(
+                separator and local_part and domain and
+                "@" not in domain and "." in domain and
+                not domain.startswith(".") and not domain.endswith(".")
+            )
         booker_email = str(getattr(identity, "email", None) or getattr(user, "email", "") or "").strip().lower()
         booker_name = str(
             getattr(identity, "full_name", None)
             or getattr(user, "username", None)
             or booker_email
         ).strip()
-        if not booker_email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", booker_email):
+        if not valid_email(booker_email):
             raise NativeEventError("booker_identity_unavailable", "Your account email must be verified before registering.", 409)
         if not booker_name or len(booker_name) > 255:
             raise NativeEventError("booker_identity_unavailable", "Your attendee name could not be verified.", 409)
@@ -275,7 +284,7 @@ class NativeEventService:
             id_number = str(attendee.get("id_number") or "").strip()
             if not name or len(name) > 255 or not email:
                 raise NativeEventError("group_attendee_details_required", f"Attendee {index} must include a name and email address.", 400)
-            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            if not valid_email(email):
                 raise NativeEventError("group_attendee_email_invalid", f"Attendee {index} email address is invalid.", 400)
             if len(email) > 255 or len(phone) > 50 or len(nationality) > 64 or len(id_type) > 30 or len(id_number) > 100:
                 raise NativeEventError("group_attendee_details_invalid", f"Attendee {index} details exceed the allowed length.", 400)
@@ -508,7 +517,7 @@ class NativeEventService:
             raise
         except Exception as exc:
             db.session.rollback()
-            logger.exception("Native free Event group registration failed for user %s", getattr(user, "public_id", "unknown"))
+            current_app.logger.exception("Native free Event group registration failed for user %s", getattr(user, "public_id", "unknown"))
             raise NativeEventError(
                 "event_registration_unavailable",
                 "AFCON360 could not complete this free registration. Check your ticket history before retrying.",
