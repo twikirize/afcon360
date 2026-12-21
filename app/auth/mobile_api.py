@@ -3103,6 +3103,7 @@ def mobile_event_purchase_ticket(event_public_id):
                 "amount": purchase["amount"],
                 "currency": purchase["currency"],
                 "payment_status": purchase["payment_status"],
+                "booker_already_registered": purchase["booker_already_registered"],
                 "status": "pending_payment",
                 "payment_owner": "wallet",
                 "wallet_invoice_endpoint": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}",
