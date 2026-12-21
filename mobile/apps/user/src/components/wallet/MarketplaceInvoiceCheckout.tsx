@@ -22,6 +22,7 @@ type Props = {
   purchaseReference: string;
   eventName: string;
   ticketName: string;
+  bookerAlreadyRegistered?: boolean;
   onConfirmed: () => Promise<void>;
   onClose: () => void;
 };
@@ -31,6 +32,7 @@ export function MarketplaceInvoiceCheckout({
   purchaseReference,
   eventName,
   ticketName,
+  bookerAlreadyRegistered = false,
   onConfirmed,
   onClose,
 }: Props) {
@@ -214,6 +216,11 @@ export function MarketplaceInvoiceCheckout({
       <Text style={{ color: colors.text.muted, fontSize: 12 }}>
         Event purchase reference: {purchaseReference}
       </Text>
+      {bookerAlreadyRegistered ? (
+        <Text style={{ color: colors.brand.green, lineHeight: 18 }}>
+          Your own ticket is already registered. This Wallet invoice covers only the additional guest tickets.
+        </Text>
+      ) : null}
       {loading ? (
         <ActivityIndicator color={colors.brand.green} />
       ) : !invoice ? (
