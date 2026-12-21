@@ -40,7 +40,7 @@ const checks = [
   ["My Events cache strips legacy ticket QR payloads before saving offline history",
   (() => {
     const repository = read("apps/user/src/offline/repositories.ts");
-    return repository.includes("const { qr_code: _legacyQr, ...safeItem } = item") &&
+    return /const \{ qr_code: _legacyQr, \.\.\.safeItem \} = item(?: as typeof item & \{ qr_code\?: string \})?;/.test(repository) &&
       repository.includes("return safeItem") &&
       !repository.includes("qr_code: item.qr_code");
   })()],
