@@ -414,3 +414,34 @@ def test_native_kyc_resolves_legacy_bare_media_id_with_owner_binding():
         "kyc/other-user/raw/legacy.pdf",
     )
     assert _record_references_media(record, "document", foreign_media) is False
+
+
+
+def test_native_kyc_rejection_reason_is_user_visible_only_for_rejected_records():
+    from app.kyc.native_api import _user_visible_rejection_reason
+
+    rejected = _record(
+        user_id=101,
+        status="rejected",
+        rejection_reason="Please upload a clearer scan.",
+    )
+    pending = _record(
+        user_id=101,
+        status="pending",
+        rejection_reason="Stale prior reviewer comment.",
+    )
+
+    assert _user_visible_rejection_reason(rejected) == "Please upload a clearer scan."
+    assert _user_visible_rejection_reason(pending) is None
+
+
+def test_native_kyc_selfie_requirement_obeys_owner_configuration(monkeypatch):
+    from app.kyc import native_api
+
+    monkeypatch.setattr(
+        native_api,
+        "_kyc_settings",
+        lambda: {"kyc_require_selfie": False},
+    )
+
+    assert native_api._selfie_required() is False
