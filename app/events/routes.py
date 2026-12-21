@@ -844,26 +844,86 @@ def register(identifier):
         
         group_label = data.get('group_label', '').strip() or None
 
-        # Server-side group size cap (Phase 4.1)
+        # Normalize the group request once so the booker is either included
+        # exactly once or excluded. The payer's identity always comes from the
+        # canonical profile, never from a client-supplied attendee row.
+        group_attendees = []
+        include_booker = False
+        existing_primary = None
         if booking_type == BookingType.GROUP.value:
             import json
-            group_attendees_data = data.get('group_attendees_data', '[]')
+            raw_group_attendees = data.get("group_attendees_data", "[]")
             try:
-                group_attendees = json.loads(group_attendees_data)
-            except Exception:
-                group_attendees = []
-            
-            # Count total attendees (including booker if attending)
-            total_attendees = 0
+                group_attendees = (
+                    json.loads(raw_group_attendees)
+                    if isinstance(raw_group_attendees, str)
+                    else raw_group_attendees
+                )
+            except (TypeError, ValueError):
+                return jsonify({
+                    "success": False,
+                    "code": "invalid_group_attendees",
+                    "error": "Group attendee details are invalid.",
+                }), 400
+            if not isinstance(group_attendees, list) or not group_attendees:
+                return jsonify({
+                    "success": False,
+                    "code": "attendees_required",
+                    "error": "Add at least one guest to create a group booking.",
+                }), 400
+            if any(not isinstance(item, dict) for item in group_attendees):
+                return jsonify({
+                    "success": False,
+                    "code": "invalid_group_attendee",
+                    "error": "Every group attendee must be a valid object.",
+                }), 400
+
+            include_booker = str(data.get("include_booker") or "").strip().lower() in {
+                "1", "true", "yes", "on"
+            }
+            from app.profile.services.canonical_identity import get_canonical_identity
+            canonical_identity = get_canonical_identity(current_user)
+            payer_email = str(
+                canonical_identity.email or current_user.email or ""
+            ).strip().lower()
+            payer_rows = [
+                item for item in group_attendees
+                if str(item.get("email") or "").strip().lower() == payer_email
+            ]
+            if include_booker:
+                if len(payer_rows) != 1:
+                    return jsonify({
+                        "success": False,
+                        "code": "booker_identity_mismatch",
+                        "error": "The included booker must match the signed-in account email.",
+                    }), 400
+                # EventMarketplaceCheckoutService creates this registration
+                # from the canonical identity; it must not be duplicated as a
+                # guest row supplied by the browser.
+                group_attendees = [
+                    item for item in group_attendees
+                    if str(item.get("email") or "").strip().lower() != payer_email
+                ]
+            elif payer_rows:
+                return jsonify({
+                    "success": False,
+                    "code": "booker_inclusion_mismatch",
+                    "error": "Use the Include myself option to add the signed-in payer to this group.",
+                }), 400
+
             existing_primary = EventRegistration.query.filter_by(
                 event_id=event_model.id,
-                user_id=current_user.id
+                user_id=current_user.id,
             ).first()
-            if not existing_primary:  # Booker attending
-                total_attendees = 1 + len(group_attendees)
-            else:
-                total_attendees = len(group_attendees)
-            
+            total_attendees = len(group_attendees) + (
+                1 if include_booker and existing_primary is None else 0
+            )
+            if total_attendees < 1:
+                return jsonify({
+                    "success": False,
+                    "code": "attendees_required",
+                    "error": "Add at least one attendee to this group booking.",
+                }), 400
             if total_attendees > MAX_INLINE_GROUP_SIZE:
                 return jsonify({
                     'success': False,
@@ -872,15 +932,6 @@ def register(identifier):
                 }), 400
 
         if booking_type == BookingType.GROUP.value and not selected_ticket_is_paid:
-            import json
-            from app.events.models import EventRegistration
-
-            group_attendees_data = data.get('group_attendees_data', '[]')
-            try:
-                group_attendees = json.loads(group_attendees_data)
-            except Exception:
-                group_attendees = []
-
             registrations_created = []
             errors = []
             
@@ -891,8 +942,8 @@ def register(identifier):
             ).first()
             
             primary_ref = None
-            if not existing_primary:
-                # Register the primary registrant (yourself)
+            if include_booker and not existing_primary:
+                # Register the primary registrant only when the payer opted in.
                 primary_reg, primary_qr, primary_err = EventService.register_for_event(
                     identifier, current_user.id, data,
                     booking_type=BookingType.GROUP.value,
@@ -908,7 +959,8 @@ def register(identifier):
                 primary_ref = existing_primary.registration_ref
 
             # 2. Register additional attendees
-            for idx, attendee in enumerate(group_attendees, start=1):
+            next_group_index = 1 if include_booker and not existing_primary else 0
+            for idx, attendee in enumerate(group_attendees, start=next_group_index):
                 attendee_email = attendee.get('email', '').strip().lower()
                 attendee_name = attendee.get('name', '').strip()
                 attendee_phone = attendee.get('phone', '').strip()
@@ -1007,25 +1059,17 @@ def register(identifier):
         
         # Paid group attendees create one Events obligation and one Wallet invoice.
         if booking_type == BookingType.GROUP.value and selected_ticket_is_paid:
-            import json
             from app.events.marketplace_checkout_service import (
                 EventMarketplaceCheckoutError,
                 EventMarketplaceCheckoutService,
             )
-            raw_attendees = data.get('group_attendees_data', '[]')
-            try:
-                group_attendees = json.loads(raw_attendees) if isinstance(raw_attendees, str) else raw_attendees
-            except (TypeError, ValueError):
-                return jsonify({'success': False, 'error': 'Group attendee details are invalid.'}), 400
-            if not isinstance(group_attendees, list) or not group_attendees:
-                return jsonify({'success': False, 'error': 'Add at least one guest to create this group purchase.'}), 400
             try:
                 purchase = EventMarketplaceCheckoutService.create_paid_purchase(
                     current_user,
                     event_public_id=event_model.public_id,
                     ticket_type_id=data['ticket_type_id'],
                     attendees=group_attendees,
-                    include_booker=True,
+                    include_booker=include_booker,
                     request_key=group_booking_id or data.get('group_booking_id') or data.get('idempotency_key'),
                     group_label=group_label,
                 )
