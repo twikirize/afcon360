@@ -15,7 +15,7 @@ from flask import Blueprint, request, jsonify, current_app
 from flask_login import login_required, current_user
 
 # SECURITY: Rate limiting for financial endpoints
-from app.extensions import limiter
+from app.extensions import db, limiter
 
 from app.wallet.services.wallet_service import WalletService
 from app.wallet.services.currency_service import CurrencyService
@@ -121,6 +121,125 @@ def validate_csrf_token(f):
         return f(*args, **kwargs)
     return decorated_function
 
+
+
+
+# ---------------------------------------------------------------------------
+# External host cash receipts (Events)
+# ---------------------------------------------------------------------------
+
+@wallet_api_bp.route('/cash-receipts', methods=['POST'])
+@login_required
+@validate_csrf_token
+@limiter.limit("10 per minute")
+def record_external_cash_receipt():
+    """Record physical cash received by an authorized event cashier.
+
+    The collector must be the authenticated session user. Events registers the
+    server-side authorization callback in app.extensions; without it this
+    endpoint fails closed. Wallet never trusts a client-supplied collector or
+    collection-point identifier as proof of authorization.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({
+            "success": False,
+            "code": "invalid_payload",
+            "message": "A JSON cash receipt payload is required.",
+        }), 400
+
+    required_fields = (
+        "invoice_id",
+        "amount",
+        "currency",
+        "collector_id",
+        "collection_point",
+        "timestamp",
+    )
+    missing = [
+        field for field in required_fields
+        if data.get(field) is None or str(data.get(field)).strip() == ""
+    ]
+    if missing:
+        return jsonify({
+            "success": False,
+            "code": "missing_fields",
+            "message": "Required receipt fields are missing.",
+            "fields": missing,
+        }), 400
+
+    raw_collector_id = data.get("collector_id")
+    try:
+        collector_id = int(raw_collector_id)
+    except (TypeError, ValueError):
+        return jsonify({
+            "success": False,
+            "code": "invalid_collector",
+            "message": "A valid authenticated cashier is required.",
+        }), 400
+    if isinstance(raw_collector_id, bool) or collector_id <= 0:
+        return jsonify({
+            "success": False,
+            "code": "invalid_collector",
+            "message": "A valid authenticated cashier is required.",
+        }), 400
+    if collector_id != int(current_user.id):
+        return jsonify({
+            "success": False,
+            "code": "collector_mismatch",
+            "message": "The collector must match the authenticated user.",
+        }), 403
+
+    authorizer = current_app.extensions.get("pamoja_cash_receipt_authorizer")
+    try:
+        result = MarketplaceInvoiceService.record_external_cash_receipt(
+            invoice_id=data.get("invoice_id"),
+            amount=data.get("amount"),
+            currency=data.get("currency"),
+            collector_user_id=collector_id,
+            collection_point=data.get("collection_point"),
+            received_at=data.get("timestamp"),
+            receipt_number=data.get("receipt_number"),
+            authorize_collector=authorizer,
+        )
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        return response, 200 if result.get("already_processed") else 201
+    except MarketplaceInvoiceError as exc:
+        db.session.rollback()
+        status_by_code = {
+            "invoice_not_found": 404,
+            "collector_unauthorized": 403,
+            "cashier_authorization_unavailable": 503,
+            "cash_receipt_event_failed": 503,
+            "duplicate_receipt": 409,
+            "receipt_number_conflict": 409,
+            "amount_mismatch": 409,
+            "invoice_not_eligible": 409,
+            "cash_method_required": 409,
+            "invalid_invoice_service": 409,
+            "currency_mismatch": 409,
+            "invalid_amount": 400,
+            "invalid_currency": 400,
+            "invalid_timestamp": 400,
+            "invalid_collection_point": 400,
+            "invalid_receipt_number": 400,
+            "invalid_collector": 400,
+        }
+        return jsonify({
+            "success": False,
+            "code": exc.code,
+            "message": exc.message,
+        }), status_by_code.get(exc.code, 400)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("External Events cash receipt failed")
+        return jsonify({
+            "success": False,
+            "code": "cash_receipt_unavailable",
+            "message": "The cash receipt could not be recorded. No ticket should be issued.",
+        }), 503
 
 
 

@@ -25,6 +25,9 @@ on:
       - "app/wallet/services/wallet_service.py"
       - "app/wallet/services/marketplace_invoice_service.py"
       - "app/wallet/models/marketplace_invoice.py"
+      - "app/wallet/api/wallet_api.py"
+      - "app/notifications/events/registry.py"
+      - "tests/wallet/test_external_cash_receipt.py"
       - "app/wallet/routes.py"
       - "templates/wallet/marketplace_invoice_checkout.html"
       - "templates/wallet/pin.html"
@@ -106,6 +109,9 @@ on:
       - "app/wallet/services/wallet_service.py"
       - "app/wallet/services/marketplace_invoice_service.py"
       - "app/wallet/models/marketplace_invoice.py"
+      - "app/wallet/api/wallet_api.py"
+      - "app/notifications/events/registry.py"
+      - "tests/wallet/test_external_cash_receipt.py"
       - "app/wallet/routes.py"
       - "templates/wallet/marketplace_invoice_checkout.html"
       - "templates/wallet/pin.html"
@@ -239,6 +245,9 @@ jobs:
             app/wallet/services/wallet_service.py \
             app/wallet/routes.py \
             app/wallet/services/marketplace_invoice_service.py \
+            app/wallet/models/marketplace_invoice.py \
+            app/wallet/api/wallet_api.py \
+            app/notifications/events/registry.py \
             app/wallet/services/native_withdrawal_service.py \
             app/wallet/models/config.py \
             migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py \
@@ -305,6 +314,7 @@ jobs:
           tests/auth/test_mobile_wallet_marketplace_checkout.py
           tests/wallet/test_marketplace_invoice_allocation_refunds.py
           tests/wallet/test_marketplace_invoice_web_checkout.py
+          tests/wallet/test_external_cash_receipt.py
           tests/auth/test_native_wallet_withdrawals.py
           tests/auth/test_mobile_events_api.py
           tests/auth/test_mobile_accommodation_api.py
@@ -399,6 +409,9 @@ jobs:
             app/auth/routes.py \
             app/auth/mobile_web_handoff.py \
             app/wallet/services/marketplace_invoice_service.py \
+            app/wallet/models/marketplace_invoice.py \
+            app/wallet/api/wallet_api.py \
+            app/notifications/events/registry.py \
             app/auth/mobile_tokens.py \
             app/auth/otp_service.py \
             app/auth/services.py \
