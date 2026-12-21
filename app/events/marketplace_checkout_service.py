@@ -169,7 +169,7 @@ class EventMarketplaceCheckoutService:
                 raise EventMarketplaceCheckoutError("event_not_found", "This published event is no longer available.", 404)
             ticket = TicketType.query.filter_by(
                 id=int(ticket_type_id), event_id=event.id, is_active=True,
-            ).first()
+            ).with_for_update().first()
             if ticket is None:
                 raise EventMarketplaceCheckoutError("ticket_type_unavailable", "The selected ticket type is no longer available.", 409)
             gate = EventService._registration_gate_error(event, ticket.id)
