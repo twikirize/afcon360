@@ -115,3 +115,24 @@ def test_pending_paid_ticket_confirmation_page_does_not_issue_qr_credentials():
     gate = source.index('if registration.status != "confirmed" or registration.payment_status not in {"free", "paid"}:')
     qr = source.index("qr_code = EventService._generate_qr_code", gate)
     assert gate < qr
+
+
+def test_paid_purchase_replays_invoice_before_applying_existing_booker_deduplication():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
+    fingerprint = source.index("fingerprint = _digest(fingerprint_payload)")
+    invoice_lookup = source.index("existing_invoice = MarketplaceInvoiceService.find_invoice")
+    booker_deduplication = source.index("existing_booker_registration = EventRegistration.query.filter_by")
+    assert fingerprint < invoice_lookup < booker_deduplication
+    assert 'expected_count = int(' in source
+    assert 'metadata.get("attendee_count")' in source
+    assert 'existing_booker_registration.status == "pending_payment"' in source
+    assert 'rows = [row for row in rows if row["kind"] != "booker"]' in source
+
+
+def test_native_purchase_response_includes_only_the_confirmed_booker_identity():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "native_event_service.py").read_text()
+    assert '"is_booker": bool(' in source
+    assert "registration.booked_by_user_id" in source
+    assert "registration.user_id" in source
