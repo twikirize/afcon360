@@ -442,8 +442,8 @@ class NativeEventService:
                     "booking_type": BookingType.THIRD_PARTY.value,
                 })
 
-            if len(attendees_to_create) > MAX_INLINE_GROUP_SIZE + 1:
-                raise NativeEventError("group_too_large", "A booking can include up to 25 attendees.", 400)
+            if len(attendees_to_create) > MAX_INLINE_GROUP_SIZE:
+                raise NativeEventError("group_too_large", f"A booking can include up to {MAX_INLINE_GROUP_SIZE} total attendees.", 400)
 
             from app.events.inventory import decrement_capacity, ReservationInventoryError
             try:
