@@ -942,6 +942,8 @@ def _fake_events_wallet_invoice_purchase(already_processed=False):
     return {
         "purchase_reference": "EVP-NATIVE-9801",
         "wallet_invoice_id": "wallet-invoice-9801",
+        "event_public_id": "EVT-PUBLIC-71",
+        "event_name": "Native Event 71",
         "checkout_url": "/wallet/marketplace/invoices/wallet-invoice-9801/checkout",
         "amount": "50000.00",
         "currency": "UGX",
