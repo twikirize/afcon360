@@ -451,3 +451,28 @@ def test_payer_recovery_rejects_refund_pending_invoices():
     assert '"refund_pending"' in method
     assert '"partially_refunded"' in method
     assert '"purchase_closed"' in method
+
+
+def test_wallet_confirmed_full_refund_revokes_paid_event_rows():
+    from types import SimpleNamespace
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    pending = SimpleNamespace(status="pending_payment", payment_status="pending", notes=None)
+    expired = SimpleNamespace(status="expired", payment_status="expired", notes="Expired by checkout reaper.")
+    confirmed = SimpleNamespace(status="confirmed", payment_status="paid", notes="Wallet invoice paid.")
+    cancelled = SimpleNamespace(status="cancelled", payment_status="pending", notes=None)
+
+    EventMarketplaceCheckoutService._mark_registrations_refunded(
+        [pending, expired, confirmed, cancelled],
+        "Wallet confirmed a full refund.",
+    )
+
+    assert pending.status == "cancelled"
+    assert pending.payment_status == "refunded"
+    assert expired.status == "expired"
+    assert expired.payment_status == "refunded"
+    assert confirmed.status == "cancelled"
+    assert confirmed.payment_status == "refunded"
+    assert cancelled.status == "cancelled"
+    assert cancelled.payment_status == "refunded"
+    assert all("Wallet confirmed a full refund." in row.notes for row in [pending, expired, confirmed, cancelled])
