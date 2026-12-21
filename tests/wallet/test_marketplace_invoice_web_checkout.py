@@ -286,7 +286,7 @@ def test_marketplace_web_checkout_closes_partially_refunded_invoice(
     )
 
 
-def test_marketplace_web_checkout_closes_invoice_while_refund_is_pending(
+def test_marketplace_web_checkout_routes_refund_pending_invoice_to_service_verification(
     authenticated_client, test_user, monkeypatch
 ):
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
@@ -294,7 +294,10 @@ def test_marketplace_web_checkout_closes_invoice_while_refund_is_pending(
     invoice = _invoice(
         test_user,
         status="refund_pending",
-        metadata={"cancel_return_url": "/events/wallet/cancel/EVP-REFUND-PENDING"},
+        metadata={
+            "success_return_url": "/events/wallet/return/EVP-REFUND-PENDING",
+            "cancel_return_url": "/events/wallet/cancel/EVP-REFUND-PENDING",
+        },
     )
     invoice.outstanding_amount = Decimal("10000.00")
     monkeypatch.setattr(
@@ -315,5 +318,8 @@ def test_marketplace_web_checkout_closes_invoice_while_refund_is_pending(
 
     assert response.status_code == 302
     assert response.headers["Location"].endswith(
-        "/events/wallet/cancel/EVP-REFUND-PENDING"
+        "/events/wallet/return/EVP-REFUND-PENDING"
     )
+    with authenticated_client.session_transaction() as session:
+        flashes = session.get("_flashes", [])
+    assert any("Do not pay again" in message for _category, message in flashes)
