@@ -447,7 +447,8 @@ The Wallet-owned `MarketplaceInvoiceService` and invoice/attempt/allocation mode
 - Mobile Money, card and other provider methods remain unavailable for Event invoice collection until Wallet implements and verifies provider initiation, callbacks, reconciliation and refunds through this invoice lifecycle. A provider configuration flag must not expose an unimplemented method.
 - Transport-specific cash receipt and Transport settlement helpers are not reusable as Event settlement. Wallet must have the correct Events service settlement account configured; otherwise method discovery fails closed.
 - If ticket availability or Event eligibility changes before payment is fulfilled, Events does not issue a ticket. It requests a Wallet refund and cancels pending registrations only after Wallet confirms the refund.
-- Wallet PIN authorization, financial ledger operations and refunds remain Wallet-owned; Events must not duplicate PIN or provider handling.
+- Paid Event invoices do not reserve/decrement ticket inventory while the payer is in Wallet checkout. Their `EVP-` registration rows are not inventory holds, so the legacy two-hour pending-registration reaper must exclude them from direct capacity release. At expiry, Events asks Wallet to cancel a still-unpaid invoice; Wallet refuses while a payment attempt is active or funds have been allocated. A paid invoice instead goes through normal Event fulfilment and, if fulfilment is no longer possible, the Wallet refund path. Events expires pending registration rows only after Wallet reports a terminal unpaid/cancelled outcome.
+- Wallet PIN authorization, financial ledger operations, invoice cancellation and refunds remain Wallet-owned; Events must not duplicate PIN or provider handling.
 
 ### 5.6 Event Routes
 
