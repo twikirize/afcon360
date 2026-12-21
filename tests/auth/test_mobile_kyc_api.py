@@ -80,10 +80,13 @@ def test_native_kyc_history_is_owner_scoped_and_redacts_sensitive_fields(client,
 
     user = SimpleNamespace(id=101, public_id="user-public-101")
     other_user_record = _record(user_id=202)
+    from datetime import datetime, timezone
+
     owned_record = _record(
         user_id=user.id,
         status="in_review",
         compliance_status="clarification_requested",
+        verified_at=datetime.now(timezone.utc),
     )
     _authenticate_native_user(monkeypatch, user)
     monkeypatch.setattr(
@@ -106,6 +109,7 @@ def test_native_kyc_history_is_owner_scoped_and_redacts_sensitive_fields(client,
     assert item["id_number_masked"] == "CM********90"
     assert item["status"] == "in_review"
     assert item["compliance_status"] == "clarification_requested"
+    assert item["verified_at"] is None
     assert "id_number" not in item
     serialized = response.get_data(as_text=True)
     assert "CM1234567890" not in serialized
