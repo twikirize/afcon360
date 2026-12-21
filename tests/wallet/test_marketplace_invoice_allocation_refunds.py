@@ -342,3 +342,164 @@ def test_service_financial_outcome_rejects_an_invoice_from_another_service(monke
         )
 
     assert exc.value.code == "invoice_not_found"
+
+
+def test_cancel_unpaid_marketplace_invoice_is_wallet_owned_and_idempotent(monkeypatch):
+    from types import SimpleNamespace
+    from app.extensions import db
+    from app.wallet.models.marketplace_invoice import MarketplacePaymentAttempt
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        status="pending",
+        amount=Decimal("50000.00"),
+        outstanding_amount=Decimal("50000.00"),
+        cancelled_at=None,
+        receipt_metadata={},
+    )
+    calls = {"commits": 0, "flushes": 0, "queries": 0}
+
+    class NoActiveAttempts:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            calls["queries"] += 1
+            return None
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(MarketplacePaymentAttempt, "query", NoActiveAttempts(), raising=False)
+    monkeypatch.setattr(db.session, "flush", lambda: calls.__setitem__("flushes", calls["flushes"] + 1))
+    monkeypatch.setattr(db.session, "commit", lambda: calls.__setitem__("commits", calls["commits"] + 1))
+
+    result = MarketplaceInvoiceService.cancel_unpaid_invoice(
+        invoice.id,
+        reason="Event purchase expired",
+    )
+
+    assert result == {
+        "invoice_id": str(invoice.id),
+        "status": "cancelled",
+        "already_processed": False,
+    }
+    assert invoice.status == "cancelled"
+    assert invoice.cancelled_at is not None
+    assert invoice.receipt_metadata["cancellation"]["reason"] == "Event purchase expired"
+    assert calls == {"commits": 1, "flushes": 1, "queries": 1}
+
+    # A replay must not mutate the cancelled invoice or create a second audit entry.
+    replay = MarketplaceInvoiceService.cancel_unpaid_invoice(
+        invoice.id,
+        reason="retry",
+    )
+    assert replay["already_processed"] is True
+    assert calls == {"commits": 1, "flushes": 1, "queries": 1}
+
+
+def test_cancel_unpaid_marketplace_invoice_refuses_active_payment_attempt(monkeypatch):
+    from types import SimpleNamespace
+    from app.wallet.models.marketplace_invoice import MarketplacePaymentAttempt
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        status="pending",
+        amount=Decimal("50000.00"),
+        outstanding_amount=Decimal("50000.00"),
+    )
+    active_attempt = SimpleNamespace(status="pending")
+
+    class ActiveAttemptQuery:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return active_attempt
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(MarketplacePaymentAttempt, "query", ActiveAttemptQuery(), raising=False)
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.cancel_unpaid_invoice(
+            invoice.id,
+            reason="Event purchase expired",
+        )
+
+    assert exc.value.code == "invoice_attempt_in_progress"
+    assert invoice.status == "pending"
+
+
+def test_cancel_unpaid_marketplace_invoice_refuses_allocated_funds(monkeypatch):
+    from types import SimpleNamespace
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        status="pending",
+        amount=Decimal("50000.00"),
+        outstanding_amount=Decimal("25000.00"),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.cancel_unpaid_invoice(
+            invoice.id,
+            reason="Event purchase expired",
+        )
+
+    assert exc.value.code == "invoice_funds_already_collected"
+    assert invoice.status == "pending"
+
+
+def test_cancel_unpaid_marketplace_invoice_refuses_non_payable_paid_state(monkeypatch):
+    from types import SimpleNamespace
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        status="paid",
+        amount=Decimal("50000.00"),
+        outstanding_amount=Decimal("0.00"),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.cancel_unpaid_invoice(
+            invoice.id,
+            reason="Event purchase expired",
+        )
+
+    assert exc.value.code == "invoice_not_cancellable"
+    assert invoice.status == "paid"
