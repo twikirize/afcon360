@@ -3,11 +3,18 @@ import pytest
 from types import SimpleNamespace
 import uuid
 
+from sqlalchemy import inspect as sa_inspect
+
+
+def _user_id(user):
+    """Read the ORM identity without refreshing a detached fixture instance."""
+    return sa_inspect(user).identity[0]
+
 
 def _invoice(user, *, status="pending", metadata=None):
     return SimpleNamespace(
         id=uuid.uuid4(),
-        payer_user_id=user.id,
+        payer_user_id=_user_id(user),
         service_code="events",
         service_reference="event-purchase-web-001",
         amount=Decimal("50000.00"),
@@ -36,7 +43,8 @@ def test_marketplace_web_checkout_hides_an_invoice_from_another_payer(
 ):
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
-    invoice = _invoice(SimpleNamespace(id=test_user.id + 100000))
+    user_id = _user_id(test_user)
+    invoice = _invoice(SimpleNamespace(id=user_id + 100000))
     monkeypatch.setattr(
         MarketplaceInvoiceService,
         "get_invoice",
@@ -62,7 +70,7 @@ def test_marketplace_web_checkout_redirects_only_after_wallet_confirms_full_paym
     from app.identity.models.user import User
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
-    user = db.session.get(User, test_user.id)
+    user = db.session.get(User, _user_id(test_user))
     user.transaction_pin_hash = "configured-pin-hash"
     db.session.commit()
 
@@ -198,7 +206,7 @@ def test_marketplace_web_checkout_fails_closed_when_wallet_has_no_supported_meth
 ):
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
-    invoice = _invoice(test_user)
+    invoice = _invoice(SimpleNamespace(id=_user_id(test_user)))
     monkeypatch.setattr(
         MarketplaceInvoiceService,
         "get_invoice",
