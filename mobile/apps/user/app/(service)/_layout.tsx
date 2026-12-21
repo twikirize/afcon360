@@ -37,6 +37,7 @@ export default function UserServiceRoutes() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Protected guard={Boolean(user)} redirectTo="/login">
         <Stack.Screen name="settings" />
+        <Stack.Screen name="verification" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="delete-account" />
         <Stack.Screen name="ride-status/[reference]" />

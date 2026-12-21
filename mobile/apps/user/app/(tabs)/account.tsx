@@ -231,6 +231,20 @@ export default function Account() {
       </AccountMenuSection>
 
       <AccountMenuSection
+        title="Identity & verification"
+        description="Review your account checks and manage identity documents"
+      >
+        <WebsiteMenuRow
+          title="Verification centre"
+          description="Review account checks and manage your submitted identity documents"
+          symbol="✓"
+          onPress={() => router.push("/(service)/verification" as never)}
+          external={false}
+          last
+        />
+      </AccountMenuSection>
+
+      <AccountMenuSection
         title="Personalise your experience"
         description="Appearance and fan interests are separate settings"
       >

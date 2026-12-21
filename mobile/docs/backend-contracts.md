@@ -29,6 +29,14 @@ Native password recovery uses a six-digit code delivered to the account's regist
 
 **MFA contract:** TOTP and backup codes use the canonical Auth verifier. Native SMS sign-in is only offered when the account has a verified E.164 phone number and a real owner-configured SMS provider (Twilio or Africa's Talking) is available. The server sends a one-time, short-lived code and returns the masked destination; it does not fall back to console logging. The native UI may display the SMS challenge, but live provider delivery and end-to-end acceptance remain release tests.
 
+## Native User personal verification boundary
+
+The current bearer-authenticated `GET /api/mobile/v1/auth/me` contract returns `email_verified` and `mfa_enabled`. It does **not** return the user's KYC record history, verification stage, uploaded document metadata, or private document access. The mobile API has no User KYC/document endpoint; the existing KYC routes are Flask-session website routes and must not be called from the native client with browser cookies or guessed CSRF behavior.
+
+The Native User Verification screen therefore displays only the two account checks actually returned by `/auth/me`. Its **Verification centre** action uses the one-time `POST /api/mobile/v1/auth/web-handoff` contract to open the authenticated `/kyc/` website workflow. It does not display inferred KYC status, request private file URLs, or copy identity documents into native storage.
+
+**Not yet native:** identity/KYC submission status, per-document review outcomes, private document previews/downloads, and document replacement uploads. Those require a separate backend API contract with server-derived ownership, masked metadata, canonical private-media handling, short-lived authorized file access, and audit logging. Until that contract is implemented and tested, the website KYC workflow remains the supported path for these operations.
+
 ## Implemented User / Wallet contract
 
 The native Wallet screen calls the canonical Wallet API and does not calculate balances or maintain a separate ledger. The following endpoints are present on `main`:
