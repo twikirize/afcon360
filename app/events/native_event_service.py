@@ -552,6 +552,13 @@ class NativeEventService:
         return {
             "registration_reference": registration.registration_ref,
             "ticket_number": registration.ticket_number,
+            "is_booker": bool(
+                viewer_user_id is not None
+                and registration.booked_by_user_id is not None
+                and int(registration.booked_by_user_id) == int(viewer_user_id)
+                and registration.user_id is not None
+                and int(registration.user_id) == int(viewer_user_id)
+            ),
             "purchase_reference": (
                 str(registration.group_booking_id)
                 if viewer_user_id is not None
