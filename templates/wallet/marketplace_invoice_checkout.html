@@ -1,0 +1,92 @@
+{% extends "wallet/base_wallet.html" %}
+
+{% block title %}Marketplace invoice checkout — AFCON360{% endblock %}
+{% block topbar_title %}Secure invoice checkout{% endblock %}
+
+{% block content %}
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">Complete your payment</h1>
+    <p class="page-subheading">Wallet is the secure checkout for this AFCON360 service. Your payment PIN stays inside Wallet.</p>
+  </div>
+</div>
+
+<div class="col-layout-8-4">
+  <section class="panel">
+    <div class="panel-header">
+      <div class="panel-title"><i class="fas fa-file-invoice panel-title-icon green"></i> Invoice details</div>
+    </div>
+    <div class="panel-body" style="padding:24px;">
+      {% if invoice.invoice_metadata and invoice.invoice_metadata.get('booker_already_registered') %}
+        <div class="alert alert-info">
+          <strong>Your ticket is already registered.</strong>
+          <p style="margin:6px 0 0;">This invoice covers only the additional guest tickets. Your existing Event ticket is unchanged.</p>
+        </div>
+      {% endif %}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:22px;">
+        <div>
+          <div class="form-help">Service</div>
+          <strong>{{ invoice.service_code|replace('_', ' ')|title }}</strong>
+        </div>
+        <div>
+          <div class="form-help">Reference</div>
+          <strong style="overflow-wrap:anywhere;">{{ invoice.service_reference }}</strong>
+        </div>
+        <div>
+          <div class="form-help">Invoice amount</div>
+          <strong>{{ invoice.amount }} {{ invoice.currency }}</strong>
+        </div>
+        <div>
+          <div class="form-help">Outstanding amount</div>
+          <strong style="font-size:20px;">{{ invoice.outstanding_amount }} {{ invoice.currency }}</strong>
+        </div>
+      </div>
+
+      {% if wallet_method and pin_configured %}
+        <div class="alert alert-info">
+          <strong>{{ wallet_method.label }}</strong>
+          <p style="margin:6px 0 0;">{{ wallet_method.description }}</p>
+        </div>
+        <form method="POST" action="{{ url_for('wallet.marketplace_invoice_checkout', invoice_id=invoice.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="payment_method" value="wallet">
+          <input type="hidden" name="idempotency_key" value="{{ attempt_key }}">
+          <div class="form-group">
+            <label class="form-label" for="transaction-pin">Wallet transaction PIN</label>
+            <input class="form-control" id="transaction-pin" name="pin" type="password"
+                   inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6"
+                   autocomplete="current-password" required>
+            <small class="form-help">The PIN is submitted only to Wallet for authorization. Events receives the reconciled payment result, not your PIN or payment credentials.</small>
+          </div>
+          <button class="btn btn-success" style="width:100%;" type="submit">
+            <i class="fas fa-lock"></i> Pay {{ invoice.outstanding_amount }} {{ invoice.currency }} with Wallet
+          </button>
+        </form>
+      {% elif wallet_method and not pin_configured %}
+        <div class="alert alert-warning">
+          <strong>Set your Wallet transaction PIN first.</strong>
+          <p style="margin:6px 0 0;">No payment has been attempted. Wallet requires your PIN to authorize this invoice.</p>
+        </div>
+        <a class="btn btn-primary" href="{{ pin_setup_url }}">Set transaction PIN</a>
+      {% else %}
+        <div class="alert alert-warning">
+          <strong>Wallet collection is not currently available.</strong>
+          <p style="margin:6px 0 0;">Wallet has not confirmed an eligible collection method and service settlement destination for this invoice. No payment was attempted. Please return to the service or contact support.</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="panel-header">
+      <div class="panel-title"><i class="fas fa-shield-alt panel-title-icon blue"></i> Payment protection</div>
+    </div>
+    <div class="panel-body" style="padding:20px;">
+      <p style="margin-bottom:12px;">Wallet authorizes collection, verifies the canonical ledger transaction and records the invoice allocation.</p>
+      <p style="margin-bottom:12px;">A submitted request is not displayed as paid until Wallet confirms the invoice outcome.</p>
+      <p style="margin-bottom:18px;">This checkout does not support provider payments unless Wallet has explicitly enabled and verified that method.</p>
+      <a class="btn btn-secondary" href="{{ cancel_url }}">Return to service</a>
+    </div>
+  </aside>
+</div>
+{% endblock %}

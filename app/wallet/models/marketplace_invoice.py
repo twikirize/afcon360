@@ -266,15 +266,31 @@ class MarketplaceInvoice(db.Model):
 
     @property
     def outstanding_amount(self):
-        """Calculate remaining amount to be paid on this invoice."""
-        if self.is_fully_paid or self.status == "cash_received":
+        """Return the remaining obligation after successful payments and refunds.
+
+        Allocation amounts are always positive to satisfy the database CHECK
+        constraint. Refund allocations are identified by
+        allocation_metadata.type == "refund" and reduce net collected funds.
+        """
+        if self.status == "cash_received":
             return Decimal("0")
-        # Sum successful allocations
-        paid = sum(
-            (Decimal(str(a.amount)) for a in self.allocations if a.amount),
-            Decimal("0")
-        )
-        remaining = Decimal(str(self.amount)) - paid
+
+        collected = Decimal("0")
+        refunded = Decimal("0")
+        for allocation in self.allocations:
+            amount = Decimal(str(allocation.amount or 0))
+            metadata = (
+                allocation.allocation_metadata
+                if isinstance(allocation.allocation_metadata, dict)
+                else {}
+            )
+            if metadata.get("type") == "refund":
+                refunded += amount
+            else:
+                collected += amount
+
+        net_paid = max(collected - refunded, Decimal("0"))
+        remaining = Decimal(str(self.amount)) - net_paid
         return max(remaining, Decimal("0"))
 
     def __repr__(self):

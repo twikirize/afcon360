@@ -1,0 +1,325 @@
+from decimal import Decimal
+import pytest
+from types import SimpleNamespace
+import uuid
+
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import NoInspectionAvailable
+
+
+def _user_id(user):
+    """Read an ORM identity without refreshing a detached fixture object."""
+    try:
+        identity = sa_inspect(user).identity
+    except NoInspectionAvailable:
+        identity = None
+    if identity:
+        return int(identity[0])
+    return int(user.id)
+
+
+def _invoice(user, *, status="pending", metadata=None):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        payer_user_id=_user_id(user),
+        service_code="events",
+        service_reference="event-purchase-web-001",
+        amount=Decimal("50000.00"),
+        currency="UGX",
+        status=status,
+        outstanding_amount=Decimal("50000.00"),
+        settlement_timing="pay_now",
+        service_country_code="UG",
+        payer_country_code="UG",
+        invoice_metadata=metadata or {},
+    )
+
+
+def _wallet_method():
+    return [{
+        "code": "wallet",
+        "label": "AFCON360 Wallet",
+        "description": "Pay from your UGX Wallet balance.",
+        "requires_transaction_pin": True,
+        "transaction_pin_configured": True,
+    }]
+
+
+def test_marketplace_web_checkout_hides_an_invoice_from_another_payer(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    invoice = _invoice(SimpleNamespace(id=user_id + 100000))
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: pytest.fail("A foreign payer must not reach method lookup")),
+    )
+
+    response = authenticated_client.get(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout"
+    )
+
+    assert response.status_code == 404
+
+
+def test_marketplace_web_checkout_redirects_only_after_wallet_confirms_full_payment(
+    app, authenticated_client, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    with app.app_context():
+        user = db.session.get(User, user_id)
+        user.transaction_pin_hash = "configured-pin-hash"
+        db.session.commit()
+
+    invoice = _invoice(
+        SimpleNamespace(id=user_id),
+        metadata={"success_return_url": "/events/wallet-return/event-purchase-web-001"},
+    )
+    captured = {}
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: _wallet_method()),
+    )
+
+    def collect(**kwargs):
+        captured.update(kwargs)
+        return {
+            "invoice_id": str(invoice.id),
+            "status": "paid",
+            "outstanding_amount": "0.00",
+        }
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "collect_now_with_wallet_balance",
+        staticmethod(collect),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_service_financial_outcome",
+        staticmethod(lambda **_kwargs: {
+            "invoice_id": str(invoice.id),
+            "service_code": "events",
+            "service_reference": invoice.service_reference,
+            "status": "paid",
+            "currency": "UGX",
+            "invoice_amount": "50000.00",
+            "amount_collected": "50000.00",
+            "amount_refunded": "0.00",
+            "net_collected_amount": "50000.00",
+            "outstanding_amount": "0.00",
+            "paid_at": "2026-12-21T05:00:00+00:00",
+        }),
+    )
+
+    response = authenticated_client.post(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout",
+        data={
+            "payment_method": "wallet",
+            "pin": "1234",
+            "idempotency_key": "web-wallet-event-pay-001",
+        },
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/events/wallet-return/event-purchase-web-001"
+    )
+    assert captured == {
+        "invoice_id": invoice.id,
+        "payer_user_id": user_id,
+        "pin": "1234",
+        "idempotency_key": "web-wallet-event-pay-001",
+    }
+    assert "pin" not in response.get_data(as_text=True)
+
+
+def test_marketplace_web_checkout_does_not_redirect_for_partial_or_pending_payment(
+    app, authenticated_client, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    with app.app_context():
+        user = db.session.get(User, user_id)
+        user.transaction_pin_hash = "configured-pin-hash"
+        db.session.commit()
+
+    invoice = _invoice(
+        SimpleNamespace(id=user_id),
+        metadata={"success_return_url": "/events/wallet-return/must-not-be-used"},
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: _wallet_method()),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "collect_now_with_wallet_balance",
+        staticmethod(lambda **_kwargs: {"invoice_id": str(invoice.id), "status": "partially_paid"}),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_service_financial_outcome",
+        staticmethod(lambda **_kwargs: {
+            "status": "partially_paid",
+            "invoice_amount": "50000.00",
+            "amount_collected": "20000.00",
+            "amount_refunded": "0.00",
+            "net_collected_amount": "20000.00",
+            "outstanding_amount": "30000.00",
+        }),
+    )
+
+    response = authenticated_client.post(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout",
+        data={
+            "payment_method": "wallet",
+            "pin": "1234",
+            "idempotency_key": "web-wallet-event-partial-01",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "must-not-be-used" not in response.get_data(as_text=True)
+    assert "Outstanding balance: 30000.00 UGX" in response.get_data(as_text=True)
+
+
+def test_marketplace_web_checkout_fails_closed_when_wallet_has_no_supported_method(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = _invoice(SimpleNamespace(id=_user_id(test_user)))
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: []),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "collect_now_with_wallet_balance",
+        staticmethod(lambda **_kwargs: pytest.fail("No supported method must not collect")),
+    )
+
+    response = authenticated_client.get(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout"
+    )
+
+    assert response.status_code == 200
+    assert "Wallet collection is not currently available" in response.get_data(as_text=True)
+
+
+def test_wallet_return_url_rejects_external_and_protocol_relative_redirects():
+    from app.wallet.routes import _safe_wallet_return_url
+
+    assert _safe_wallet_return_url("/events/payment-return") == "/events/payment-return"
+    assert _safe_wallet_return_url("https://attacker.example/collect") is None
+    assert _safe_wallet_return_url("//attacker.example/collect") is None
+    assert _safe_wallet_return_url("/%2f%2fattacker.example/collect") is None
+    assert _safe_wallet_return_url("/\\\\attacker.example/collect") is None
+
+
+def test_marketplace_web_checkout_closes_partially_refunded_invoice(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = _invoice(
+        test_user,
+        status="partially_refunded",
+        metadata={"cancel_return_url": "/events/wallet/cancel/EVP-PARTIAL-REFUND"},
+    )
+    invoice.outstanding_amount = Decimal("10000.00")
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: pytest.fail("A partially refunded invoice must not be payable again")),
+    )
+
+    response = authenticated_client.get(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/events/wallet/cancel/EVP-PARTIAL-REFUND"
+    )
+
+
+def test_marketplace_web_checkout_routes_refund_pending_invoice_to_service_verification(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = _invoice(
+        test_user,
+        status="refund_pending",
+        metadata={
+            "success_return_url": "/events/wallet/return/EVP-REFUND-PENDING",
+            "cancel_return_url": "/events/wallet/cancel/EVP-REFUND-PENDING",
+        },
+    )
+    invoice.outstanding_amount = Decimal("10000.00")
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "list_available_methods",
+        staticmethod(lambda **_kwargs: pytest.fail("A refund-pending invoice must not be collected again")),
+    )
+
+    response = authenticated_client.get(
+        f"/wallet/marketplace/invoices/{invoice.id}/checkout",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/events/wallet/return/EVP-REFUND-PENDING"
+    )
+    with authenticated_client.session_transaction() as session:
+        flashes = session.get("_flashes", [])
+    assert any("Do not pay again" in message for _category, message in flashes)

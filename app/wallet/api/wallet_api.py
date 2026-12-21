@@ -124,7 +124,6 @@ def validate_csrf_token(f):
 
 
 
-
 # ---------------------------------------------------------------------------
 # External host cash receipts (Events)
 # ---------------------------------------------------------------------------
@@ -241,6 +240,7 @@ def record_external_cash_receipt():
             "code": "cash_receipt_unavailable",
             "message": "The cash receipt could not be recorded. No ticket should be issued.",
         }), 503
+
 
 
 # MARKETPLACE INVOICE CERTIFICATE ENDPOINTS

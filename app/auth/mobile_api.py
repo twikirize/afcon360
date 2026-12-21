@@ -3015,11 +3015,55 @@ def mobile_event_registrations():
             limit=request.args.get("limit", 20, type=int),
             offset=request.args.get("offset", 0, type=int),
         )
-        return jsonify({"success": True, "data": result}), 200
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
     except Exception:
         db.session.rollback()
         logger.exception("Native event ticket history failed")
         return _error("event_tickets_unavailable", "Your event tickets could not be loaded.", 503)
+
+
+@mobile_api_bp.get("/events/registrations/<string:registration_reference>/access-pass")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_registration_access_pass(registration_reference):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    try:
+        result = NativeEventService.get_access_pass(
+            _native_events_user(),
+            registration_reference,
+        )
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
+    except NativeEventError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native event access-pass request failed")
+        return _error("access_pass_unavailable", "This ticket's entry pass could not be verified.", 503)
+
+
+@mobile_api_bp.post("/events/registrations/<string:registration_reference>/cancel")
+@limiter.limit("5 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_registration_cancel(registration_reference):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    try:
+        result = NativeEventService.cancel_registration(
+            _native_events_user(),
+            registration_reference,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeEventError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native event registration cancellation failed")
+        return _error("cancellation_unavailable", "This registration could not be cancelled. Check its status before trying again.", 503)
 
 
 @mobile_api_bp.get("/events/registrations/<string:registration_reference>")
@@ -3029,7 +3073,10 @@ def mobile_event_registration(registration_reference):
     from app.events.native_event_service import NativeEventError, NativeEventService
     try:
         result = NativeEventService.get_registration(_native_events_user(), registration_reference)
-        return jsonify({"success": True, "data": result}), 200
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
     except NativeEventError as exc:
         return _error(exc.code, exc.message, exc.status_code)
     except Exception:
@@ -3059,14 +3106,28 @@ def mobile_event_detail(event_public_id):
 def mobile_event_register_free_ticket(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
     data = request.get_json(silent=True) or {}
-    token = str(data.get("ticket_token") or "")
+    token = str(data.get("ticket_token") or "").strip()
     if not token:
         return _error("ticket_selection_required", "Select a ticket type before registering.", 400)
+
+    group_attendees = data.get("group_attendees")
+    group_booking_id = data.get("group_booking_id")
+    group_label = data.get("group_label")
+    include_booker = data.get("include_booker")
+    if group_attendees is not None and not isinstance(group_attendees, list):
+        return _error("invalid_group_attendees", "Group attendees must be supplied as a list.", 400)
+    if include_booker is not None and not isinstance(include_booker, bool):
+        return _error("invalid_booker_attendance", "include_booker must be a boolean.", 400)
+
     try:
         result = NativeEventService.register_free_ticket(
             _native_events_user(),
             event_public_id=event_public_id,
             ticket_token=token,
+            group_attendees=group_attendees,
+            group_booking_id=group_booking_id,
+            group_label=group_label,
+            include_booker=include_booker,
         )
         return jsonify({"success": True, "data": result}), 201
     except NativeEventError as exc:
@@ -3081,131 +3142,14 @@ def mobile_event_register_free_ticket(event_public_id):
 @limiter.limit("5 per minute", key_func=get_remote_address)
 @_bearer_required("user")
 def mobile_event_purchase_ticket(event_public_id):
-    from app.events.native_event_service import NativeEventError, NativeEventService
-    from app.events.payment_service import EventPaymentService
-    from app.events.models import EventRegistration
-
-    data = request.get_json(silent=True) or {}
-    ticket_token = str(data.get("ticket_token") or "").strip()
-    payment_method = str(data.get("payment_method") or "wallet").strip().lower()
-    mobile_money_operator = str(data.get("mobile_money_operator") or "").strip().lower()
-    mobile_money_phone = str(data.get("mobile_money_phone") or "").strip()
-    idempotency_key = str(data.get("idempotency_key") or "").strip()
-
-    if not ticket_token:
-        return _error("ticket_selection_required", "Select a ticket type before purchasing.", 400)
-    if not idempotency_key or len(idempotency_key) > 100:
-        return _error(
-            "idempotency_key_required",
-            "Provide a unique purchase request key of no more than 100 characters.",
-            400,
-        )
-    if payment_method not in {"wallet", "mobile_money"}:
-        return _error(
-            "unsupported_payment_method",
-            "Choose Wallet or Mobile Money for this ticket purchase.",
-            400,
-        )
-    if payment_method == "mobile_money" and (
-        not mobile_money_operator or not mobile_money_phone
-    ):
-        return _error(
-            "mobile_money_details_required",
-            "Mobile money operator and phone number are required.",
-            400,
-        )
-
-    user = _native_events_user()
-    try:
-        event = NativeEventService._get_public_event(event_public_id)
-        ticket = NativeEventService._load_ticket_token(event, ticket_token)
-        price = Decimal(str(ticket.price or "0"))
-        if price <= Decimal("0"):
-            return _error(
-                "not_a_paid_ticket",
-                "This ticket is free. Use the registrations endpoint instead.",
-                409,
-            )
-
-        # A retry with the same owner-scoped key returns the completed ticket,
-        # rather than asking the payment provider or wallet to charge again.
-        existing = EventRegistration.query.filter_by(
-            event_id=event.id,
-            booked_by_user_id=user.id,
-            group_booking_id=idempotency_key,
-        ).first()
-        if existing is not None:
-            if int(existing.ticket_type_id) != int(ticket.id):
-                return _error(
-                    "idempotency_key_conflict",
-                    "This purchase key was already used for a different ticket selection.",
-                    409,
-                )
-            return jsonify({
-                "success": True,
-                "data": NativeEventService._serialize_registration(existing),
-            }), 200
-
-        # Keep event payment policy, mobile-money validation, seat reservation,
-        # settlement and ticket creation in the canonical payment service.
-        result = EventPaymentService().process_ticket_purchase(
-            user_id=int(user.id),
-            event_id=int(event.id),
-            ticket_type_id=int(ticket.id),
-            quantity=1,
-            payment_method=payment_method,
-            mobile_money_operator=mobile_money_operator or None,
-            mobile_money_phone=mobile_money_phone or None,
-            create_primary_for_payer=True,
-            group_booking_id=idempotency_key,
-            idempotency_key=idempotency_key,
-        )
-        if not result.get("success"):
-            message = str(result.get("error") or "AFCON360 could not complete this purchase.")
-            code = (
-                "already_registered"
-                if "already registered" in message.lower()
-                else "ticket_purchase_failed"
-            )
-            return _error(code, message, 409)
-
-        registrations = result.get("registrations") or []
-        if len(registrations) != 1 or not registrations[0].get("registration_ref"):
-            logger.error(
-                "Event payment service returned an unexpected paid-ticket result for user %s",
-                user.public_id,
-            )
-            return _error(
-                "ticket_registration_unverified",
-                "AFCON360 could not verify the ticket registration. Contact support before trying again.",
-                503,
-            )
-
-        registration = EventRegistration.query.filter_by(
-            registration_ref=registrations[0]["registration_ref"],
-            event_id=event.id,
-            booked_by_user_id=user.id,
-        ).first()
-        if registration is None:
-            return _error(
-                "ticket_registration_unverified",
-                "The registration was created but could not be verified for this account. Contact support.",
-                503,
-            )
-        return jsonify({
-            "success": True,
-            "data": NativeEventService._serialize_registration(registration),
-        }), 201
-    except NativeEventError as exc:
-        return _error(exc.code, exc.message, exc.status_code)
-    except Exception:
-        db.session.rollback()
-        logger.exception("Native event paid-ticket purchase failed")
-        return _error(
-            "event_purchase_unavailable",
-            "AFCON360 could not complete this purchase. Check your ticket status before retrying.",
-            503,
-        )
+    # Deliberately fail closed. Events may create the ticket obligation, but
+    # Wallet must own invoice checkout, PIN authorization, collection and
+    # settlement. No PIN is read here and no payment service is invoked.
+    return _error(
+        "paid_ticket_checkout_unavailable",
+        "Paid Events checkout is unavailable until Wallet-owned invoice authorization and settlement are enabled. The PIN was not processed and no Wallet debit was attempted.",
+        409,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3891,6 +3835,181 @@ def mobile_wallet_pin_set():
         return _error("pin_update_unavailable", "AFCON360 could not securely update your PIN. Please try again.", 503)
 
     return jsonify({"success": True, "data": {"pin_set": True}}), 200
+
+
+# ---------------------------------------------------------------------------
+# Wallet-owned marketplace invoice checkout
+# ---------------------------------------------------------------------------
+
+def _native_marketplace_invoice_for_payer(invoice_id, payer_user_id):
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    invoice = MarketplaceInvoiceService.get_invoice(invoice_id, for_update=False)
+    if int(invoice.payer_user_id) != int(payer_user_id):
+        raise MarketplaceInvoiceError(
+            "invoice_not_found",
+            "Wallet invoice not found.",
+        )
+    return invoice
+
+
+@mobile_api_bp.get("/wallet/marketplace/invoices/<string:invoice_id>")
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice(invoice_id):
+    """Return only the authenticated payer's Wallet invoice and collection state."""
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    user = _native_wallet_user()
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        return jsonify({
+            "success": True,
+            "data": {
+                "invoice_id": str(invoice.id),
+                "service_code": invoice.service_code,
+                "service_reference": invoice.service_reference,
+                "amount": str(invoice.amount),
+                "currency": invoice.currency,
+                "status": invoice.status,
+                "outstanding_amount": str(invoice.outstanding_amount),
+                "paid_at": invoice.paid_at.isoformat() if invoice.paid_at else None,
+                "provider_reference": invoice.provider_reference,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        status_code = 404 if exc.code == "invoice_not_found" else 409
+        return _error(exc.code, exc.message, status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace invoice lookup failed for user %s", user.public_id)
+        return _error("marketplace_invoice_unavailable", "Wallet could not retrieve this invoice.", 503)
+
+
+@mobile_api_bp.get("/wallet/marketplace/invoices/<string:invoice_id>/methods")
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_methods(invoice_id):
+    """Wallet returns the only payment methods it can currently collect."""
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = _native_wallet_user()
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        requested_amount = request.args.get("amount")
+        amount_due = MarketplaceInvoiceService._validated_collection_amount(
+            invoice, requested_amount
+        )
+        methods = MarketplaceInvoiceService.list_available_methods(
+            payer_user_id=user.id,
+            currency=invoice.currency,
+            amount=amount_due,
+            settlement_timing=invoice.settlement_timing,
+            service_country_code=invoice.service_country_code,
+            payer_country_code=invoice.payer_country_code,
+            service_code=invoice.service_code,
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "invoice_id": str(invoice.id),
+                "currency": invoice.currency,
+                "amount_due": str(amount_due),
+                "outstanding_amount": str(invoice.outstanding_amount),
+                "methods": methods,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        status_code = 404 if exc.code == "invoice_not_found" else 409
+        return _error(exc.code, exc.message, status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace payment-method lookup failed for user %s", user.public_id)
+        return _error("marketplace_methods_unavailable", "Wallet could not retrieve available payment methods.", 503)
+
+
+@mobile_api_bp.post("/wallet/marketplace/invoices/<string:invoice_id>/pay")
+@limiter.limit("6 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_pay(invoice_id):
+    """Collect a marketplace invoice using a Wallet-owned payment method."""
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = _native_wallet_user()
+    data = request.get_json(silent=True) or {}
+    payment_method = str(data.get("payment_method") or "").strip().lower()
+    pin = data.get("pin")
+    requested_amount = data.get("amount")
+    idempotency_key = str(
+        request.headers.get("Idempotency-Key")
+        or request.headers.get("X-Idempotency-Key")
+        or data.get("idempotency_key")
+        or ""
+    ).strip()
+
+    if not idempotency_key or len(idempotency_key) < 8 or len(idempotency_key) > 128:
+        return _error("idempotency_key_required", "A unique Wallet payment request key is required.", 400)
+    if payment_method != "wallet":
+        return _error(
+            "method_not_integrated",
+            "This payment method is not yet available for marketplace invoice collection.",
+            409,
+        )
+    if not isinstance(pin, str) or not pin.strip():
+        return _error("transaction_pin_required", "Enter your Wallet transaction PIN to continue.", 403)
+
+    try:
+        result = MarketplaceInvoiceService.collect_now_with_wallet_balance(
+            invoice_id=invoice_id,
+            payer_user_id=int(user.id),
+            pin=pin,
+            idempotency_key=idempotency_key,
+            amount=requested_amount,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except MarketplaceInvoiceError as exc:
+        status_by_code = {
+            "invoice_not_found": 404,
+            "invoice_access_denied": 404,
+            "invalid_idempotency_key": 400,
+            "transaction_pin_required": 403,
+            "transaction_pin_setup_required": 403,
+            "transaction_pin_invalid": 403,
+            "insufficient_funds": 409,
+            "partial_payment_not_allowed": 409,
+            "partial_payment_below_minimum": 409,
+            "amount_exceeds_outstanding": 409,
+            "payment_attempt_in_progress": 409,
+            "attempt_idempotency_conflict": 409,
+            "attempt_not_retriable": 409,
+            "wallet_account_missing": 409,
+            "wallet_account_unavailable": 409,
+            "method_not_integrated": 409,
+            "method_unavailable": 409,
+            "currency_not_supported": 409,
+            "timing_not_supported": 409,
+            "service_escrow_unavailable": 503,
+            "service_escrow_unsupported": 409,
+            "settlement_awaiting_reconciliation": 202,
+        }
+        status_code = status_by_code.get(exc.code, 409)
+        payload = {"success": status_code == 202, "code": exc.code, "message": exc.message}
+        return jsonify(payload), status_code
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace invoice collection failed for user %s", user.public_id)
+        return _error(
+            "marketplace_collection_unavailable",
+            "Wallet could not confirm this payment. Check the invoice status before retrying.",
+            503,
+        )
 
 
 @mobile_api_bp.post("/wallet/recipients/resolve")
