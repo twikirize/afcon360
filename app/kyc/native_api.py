@@ -268,7 +268,6 @@ def _upload_private_kyc_file(file_storage, user, document_key):
     from app.media.models import Media
     from app.media.service import MediaService
     from app.media.validators import sniff_type
-    from app.media.storage import get_storage_backend
 
     if document_key == "selfie":
         file_storage.stream.seek(0)
@@ -307,15 +306,10 @@ def _upload_private_kyc_file(file_storage, user, document_key):
                 current_app.logger.exception("Rejected KYC media cleanup failed")
         raise ValueError("The document format is not supported.")
 
-    raw_url = result.get("raw_url")
-    if not raw_url:
-        raw_url = get_storage_backend().get_url(
-            media.storage_key,
-            expires_in=300,
-        )
-    if not raw_url:
-        raise RuntimeError("The private KYC upload did not produce a storage reference.")
-    return media, raw_url, not bool(result.get("deduplicated"))
+    # KycRecord supports a durable bare Media public_id reference. The admin
+    # compliance resolver understands this form and resolves the current object
+    # when a reviewer opens it; do not persist a short-lived signed URL.
+    return media, str(media.public_id), not bool(result.get("deduplicated"))
 
 
 def _cleanup_new_media(media_items, user):
