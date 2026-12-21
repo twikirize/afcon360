@@ -53,6 +53,34 @@ async function paidPurchaseRequestStoreKey(
   return `afcon360.user.events.paid-purchase.${digest}`;
 }
 
+async function paidGroupPurchaseRequestStoreKey(
+  ownerPublicId: string,
+  eventPublicId: string,
+  ticketName: string,
+  attendees: NativeEventAttendeeInput[],
+  includeBooker: boolean
+): Promise<string> {
+  const normalizedAttendees = attendees.map(attendee => ({
+    name: attendee.name.trim(),
+    email: attendee.email.trim().toLowerCase(),
+    phone: attendee.phone?.trim() || "",
+    nationality: attendee.nationality?.trim() || "",
+    id_type: attendee.id_type ?? "",
+    id_number: attendee.id_number?.trim() || "",
+  }));
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    JSON.stringify({
+      ownerPublicId,
+      eventPublicId,
+      ticketName,
+      includeBooker,
+      attendees: normalizedAttendees,
+    })
+  );
+  return `afcon360.user.events.paid-group.${digest}`;
+}
+
 function displayDate(start: string | null, end: string | null): string {
   if (!start) return "Date to be announced";
   const startDate = new Date(start + "T00:00:00");
@@ -399,7 +427,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     );
   };
 
-  const beginGroupRegistration = async (ticket: NativeEventTicketType) => {
+  const beginGroupRegistration = (ticket: NativeEventTicketType) => {
     if (!user?.public_id) {
       router.push("/login" as never);
       return;
@@ -408,27 +436,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupRegistrationMode("group");
     setGroupTicket(ticket);
     setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
-    try {
-      let requestKey = Crypto.randomUUID();
-      if (Number(ticket.price) > 0 && selectedEvent) {
-        const storageKey = await paidPurchaseRequestStoreKey(
-          user.public_id,
-          selectedEvent.public_id,
-          ticket.name
-        );
-        requestKey = await SecureStore.getItemAsync(storageKey) || requestKey;
-        await SecureStore.setItemAsync(storageKey, requestKey);
-      }
-      if (activeOwnerRef.current !== user.public_id) return;
-      setGroupBookingId(requestKey);
-    } catch {
-      setGroupTicket(null);
-      setGroupAttendees([]);
-      setError("Wallet could not safely prepare this purchase request. Try again.");
-    }
+    setGroupBookingId(Crypto.randomUUID());
   };
 
-  const beginThirdPartyRegistration = async (ticket: NativeEventTicketType) => {
+  const beginThirdPartyRegistration = (ticket: NativeEventTicketType) => {
     if (!user?.public_id) {
       router.push("/login" as never);
       return;
@@ -437,24 +448,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupRegistrationMode("third_party");
     setGroupTicket(ticket);
     setGroupAttendees([{ name: "", email: "", phone: "", nationality: "" }]);
-    try {
-      let requestKey = Crypto.randomUUID();
-      if (Number(ticket.price) > 0 && selectedEvent) {
-        const storageKey = await paidPurchaseRequestStoreKey(
-          user.public_id,
-          selectedEvent.public_id,
-          ticket.name
-        );
-        requestKey = await SecureStore.getItemAsync(storageKey) || requestKey;
-        await SecureStore.setItemAsync(storageKey, requestKey);
-      }
-      if (activeOwnerRef.current !== user.public_id) return;
-      setGroupBookingId(requestKey);
-    } catch {
-      setGroupTicket(null);
-      setGroupAttendees([]);
-      setError("Wallet could not safely prepare this purchase request. Try again.");
-    }
+    setGroupBookingId(Crypto.randomUUID());
   };
 
   const updateGroupAttendee = (
@@ -523,22 +517,29 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setNotice(null);
     try {
       if (Number(groupTicket.price) > 0) {
+        const storageKey = await paidGroupPurchaseRequestStoreKey(
+          ownerPublicId,
+          selectedEvent.public_id,
+          groupTicket.name,
+          attendees,
+          !isThirdPartyOnly
+        );
+        const savedRequestKey = await SecureStore.getItemAsync(storageKey);
+        const requestKey = savedRequestKey || Crypto.randomUUID();
+        if (!savedRequestKey) {
+          await SecureStore.setItemAsync(storageKey, requestKey);
+        }
+        if (activeOwnerRef.current !== ownerPublicId) return;
         const purchase = await eventClient.createPaidTicketPurchase(
           selectedEvent.public_id,
           groupTicket.ticket_token,
-          groupBookingId,
+          requestKey,
           {
             attendees,
             includeBooker: !isThirdPartyOnly,
           }
         );
         if (activeOwnerRef.current !== ownerPublicId) return;
-        const storageKey = await paidPurchaseRequestStoreKey(
-          ownerPublicId,
-          selectedEvent.public_id,
-          groupTicket.name
-        );
-        await SecureStore.setItemAsync(storageKey, groupBookingId);
         setPendingPaidPurchase(purchase);
         setPendingPaidTicketName(groupTicket.name);
         setPendingPaidEventName(selectedEvent.name);
