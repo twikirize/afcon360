@@ -41,6 +41,7 @@ def _record(user_id=101, **overrides):
         "front_image_url": None,
         "back_image_url": None,
         "status": "pending",
+        "compliance_status": "pending",
         "created_at": None,
         "updated_at": None,
         "verified_at": None,
@@ -79,7 +80,11 @@ def test_native_kyc_history_is_owner_scoped_and_redacts_sensitive_fields(client,
 
     user = SimpleNamespace(id=101, public_id="user-public-101")
     other_user_record = _record(user_id=202)
-    owned_record = _record(user_id=user.id)
+    owned_record = _record(
+        user_id=user.id,
+        status="in_review",
+        compliance_status="clarification_requested",
+    )
     _authenticate_native_user(monkeypatch, user)
     monkeypatch.setattr(
         KycService,
@@ -99,6 +104,8 @@ def test_native_kyc_history_is_owner_scoped_and_redacts_sensitive_fields(client,
     assert len(body["data"]["records"]) == 1
     item = body["data"]["records"][0]
     assert item["id_number_masked"] == "CM********90"
+    assert item["status"] == "in_review"
+    assert item["compliance_status"] == "clarification_requested"
     assert "id_number" not in item
     serialized = response.get_data(as_text=True)
     assert "CM1234567890" not in serialized
@@ -351,3 +358,34 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
     assert response.get_json()["data"]["status"] == "pending"
     assert response.get_json()["data"]["documents"]["document"]["available"] is True
     assert record.compliance_notes is None
+
+
+
+def test_native_kyc_blocks_duplicate_when_compliance_has_assigned_record():
+    from app.kyc.native_api import _record_conflict
+
+    assigned_record = _record(
+        user_id=101,
+        id_type="national_id",
+        status="in_review",
+        compliance_status="clarification_requested",
+    )
+
+    conflict = _record_conflict([assigned_record], "national_id")
+
+    assert conflict == (
+        "kyc_already_under_review",
+        "A submission for this document type is already under review.",
+        409,
+    )
+
+
+def test_native_kyc_hides_unknown_internal_compliance_status_values():
+    from app.kyc.native_api import _record_compliance_status
+
+    record = _record(
+        user_id=101,
+        compliance_status="reviewer_internal_escalation_queue",
+    )
+
+    assert _record_compliance_status(record) is None
