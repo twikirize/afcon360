@@ -240,6 +240,7 @@ def test_wallet_cash_receipt_api_requires_session_identity_and_events_authorizer
     with app.app_context():
         collector_id = db.session.merge(test_user).id
         invoice = _create_event_invoice(collector_id)
+        invoice_id = str(invoice.id)
         app.extensions["pamoja_cash_receipt_authorizer"] = _authorize(
             collector_id, "gate-a"
         )
@@ -247,7 +248,7 @@ def test_wallet_cash_receipt_api_requires_session_identity_and_events_authorizer
     response = authenticated_client.post(
         "/api/wallet/cash-receipts",
         json={
-            "invoice_id": str(invoice.id),
+            "invoice_id": invoice_id,
             "amount": "50000.00",
             "currency": "UGX",
             "collector_id": collector_id,
