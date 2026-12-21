@@ -420,6 +420,32 @@ class EventMarketplaceCheckoutService:
                     409,
                 )
             metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
+            if str(invoice.status or "").lower() != "paid":
+                from app.events.models import Event, TicketType
+                from app.events.services import EventService
+
+                event = Event.query.filter_by(
+                    id=int(metadata.get("event_id") or 0),
+                    public_id=str(metadata.get("event_public_id") or ""),
+                    is_deleted=False,
+                    status="published",
+                ).first()
+                ticket = db.session.get(
+                    TicketType,
+                    int(metadata.get("ticket_type_id") or 0),
+                )
+                if (
+                    event is None
+                    or ticket is None
+                    or int(ticket.event_id) != int(event.id)
+                    or EventService._registration_gate_error(event, ticket.id)
+                ):
+                    raise EventMarketplaceCheckoutError(
+                        "purchase_closed",
+                        "Ticket sales or registration have closed for this Event. This unpaid invoice cannot be resumed.",
+                        409,
+                    )
+
             rows = EventRegistration.query.filter_by(
                 booked_by_user_id=int(user.id),
                 group_booking_id=reference,
