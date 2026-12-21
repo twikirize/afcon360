@@ -302,7 +302,9 @@ export function MarketplaceInvoiceCheckout({
           ) : isClosed ? (
             <View style={{ gap: spacing.sm }}>
               <Text style={{ color: "#9A342D", lineHeight: 20 }}>
-                This Wallet invoice is closed and cannot be paid again. Refresh your Event ticket history to see whether Events refunded or cancelled the pending purchase.
+                {String(invoice?.status).toLowerCase() === "refunded"
+                  ? "Wallet confirmed a full refund for this Event purchase. No ticket or entry QR was issued. Refresh ticket history for the final Event status."
+                  : "This Wallet invoice is closed and cannot be paid again. Refresh your Event ticket history to see whether Events cancelled the pending purchase."}
               </Text>
               <WalletButton label="Refresh invoice" onPress={() => void loadCheckout()} secondary disabled={busy} />
             </View>
