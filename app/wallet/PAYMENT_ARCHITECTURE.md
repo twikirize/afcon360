@@ -390,6 +390,8 @@ If `cash` is globally enabled but the property does not accept it, cash is hidde
 | `wallet_txn_id` | VARCHAR(255) | Optional reference to a canonical Wallet transaction when one exists; it is not the marketplace invoice ID |
 | `registration_fee` | FLOAT | Legacy/domain display field; it is not a Wallet ledger or settlement authority |
 
+For the current marketplace invoice flow, `group_booking_id` holds the stable Events service reference (`EVP-…`) shared by the pending registrations and the Wallet invoice. The invoice's metadata carries the Event/ticket and registration-reference mapping. The Wallet invoice ID is not written into `wallet_txn_id`.
+
 Constants:
 - `PAYMENT_STATUS_FREE = "free"`
 - `PAYMENT_STATUS_PENDING = "pending"`
@@ -453,8 +455,13 @@ The Wallet-owned `MarketplaceInvoiceService` and invoice/attempt/allocation mode
 
 | Route | Domain responsibility |
 |-------|------------------------|
-| `GET /api/<identifier>/payment-methods` | Event context only; the final payable methods must come from Wallet's invoice-specific availability contract |
+| `GET /api/<identifier>/payment-methods` | Event context only; final payable methods come from Wallet's invoice-specific availability contract |
 | `POST /api/<identifier>/register` | Free registration and paid-ticket obligation/registration orchestration; no direct collection or settlement |
+| `GET /events/wallet/return/<purchase_reference>` | PWA return: Events verifies Wallet's reconciled invoice before confirming ticket entitlement |
+| `GET /events/wallet/cancel/<purchase_reference>` | PWA cancel return; does not create or confirm a paid ticket |
+| `POST /api/mobile/v1/events/<event_public_id>/purchase` | Bearer-native paid purchase: creates a pending obligation and returns Wallet invoice endpoints |
+| `GET /api/mobile/v1/events/purchases/<purchase_reference>` | Payer-scoped recovery of the existing Wallet invoice |
+| `POST /api/mobile/v1/events/purchases/<purchase_reference>/confirm` | Events consumes Wallet's verified financial outcome and fulfils the ticket if eligible |
 
 ---
 
@@ -631,9 +638,9 @@ Events Module:
   Event/ticket pricing, eligibility and inventory
       ↓ creates obligation with stable service reference + idempotency key
   Wallet MarketplaceInvoiceService
-      ↓ owns invoice + available payment methods + payer/PIN authorization
-  Wallet collection and provider lifecycle
-      ↓ verified payment only
+      ↓ owns invoice + available-method eligibility + payer/PIN authorization
+  Wallet collection and reconciliation
+      ↓ verified full payment (Wallet balance for Events today; providers disabled)
   TransactionModel + LedgerEntryModel + MarketplaceAllocation
       ↓ authoritative invoice result
   Events finalizes EventRegistration and issues the ticket/access pass
