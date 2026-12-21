@@ -39,7 +39,8 @@ class KycService:
                    city: str = None, state: str = None, postal_code: str = None,
                    country: str = None, provider: str = None,
                    record_type: str = "national_id", document_type: str = "image",
-                   ip_address: Optional[str] = None, user_agent: Optional[str] = None):
+                   ip_address: Optional[str] = None, user_agent: Optional[str] = None,
+                   scope: Optional[dict] = None):
         """
         Create a new KYC record for the user with enhanced fields.
         """
@@ -68,6 +69,7 @@ class KycService:
             record = KycRecord(
                 user_id=user_id,
                 record_type=record_type,
+                scope=scope if isinstance(scope, dict) else {},
                 document_type=document_type,
                 id_type=id_type,
                 id_number=id_number,

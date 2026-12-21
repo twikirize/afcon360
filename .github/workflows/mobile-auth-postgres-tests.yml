@@ -9,6 +9,10 @@ on:
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/kyc/native_api.py"
+      - "app/kyc/services.py"
+      - "tests/auth/test_mobile_kyc_api.py"
+      - "tests/test_kyc_reupload.py"
       - "app/auth/routes.py"
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
@@ -105,6 +109,10 @@ on:
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/kyc/native_api.py"
+      - "app/kyc/services.py"
+      - "tests/auth/test_mobile_kyc_api.py"
+      - "tests/test_kyc_reupload.py"
       - "app/auth/routes.py"
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
@@ -258,6 +266,8 @@ jobs:
           python -m py_compile \
             app/__init__.py \
             app/auth/mobile_api.py \
+            app/kyc/native_api.py \
+            app/kyc/services.py \
             app/auth/routes.py \
             app/auth/mobile_web_handoff.py \
             app/transport/services/booking_service.py \
@@ -347,6 +357,8 @@ jobs:
           tests/auth/test_mobile_driver_trip_history_api.py
           tests/auth/test_mobile_driver_demand_api.py
           tests/auth/test_mobile_wallet_api.py
+          tests/auth/test_mobile_kyc_api.py
+          tests/test_kyc_reupload.py
           tests/auth/test_mobile_wallet_marketplace_checkout.py
           tests/wallet/test_marketplace_invoice_allocation_refunds.py
           tests/wallet/test_marketplace_invoice_web_checkout.py
@@ -443,6 +455,8 @@ jobs:
             app/__init__.py \
             app/auth/account_deletion_service.py \
             app/auth/mobile_api.py \
+            app/kyc/native_api.py \
+            app/kyc/services.py \
             app/auth/routes.py \
             app/auth/mobile_web_handoff.py \
             app/wallet/services/marketplace_invoice_service.py \

@@ -4711,3 +4711,8 @@ def mobile_driver_earnings():
             "platform_commission_rate": str(rate_pct),
         })
     return jsonify({"success": True, "data": {"by_currency": earnings}}), 200
+
+# Native User KYC endpoints are kept in the KYC domain module.
+from app.kyc.native_api import register_mobile_kyc_routes as _register_mobile_kyc_routes
+
+_register_mobile_kyc_routes(mobile_api_bp, _bearer_required, _error, logger)
