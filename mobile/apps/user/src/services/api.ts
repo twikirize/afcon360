@@ -100,6 +100,77 @@ export async function getSelectedApiBaseUrl(): Promise<string> {
   return (await SecureStore.getItemAsync(API_BASE_URL_KEY)) ?? DEFAULT_API_BASE_URL;
 }
 
+type WebsiteHandoffEnvelope = {
+  success?: boolean;
+  data?: {
+    handoff_code?: string;
+    expires_in?: number;
+  };
+  message?: string;
+};
+
+export async function createWebsiteHandoff(nextPath: string): Promise<{
+  baseUrl: string;
+  handoffCode: string;
+}> {
+  if (typeof nextPath !== "string" || !nextPath.startsWith("/") || nextPath.startsWith("//")) {
+    throw new Error("That page is not available on the selected Pamoja server.");
+  }
+
+  const hashIndex = nextPath.indexOf("#");
+  const pathPart = hashIndex >= 0 ? nextPath.slice(0, hashIndex) : nextPath;
+  const fragment = hashIndex >= 0 ? nextPath.slice(hashIndex + 1) : "";
+  if (
+    /[?%\\]/.test(pathPart) ||
+    (hashIndex >= 0 && !/^[A-Za-z0-9_.:-]{1,128}$/.test(fragment)) ||
+    pathPart.split("/").some(segment => segment === "." || segment === "..")
+  ) {
+    throw new Error("That page is not available on the selected Pamoja server.");
+  }
+
+  const baseUrl = await getSelectedApiBaseUrl();
+  const base = new URL(baseUrl);
+  const target = new URL(pathPart, base.origin + "/");
+  if (
+    target.origin !== base.origin ||
+    target.pathname !== pathPart ||
+    target.search ||
+    target.hash
+  ) {
+    throw new Error("That page is not available on the selected Pamoja server.");
+  }
+  const destinationPath = target.pathname + (fragment ? "#" + fragment : "");
+
+  // MobileAuthClient attaches the native SecureStore bearer token, refreshing
+  // it through the existing auth lifecycle if needed. Neither native token is
+  // returned to or persisted by the browser.
+  const response = await authClient.request<WebsiteHandoffEnvelope>(
+    "/api/mobile/v1/auth/web-handoff",
+    {
+      method: "POST",
+      body: { next_path: destinationPath },
+    }
+  );
+  const handoffCode = response.data?.handoff_code;
+  if (
+    response.success !== true ||
+    typeof handoffCode !== "string" ||
+    !/^[A-Za-z0-9_-]{40,128}$/.test(handoffCode) ||
+    response.data?.expires_in !== 60
+  ) {
+    throw new Error("Pamoja could not prepare a secure website sign-in. Please try again.");
+  }
+
+  return { baseUrl, handoffCode };
+}
+
+export async function createWebsiteHandoffUrl(nextPath: string): Promise<string> {
+  const { baseUrl, handoffCode } = await createWebsiteHandoff(nextPath);
+  const handoffUrl = new URL("/auth/mobile-handoff", new URL(baseUrl).origin);
+  handoffUrl.hash = new URLSearchParams({ handoff: handoffCode }).toString();
+  return handoffUrl.toString();
+}
+
 export async function changeApiServerBaseUrl(value: string): Promise<{
   baseUrl: string;
   changed: boolean;

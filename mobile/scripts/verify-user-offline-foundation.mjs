@@ -37,7 +37,7 @@ const checks = [
     );
   })()],
   ["Home feed cache is accessed through a repository", /readHomeFeed/.test(read("apps/user/src/offline/repositories.ts")) && /refreshHomeFeed/.test(read("apps/user/src/offline/repositories.ts"))],
-  ["My Events cache excludes ticket QR payloads", /qr_code:\s*""/.test(read("apps/user/src/offline/repositories.ts"))],
+  ["My Events cache strips legacy ticket QR payloads before persistence", /qr_code: _legacyQr/.test(read("apps/user/src/offline/repositories.ts")) && /return safeItem/.test(read("apps/user/src/offline/repositories.ts"))],
   ["Selected Pamoja Home composition and offline cache integration remain intact",
   (() => {
     const home = read("apps/user/app/(tabs)/index.tsx");
