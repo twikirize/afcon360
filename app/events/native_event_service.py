@@ -1,9 +1,10 @@
-"""Bearer-native event discovery and free-ticket registration.
+"""Bearer-native event discovery, free registration and ticket history.
 
-Event publication, registration windows, ticket inventory, registration
-records and QR generation remain owned by the existing events domain.
-Paid ticket checkout is intentionally gated until the event payment flow has
-an approved PIN-authorized, balanced settlement contract.
+Event publication, registration windows, ticket inventory, attendee records
+and QR access-pass generation remain Events-owned. Free tickets are registered
+directly in Events. Paid attendee purchases are orchestrated by
+EventMarketplaceCheckoutService and collected only through Wallet marketplace
+invoices; this service never accepts or processes a payment PIN.
 """
 from __future__ import annotations
 
