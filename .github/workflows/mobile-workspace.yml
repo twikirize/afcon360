@@ -1050,31 +1050,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r backend-under-test/requirements.txt
-      # Flask's create_app() reads SystemConfig during initialization. Register
-      # and create that one additive model table before the Flask CLI constructs
-      # the app for Alembic; otherwise the migration command itself logs a
-      # relation-does-not-exist error before the later repair step can run.
-      - name: Bootstrap SystemConfig table before Flask migration startup
-        working-directory: backend-under-test
-        run: |
-          python - <<'PY'
-          import os
-          from sqlalchemy import create_engine
-          from app.extensions import db
-          from app.identity.models.user import User  # register the users FK target
-          from app.models.system_config import SystemConfig
-
-          engine = create_engine(os.environ["DATABASE_URL"], future=True)
-          try:
-              db.Model.metadata.create_all(
-                  bind=engine,
-                  tables=[SystemConfig.__table__],
-                  checkfirst=True,
-              )
-          finally:
-              engine.dispose()
-          PY
-
       - name: Build disposable PostgreSQL schema from the matching E2E backend revision
         working-directory: backend-under-test
         run: python -m flask --app 'app:create_app()' db upgrade
