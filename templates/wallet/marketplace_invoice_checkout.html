@@ -17,6 +17,12 @@
       <div class="panel-title"><i class="fas fa-file-invoice panel-title-icon green"></i> Invoice details</div>
     </div>
     <div class="panel-body" style="padding:24px;">
+      {% if invoice.invoice_metadata and invoice.invoice_metadata.get('booker_already_registered') %}
+        <div class="alert alert-info">
+          <strong>Your ticket is already registered.</strong>
+          <p style="margin:6px 0 0;">This invoice covers only the additional guest tickets. Your existing Event ticket is unchanged.</p>
+        </div>
+      {% endif %}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:22px;">
         <div>
           <div class="form-help">Service</div>
