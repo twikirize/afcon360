@@ -56,13 +56,15 @@ class EventMarketplaceCheckoutService:
     """Create pending ticket records, then fulfil only from a reconciled Wallet invoice."""
 
     @staticmethod
-    def _normalize(user, guests, include_booker):
+    def _normalize(user, guests, include_booker, max_attendees=25):
         from app.profile.services.canonical_identity import get_canonical_identity
         if not isinstance(guests or [], list):
             raise EventMarketplaceCheckoutError("invalid_group_attendees", "Attendees must be supplied as a list.", 400)
         guests = guests or []
-        if len(guests) > 24:
-            raise EventMarketplaceCheckoutError("group_too_large", "A booking can include up to 24 guests plus you.", 400)
+        max_attendees = max(1, int(max_attendees or 25))
+        max_guests = max_attendees - (1 if include_booker else 0)
+        if len(guests) > max_guests:
+            raise EventMarketplaceCheckoutError("group_too_large", f"This purchase can include up to {max_guests} guest attendees.", 400)
 
         try:
             identity = get_canonical_identity(user)
@@ -104,15 +106,15 @@ class EventMarketplaceCheckoutService:
                 "nationality": _field(item.get("nationality"), 64, "Nationality"),
                 "id_type": id_type or None, "id_number": id_number,
             })
-        if not rows or len(rows) > 25:
-            raise EventMarketplaceCheckoutError("group_too_large", "A booking can contain between one and 25 attendees.", 400)
+        if not rows or len(rows) > max_attendees:
+            raise EventMarketplaceCheckoutError("group_too_large", f"A booking can contain between one and {max_attendees} attendees.", 400)
         return rows
 
     @classmethod
     def create_paid_purchase(
         cls, user, *, event_public_id, ticket_type_id, attendees=None,
         include_booker=True, request_key=None, success_return_url=None,
-        cancel_return_url=None, group_label=None,
+        cancel_return_url=None, group_label=None, max_attendees=25,
     ):
         from app.events.models import Event, TicketType, EventRegistration
         from app.events.constants import EventStatus, BookingType
@@ -145,7 +147,7 @@ class EventMarketplaceCheckoutService:
 
             price = _amount(ticket.price)
             currency = str(event.currency or "USD").strip().upper()
-            rows = cls._normalize(user, attendees, include_booker)
+            rows = cls._normalize(user, attendees, include_booker, max_attendees=max_attendees)
             count = len(rows)
             total = (price * count).quantize(CENT)
             fingerprint_payload = {
@@ -158,7 +160,15 @@ class EventMarketplaceCheckoutService:
             nonce = str(request_key or "").strip()
             if len(nonce) > 255:
                 raise EventMarketplaceCheckoutError("idempotency_key_invalid", "The purchase request key is too long.", 400)
-            key_digest = _digest({"fingerprint": fingerprint, "request_key": nonce or None})
+            # A supplied idempotency key identifies one purchase intent.
+            # Reusing it with changed attendee/ticket details therefore resolves
+            # to the same invoice reference and is rejected by the fingerprint
+            # comparison below, rather than creating a second invoice.
+            key_digest = _digest(
+                {"payer": int(user.id), "request_key": nonce}
+                if nonce
+                else {"payer": int(user.id), "fingerprint": fingerprint}
+            )
             reference = "EVP-" + key_digest[:44]
             invoice_key = "EVENTS-" + key_digest[:48]
 
