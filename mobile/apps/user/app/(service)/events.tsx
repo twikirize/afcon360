@@ -285,6 +285,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupAttendees([]);
     setGroupBookingId(null);
     setPendingPaidPurchase(null);
+    setPendingPaidTicketName(null);
+    setPendingPaidEventName(null);
     setPendingPaidPurchaseOwner(null);
     setSelectedEvent(null);
     try {
@@ -879,7 +881,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                   </>
                 ) : !isFree && ticket.is_available_now && selectedEvent.registration.state === "open" ? (
                   <ActionButton
-                    label="Paid checkout unavailable"
+                    label={busy ? "Creating Wallet invoice…" : "Continue with Wallet"}
                     disabled={busy}
                     onPress={() => void register(ticket)}
                   />
