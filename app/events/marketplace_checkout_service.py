@@ -1,0 +1,406 @@
+"""Events-owned paid ticket obligations fulfilled from Wallet invoices."""
+from decimal import Decimal, InvalidOperation
+import hashlib
+import json
+import logging
+
+from app.extensions import db
+
+logger = logging.getLogger(__name__)
+CENT = Decimal("0.01")
+
+
+class EventMarketplaceCheckoutError(Exception):
+    def __init__(self, code, message, status_code=409):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+
+
+def _amount(value):
+    try:
+        result = Decimal(str(value)).quantize(CENT)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise EventMarketplaceCheckoutError("ticket_price_invalid", "The ticket price could not be verified.", 503) from exc
+    if not result.is_finite() or result <= 0:
+        raise EventMarketplaceCheckoutError("not_a_paid_ticket", "This purchase flow requires a paid ticket.", 409)
+    return result
+
+
+def _email(value):
+    value = str(value or "").strip().lower()
+    local, sep, domain = value.partition("@")
+    if (not sep or not local or not domain or "@" in domain or
+            any(ch.isspace() for ch in value) or "." not in domain or
+            domain.startswith(".") or domain.endswith(".") or len(value) > 255):
+        raise EventMarketplaceCheckoutError("attendee_email_invalid", "Enter a valid email address for every attendee.", 400)
+    return value
+
+
+def _field(value, limit, label, required=False):
+    value = str(value or "").strip()
+    if required and not value:
+        raise EventMarketplaceCheckoutError("attendee_details_required", label + " is required.", 400)
+    if len(value) > limit:
+        raise EventMarketplaceCheckoutError("attendee_details_invalid", label + " is too long.", 400)
+    return value
+
+
+def _digest(value):
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    return hashlib.sha256(raw).hexdigest().upper()
+
+
+class EventMarketplaceCheckoutService:
+    """Create pending ticket records, then fulfil only from a reconciled Wallet invoice."""
+
+    @staticmethod
+    def _normalize(user, guests, include_booker):
+        from app.profile.services.canonical_identity import get_canonical_identity
+        if not isinstance(guests or [], list):
+            raise EventMarketplaceCheckoutError("invalid_group_attendees", "Attendees must be supplied as a list.", 400)
+        guests = guests or []
+        if len(guests) > 24:
+            raise EventMarketplaceCheckoutError("group_too_large", "A booking can include up to 24 guests plus you.", 400)
+
+        try:
+            identity = get_canonical_identity(user)
+        except Exception:
+            identity = None
+        owner_email = _email(getattr(identity, "email", None) or user.email)
+        rows = []
+        if include_booker:
+            rows.append({
+                "kind": "booker", "user_id": int(user.id),
+                "name": _field(getattr(identity, "full_name", None) or user.username or owner_email, 255, "Name", True),
+                "email": owner_email,
+                "phone": _field(getattr(identity, "phone", None) or getattr(user, "phone", None), 50, "Phone"),
+                "nationality": _field(getattr(identity, "nationality", None), 64, "Nationality"),
+                "id_type": None, "id_number": "",
+            })
+        if not include_booker and not guests:
+            raise EventMarketplaceCheckoutError("attendees_required", "Add at least one attendee.", 400)
+
+        seen = {owner_email}
+        for i, item in enumerate(guests, start=1):
+            if not isinstance(item, dict):
+                raise EventMarketplaceCheckoutError("invalid_group_attendee", f"Attendee {i} is invalid.", 400)
+            email = _email(item.get("email"))
+            if email in seen:
+                raise EventMarketplaceCheckoutError("duplicate_attendee_email", "Each attendee must use a different email address; the booker is already known.", 409)
+            seen.add(email)
+            id_type = _field(item.get("id_type"), 30, "Identification type").lower()
+            id_number = _field(item.get("id_number"), 100, "Identification number")
+            if id_type and id_type not in {"passport", "national_id", "drivers_license"}:
+                raise EventMarketplaceCheckoutError("attendee_id_type_invalid", f"Attendee {i} identification type is not supported.", 400)
+            if bool(id_type) != bool(id_number):
+                raise EventMarketplaceCheckoutError("attendee_identity_incomplete", f"Attendee {i} must provide both identification type and number.", 400)
+            rows.append({
+                "kind": "guest", "user_id": None,
+                "name": _field(item.get("name") or item.get("full_name"), 255, "Attendee name", True),
+                "email": email,
+                "phone": _field(item.get("phone"), 50, "Phone"),
+                "nationality": _field(item.get("nationality"), 64, "Nationality"),
+                "id_type": id_type or None, "id_number": id_number,
+            })
+        if not rows or len(rows) > 25:
+            raise EventMarketplaceCheckoutError("group_too_large", "A booking can contain between one and 25 attendees.", 400)
+        return rows
+
+    @classmethod
+    def create_paid_purchase(
+        cls, user, *, event_public_id, ticket_type_id, attendees=None,
+        include_booker=True, request_key=None, success_return_url=None,
+        cancel_return_url=None, group_label=None,
+    ):
+        from app.events.models import Event, TicketType, EventRegistration
+        from app.events.constants import EventStatus, BookingType
+        from app.events.services import EventService
+        from app.events.attendee_accounts import find_or_create_attendee_user
+        from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError, MarketplaceInvoiceService
+
+        try:
+            event = Event.query.filter_by(
+                public_id=str(event_public_id),
+                status=EventStatus.PUBLISHED.value,
+                is_deleted=False,
+            ).with_for_update().first()
+            if event is None:
+                raise EventMarketplaceCheckoutError("event_not_found", "This published event is no longer available.", 404)
+            ticket = TicketType.query.filter_by(
+                id=int(ticket_type_id), event_id=event.id, is_active=True,
+            ).first()
+            if ticket is None:
+                raise EventMarketplaceCheckoutError("ticket_type_unavailable", "The selected ticket type is no longer available.", 409)
+            gate = EventService._registration_gate_error(event, ticket.id)
+            if gate:
+                raise EventMarketplaceCheckoutError("registration_closed", gate, 409)
+
+            price = _amount(ticket.price)
+            currency = str(event.currency or "USD").strip().upper()
+            rows = cls._normalize(user, attendees, include_booker)
+            count = len(rows)
+            total = (price * count).quantize(CENT)
+            fingerprint_payload = {
+                "payer": int(user.id), "event": str(event.public_id),
+                "ticket": int(ticket.id), "unit_price": str(price),
+                "currency": currency,
+                "attendees": [{k: r[k] for k in ("kind", "user_id", "name", "email", "phone", "nationality", "id_type", "id_number")} for r in rows],
+            }
+            fingerprint = _digest(fingerprint_payload)
+            nonce = str(request_key or "").strip()
+            if len(nonce) > 255:
+                raise EventMarketplaceCheckoutError("idempotency_key_invalid", "The purchase request key is too long.", 400)
+            key_digest = _digest({"fingerprint": fingerprint, "request_key": nonce or None})
+            reference = "EVP-" + key_digest[:44]
+            invoice_key = "EVENTS-" + key_digest[:48]
+
+            existing_invoice = MarketplaceInvoiceService.find_invoice("events", reference, for_update=True)
+            if existing_invoice is not None:
+                metadata = existing_invoice.invoice_metadata if isinstance(existing_invoice.invoice_metadata, dict) else {}
+                if (int(existing_invoice.payer_user_id) != int(user.id)
+                        or metadata.get("events_purchase_fingerprint") != fingerprint
+                        or Decimal(str(existing_invoice.amount)).quantize(CENT) != total
+                        or str(existing_invoice.currency).upper() != currency):
+                    raise EventMarketplaceCheckoutError("purchase_idempotency_conflict", "This purchase reference has different ticket or payer details.", 409)
+                existing_rows = EventRegistration.query.filter_by(
+                    booked_by_user_id=int(user.id), group_booking_id=reference,
+                ).order_by(EventRegistration.group_index.asc()).all()
+                expected = metadata.get("registration_references") or []
+                if len(existing_rows) != count or [r.registration_ref for r in existing_rows] != expected:
+                    raise EventMarketplaceCheckoutError("purchase_reconciliation_required", "The ticket records do not match their Wallet invoice. Contact support before retrying.", 503)
+                return cls._response(existing_invoice, event, reference, existing_rows, True)
+
+            for row in rows:
+                if EventRegistration.query.filter_by(event_id=event.id, email=row["email"]).first():
+                    raise EventMarketplaceCheckoutError("attendee_already_registered", row["name"] + " is already registered for this event.", 409)
+                if row["kind"] == "booker" and EventRegistration.query.filter_by(event_id=event.id, user_id=int(user.id)).first():
+                    raise EventMarketplaceCheckoutError("already_registered", "You already have a registration for this event. Add only additional guests.", 409)
+
+            if ticket.capacity and ticket.capacity > 0:
+                available = ticket.available_seats if ticket.available_seats is not None else ticket.capacity
+                if int(available) < count:
+                    raise EventMarketplaceCheckoutError("ticket_capacity_unavailable", f"Only {available} tickets remain.", 409)
+
+            group = _field(group_label, 150, "Group label") or None
+            created = []
+            for index, attendee in enumerate(rows):
+                attendee_id = attendee["user_id"]
+                if attendee["kind"] == "guest":
+                    attendee_id, error = find_or_create_attendee_user(
+                        email=attendee["email"], name=attendee["name"],
+                        phone=attendee["phone"] or None, create_guest_account=False,
+                    )
+                    if error:
+                        raise EventMarketplaceCheckoutError("attendee_account_lookup_failed", "An attendee account could not be verified. Try again.", 503)
+                booking_type = (
+                    BookingType.SELF.value if attendee["kind"] == "booker" and count == 1
+                    else BookingType.GROUP.value if attendee["kind"] == "booker"
+                    else BookingType.THIRD_PARTY.value
+                )
+                reg = EventRegistration(
+                    event_id=event.id, ticket_type_id=ticket.id,
+                    user_id=attendee_id, full_name=attendee["name"], email=attendee["email"],
+                    phone=attendee["phone"] or None, nationality=attendee["nationality"] or None,
+                    id_type=attendee["id_type"], id_number=attendee["id_number"] or None,
+                    ticket_type=ticket.name, registration_fee=price,
+                    payment_status="pending", wallet_txn_id=None, status="pending_payment",
+                    registered_by=booking_type, booked_by_user_id=int(user.id),
+                    booking_type=booking_type, group_booking_id=reference,
+                    group_label=group, attendee_user_id=attendee_id if attendee["kind"] == "guest" else None,
+                    group_index=index,
+                )
+                db.session.add(reg)
+                created.append(reg)
+            db.session.flush()
+            for reg in created:
+                if not reg.seq_number:
+                    raise EventMarketplaceCheckoutError("registration_sequence_unavailable", "Ticket references could not be generated safely. No payment was attempted.", 503)
+                reg.generate_refs(event.slug)
+            db.session.flush()
+
+            invoice_metadata = {
+                "events_purchase_fingerprint": fingerprint,
+                "event_id": int(event.id),
+                "event_public_id": str(event.public_id),
+                "event_name": event.name,
+                "ticket_type_id": int(ticket.id),
+                "ticket_type_name": ticket.name,
+                "attendee_count": count,
+                "registration_references": [r.registration_ref for r in created],
+                "collection_policy": {"allow_partial_payment": False},
+                "success_return_url": success_return_url,
+                "cancel_return_url": cancel_return_url,
+            }
+            invoice = MarketplaceInvoiceService.create_invoice(
+                idempotency_key=invoice_key, service_code="events",
+                service_reference=reference, payer_user_id=int(user.id),
+                amount=total, currency=currency, payment_method=None,
+                settlement_timing="pay_now", service_country_code=None,
+                payer_country_code=None, metadata=invoice_metadata, commit=False,
+            )
+            db.session.commit()
+            EventService.invalidate_registration_availability(event)
+            return cls._response(invoice, event, reference, created, False)
+        except EventMarketplaceCheckoutError:
+            db.session.rollback()
+            raise
+        except MarketplaceInvoiceError as exc:
+            db.session.rollback()
+            code = "purchase_idempotency_conflict" if exc.code == "invoice_idempotency_conflict" else "wallet_invoice_unavailable"
+            raise EventMarketplaceCheckoutError(code, exc.message, 409 if code == "purchase_idempotency_conflict" else 503) from exc
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception("Paid Event purchase creation failed")
+            raise EventMarketplaceCheckoutError("event_purchase_unavailable", "AFCON360 could not create this ticket invoice. No payment was attempted.", 503) from exc
+
+    @staticmethod
+    def _response(invoice, event, reference, registrations, already_processed):
+        from flask import url_for
+        return {
+            "purchase_reference": reference,
+            "wallet_invoice_id": str(invoice.id),
+            "checkout_url": url_for("wallet.marketplace_invoice_checkout", invoice_id=invoice.id),
+            "event_public_id": str(event.public_id),
+            "event_name": event.name,
+            "amount": str(invoice.amount),
+            "currency": invoice.currency,
+            "payment_status": invoice.status,
+            "registrations": [{
+                "registration_reference": r.registration_ref,
+                "ticket_number": r.ticket_number,
+                "attendee_name": r.full_name,
+                "status": r.status,
+                "payment_status": r.payment_status,
+            } for r in registrations],
+            "already_processed": bool(already_processed),
+        }
+
+    @classmethod
+    def confirm_paid_purchase(cls, user, purchase_reference, *, invoice_id=None):
+        from app.events.models import Event, TicketType, EventRegistration
+        from app.events.services import EventService
+        from app.events.inventory import decrement_capacity, ReservationInventoryError
+        from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError, MarketplaceInvoiceService
+
+        reference = str(purchase_reference or "").strip()
+        if not reference:
+            raise EventMarketplaceCheckoutError("purchase_reference_required", "A purchase reference is required.", 400)
+        try:
+            invoice = MarketplaceInvoiceService.find_invoice("events", reference, for_update=True)
+            if invoice is None or int(invoice.payer_user_id) != int(user.id):
+                raise EventMarketplaceCheckoutError("purchase_not_found", "This Event purchase is not available to this account.", 404)
+            if invoice_id is not None and str(invoice.id) != str(invoice_id):
+                raise EventMarketplaceCheckoutError("wallet_invoice_mismatch", "The Wallet invoice does not match this Event purchase.", 409)
+            outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+                service_code="events", service_reference=reference, invoice_id=invoice.id,
+            )
+            total = Decimal(str(outcome.get("invoice_amount") or "0")).quantize(CENT)
+            net = Decimal(str(outcome.get("net_collected_amount") or "0")).quantize(CENT)
+            due = Decimal(str(outcome.get("outstanding_amount") or "0")).quantize(CENT)
+            refunded = Decimal(str(outcome.get("amount_refunded") or "0")).quantize(CENT)
+
+            metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
+            rows = EventRegistration.query.filter_by(
+                booked_by_user_id=int(user.id), group_booking_id=reference,
+            ).order_by(EventRegistration.group_index.asc()).with_for_update().all()
+            expected_refs = metadata.get("registration_references") or []
+            if not rows or len(rows) != len(expected_refs) or [r.registration_ref for r in rows] != expected_refs:
+                raise EventMarketplaceCheckoutError("purchase_registration_mismatch", "Pending Event registrations do not match the Wallet invoice.", 503)
+
+            if outcome.get("status") in {"refunded"} and refunded >= total:
+                for row in rows:
+                    if row.status == "pending_payment":
+                        row.status = "cancelled"
+                        row.payment_status = "refunded"
+                db.session.commit()
+                raise EventMarketplaceCheckoutError("ticket_purchase_refunded", "Wallet refunded this purchase because the ticket could not be issued.", 409)
+
+            if (outcome.get("status") != "paid" or total <= 0 or net < total or due > 0 or refunded > 0):
+                raise EventMarketplaceCheckoutError("ticket_payment_not_settled", "Wallet has not confirmed full payment. No entry ticket has been issued.", 409)
+
+            if all(r.status == "confirmed" and r.payment_status == "paid" for r in rows):
+                return cls._confirmed_response(rows, True)
+            if any(r.status != "pending_payment" for r in rows):
+                raise EventMarketplaceCheckoutError("purchase_not_fulfillable", "One or more ticket registrations are no longer eligible.", 409)
+
+            event = db.session.query(Event).filter_by(
+                id=int(metadata.get("event_id") or 0),
+                public_id=str(metadata.get("event_public_id") or ""),
+            ).with_for_update().first()
+            ticket = db.session.get(TicketType, int(metadata.get("ticket_type_id") or 0))
+            if (event is None or ticket is None or int(ticket.event_id) != int(event.id)
+                    or event.status != "published" or bool(event.is_deleted)
+                    or any(int(r.event_id) != int(event.id) or int(r.ticket_type_id) != int(ticket.id) for r in rows)):
+                db.session.rollback()
+                return cls._refund_unfulfillable(user, invoice, rows, "The Event or ticket is no longer available.")
+
+            gate_error = EventService._registration_gate_error(event, ticket.id)
+            if gate_error:
+                db.session.rollback()
+                return cls._refund_unfulfillable(user, invoice, rows, gate_error)
+            try:
+                decrement_capacity(ticket.id, len(rows), event_id=event.id)
+            except ReservationInventoryError as exc:
+                db.session.rollback()
+                return cls._refund_unfulfillable(user, invoice, rows, "Ticket inventory was exhausted before fulfilment: " + str(exc))
+
+            for row in rows:
+                row.status = "confirmed"
+                row.payment_status = "paid"
+                row.notes = (str(row.notes or "") + "\nWallet invoice fully reconciled.").strip()
+            db.session.commit()
+            EventService.invalidate_registration_availability(event)
+            return cls._confirmed_response(rows, False)
+        except EventMarketplaceCheckoutError:
+            db.session.rollback()
+            raise
+        except MarketplaceInvoiceError as exc:
+            db.session.rollback()
+            raise EventMarketplaceCheckoutError("wallet_outcome_unavailable", exc.message, 503) from exc
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception("Paid Event ticket confirmation failed")
+            raise EventMarketplaceCheckoutError("ticket_confirmation_unavailable", "Wallet payment could not be matched to a confirmed ticket. Refresh ticket history before retrying.", 503) from exc
+
+    @classmethod
+    def _refund_unfulfillable(cls, user, invoice, registrations, reason):
+        from app.events.models import EventRegistration
+        from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError, MarketplaceInvoiceService
+        try:
+            result = MarketplaceInvoiceService.process_refund(
+                invoice_id=invoice.id, amount=invoice.amount, currency=invoice.currency,
+                reason=str(reason)[:255], initiated_by_user_id=int(user.id),
+                idempotency_key="event-unfulfillable-" + str(invoice.id),
+            )
+        except MarketplaceInvoiceError as exc:
+            db.session.rollback()
+            logger.critical("Paid Event invoice refund unresolved for %s: %s", invoice.id, exc.code)
+            raise EventMarketplaceCheckoutError("paid_ticket_refund_unresolved", "Wallet received payment but could not confirm the required refund. Do not pay again; contact support.", 503) from exc
+        if result.get("status") != "refunded":
+            raise EventMarketplaceCheckoutError("paid_ticket_refund_unresolved", "Wallet has not confirmed the refund. No entry pass has been issued.", 503)
+        for row in registrations:
+            fresh = EventRegistration.query.filter_by(id=row.id).with_for_update().first()
+            if fresh and fresh.status == "pending_payment":
+                fresh.status = "cancelled"
+                fresh.payment_status = "refunded"
+        db.session.commit()
+        raise EventMarketplaceCheckoutError("ticket_purchase_refunded", "The ticket became unavailable before it could be issued. Wallet has refunded the payment.", 409)
+
+    @staticmethod
+    def _confirmed_response(rows, already_processed):
+        from app.events.services import EventService
+        return {
+            "purchase_reference": rows[0].group_booking_id,
+            "status": "confirmed",
+            "already_processed": bool(already_processed),
+            "registrations": [{
+                "registration_reference": row.registration_ref,
+                "ticket_number": row.ticket_number,
+                "attendee_name": row.full_name,
+                "status": row.status,
+                "payment_status": row.payment_status,
+                "qr_code": EventService._generate_qr_code(row.qr_token, row.registration_ref),
+            } for row in rows],
+        }
