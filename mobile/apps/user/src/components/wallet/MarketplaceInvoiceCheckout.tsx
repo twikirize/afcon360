@@ -192,7 +192,7 @@ export function MarketplaceInvoiceCheckout({
         <ActivityIndicator color={colors.brand.green} />
       ) : !invoice ? (
         <View style={{ gap: spacing.sm }}>
-          {error ? <Text style={{ color: #9A342D }}>{error}</Text> : null}
+          {error ? <Text style={{ color: "#9A342D" }}>{error}</Text> : null}
           <WalletButton label="Retry Wallet invoice" onPress={() => void loadCheckout()} />
         </View>
       ) : (
@@ -228,7 +228,7 @@ export function MarketplaceInvoiceCheckout({
               <WalletButton label="Refresh available methods" onPress={() => void loadCheckout()} disabled={busy} />
             </View>
           ) : pinStatus?.locked ? (
-            <Text style={{ color: #9A342D, lineHeight: 20 }}>
+            <Text style={{ color: "#9A342D", lineHeight: 20 }}>
               Your Wallet transaction PIN is locked. No payment was attempted. Follow Wallet account recovery before continuing.
             </Text>
           ) : !pinStatus?.pin_set ? (
@@ -271,7 +271,7 @@ export function MarketplaceInvoiceCheckout({
           )}
 
           {notice ? <Text style={{ color: colors.brand.green, lineHeight: 19 }}>{notice}</Text> : null}
-          {error ? <Text style={{ color: #9A342D, lineHeight: 19 }}>{error}</Text> : null}
+          {error ? <Text style={{ color: "#9A342D", lineHeight: 19 }}>{error}</Text> : null}
           <Text style={{ color: colors.text.muted, fontSize: 11, lineHeight: 16 }}>
             The PIN is sent only to Wallet. Events receives the reconciled invoice outcome, never your PIN or payment credentials.
           </Text>
