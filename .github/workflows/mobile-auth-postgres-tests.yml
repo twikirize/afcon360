@@ -22,6 +22,10 @@ on:
       - "app/accommodation/services/payment_processors/wallet_processor.py"
       - "app/accommodation/routes.py"
       - "app/wallet/services/wallet_service.py"
+      - "app/wallet/services/marketplace_invoice_service.py"
+      - "app/wallet/api/wallet_api.py"
+      - "app/notifications/events/registry.py"
+      - "tests/wallet/test_external_cash_receipt.py"
       - "app/wallet/services/native_withdrawal_service.py"
       - "app/wallet/models/config.py"
       - "migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py"
@@ -94,6 +98,10 @@ on:
       - "app/accommodation/services/payment_processors/wallet_processor.py"
       - "app/accommodation/routes.py"
       - "app/wallet/services/wallet_service.py"
+      - "app/wallet/services/marketplace_invoice_service.py"
+      - "app/wallet/api/wallet_api.py"
+      - "app/notifications/events/registry.py"
+      - "tests/wallet/test_external_cash_receipt.py"
       - "app/wallet/services/native_withdrawal_service.py"
       - "app/wallet/models/config.py"
       - "migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py"
@@ -214,6 +222,9 @@ jobs:
             app/accommodation/services/booking_service.py \
             app/accommodation/services/payment_processors/wallet_processor.py \
             app/wallet/services/wallet_service.py \
+            app/wallet/services/marketplace_invoice_service.py \
+            app/wallet/api/wallet_api.py \
+            app/notifications/events/registry.py \
             app/wallet/services/native_withdrawal_service.py \
             app/wallet/models/config.py \
             migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py \
@@ -278,6 +289,7 @@ jobs:
           tests/auth/test_mobile_transport_booking_parity_api.py
           tests/wallet/test_f01_balance_boundary.py
           tests/wallet/test_f02_cancellation_refund.py
+          tests/wallet/test_external_cash_receipt.py
           tests/auth/test_pending_registration_expiry.py
           tests/notifications/test_sms_service_adapter.py
           tests/test_public_app_download.py
