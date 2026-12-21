@@ -201,64 +201,288 @@ class NativeEventService:
         return ticket
 
     @classmethod
-    def register_free_ticket(cls, user, *, event_public_id, ticket_token):
+    def register_free_ticket(
+        cls,
+        user,
+        *,
+        event_public_id,
+        ticket_token,
+        group_attendees=None,
+        group_booking_id=None,
+        group_label=None,
+        include_booker=None,
+    ):
+        """Create a free Events entitlement without invoking any payment service."""
+        import re
+        import uuid
+        from app.events.models import Event, EventRegistration
+        from app.events.constants import EventStatus, BookingType, MAX_INLINE_GROUP_SIZE
+        from app.events.inventory import decrement_capacity, ReservationInventoryError
+        from app.events.services import EventService
+        from app.profile.services.canonical_identity import get_canonical_identity
+        from app.events.attendee_accounts import find_or_create_attendee_user
+
         event = cls._get_public_event(event_public_id)
         ticket = cls._load_ticket_token(event, ticket_token)
-
-        from app.events.services import EventService
         gate_error = EventService._registration_gate_error(event, ticket.id)
         if gate_error:
             raise NativeEventError("registration_closed", gate_error, 409)
-
         price = Decimal(str(ticket.price or "0"))
         if price > Decimal("0"):
             raise NativeEventError(
                 "paid_ticket_checkout_unavailable",
-                "This ticket requires payment. Native paid-ticket checkout is being completed; no Wallet debit has been made.",
+                "This ticket requires payment. Create a Wallet invoice through the paid-ticket purchase endpoint; no debit was attempted.",
                 409,
             )
+        if include_booker is not None and not isinstance(include_booker, bool):
+            raise NativeEventError("invalid_booker_attendance", "Booker attendance must be a boolean.", 400)
 
-        from app.profile.services.canonical_identity import get_canonical_identity
-        identity = get_canonical_identity(user)
-        registration_data = {
-            "ticket_type_id": int(ticket.id),
-            "full_name": identity.full_name or getattr(user, "username", user.email),
-            "email": identity.email or user.email,
-            "phone": identity.phone or getattr(user, "phone", None) or "",
-            "nationality": identity.nationality or "",
-        }
-        registration, qr_code, error = EventService.register_for_event(
-            event.slug,
-            int(user.id),
-            registration_data,
-            booking_type="self",
-        )
-        if error:
-            message = str(error)
-            code = "already_registered" if "already registered" in message.lower() else "ticket_registration_failed"
-            raise NativeEventError(code, message, 409)
-
-        reference = (registration or {}).get("registration_ref")
-        if not reference:
+        guest_inputs = group_attendees or []
+        if not isinstance(guest_inputs, list):
+            raise NativeEventError("invalid_group_attendees", "Group attendees must be supplied as a list.", 400)
+        if len(guest_inputs) > MAX_INLINE_GROUP_SIZE:
             raise NativeEventError(
-                "ticket_registration_unverified",
-                "AFCON360 could not verify the free ticket registration. Contact support before trying again.",
-                503,
+                "invalid_group_attendees",
+                f"A booking can include up to {MAX_INLINE_GROUP_SIZE} guest attendees.",
+                400,
             )
 
-        from app.events.models import EventRegistration
-        stored_registration = EventRegistration.query.filter_by(
-            registration_ref=reference,
-            event_id=event.id,
-            user_id=int(user.id),
-        ).first()
-        if stored_registration is None:
-            raise NativeEventError(
-                "ticket_registration_unverified",
-                "The free registration could not be verified for this account. Contact support.",
-                503,
+        try:
+            identity = get_canonical_identity(user)
+        except Exception:
+            identity = None
+        booker_email = str(getattr(identity, "email", None) or getattr(user, "email", "") or "").strip().lower()
+        booker_name = str(
+            getattr(identity, "full_name", None)
+            or getattr(user, "username", None)
+            or booker_email
+        ).strip()
+        if not booker_email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", booker_email):
+            raise NativeEventError("booker_identity_unavailable", "Your account email must be verified before registering.", 409)
+        if not booker_name or len(booker_name) > 255:
+            raise NativeEventError("booker_identity_unavailable", "Your attendee name could not be verified.", 409)
+
+        normalized_guests = []
+        seen_emails = {booker_email}
+        for index, attendee in enumerate(guest_inputs, start=1):
+            if not isinstance(attendee, dict):
+                raise NativeEventError("invalid_group_attendee", f"Attendee {index} is invalid.", 400)
+            name = str(attendee.get("name") or attendee.get("full_name") or "").strip()
+            email = str(attendee.get("email") or "").strip().lower()
+            phone = str(attendee.get("phone") or "").strip()
+            nationality = str(attendee.get("nationality") or "").strip()
+            id_type = str(attendee.get("id_type") or "").strip().lower()
+            id_number = str(attendee.get("id_number") or "").strip()
+            if not name or len(name) > 255 or not email:
+                raise NativeEventError("group_attendee_details_required", f"Attendee {index} must include a name and email address.", 400)
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                raise NativeEventError("group_attendee_email_invalid", f"Attendee {index} email address is invalid.", 400)
+            if len(email) > 255 or len(phone) > 50 or len(nationality) > 64 or len(id_type) > 30 or len(id_number) > 100:
+                raise NativeEventError("group_attendee_details_invalid", f"Attendee {index} details exceed the allowed length.", 400)
+            if id_type and id_type not in {"passport", "national_id", "drivers_license"}:
+                raise NativeEventError("group_attendee_id_type_invalid", f"Attendee {index} identification type is not supported.", 400)
+            if bool(id_type) != bool(id_number):
+                raise NativeEventError("group_attendee_identity_incomplete", f"Attendee {index} must provide both identification type and number.", 400)
+            if email in seen_emails:
+                raise NativeEventError("duplicate_group_attendee", "Each attendee must use a different email address; the booker is already known.", 409)
+            seen_emails.add(email)
+            normalized_guests.append({
+                "name": name,
+                "email": email,
+                "phone": phone,
+                "nationality": nationality,
+                "id_type": id_type or None,
+                "id_number": id_number or None,
+            })
+
+        if not guest_inputs and group_booking_id:
+            raise NativeEventError("group_attendees_required", "Add at least one guest or use the single-ticket registration flow.", 400)
+
+        normalized_group_id = None
+        if guest_inputs:
+            try:
+                normalized_group_id = str(uuid.UUID(str(group_booking_id or "")))
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise NativeEventError("group_booking_id_required", "A valid group booking reference is required.", 400) from exc
+
+        normalized_group_label = str(group_label or "").strip()[:100] or None
+
+        try:
+            # Serialise free group registrations on the event row so a retry
+            # with the same idempotency key cannot duplicate any attendee.
+            locked_event = Event.query.filter_by(
+                id=int(event.id),
+                status=EventStatus.PUBLISHED.value,
+                is_deleted=False,
+            ).with_for_update().first()
+            if locked_event is None:
+                raise NativeEventError("event_unavailable", "This event is no longer accepting registrations.", 409)
+            event = locked_event
+            gate_error = EventService._registration_gate_error(event, ticket.id)
+            if gate_error:
+                raise NativeEventError("registration_closed", gate_error, 409)
+
+            if normalized_group_id:
+                existing_group = EventRegistration.query.filter_by(
+                    event_id=event.id,
+                    booked_by_user_id=int(user.id),
+                    group_booking_id=normalized_group_id,
+                ).order_by(EventRegistration.group_index.asc()).all()
+                if existing_group:
+                    existing_booker = any(
+                        row.group_index == 0 and row.user_id == int(user.id)
+                        for row in existing_group
+                    )
+                    existing_guests = [
+                        (str(row.full_name or "").strip().casefold(), str(row.email or "").strip().lower(),
+                         str(row.phone or "").strip(), str(row.nationality or "").strip(),
+                         str(row.id_type or "").strip().lower(), str(row.id_number or "").strip())
+                        for row in existing_group if row.group_index not in (None, 0)
+                    ]
+                    expected_guests = [
+                        (row["name"].casefold(), row["email"], row["phone"], row["nationality"],
+                         str(row["id_type"] or "").lower(), str(row["id_number"] or ""))
+                        for row in normalized_guests
+                    ]
+                    expected_booker = (
+                        existing_booker if include_booker is None else include_booker
+                    )
+                    if (
+                        existing_booker == expected_booker
+                        and existing_guests == expected_guests
+                        and len(existing_group) == len(normalized_guests) + (1 if existing_booker else 0)
+                        and all(
+                            row.ticket_type_id == int(ticket.id)
+                            and row.status == "confirmed"
+                            and row.payment_status == "free"
+                            for row in existing_group
+                        )
+                    ):
+                        return {
+                            "group_booking_id": normalized_group_id,
+                            "registrations": [cls._serialize_registration(row, int(user.id)) for row in existing_group],
+                            "booker_registered": existing_booker,
+                            "already_processed": True,
+                        }
+                    raise NativeEventError(
+                        "group_booking_key_conflict",
+                        "This group reference was already used for different attendee details.",
+                        409,
+                    )
+
+            existing_primary = EventRegistration.query.filter_by(
+                event_id=event.id,
+                user_id=int(user.id),
+            ).first()
+            create_booker = (
+                existing_primary is None
+                if include_booker is None
+                else include_booker
             )
-        return cls._serialize_registration(stored_registration)
+            if create_booker and existing_primary is not None:
+                raise NativeEventError("booker_already_registered", "You already have a ticket for this event.", 409)
+            if not create_booker and not normalized_guests:
+                raise NativeEventError("attendees_required", "Add at least one guest attendee.", 400)
+
+            attendees_to_create = []
+            if create_booker:
+                attendees_to_create.append({
+                    "user_id": int(user.id),
+                    "name": booker_name,
+                    "email": booker_email,
+                    "phone": str(getattr(identity, "phone", None) or getattr(user, "phone", None) or "").strip(),
+                    "nationality": str(getattr(identity, "nationality", None) or "").strip(),
+                    "id_type": None,
+                    "id_number": None,
+                    "booking_type": BookingType.SELF.value if len(normalized_guests) == 0 else BookingType.GROUP.value,
+                })
+
+            for attendee in normalized_guests:
+                existing_email = EventRegistration.query.filter_by(
+                    event_id=event.id,
+                    email=attendee["email"],
+                ).first()
+                if existing_email:
+                    raise NativeEventError("attendee_already_registered", f"{attendee['name']} is already registered.", 409)
+                attendee_user_id, lookup_error = find_or_create_attendee_user(
+                    email=attendee["email"],
+                    name=attendee["name"],
+                    phone=attendee["phone"] or None,
+                    create_guest_account=False,
+                )
+                if lookup_error:
+                    raise NativeEventError("attendee_account_lookup_failed", "An attendee account could not be verified.", 503)
+                attendees_to_create.append({
+                    **attendee,
+                    "user_id": attendee_user_id,
+                    "booking_type": BookingType.THIRD_PARTY.value,
+                })
+
+            if len(attendees_to_create) > MAX_INLINE_GROUP_SIZE + 1:
+                raise NativeEventError("group_too_large", "A booking can include up to 25 attendees.", 400)
+
+            from app.events.inventory import decrement_capacity, ReservationInventoryError
+            try:
+                decrement_capacity(int(ticket.id), len(attendees_to_create), event_id=int(event.id))
+            except ReservationInventoryError as exc:
+                raise NativeEventError("ticket_capacity_unavailable", str(exc), 409) from exc
+
+            registrations = []
+            for index, attendee in enumerate(attendees_to_create):
+                booking_type = attendee["booking_type"]
+                row = EventRegistration(
+                    event_id=int(event.id),
+                    ticket_type_id=int(ticket.id),
+                    user_id=attendee["user_id"],
+                    full_name=attendee["name"],
+                    email=attendee["email"],
+                    phone=attendee["phone"] or None,
+                    nationality=attendee["nationality"] or None,
+                    id_type=attendee["id_type"],
+                    id_number=attendee["id_number"],
+                    ticket_type=ticket.name,
+                    ticket_number="",  # generated from the database sequence after flush
+                    qr_token="",       # generated from the database sequence after flush
+                    registration_fee=Decimal("0"),
+                    payment_status="free",
+                    status="confirmed",
+                    registered_by=booking_type,
+                    booked_by_user_id=int(user.id),
+                    booking_type=booking_type,
+                    group_booking_id=normalized_group_id,
+                    group_label=normalized_group_label,
+                    attendee_user_id=attendee["user_id"] if booking_type != BookingType.SELF.value else None,
+                    group_index=index if normalized_group_id else None,
+                )
+                db.session.add(row)
+                registrations.append(row)
+
+            db.session.flush()
+            for row in registrations:
+                if not row.seq_number:
+                    raise NativeEventError("ticket_reference_unavailable", "A ticket reference could not be generated.", 503)
+                row.generate_refs(event.slug)
+            db.session.commit()
+            EventService.invalidate_registration_availability(event)
+            if normalized_group_id:
+                return {
+                    "group_booking_id": normalized_group_id,
+                    "registrations": [cls._serialize_registration(row, int(user.id)) for row in registrations],
+                    "booker_registered": create_booker,
+                    "already_processed": False,
+                }
+            return cls._serialize_registration(registrations[0], int(user.id))
+        except NativeEventError:
+            db.session.rollback()
+            raise
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception("Native free Event group registration failed for user %s", getattr(user, "public_id", "unknown"))
+            raise NativeEventError(
+                "event_registration_unavailable",
+                "AFCON360 could not complete this free registration. Check your ticket history before retrying.",
+                503,
+            ) from exc
 
     @staticmethod
     def _serialize_registration(registration):
