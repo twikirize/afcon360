@@ -14,6 +14,7 @@ on:
       - "app/events/routes.py"
       - "app/events/bulk_upload.py"
       - "app/events/tasks.py"
+      - "app/celery_app.py"
       - "templates/events/attendee/register.html"
       - "tests/auth/test_mobile_events_api.py"
       - "tests/events/test_marketplace_checkout_contract.py"
@@ -95,6 +96,7 @@ on:
       - "app/events/routes.py"
       - "app/events/bulk_upload.py"
       - "app/events/tasks.py"
+      - "app/celery_app.py"
       - "templates/events/attendee/register.html"
       - "tests/auth/test_mobile_events_api.py"
       - "tests/events/test_marketplace_checkout_contract.py"
@@ -229,6 +231,7 @@ jobs:
             app/events/routes.py \
             app/events/bulk_upload.py \
             app/events/tasks.py \
+            app/celery_app.py \
             app/accommodation/services/native_booking_service.py \
             app/accommodation/services/marketplace_service.py \
             app/accommodation/services/booking_service.py \
