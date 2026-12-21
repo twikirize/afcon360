@@ -106,6 +106,16 @@ const checks = [
     walletCheckout.includes("!walletMethod") &&
       walletCheckout.includes("No payment has been attempted") &&
       walletClient.includes('payment_method: "wallet"')],
+  ["Refund-pending Wallet invoices expose verification only and never another payment control",
+    walletCheckout.includes("isRefundPending") &&
+      walletCheckout.includes("Retry refund verification") &&
+      walletCheckout.includes("onRefundPending") &&
+      walletCheckout.includes("No further payment can be made")],
+  ["Native refund verification delegates the existing refund to Events and Wallet",
+    screen.includes("onRefundPending={async") &&
+      screen.includes('code !== "ticket_purchase_refunded"') &&
+      screen.includes("Wallet confirmed the full refund") &&
+      client.includes("confirmPaidTicketPurchase")],
   ["Events screen cannot turn paid checkout responses into confirmed ticket history",
     !screen.includes("onSetBusy={setBusy}") &&
       !screen.includes("onPurchase={(registration)")],
