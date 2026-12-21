@@ -752,10 +752,13 @@ The consolidated V1 baseline gives new installations one reproducible starting s
 
 **This rule is mandatory for every agent, automation, workflow, and contributor.**
 
-AFCON360 remains one Git repository with two deliberately separated development lines:
+AFCON360 remains one Git repository with three deliberately separated integration baselines:
 
-- Website/backend canonical branch: `main`.
-- Native User/Driver app line: `feat/native-mobile-apps-20261104` and explicitly designated app-only follow-up branches based on it.
+- Website/backend baseline: `main`, used in the `afcon360_app` checkout.
+- Native User baseline: `feat/native-user-app-integration-20261108`, used in the separate `afcon360-user-dev` checkout.
+- Native Driver baseline: `feat/native-driver-app-integration-20261108`, used in the separate `afcon360-user-dev` checkout.
+
+The Native User and Native Driver baselines are independent app lines. Do not treat them as one shared native-app branch, base User work on Driver (or vice versa), or merge one app line into the other. In `afcon360-user-dev`, `origin/main` is the remote-tracking website/backend source; it is not the native PR target. Native User PRs target `feat/native-user-app-integration-20261108`, and Native Driver PRs target `feat/native-driver-app-integration-20261108`. Backend/server PRs target `main` from the `afcon360_app` checkout.
 
 ### 53.1 Never mix the native client into website/backend main
 
@@ -781,11 +784,13 @@ The check only becomes a hard merge gate when repository branch protection requi
 
 ### 53.4 Safe app-branch workflow
 
-1. Native app implementation and preview-build changes stay on the designated app branch or app-only follow-up branches.
-2. App follow-up PRs target `feat/native-mobile-apps-20261104`, not `main`.
-3. Merge app PRs only after the relevant User and Driver Android/iOS checks pass and the changed-file list is confirmed app-only.
-4. Server/backend PRs target `main` separately and must not use the app branch as their base.
-5. Before any merge, verify both the PR base branch and every changed path. A green build does not override the branch boundary.
+1. Native User implementation and preview-build changes stay in `afcon360-user-dev` on `feat/native-user-app-integration-20261108` or explicitly designated User-only follow-up branches based on that baseline.
+2. Native Driver implementation and preview-build changes stay in `afcon360-user-dev` on `feat/native-driver-app-integration-20261108` or explicitly designated Driver-only follow-up branches based on that baseline.
+3. Native User PRs target `feat/native-user-app-integration-20261108`; Native Driver PRs target `feat/native-driver-app-integration-20261108`. Never target either native PR to `main` or to the other app's baseline.
+4. Keep User and Driver changed-file lists app-specific and run the relevant User or Driver Android/iOS checks before merge.
+5. Server/backend PRs target `main` separately and must not use either native branch as their base.
+6. Before any merge, verify both the PR base branch and every changed path. A green build does not override the branch boundary.
+7. Treat `origin/main` in `afcon360-user-dev` as a remote-tracking backend source only. Bring server changes into a native workstream only through the repository's approved, reviewed branch-alignment process; do not reset, force-update, or merge the complete backend branch into a native baseline as an ad hoc shortcut.
 
 
 ---

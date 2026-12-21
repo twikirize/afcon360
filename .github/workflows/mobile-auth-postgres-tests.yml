@@ -9,15 +9,24 @@ on:
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/auth/routes.py"
+      - "app/auth/mobile_web_handoff.py"
+      - "templates/auth/mobile_handoff.html"
+      - "static/js/mobile-handoff.js"
+      - "tests/auth/test_mobile_web_handoff.py"
+      - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
       - "app/events/marketplace_checkout_service.py"
       - "app/events/routes.py"
       - "app/events/bulk_upload.py"
       - "app/events/tasks.py"
       - "app/celery_app.py"
+      - "app/wallet/PAYMENT_ARCHITECTURE.md"
+      - "app/wallet/WALLET_ARCHITECTURE.md"
       - "templates/events/attendee/register.html"
-      - "tests/auth/test_mobile_events_api.py"
+      - "templates/events/attendee/my_registrations.html"
       - "tests/events/test_marketplace_checkout_contract.py"
+      - "tests/auth/test_mobile_events_api.py"
       - "app/accommodation/services/native_booking_service.py"
       - "app/accommodation/services/marketplace_service.py"
       - "app/accommodation/services/booking_service.py"
@@ -91,15 +100,24 @@ on:
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/auth/routes.py"
+      - "app/auth/mobile_web_handoff.py"
+      - "templates/auth/mobile_handoff.html"
+      - "static/js/mobile-handoff.js"
+      - "tests/auth/test_mobile_web_handoff.py"
+      - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
       - "app/events/marketplace_checkout_service.py"
       - "app/events/routes.py"
       - "app/events/bulk_upload.py"
       - "app/events/tasks.py"
       - "app/celery_app.py"
+      - "app/wallet/PAYMENT_ARCHITECTURE.md"
+      - "app/wallet/WALLET_ARCHITECTURE.md"
       - "templates/events/attendee/register.html"
-      - "tests/auth/test_mobile_events_api.py"
+      - "templates/events/attendee/my_registrations.html"
       - "tests/events/test_marketplace_checkout_contract.py"
+      - "tests/auth/test_mobile_events_api.py"
       - "app/accommodation/services/native_booking_service.py"
       - "app/accommodation/services/marketplace_service.py"
       - "app/accommodation/services/booking_service.py"
@@ -224,6 +242,8 @@ jobs:
           python -m py_compile \
             app/__init__.py \
             app/auth/mobile_api.py \
+            app/auth/routes.py \
+            app/auth/mobile_web_handoff.py \
             app/transport/services/booking_service.py \
             app/transport/services/driver_demand_service.py \
             app/events/native_event_service.py \
@@ -262,8 +282,11 @@ jobs:
           env = Environment()
           template_paths = [
               *Path("templates/mobile_apps").glob("*.html"),
+              Path("templates/auth/mobile_handoff.html"),
               Path("templates/wallet/marketplace_invoice_checkout.html"),
               Path("templates/wallet/pin.html"),
+              Path("templates/events/attendee/register.html"),
+              Path("templates/events/attendee/my_registrations.html"),
               Path("templates/notifications/email/password_reset.html"),
           ]
           for path in sorted(template_paths):
@@ -292,6 +315,7 @@ jobs:
         run: >-
           python -m pytest -q --timeout=120
           tests/auth/test_mobile_registration_api.py
+          tests/auth/test_mobile_web_handoff.py
           tests/auth/test_mobile_driver_core_parity_api.py
           tests/auth/test_mobile_user_notifications_api.py
           tests/auth/test_mobile_driver_trip_history_api.py
@@ -323,6 +347,7 @@ jobs:
         run: >-
           python -m pytest -q --timeout=60
           tests/auth/test_mobile_token_redis.py
+          tests/auth/test_mobile_web_handoff_redis.py
           tests/auth/test_mobile_password_reset_redis.py
 
   postgres-row-lock-regression:
@@ -391,6 +416,8 @@ jobs:
             app/__init__.py \
             app/auth/account_deletion_service.py \
             app/auth/mobile_api.py \
+            app/auth/routes.py \
+            app/auth/mobile_web_handoff.py \
             app/wallet/services/marketplace_invoice_service.py \
             app/auth/mobile_tokens.py \
             app/auth/otp_service.py \

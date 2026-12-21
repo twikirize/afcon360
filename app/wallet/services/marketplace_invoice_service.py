@@ -366,6 +366,82 @@ class MarketplaceInvoiceService:
         return query.first()
 
     @classmethod
+    def cancel_unpaid_invoice(
+        cls,
+        invoice_id: Any,
+        *,
+        reason: str,
+        initiated_by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """Cancel an unpaid obligation without moving or compensating money.
+
+        This is a Wallet-owned lifecycle transition for service-authorized
+        expiry/cancellation. It refuses to cancel paid, allocated, partially
+        collected or actively-processing invoices.
+        """
+        invoice = cls.get_invoice(invoice_id, for_update=True)
+        status = str(invoice.status or "").strip().lower()
+        if status in {"cancelled", "failed", "refunded"}:
+            return {
+                "invoice_id": str(invoice.id),
+                "status": status,
+                "already_processed": True,
+            }
+        if status not in {"pending", "due"}:
+            raise MarketplaceInvoiceError(
+                "invoice_not_cancellable",
+                "This Wallet invoice has a collection or settlement state that cannot be cancelled as unpaid.",
+            )
+
+        total = _money(invoice.amount)
+        outstanding = Decimal(str(invoice.outstanding_amount or 0)).quantize(_MONEY_QUANTUM)
+        if outstanding < total:
+            raise MarketplaceInvoiceError(
+                "invoice_funds_already_collected",
+                "Wallet cannot cancel an invoice after funds have been allocated.",
+            )
+
+        active_attempt = MarketplacePaymentAttempt.query.filter(
+            MarketplacePaymentAttempt.invoice_id == invoice.id,
+            MarketplacePaymentAttempt.status.in_(
+                ("created", "pending", "requires_action")
+            ),
+        ).with_for_update().first()
+        if active_attempt is not None:
+            raise MarketplaceInvoiceError(
+                "invoice_attempt_in_progress",
+                "Wallet cannot cancel this invoice while a payment attempt is still active.",
+            )
+
+        now = datetime.now(timezone.utc)
+        invoice.status = "cancelled"
+        invoice.cancelled_at = now
+        receipt_metadata = (
+            dict(invoice.receipt_metadata)
+            if isinstance(invoice.receipt_metadata, dict)
+            else {}
+        )
+        receipt_metadata["cancellation"] = {
+            "reason": str(reason or "cancelled by service")[:255],
+            "initiated_by_user_id": (
+                int(initiated_by_user_id)
+                if initiated_by_user_id is not None
+                else None
+            ),
+            "cancelled_at": now.isoformat(),
+        }
+        invoice.receipt_metadata = receipt_metadata
+        db.session.flush()
+        if commit:
+            db.session.commit()
+        return {
+            "invoice_id": str(invoice.id),
+            "status": "cancelled",
+            "already_processed": False,
+        }
+
+    @classmethod
     def get_service_financial_outcome(
         cls,
         *,

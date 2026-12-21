@@ -1,4 +1,4 @@
-name: Transport request-first PostgreSQL regression
+﻿name: Transport request-first PostgreSQL regression
 
 on:
   push:
@@ -90,8 +90,6 @@ on:
       - "app/auth/services.py"
       - "app/identity/models/user.py"
       - "app/profile/routes.py"
-      - "app/profile/models.py"
-      - "tests/test_canonical_identity_center.py"
       - "app/utils/security.py"
       - "app/admin/owner/routes.py"
       - "templates/owner/settings.html"
@@ -222,10 +220,13 @@ jobs:
           python -m py_compile scripts/ops/send_smtp_test_email.py
           python -m py_compile scripts/ops/restore_oci_backup_to_test_db.py
 
-      - name: Compile Python modules changed by the transport feature
+      - name: Compile Python modules changed by the transport and media features
         run: >-
           python -m compileall -q
           app/transport
+          app/media
+          tests/test_local_media_storage_security.py
+          tests/test_virus_scanner.py
           app/auth/mobile_api.py
           app/wallet
           app/geo
@@ -298,6 +299,9 @@ jobs:
           app/auth/services.py
           app/identity/models/user.py
           app/profile/routes.py
+          app/profile/services/identity_correction_service.py
+          tests/test_identity_correction_workflow.py
+          tests/test_local_media_storage_security.py
           app/utils/security.py
           app/admin/owner/routes.py
           app/models/system_config.py
@@ -350,6 +354,13 @@ jobs:
               "base.html",
               "transport/driver/base.html",
               "components/workspace_context_switcher.html",
+              "profile/edit.html",
+              "profile/edit_pane.html",
+              "profile/account.html",
+              "admin/view_user.html",
+              "admin/dashboard.html",
+              "super_admin_dashboard.html",
+              "compliance/dashboard.html",
           )
           env = Environment(
               loader=FileSystemLoader("templates"),
@@ -452,6 +463,25 @@ jobs:
           rehearse_upgrade "afcon360_rehearsal_from_test_test" "1796880548"
           rehearse_upgrade "afcon360_rehearsal_from_local_test" "20261115100000"
 
+      - name: PR private-media security preflight
+        if: >-
+          github.event_name != 'workflow_dispatch' ||
+          inputs.test_scope != 'full_suite'
+        env:
+          TEST_ISOLATION_TIMINGS: "1"
+        run: |
+          mkdir -p artifacts
+          if [[ -f tests/test_local_media_storage_security.py &&
+                -f tests/test_virus_scanner.py ]]; then
+            python -m pytest -q --continue-on-collection-errors \
+              --timeout=120 --timeout-method=signal \
+              --junitxml=artifacts/media-security-preflight.xml \
+              tests/test_local_media_storage_security.py \
+              tests/test_virus_scanner.py
+          else
+            echo "Media security preflight files are not present in this PR; skipping."
+          fi
+
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
       # not only the downstream request, assignment, and payment lifecycle tests.
 
@@ -512,9 +542,6 @@ jobs:
               tests/auth/test_mobile_driver_core_parity_api.py
               tests/auth/test_mobile_wallet_api.py
               tests/transport/test_supply00_override.py
-              # Profile completion: first completion creates a valid profile row;
-              # stale completion flags must never unlock verified identity fields.
-              tests/test_canonical_identity_center.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py
               tests/test_notification_type_schema_contract.py

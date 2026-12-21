@@ -540,6 +540,9 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-body);
             <div style="font-size:.9rem;color:#065f46;">
               These fields cannot be edited after verification: {{ kyc_info.immutable_fields|join(', ')|replace('_', ' ')|title }}.
             </div>
+            <a href="{{ url_for('profile.identity_corrections') }}" style="display:inline-block;margin-top:.65rem;font-size:.9rem;font-weight:700;color:var(--green);text-decoration:none;">
+              Request correction of personal details →
+            </a>
           </div>
           {% endif %}
         </div>

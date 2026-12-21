@@ -1,9 +1,10 @@
-from flask import Blueprint, render_template, redirect, url_for, flash, current_app, request, abort, jsonify, session
+import uuid
+from flask import Blueprint, render_template, redirect, url_for, flash, current_app, request, abort, jsonify, session, g, send_file
 from flask_login import current_user, login_required, logout_user
 from datetime import datetime, timezone
 from app.identity.models.user import User, Session as UserSession
 from app.profile.models import get_profile_by_user
-from app.extensions import db
+from app.extensions import db, limiter
 from app.utils.immutable_fields import filter_immutable_changes, enforce_immutability
 from app.auth.kyc_compliance import calculate_kyc_tier, get_user_limits
 from app.kyc.services import KycService
@@ -1089,3 +1090,610 @@ def delete_account():
         'info',
     )
     return redirect(url_for('mobile_apps_delete_account'))
+
+
+
+# ---------------------------------------------------------------------------
+# Audited identity correction / remediation workflow
+# ---------------------------------------------------------------------------
+
+from app.auth.decorators import require_fresh_user
+
+
+def _identity_correction_roles(user):
+    roles = set(getattr(user, "role_names", []) or [])
+    try:
+        from app.auth.helpers import get_active_role_name
+        active_role = get_active_role_name()
+        if active_role:
+            return {active_role} if active_role in roles else set()
+    except Exception:
+        pass
+    return roles
+
+
+def _identity_correction_can_review(user):
+    # Deliberately narrower than admin_required: only these two roles can
+    # authorize or invoke the privileged correction path.
+    return bool(_identity_correction_roles(user) & {
+        "super_admin", "compliance_officer"
+    })
+
+
+def _identity_correction_require_step_up(actor, case_id):
+    """Require an enrolled authenticator and a fresh TOTP for privileged actions."""
+    if not getattr(actor, "mfa_enabled", False):
+        _log_identity_correction(
+            "privileged_step_up_blocked", case_id, actor,
+            {"reason": "mfa_not_enrolled"},
+        )
+        raise PermissionError(
+            "Enroll an authenticator app and enable MFA before approving identity corrections."
+        )
+    from app.auth.routes import _verify_mfa_token
+    code = (request.form.get("mfa_code") or "").strip()
+    if len(code) != 6 or not code.isdigit() or not _verify_mfa_token(actor, code, backup_code=False):
+        _log_identity_correction(
+            "privileged_step_up_failed", case_id, actor,
+            {"reason": "invalid_or_missing_totp"},
+        )
+        raise PermissionError("A valid current authenticator code is required for this decision.")
+
+
+def _notify_identity_correction(profile, notification_type, title, message, case_id):
+    """Notify the established account through the central delivery policy."""
+    try:
+        if not profile or not profile.user:
+            return
+        from app.notifications.services import NotificationService
+        NotificationService.send(
+            user_id=profile.user.id,
+            notification_type="compliance_case_updated",
+            title=title,
+            message=message,
+            data={
+                "case_id": str(case_id),
+                "workflow": "identity_correction",
+                "event": str(notification_type),
+            },
+            channels=["in_app", "email"],
+            link=url_for("profile.identity_corrections"),
+            priority="high",
+            module="identity",
+            idempotency_key=f"identity-correction:{case_id}:{notification_type}",
+        )
+    except Exception:
+        current_app.logger.warning(
+            "Identity correction customer notification failed for case %s",
+            case_id,
+            exc_info=True,
+        )
+
+
+def _identity_correction_uploads(target_user, uploader):
+    """Store evidence through the existing scanned KYC media pipeline."""
+    from app.media.service import MediaService
+
+    evidence = []
+    files = [
+        item for item in request.files.getlist("evidence_files")
+        if getattr(item, "filename", "")
+    ]
+    if len(files) > 5:
+        raise ValueError("You may attach up to five supporting documents.")
+
+    for uploaded in files:
+        result = MediaService.upload_photo(
+            file=uploaded,
+            module="kyc",
+            entity_id=str(target_user.public_id),
+            uploader_user_id=int(uploader.id),
+            caption="Identity correction supporting evidence",
+            process_async=False,
+        )
+        media_id = result.get("media_id")
+        if not media_id:
+            raise ValueError("A supporting document could not be stored securely.")
+        evidence.append({
+            "media_id": str(media_id),
+            "filename": (getattr(uploaded, "filename", "") or "document")[:255],
+            "content_type": getattr(uploaded, "content_type", None),
+            "size": getattr(uploaded, "content_length", None),
+        })
+    return evidence
+
+
+def _log_identity_correction(action, case_id, actor, details):
+    try:
+        from app.audit.forensic_audit import ForensicAuditService
+        ForensicAuditService.log_attempt(
+            entity_type="identity_correction_case",
+            entity_id=str(case_id),
+            action=action,
+            user_id=int(actor.id),
+            details=details,
+            ip_address=request.remote_addr,
+            user_agent=request.user_agent.string if request.user_agent else None,
+        )
+    except Exception:
+        current_app.logger.warning(
+            "Identity correction forensic event could not be emitted for case %s",
+            case_id,
+            exc_info=True,
+        )
+
+
+def _identity_correction_form_values():
+    from app.profile.services.identity_correction_service import CORRECTABLE_IDENTITY_FIELDS
+
+    selected = request.form.getlist("fields")
+    proposed = {}
+    for field_name in selected:
+        if field_name not in CORRECTABLE_IDENTITY_FIELDS:
+            raise ValueError("The form included an unsupported identity field.")
+        proposed[field_name] = request.form.get(f"new_{field_name}", "")
+    return proposed
+
+
+@profile_bp.route("/profile/identity-corrections", methods=["GET", "POST"], endpoint="identity_corrections")
+@login_required
+@require_fresh_user
+@limiter.limit("5 per hour", methods=["POST"])
+def identity_corrections():
+    """Customer entry point for requesting corrections to locked identity data."""
+    from app.profile.services.identity_correction_service import (
+        IdentityCorrectionService,
+        FIELD_LABELS,
+    )
+
+    actor = getattr(g, "fresh_user", current_user)
+    profile = get_profile_by_user(actor)
+    status = getattr(profile, "verification_status", "pending") if profile else "pending"
+    status = getattr(status, "value", status)
+
+    if not profile or status != "verified":
+        flash(
+            "Identity correction requests are available for verified profiles. "
+            "You can edit unverified profile information directly.",
+            "info",
+        )
+        return redirect(url_for("profile.edit_profile"))
+
+    if request.method == "POST":
+        try:
+            proposed = _identity_correction_form_values()
+            evidence = _identity_correction_uploads(actor, actor)
+            external_reference = (
+                request.form.get("existing_evidence_reference") or ""
+            ).strip()
+            case_id = IdentityCorrectionService.create_case(
+                profile=profile,
+                actor=actor,
+                proposed_values=proposed,
+                reason=request.form.get("reason", ""),
+                source="customer",
+                evidence=evidence,
+                external_evidence_reference=external_reference,
+            )
+            _log_identity_correction(
+                "customer_submitted",
+                case_id,
+                actor,
+                {"fields": sorted(proposed), "evidence_count": len(evidence)},
+            )
+            _notify_identity_correction(
+                profile,
+                "identity_correction_submitted",
+                "Identity correction request received",
+                "Your request to correct personal details has been received and is awaiting review. Your current verified information remains unchanged.",
+                case_id,
+            )
+            flash("Your identity correction request has been submitted for review.", "success")
+            return redirect(url_for("profile.identity_corrections"))
+        except (ValueError, PermissionError) as exc:
+            db.session.rollback()
+            flash(str(exc), "danger")
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception("Identity correction submission failed")
+            flash("The correction request could not be submitted. Please try again.", "danger")
+
+    rows = IdentityCorrectionService.rows_for_profile(profile)
+    grouped = {}
+    for row in rows:
+        case_id = next(
+            (
+                str(entry.get("case_id"))
+                for entry in (row.audit_trail or [])
+                if isinstance(entry, dict) and entry.get("case_id")
+            ),
+            None,
+        )
+        if case_id:
+            grouped.setdefault(case_id, []).append(row)
+    cases = [
+        IdentityCorrectionService.case_view(case_rows)
+        for case_rows in grouped.values()
+    ]
+    cases.sort(
+        key=lambda item: item["rows"][0].created_at or datetime.min,
+        reverse=True,
+    )
+    return render_template(
+        "profile/identity_corrections.html",
+        profile=profile,
+        cases=cases,
+        field_labels=FIELD_LABELS,
+        gender_options=__import__("app.utils.enums", fromlist=["Gender"]).Gender.values(),
+    )
+
+
+@profile_bp.route(
+    "/profile/identity-corrections/<string:case_id>/respond",
+    methods=["POST"],
+    endpoint="identity_correction_respond",
+)
+@login_required
+@require_fresh_user
+@limiter.limit("5 per hour")
+def identity_correction_respond(case_id):
+    """Let the affected customer answer a clarification request."""
+    from app.profile.services.identity_correction_service import (
+        IdentityCorrectionService,
+        CORRECTABLE_IDENTITY_FIELDS,
+    )
+
+    actor = getattr(g, "fresh_user", current_user)
+    profile = get_profile_by_user(actor)
+    if not profile:
+        abort(404)
+    rows = IdentityCorrectionService.get_case(profile, case_id)
+    if not rows or any(row.status != "clarification" for row in rows):
+        abort(404)
+
+    try:
+        updated_values = {}
+        for row in rows:
+            field_name = row.field_name
+            submitted = request.form.get(f"new_{field_name}")
+            if submitted is not None and submitted.strip():
+                if field_name not in CORRECTABLE_IDENTITY_FIELDS:
+                    raise ValueError("This case contains an unsupported field.")
+                updated_values[field_name] = submitted
+
+        evidence = _identity_correction_uploads(actor, actor)
+        IdentityCorrectionService.respond_to_clarification(
+            profile=profile,
+            case_id=case_id,
+            actor=actor,
+            message=request.form.get("response_message", ""),
+            updated_values=updated_values,
+            evidence=evidence,
+            external_evidence_reference=(
+                request.form.get("existing_evidence_reference") or ""
+            ).strip(),
+        )
+        _log_identity_correction(
+            "customer_clarification_response",
+            case_id,
+            actor,
+            {"updated_fields": sorted(updated_values), "evidence_count": len(evidence)},
+        )
+        flash("Your clarification has been sent to the review team.", "success")
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Identity correction response failed")
+        flash("Your response could not be submitted. Please try again.", "danger")
+    return redirect(url_for("profile.identity_corrections"))
+
+
+@profile_bp.route("/admin/identity-corrections", methods=["GET", "POST"], endpoint="staff_identity_corrections")
+@login_required
+@require_fresh_user
+@limiter.limit("10 per hour", methods=["POST"])
+def staff_identity_corrections():
+    """Staff case queue; admins may initiate, only Compliance/Super Admin may review."""
+    from app.identity.models.user import User
+    from app.profile.services.identity_correction_service import (
+        IdentityCorrectionService,
+        FIELD_LABELS,
+    )
+
+    actor = getattr(g, "fresh_user", current_user)
+    roles = _identity_correction_roles(actor)
+    if not roles & {"admin", "super_admin", "compliance_officer"}:
+        abort(403)
+
+    if request.method == "POST":
+        try:
+            target_public_id = (request.form.get("target_public_id") or "").strip()
+            target = User.query.filter_by(public_id=target_public_id).first()
+            if not target or getattr(target, "is_deleted", False):
+                raise ValueError("The selected user account could not be found.")
+            target_profile = get_profile_by_user(target)
+            if not target_profile:
+                raise ValueError(
+                    "This account has no canonical profile yet. Complete its normal identity onboarding first."
+                )
+            target_status = getattr(target_profile, "verification_status", "pending")
+            target_status = getattr(target_status, "value", target_status)
+            if target_status != "verified":
+                raise ValueError(
+                    "This workflow is for verified identity corrections. "
+                    "Use the normal profile/KYC completion process for unverified accounts."
+                )
+
+            proposed = _identity_correction_form_values()
+            evidence = _identity_correction_uploads(target, actor)
+            external_reference = (
+                request.form.get("existing_evidence_reference") or ""
+            ).strip()
+            source = (
+                "super_admin" if "super_admin" in roles
+                else "compliance" if "compliance_officer" in roles
+                else "system_admin"
+            )
+            case_id = IdentityCorrectionService.create_case(
+                profile=target_profile,
+                actor=actor,
+                proposed_values=proposed,
+                reason=request.form.get("reason", ""),
+                source=source,
+                evidence=evidence,
+                external_evidence_reference=external_reference,
+            )
+            _log_identity_correction(
+                "staff_initiated",
+                case_id,
+                actor,
+                {
+                    "target_public_id": target.public_id,
+                    "fields": sorted(proposed),
+                    "evidence_count": len(evidence),
+                },
+            )
+            _notify_identity_correction(
+                target_profile,
+                "identity_correction_submitted",
+                "Identity correction case opened",
+                "An authorized team member has opened an identity correction case for your account. Please review your account for any requested information.",
+                case_id,
+            )
+            flash(f"Identity correction case {case_id} opened for independent review.", "success")
+            return redirect(url_for("profile.staff_identity_corrections"))
+        except (ValueError, PermissionError) as exc:
+            db.session.rollback()
+            flash(str(exc), "danger")
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception("Staff identity correction initiation failed")
+            flash("The correction case could not be opened.", "danger")
+
+    cases = IdentityCorrectionService.open_cases()
+    prefill_target_public_id = (request.args.get("user_public_id") or "").strip()
+    if not _identity_correction_can_review(actor):
+        # Ordinary System Admins can see only cases they personally initiated;
+        # they cannot browse other customers' identity records or evidence.
+        cases = [
+            case for case in cases
+            if int(case["rows"][0].requested_by_user_id) == int(actor.id)
+        ]
+    return render_template(
+        "admin/identity_corrections.html",
+        cases=cases,
+        field_labels=FIELD_LABELS,
+        can_review=_identity_correction_can_review(actor),
+        prefill_target_public_id=prefill_target_public_id,
+        gender_options=__import__("app.utils.enums", fromlist=["Gender"]).Gender.values(),
+        id_type_options=__import__("app.utils.enums", fromlist=["IDType"]).IDType.values(),
+    )
+
+
+@profile_bp.route(
+    "/admin/identity-corrections/<string:case_id>/action",
+    methods=["POST"],
+    endpoint="staff_identity_correction_action",
+)
+@login_required
+@require_fresh_user
+@limiter.limit("5 per minute")
+def staff_identity_correction_action(case_id):
+    """Review, clarify, reject, approve, or invoke a privileged audited override."""
+    from app.profile.services.identity_correction_service import IdentityCorrectionService
+
+    actor = getattr(g, "fresh_user", current_user)
+    if not _identity_correction_can_review(actor):
+        abort(403)
+
+    cases = IdentityCorrectionService.open_cases()
+    case = next((item for item in cases if item["case_id"] == case_id), None)
+    if not case:
+        abort(404)
+
+    rows = case["rows"]
+    action = (request.form.get("action") or "").strip().lower()
+    reason = (request.form.get("reason") or "").strip()
+    try:
+        if action == "clarify":
+            IdentityCorrectionService.request_clarification(
+                rows,
+                actor=actor,
+                message=reason,
+            )
+            _log_identity_correction("clarification_requested", case_id, actor, {})
+            _notify_identity_correction(
+                case["profile"],
+                "identity_correction_clarification",
+                "More information is required",
+                "The review team needs clarification or additional evidence for your identity correction request.",
+                case_id,
+            )
+            flash("Clarification requested from the account holder.", "success")
+        elif action == "reject":
+            IdentityCorrectionService.reject_case(
+                rows,
+                actor=actor,
+                reason=reason,
+            )
+            _log_identity_correction(
+                "rejected",
+                case_id,
+                actor,
+                {"reason": reason},
+            )
+            _notify_identity_correction(
+                case["profile"],
+                "identity_correction_rejected",
+                "Identity correction request declined",
+                "Your identity correction request was not approved. Sign in to review the case outcome and any explanation provided by the review team.",
+                case_id,
+            )
+            flash("The identity correction request was rejected.", "success")
+        elif action in {"approve", "override"}:
+            if action == "override" and request.form.get("confirm_override") != "yes":
+                raise ValueError("Confirm the privileged override before applying it.")
+            _identity_correction_require_step_up(actor, case_id)
+            profile = IdentityCorrectionService.apply_case(
+                rows,
+                actor=actor,
+                approval_reason=reason,
+                privileged_override=(action == "override"),
+            )
+            old_values = {row.field_name: row.old_value for row in rows}
+            new_values = {row.field_name: row.requested_value for row in rows}
+            try:
+                from app.audit.comprehensive_audit import AuditService
+                AuditService.data_change(
+                    entity_type="user_profile",
+                    entity_id=profile.user_id,
+                    operation="identity_correction",
+                    old_value=old_values,
+                    new_value=new_values,
+                    changed_by=actor.id,
+                    ip_address=request.remote_addr,
+                    user_agent=request.user_agent.string if request.user_agent else None,
+                    extra_data={
+                        "case_id": case_id,
+                        "approval_reason": reason,
+                        "privileged_override": action == "override",
+                        "verification_status_preserved": profile.verification_status,
+                    },
+                )
+            except Exception:
+                current_app.logger.warning(
+                    "Secondary identity correction audit entry failed for %s",
+                    case_id,
+                    exc_info=True,
+                )
+            _log_identity_correction(
+                "privileged_override_applied" if action == "override" else "approved_and_applied",
+                case_id,
+                actor,
+                {
+                    "fields": sorted(new_values),
+                    "privileged_override": action == "override",
+                },
+            )
+            _notify_identity_correction(
+                profile,
+                "identity_correction_applied",
+                "Identity details corrected",
+                "Your identity correction has been applied following review. Your profile remains protected.",
+                case_id,
+            )
+            flash("The approved identity correction has been applied and the profile remains protected.", "success")
+        else:
+            raise ValueError("Select a valid case action.")
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Identity correction review failed for case %s", case_id)
+        flash("The case action could not be completed.", "danger")
+
+    return redirect(url_for("profile.staff_identity_corrections"))
+
+
+
+@profile_bp.route(
+    "/admin/identity-corrections/<string:case_id>/evidence/<string:media_id>",
+    methods=["GET"],
+    endpoint="staff_identity_correction_evidence",
+)
+@login_required
+@require_fresh_user
+def staff_identity_correction_evidence(case_id, media_id):
+    """Serve correction evidence only to an authorized reviewer for that case."""
+    from app.profile.services.identity_correction_service import IdentityCorrectionService
+    from app.media.models import Media
+    from app.media.storage import get_storage_backend
+
+    actor = getattr(g, "fresh_user", current_user)
+    if not _identity_correction_can_review(actor):
+        abort(403)
+
+    case = IdentityCorrectionService.case_for_review(case_id)
+    if not case or not case.get("target_user"):
+        abort(404)
+
+    permitted_ids = {
+        str(item.get("media_id"))
+        for item in case.get("evidence") or []
+        if item.get("media_id")
+    }
+    if str(media_id) not in permitted_ids:
+        abort(404)
+
+    media = Media.query.filter_by(
+        public_id=media_id,
+        module="kyc",
+        entity_id=str(case["target_user"].public_id),
+        is_deleted=False,
+    ).first_or_404()
+    storage_key = str(getattr(media, "storage_key", "") or "")
+    expected_prefix = (
+        f"kyc/{uuid.UUID(str(case['target_user'].public_id)).hex}/raw/"
+    )
+    media_status = str(getattr(media, "status", "") or "").lower()
+    if (
+        not storage_key
+        or getattr(media, "is_public", True) is not False
+        or media_status not in {"pending", "processing", "ready"}
+        or not storage_key.startswith(expected_prefix)
+        or "/staging/" in storage_key
+    ):
+        abort(404)
+
+    _log_identity_correction(
+        "evidence_access_authorized",
+        case_id,
+        actor,
+        {
+            "media_id": media.public_id,
+            "target_public_id": case["target_user"].public_id,
+        },
+    )
+
+    backend = get_storage_backend()
+    if current_app.config.get("STORAGE_TYPE") == "local":
+        try:
+            response = send_file(
+                backend.get_raw(media.storage_key),
+                mimetype=media.mime_type or "application/octet-stream",
+                as_attachment=True,
+                download_name=media.original_filename or "identity-evidence",
+                max_age=0,
+            )
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        except FileNotFoundError:
+            abort(404)
+
+    # Production object storage is private. Issue a short-lived signed URL
+    # only after checking staff role, case membership and target ownership.
+    return redirect(backend.get_url(media.storage_key, expires_in=300))

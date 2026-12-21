@@ -26,8 +26,22 @@ class StorageBackend:
         """Return file-like object for reading (used by image processor)."""
         raise NotImplementedError
 
-    def create_presigned_upload(self, storage_key: str, content_type: str,
-                                expires_in: int = 900):
+    def get_metadata(self, storage_key: str) -> dict:
+        """Return authoritative object metadata such as ContentLength and ContentType."""
+        raise NotImplementedError
+
+    def promote_upload(self, staging_key: str, final_key: str, content_type: str):
+        """Promote a privately staged, scanned upload to its final visibility."""
+        raise NotImplementedError
+
+    def create_presigned_upload(
+        self,
+        storage_key: str,
+        content_type: str,
+        expires_in: int = 900,
+        expected_size: int | None = None,
+        max_size: int | None = None,
+    ):
         """
         Return a dict with a direct-to-storage upload target so the client can
         PUT/POST bytes straight to the bucket, bypassing the app server.

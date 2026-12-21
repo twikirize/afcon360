@@ -153,6 +153,208 @@ def _rotate_session_id():
 
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Native User -> browser session handoff
+# ---------------------------------------------------------------------------
+
+@auth_bp.get("/auth/mobile-handoff")
+def mobile_web_handoff_page():
+    """Render the same-origin page that redeems a fragment-only handoff code."""
+    response = make_response(render_template("auth/mobile_handoff.html"))
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@auth_bp.post("/auth/mobile-handoff/exchange")
+@limiter.limit("12 per minute")
+def mobile_web_handoff_exchange():
+    """Consume a native grant and replace only this browser's current login."""
+    data = request.get_json(silent=True) or {}
+    code = data.get("handoff_code")
+    if not isinstance(code, str) or not 40 <= len(code) <= 128:
+        response = jsonify({
+            "success": False,
+            "code": "invalid_web_handoff",
+            "message": "This Pamoja sign-in link is invalid or has expired. Start again from the app.",
+        })
+        response.status_code = 400
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # The production public origin is configured, not inferred from an
+    # arbitrary Host header. Invalid/unconfigured hosts never affect a browser
+    # login or consume the grant.
+    try:
+        from app.auth.mobile_web_handoff import (
+            consume_mobile_web_handoff,
+            trusted_request_origin,
+        )
+
+        origin = trusted_request_origin()
+    except ValueError:
+        response = jsonify({
+            "success": False,
+            "code": "untrusted_web_origin",
+            "message": "This Pamoja website origin is not trusted. Your current browser account has not been changed.",
+        })
+        response.status_code = 403
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except Exception:
+        current_app.logger.exception("Pamoja website handoff origin is unavailable")
+        response = jsonify({
+            "success": False,
+            "code": "web_handoff_unavailable",
+            "message": "Secure sign-in is temporarily unavailable. Your current browser account has not been changed.",
+        })
+        response.status_code = 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # Consume and revalidate the native grant BEFORE touching the browser
+    # session. Invalid, expired, replayed, revoked or unavailable grants leave
+    # the browser's existing account and session data untouched.
+    try:
+        grant = consume_mobile_web_handoff(code, origin)
+    except Exception:
+        current_app.logger.exception("Pamoja website handoff redemption unavailable")
+        response = jsonify({
+            "success": False,
+            "code": "web_handoff_unavailable",
+            "message": "Secure sign-in is temporarily unavailable. Your current browser account has not been changed.",
+        })
+        response.status_code = 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    if not grant:
+        response = jsonify({
+            "success": False,
+            "code": "invalid_web_handoff",
+            "message": "This Pamoja sign-in link is invalid or has expired. Your current browser account has not been changed.",
+        })
+        response.status_code = 401
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # Flask-Session's regenerate() is mandatory. Snapshot the current session
+    # so a rotation failure restores User B's browser state, including its SID.
+    interface = current_app.session_interface
+    regenerate = getattr(interface, "regenerate", None)
+    if not callable(regenerate):
+        response = jsonify({
+            "success": False,
+            "code": "web_session_rotation_unavailable",
+            "message": "Secure website sign-in is temporarily unavailable. Your current browser account has not been changed.",
+        })
+        response.status_code = 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    previous_session_values = dict(session)
+    previous_session_sid = getattr(session, "sid", None)
+    try:
+        # Make an otherwise empty anonymous session non-empty so
+        # Flask-Session 0.8.0 regenerates it too.
+        session["_pamoja_handoff_rotation"] = secrets.token_urlsafe(12)
+        regenerate(session)
+        session.pop("_pamoja_handoff_rotation", None)
+    except Exception:
+        try:
+            session.clear()
+            session.update(previous_session_values)
+            if previous_session_sid is not None:
+                session.sid = previous_session_sid
+            session.modified = True
+        except Exception:
+            current_app.logger.exception("Pamoja browser session snapshot restoration failed")
+        current_app.logger.exception("Pamoja browser session identifier rotation failed")
+        response = jsonify({
+            "success": False,
+            "code": "web_session_rotation_failed",
+            "message": "Secure website sign-in could not be completed. Your current browser account has not been changed.",
+        })
+        response.status_code = 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    previous_browser_user_public_id = (
+        getattr(current_user, "public_id", None)
+        if getattr(current_user, "is_authenticated", False)
+        else None
+    )
+    user = grant["user"]
+
+    # This terminates only the current browser session. It does not revoke
+    # User B's other browser/device sessions or the native User A session.
+    logout_user()
+    session.clear()
+    # Clear a prior remember-cookie so it cannot restore User B on the next
+    # browser request. The new User A login is explicitly non-remembered.
+    session["_remember"] = "clear"
+
+    try:
+        # This establishes browser authentication but is not a fresh MFA
+        # proof; sensitive actions continue to require the canonical step-up.
+        authenticated = login_user(user, remember=False, fresh=False)
+    except Exception:
+        session.clear()
+        current_app.logger.exception("Pamoja browser handoff login failed")
+        response = jsonify({
+            "success": False,
+            "code": "web_handoff_login_failed",
+            "message": "Pamoja could not finish signing in this browser. Please open the page again from the app.",
+        })
+        response.status_code = 503
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    if not authenticated:
+        session.clear()
+        response = jsonify({
+            "success": False,
+            "code": "web_handoff_login_rejected",
+            "message": "This account cannot sign in to Pamoja at the moment.",
+        })
+        response.status_code = 403
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # Never log the one-time code or native bearer/refresh credentials.
+    try:
+        from app.audit.comprehensive_audit import AuditService
+
+        AuditService.security(
+            event_type="native_web_handoff_redeemed",
+            severity="INFO",
+            description="Native User account established a browser session",
+            user_id=getattr(user, "id", None),
+            ip_address=request.remote_addr,
+            user_agent=request.headers.get("User-Agent"),
+            extra_data={
+                "previous_browser_user_public_id": previous_browser_user_public_id,
+                "native_session_fingerprint": grant.get("native_session_fingerprint"),
+                "next_path": grant["next_path"],
+                "web_session_fresh": False,
+            },
+        )
+    except Exception:
+        current_app.logger.exception("Pamoja native website handoff audit failed")
+
+    response = jsonify({
+        "success": True,
+        "data": {"next_path": grant["next_path"]},
+    })
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response, 200
+
+
 # Post-login redirect helper
 # ---------------------------------------------------------------------------
 
@@ -1733,23 +1935,26 @@ def complete_profile():
     user = current_user
     profile = get_profile_by_user(user.public_id)
 
-    # A verified name is already captured and must never be overwritten by the
-    # generic completion form, even if an old session/profile flag says
-    # "incomplete". Send the user to the audited correction workflow instead.
-    verified_name_captured = bool(
-        profile
-        and profile.verification_status == "verified"
-        and (profile.full_name or "").strip()
+    # Verification status, not profile_completed or name presentation, is
+    # authoritative. A verified account must never re-enter the generic
+    # completion form to change an immutable identity field.
+    profile_status = (
+        getattr(profile.verification_status, "value", profile.verification_status)
+        if profile else None
     )
-    if verified_name_captured:
-        # The required name is already persisted and verified. Repair a stale
-        # completion flag without changing any identity field, so navigation
-        # and feature gates reflect the complete profile.
-        if not profile.profile_completed:
+    verified_profile = bool(profile and profile_status == "verified")
+    if verified_profile:
+        verified_name_captured = bool((profile.full_name or "").strip())
+
+        # Repair only the stale completion flag when the canonical verified
+        # name is present. Never rewrite identity fields here.
+        if verified_name_captured and not profile.profile_completed:
             profile.profile_completed = True
             db.session.commit()
 
-        session.pop("profile_incomplete", None)
+        if verified_name_captured:
+            session.pop("profile_incomplete", None)
+
         flash(
             "Your verified identity details are locked. Use the correction "
             "request process to ask for a change.",
@@ -1757,8 +1962,6 @@ def complete_profile():
         )
         if "profile.identity_corrections" in current_app.view_functions:
             return redirect(url_for("profile.identity_corrections"))
-        # PR #269 supplies the correction endpoint. Until it is merged,
-        # take users to the profile editor rather than an unsafe edit form.
         return redirect(url_for("profile.edit_profile"))
 
     if request.method == "POST":
