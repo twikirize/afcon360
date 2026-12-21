@@ -415,6 +415,5 @@ class EventMarketplaceCheckoutService:
                 "attendee_name": row.full_name,
                 "status": row.status,
                 "payment_status": row.payment_status,
-                "qr_code": EventService._generate_qr_code(row.qr_token, row.registration_ref),
             } for row in rows],
         }
