@@ -3058,8 +3058,8 @@ def mobile_event_purchase_ticket(event_public_id):
 
     if not ticket_token:
         return _error("ticket_selection_required", "Select a ticket type before purchasing.", 400)
-    if not idempotency_key or len(idempotency_key) > 100:
-        return _error("idempotency_key_required", "Provide a unique purchase request key of no more than 100 characters.", 400)
+    if len(idempotency_key) < 8 or len(idempotency_key) > 100:
+        return _error("idempotency_key_required", "Provide a unique purchase request key between 8 and 100 characters.", 400)
     if "pin" in data:
         return _error("wallet_owns_payment_authorization", "Transaction PINs are accepted only by Wallet. Create the invoice first, then authorize payment in Wallet.", 400)
     if not isinstance(include_booker, bool):
