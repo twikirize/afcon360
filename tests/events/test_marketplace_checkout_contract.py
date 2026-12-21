@@ -240,3 +240,148 @@ def test_pwa_free_group_does_not_create_the_booker_when_the_toggle_is_off():
     assert "if include_booker and not existing_primary:" in routes
     assert "elif existing_primary is not None:" in routes
     assert "next_group_index = 1 if include_booker and not existing_primary else 0" in routes
+
+
+def test_stale_unpaid_event_purchase_cancels_wallet_invoice_before_expiring_rows(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.events.models import EventRegistration
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    now = datetime.now(timezone.utc)
+    invoice = SimpleNamespace(
+        id="wallet-invoice-stale-001",
+        created_at=now - timedelta(hours=3),
+        payer_user_id=930,
+        status="pending",
+    )
+    registration = SimpleNamespace(
+        status="pending_payment",
+        payment_status="pending",
+        notes=None,
+    )
+    calls = {"cancel_invoice_id": None, "commit": 0, "rollback": 0}
+
+    class RegistrationQuery:
+        def filter_by(self, **kwargs):
+            assert kwargs == {
+                "booked_by_user_id": 930,
+                "group_booking_id": "EVP-STALE-930",
+                "status": "pending_payment",
+                "payment_status": "pending",
+            }
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def all(self):
+            return [registration]
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "find_invoice",
+        staticmethod(lambda *_args, **_kwargs: invoice),
+    )
+
+    def cancel(invoice_id, **kwargs):
+        calls["cancel_invoice_id"] = invoice_id
+        assert kwargs["reason"]
+        return {"invoice_id": invoice_id, "status": "cancelled"}
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "cancel_unpaid_invoice",
+        staticmethod(cancel),
+    )
+    monkeypatch.setattr(EventRegistration, "query", RegistrationQuery(), raising=False)
+
+    from app.extensions import db
+    monkeypatch.setattr(
+        db.session,
+        "commit",
+        lambda: calls.__setitem__("commit", calls["commit"] + 1),
+    )
+    monkeypatch.setattr(
+        db.session,
+        "rollback",
+        lambda: calls.__setitem__("rollback", calls["rollback"] + 1),
+    )
+
+    result = EventMarketplaceCheckoutService.expire_stale_purchase(
+        "EVP-STALE-930",
+        cutoff_time=now - timedelta(hours=2),
+    )
+
+    assert result["status"] == "expired"
+    assert calls["cancel_invoice_id"] == invoice.id
+    assert calls["commit"] == 1
+    assert registration.status == "expired"
+    assert registration.payment_status == "expired"
+    assert "Wallet invoice cancelled" in registration.notes
+
+
+def test_stale_paid_event_purchase_is_sent_to_normal_entitlement_confirmation(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.extensions import db
+
+    now = datetime.now(timezone.utc)
+    invoice = SimpleNamespace(
+        id="wallet-invoice-paid-001",
+        created_at=now - timedelta(hours=3),
+        payer_user_id=931,
+        status="paid",
+    )
+    payer = SimpleNamespace(id=931)
+    captured = {"confirmed": None, "cancelled": False}
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "find_invoice",
+        staticmethod(lambda *_args, **_kwargs: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "cancel_unpaid_invoice",
+        staticmethod(lambda *_args, **_kwargs: captured.__setitem__("cancelled", True)),
+    )
+    monkeypatch.setattr(db.session, "rollback", lambda: None)
+    monkeypatch.setattr(db.session, "get", lambda _model, user_id: payer if user_id == 931 else None)
+
+    def confirm(owner, reference, *, invoice_id=None):
+        captured["confirmed"] = (owner, reference, invoice_id)
+        return {"status": "confirmed", "already_processed": False}
+
+    monkeypatch.setattr(
+        EventMarketplaceCheckoutService,
+        "confirm_paid_purchase",
+        classmethod(lambda cls, owner, reference, *, invoice_id=None: confirm(
+            owner, reference, invoice_id=invoice_id
+        )),
+    )
+
+    result = EventMarketplaceCheckoutService.expire_stale_purchase(
+        "EVP-PAID-931",
+        cutoff_time=now - timedelta(hours=2),
+    )
+
+    assert result["status"] == "confirmed"
+    assert captured["confirmed"] == (payer, "EVP-PAID-931", invoice.id)
+    assert captured["cancelled"] is False
+
+
+def test_pending_registration_reaper_excludes_wallet_purchase_records_from_capacity_release():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "tasks.py").read_text()
+    start = source.index("def expire_pending_registrations(")
+    end = source.index("def process_waitlist_auto_conversion", start)
+    reaper = source[start:end]
+    assert 'EventRegistration.group_booking_id.like("EVP-%")' in reaper
+    assert '~EventRegistration.group_booking_id.like("EVP-%")' in reaper
+    assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in reaper
+    assert "after_purchase_reference" in reaper
+    assert "wallet_continuation_queued" in reaper
