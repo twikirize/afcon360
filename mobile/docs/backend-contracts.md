@@ -31,11 +31,18 @@ Native password recovery uses a six-digit code delivered to the account's regist
 
 ## Native User personal verification boundary
 
-The current bearer-authenticated `GET /api/mobile/v1/auth/me` contract returns `email_verified` and `mfa_enabled`. It does **not** return the user's KYC record history, verification stage, uploaded document metadata, or private document access. The mobile API has no User KYC/document endpoint; the existing KYC routes are Flask-session website routes and must not be called from the native client with browser cookies or guessed CSRF behavior.
+The bearer-authenticated Native User KYC API is now implemented on `main` by backend PR #299. It is User-only and owner-scoped:
 
-The Native User Verification screen therefore displays only the two account checks actually returned by `/auth/me`. Its **Verification centre** action uses the one-time `POST /api/mobile/v1/auth/web-handoff` contract to open the authenticated `/kyc/` website workflow. It does not display inferred KYC status, request private file URLs, or copy identity documents into native storage.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/mobile/v1/kyc` | Returns the authenticated User's KYC history, document metadata, review statuses and safe user-facing compliance information. |
+| POST | `/api/mobile/v1/kyc` | Submits an initial individual KYC record and private identity documents. |
+| POST | `/api/mobile/v1/kyc/replacements` | Replaces evidence only for an active compliance-requested replacement using the owner-bound re-upload capability. |
+| GET | `/api/mobile/v1/kyc/documents/<media_public_id>` | Streams an owner-authorized private document for inline preview; `?download=1` requests a download. |
 
-**Not yet native:** identity/KYC submission status, per-document review outcomes, private document previews/downloads, and document replacement uploads. Those require a separate backend API contract with server-derived ownership, masked metadata, canonical private-media handling, short-lived authorized file access, and audit logging. Until that contract is implemented and tested, the website KYC workflow remains the supported path for these operations.
+The API enforces Bearer-authenticated User context, derives record ownership server-side, returns allowlisted/masked metadata, and does not expose raw ID numbers, storage keys, permanent file URLs, reviewer IDs or internal compliance notes. Private document access is authenticated, owner- and record-linked, audited, and returned with private/no-store response headers. The API reuses the existing KYC and Media services and does not require a database migration.
+
+**Current UI scope:** this PR adds a protected Native User Verification hub, shows only account checks currently exposed by `/api/mobile/v1/auth/me`, and opens the established `/kyc/` website workflow using the one-time native-to-browser handoff. It does not yet consume the new native KYC endpoints to render native KYC history, upload evidence, replace documents, or preview/download documents inside the app. The handoff remains the supported in-app route until that native UI integration is implemented and verified in a separate app change.
 
 ## Implemented User / Wallet contract
 
