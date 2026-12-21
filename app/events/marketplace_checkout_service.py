@@ -58,6 +58,35 @@ class EventMarketplaceCheckoutService:
     """Create pending ticket records, then fulfil only from a reconciled Wallet invoice."""
 
     @staticmethod
+    def _available_paid_ticket_capacity(ticket, event_id):
+        """Return sellable capacity after existing paid-invoice soft reservations.
+
+        Wallet checkout can remain open while a payer sets up a PIN, so an
+        unpaid Event invoice must not decrement canonical inventory. Its
+        pending Event rows still count as soft demand to prevent creating an
+        unbounded number of invoices for the same final seats.
+        """
+        from app.events.models import EventRegistration
+
+        capacity = int(ticket.capacity or 0)
+        if capacity <= 0:
+            return None  # unlimited ticket tier
+
+        if ticket.available_seats is None:
+            ticket._sync_available_seats()
+            return max(0, int(ticket.available_seats or 0))
+
+        pending_count = (
+            EventRegistration.query.filter_by(
+                event_id=int(event_id),
+                ticket_type_id=int(ticket.id),
+                status=EventRegistration.STATUS_PENDING_PAYMENT,
+                payment_status=EventRegistration.PAYMENT_PENDING,
+            ).count()
+        )
+        return max(0, int(ticket.available_seats or 0) - int(pending_count or 0))
+
+    @staticmethod
     def _normalize(user, guests, include_booker, max_attendees=25):
         from app.profile.services.canonical_identity import get_canonical_identity
         if not isinstance(guests or [], list):
@@ -270,10 +299,13 @@ class EventMarketplaceCheckoutService:
                 if EventRegistration.query.filter_by(event_id=event.id, email=row["email"]).first():
                     raise EventMarketplaceCheckoutError("attendee_already_registered", row["name"] + " is already registered for this event.", 409)
 
-            if ticket.capacity and ticket.capacity > 0:
-                available = ticket.available_seats if ticket.available_seats is not None else ticket.capacity
-                if int(available) < count:
-                    raise EventMarketplaceCheckoutError("ticket_capacity_unavailable", f"Only {available} tickets remain.", 409)
+            available = cls._available_paid_ticket_capacity(ticket, event.id)
+            if available is not None and available < count:
+                raise EventMarketplaceCheckoutError(
+                    "ticket_capacity_unavailable",
+                    f"Only {available} tickets remain available for new paid purchases.",
+                    409,
+                )
 
             group = _field(group_label, 150, "Group label") or None
             created = []
