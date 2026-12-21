@@ -1025,7 +1025,7 @@ def register(identifier):
                     event_public_id=event_model.public_id,
                     ticket_type_id=data['ticket_type_id'],
                     attendees=group_attendees,
-                    include_booker=False,
+                    include_booker=True,
                     request_key=group_booking_id or data.get('group_booking_id') or data.get('idempotency_key'),
                     group_label=group_label,
                 )
