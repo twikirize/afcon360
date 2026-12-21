@@ -87,8 +87,10 @@ def _record_references_media(record, document_key, media):
     if not media or getattr(media, "module", None) != "kyc":
         return False
     mapped_id = _record_media_scope(record).get(document_key)
-    if mapped_id and str(mapped_id) == str(getattr(media, "public_id", "")):
-        return True
+    if mapped_id:
+        # Once a durable association exists, it is authoritative. Do not fall
+        # back to a stale URL that could point at an older or unrelated object.
+        return str(mapped_id) == str(getattr(media, "public_id", ""))
 
     url_field = _DOCUMENT_URL_FIELDS.get(document_key)
     record_url = getattr(record, url_field, None) if url_field else None
