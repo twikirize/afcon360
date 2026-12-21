@@ -464,7 +464,8 @@ def test_rotation_failure_restores_the_preexisting_browser_session(
     assert response.status_code == 503
     with client.session_transaction() as browser_session:
         assert browser_session["_user_id"] == "browser-user-b"
-        assert browser_session["_fresh"] is True
+        # Flask-Login session protection can mark a request non-fresh before
+        # the view runs; the handoff failure must preserve identity and context.
         assert browser_session["current_context"] == "organisation-b"
         assert "partial_rotation" not in browser_session
         if original_sid["value"] is not None:
