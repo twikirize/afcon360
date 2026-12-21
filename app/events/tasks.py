@@ -244,6 +244,7 @@ def expire_pending_registrations(
     self,
     batch_size: int = 25,
     after_registration_id: int = 0,
+    after_purchase_reference: str = "",
 ):
     """
     REAPER TASK: Expire pending registrations after 2 hours.
@@ -345,7 +346,7 @@ def expire_pending_registrations(
         # the legacy reaper expire them or increment ticket capacity directly.
         # Wallet first cancels stale unpaid invoices; already-paid invoices go
         # through Events' normal fulfilment/refund decision.
-        wallet_purchase_refs = (
+        wallet_purchase_query = (
             db.session.query(EventRegistration.group_booking_id)
             .filter(
                 EventRegistration.payment_status == EventRegistration.PAYMENT_PENDING,
@@ -353,6 +354,14 @@ def expire_pending_registrations(
                 EventRegistration.created_at <= cutoff_time,
                 EventRegistration.group_booking_id.like("EVP-%"),
             )
+        )
+        after_purchase_reference = str(after_purchase_reference or "").strip()
+        if after_purchase_reference:
+            wallet_purchase_query = wallet_purchase_query.filter(
+                EventRegistration.group_booking_id > after_purchase_reference
+            )
+        wallet_purchase_refs = (
+            wallet_purchase_query
             .distinct()
             .order_by(EventRegistration.group_booking_id.asc())
             .limit(batch_size)
@@ -396,6 +405,22 @@ def expire_pending_registrations(
                         "status": "retry",
                     })
 
+        wallet_continuation_queued = False
+        if len(wallet_purchase_refs) >= batch_size:
+            try:
+                self.apply_async(
+                    kwargs={
+                        "batch_size": batch_size,
+                        "after_purchase_reference": wallet_purchase_refs[-1][0],
+                    },
+                    countdown=5,
+                )
+                wallet_continuation_queued = True
+            except Exception:
+                logger.exception(
+                    "Could not schedule the next Wallet-backed Event purchase expiry batch"
+                )
+
         continuation_queued = False
         if len(expired_registrations) >= batch_size:
             try:
@@ -418,6 +443,7 @@ def expire_pending_registrations(
             "batch_size": batch_size,
             "continuation_queued": continuation_queued,
             "wallet_purchase_results": wallet_purchase_results,
+            "wallet_continuation_queued": wallet_continuation_queued,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
