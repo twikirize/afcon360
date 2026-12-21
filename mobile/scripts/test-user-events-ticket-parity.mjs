@@ -116,7 +116,7 @@ const checks = [
     walletCheckout.includes("No PIN setup or payment was attempted.")
   )()],
   ["Events confirms the ticket only after Wallet reports a fully paid invoice",
-    walletCheckout.includes('String(invoice.status).toLowerCase() === "paid") &&
+    walletCheckout.includes('String(invoice.status).toLowerCase() === "paid"') &&
       screen.includes("eventClient.confirmPaidTicketPurchase(") &&
       client.includes("/confirm")],
   ["Pending paid tickets resume the same payer-owned Wallet invoice",
