@@ -69,8 +69,8 @@ def _safe_masked_id_number(record):
     value = str(getattr(record, "id_number_masked", None) or "").strip()
     if not value:
         return None
-    if "*" in value or "•" in value:
-        return value
+    # Never trust the legacy masked column to be fully masked: some old
+    # rows contain one marker while still exposing most of the identifier.
     if len(value) > 4:
         return value[:2] + ("*" * (len(value) - 4)) + value[-2:]
     return "*" * len(value)
@@ -188,7 +188,10 @@ def _document_payload(record, document_key, media_items, replacement_request=Non
             or getattr(record, "verified_at", None)
         ),
         "media_id": getattr(media, "public_id", None) if media else None,
-        "file_name": getattr(media, "original_filename", None) if media else None,
+        "file_name": (
+            secure_filename(str(getattr(media, "original_filename", "") or ""))
+            or None
+        ) if media else None,
         "mime_type": getattr(media, "mime_type", None) if media else None,
         "size_bytes": getattr(media, "file_size", None) if media else None,
         "processing_status": getattr(media, "status", None) if media else None,
