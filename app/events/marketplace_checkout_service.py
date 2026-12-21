@@ -1,5 +1,6 @@
 """Events-owned paid ticket obligations fulfilled from Wallet invoices."""
 from decimal import Decimal, InvalidOperation
+import uuid
 import hashlib
 import json
 import logging
@@ -220,7 +221,11 @@ class EventMarketplaceCheckoutService:
                     user_id=attendee_id, full_name=attendee["name"], email=attendee["email"],
                     phone=attendee["phone"] or None, nationality=attendee["nationality"] or None,
                     id_type=attendee["id_type"], id_number=attendee["id_number"] or None,
-                    ticket_type=ticket.name, registration_fee=price,
+                    ticket_type=ticket.name,
+                    registration_ref="TMP-" + uuid.uuid4().hex,
+                    ticket_number="TMP-" + uuid.uuid4().hex,
+                    qr_token="TMP-" + uuid.uuid4().hex,
+                    registration_fee=price,
                     payment_status="pending", wallet_txn_id=None, status="pending_payment",
                     registered_by=booking_type, booked_by_user_id=int(user.id),
                     booking_type=booking_type, group_booking_id=reference,
