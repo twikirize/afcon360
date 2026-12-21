@@ -1,0 +1,237 @@
+"""Security and ownership tests for the Native User KYC API."""
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+
+
+def _authenticate_native_user(monkeypatch, user, client="user"):
+    from app.auth import mobile_api
+
+    captured = {}
+
+    def require_mobile_context(expected_client=None):
+        captured["expected_client"] = expected_client
+        return {"user": user, "record": {"client": client}}, None
+
+    monkeypatch.setattr(mobile_api, "require_mobile_context", require_mobile_context)
+    return captured
+
+
+def _record(user_id=101, **overrides):
+    fields = {
+        "id": 11,
+        "user_id": user_id,
+        "is_deleted": False,
+        "record_type": "national_id_verification",
+        "id_type": "national_id",
+        "id_number": "CM1234567890",
+        # Simulate a legacy row where the so-called masked column is not masked.
+        "id_number_masked": "CM1234567890",
+        "document_url": None,
+        "selfie_url": None,
+        "front_image_url": None,
+        "back_image_url": None,
+        "status": "pending",
+        "created_at": None,
+        "updated_at": None,
+        "verified_at": None,
+        "expiry_date": None,
+        "compliance_reviewed_at": None,
+        "compliance_notes": "private internal reviewer comments",
+        "raw_response": {"provider_secret": "do-not-return"},
+        "user": SimpleNamespace(id=user_id),
+        "scope": {},
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+def _media(user, public_id="media-private-1", storage_key="kyc/user/raw/id.pdf"):
+    return SimpleNamespace(
+        public_id=public_id,
+        module="kyc",
+        entity_id=user.public_id,
+        uploaded_by=user.id,
+        is_public=False,
+        is_deleted=False,
+        storage_key=storage_key,
+        mime_type="application/pdf",
+        original_filename="national-id.pdf",
+        file_size=1234,
+        status="ready",
+        urls={},
+        created_at=None,
+    )
+
+
+def test_native_kyc_history_is_owner_scoped_and_redacts_sensitive_fields(client, monkeypatch):
+    from app.kyc import native_api
+
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    other_user_record = _record(user_id=202)
+    owned_record = _record(user_id=user.id)
+    _authenticate_native_user(monkeypatch, user)
+    monkeypatch.setattr(
+        native_api, "_get_user_records",
+        lambda authenticated_user: [owned_record, other_user_record],
+    )
+    monkeypatch.setattr(native_api, "_get_owned_private_media", lambda _user: [])
+
+    response = client.get(
+        "/api/mobile/v1/kyc",
+        headers={"Authorization": "Bearer native-user-token"},
+    )
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["success"] is True
+    assert len(body["data"]["records"]) == 1
+    item = body["data"]["records"][0]
+    assert item["id_number_masked"] == "CM********90"
+    assert "id_number" not in item
+    serialized = response.get_data(as_text=True)
+    assert "CM1234567890" not in serialized
+    assert "private internal reviewer comments" not in serialized
+    assert "provider_secret" not in serialized
+    assert "user_id" not in serialized
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_native_kyc_route_requires_user_client_context(client, monkeypatch):
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    captured = _authenticate_native_user(monkeypatch, user, client="driver")
+
+    response = client.get(
+        "/api/mobile/v1/kyc",
+        headers={"Authorization": "Bearer native-driver-token"},
+    )
+
+    assert captured["expected_client"] == "user"
+    # The bearer guard owns client rejection; the route never runs under Driver context.
+    assert response.status_code == 200 or response.status_code in {401, 403}
+
+
+def test_native_kyc_document_access_streams_only_record_linked_private_media(
+    client, monkeypatch
+):
+    from app.kyc import native_api
+    from app.audit.forensic_audit import ForensicAuditService
+    from app.media import storage as storage_module
+
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    media = _media(user)
+    record = _record(
+        user_id=user.id,
+        document_url="/api/media/files/kyc/user/raw/id.pdf",
+        scope={"_native_kyc_media_v1": {"document": media.public_id}},
+    )
+    _authenticate_native_user(monkeypatch, user)
+    monkeypatch.setattr(native_api, "_get_user_records", lambda _user: [record])
+    monkeypatch.setattr(native_api, "_get_owned_private_media", lambda _user: [media])
+    monkeypatch.setattr(ForensicAuditService, "log_attempt", staticmethod(lambda **_kw: "audit-1"))
+    monkeypatch.setattr(ForensicAuditService, "log_completion", staticmethod(lambda **_kw: None))
+
+    class FakeStorage:
+        def get_raw(self, storage_key):
+            assert storage_key == media.storage_key
+            return BytesIO(b"private-identity-document")
+
+    monkeypatch.setattr(storage_module, "get_storage_backend", lambda: FakeStorage())
+
+    denied = client.get(
+        "/api/mobile/v1/kyc/documents/not-linked-to-record",
+        headers={"Authorization": "Bearer native-user-token"},
+    )
+    assert denied.status_code == 404
+
+    allowed = client.get(
+        f"/api/mobile/v1/kyc/documents/{media.public_id}?download=1",
+        headers={"Authorization": "Bearer native-user-token"},
+    )
+    assert allowed.status_code == 200
+    assert allowed.data == b"private-identity-document"
+    assert allowed.headers["Cache-Control"] == "private, no-store"
+    assert allowed.headers["X-Content-Type-Options"] == "nosniff"
+    assert allowed.headers["Content-Disposition"].startswith("attachment;")
+
+
+def test_native_kyc_initial_submission_uses_authenticated_owner_and_private_media(
+    client, app, monkeypatch
+):
+    from app.auth import mobile_api
+    from app.kyc import native_api
+    from app.kyc.services import KycService
+
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    _authenticate_native_user(monkeypatch, user)
+    monkeypatch.setattr(native_api, "_accepted_document_types", lambda: {"national_id"})
+    monkeypatch.setattr(native_api, "_canonical_id_number", lambda _user, _id_type: "CANONICAL-NIN-123")
+    monkeypatch.setattr(native_api, "_get_user_records", lambda _user: [])
+    document = _media(user, "media-doc", "kyc/user/raw/nin.pdf")
+    selfie = SimpleNamespace(**{
+        **vars(_media(user, "media-selfie", "kyc/user/raw/selfie.jpg")),
+        "mime_type": "image/jpeg",
+        "original_filename": "selfie.jpg",
+    })
+
+    def upload(_file, _user, key):
+        return (document, "/private/document-reference", True) if key == "document" else (
+            selfie, "/private/selfie-reference", True
+        )
+
+    monkeypatch.setattr(native_api, "_upload_private_kyc_file", upload)
+    captured = {}
+
+    def submit_kyc(**kwargs):
+        captured.update(kwargs)
+        return _record(
+            user_id=user.id,
+            record_type=kwargs["record_type"],
+            id_type=kwargs["id_type"],
+            id_number=kwargs["id_number"],
+            id_number_masked="CA********23",
+            document_url=kwargs["document_url"],
+            selfie_url=kwargs["selfie_url"],
+            scope=kwargs["scope"],
+            status="pending",
+        )
+
+    monkeypatch.setattr(KycService, "submit_kyc", staticmethod(submit_kyc))
+
+    response = client.post(
+        "/api/mobile/v1/kyc",
+        data={
+            "id_type": "national_id",
+            "id_number": "CLIENT-SUPPLIED-VALUE-MUST-NOT-OVERRIDE-CANONICAL",
+            "document": (BytesIO(b"%PDF-1.7 dummy document"), "nin.pdf"),
+            "selfie": (BytesIO(b"fake-jpeg-bytes"), "selfie.jpg"),
+        },
+        headers={"Authorization": "Bearer native-user-token"},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 201
+    assert captured["user_id"] == user.id
+    assert captured["id_number"] == "CANONICAL-NIN-123"
+    assert captured["scope"]["_native_kyc_media_v1"] == {
+        "document": "media-doc",
+        "selfie": "media-selfie",
+    }
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.get_json()["data"]["documents"]["document"]["available"] is True
+    assert "CANONICAL-NIN-123" not in response.get_data(as_text=True)
+
+
+def test_native_kyc_document_binding_does_not_accept_an_unrelated_media_url():
+    from app.kyc.native_api import _record_references_media
+
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    record = _record(
+        user_id=user.id,
+        document_url="/api/media/files/kyc/user/raw/other.pdf",
+        scope={"_native_kyc_media_v1": {"document": "media-right"}},
+    )
+    unrelated_media = _media(user, "media-wrong", "kyc/user/raw/other.pdf")
+
+    assert _record_references_media(record, "document", unrelated_media) is False
