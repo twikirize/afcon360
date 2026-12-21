@@ -121,6 +121,12 @@ class EventMarketplaceCheckoutService:
         from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError, MarketplaceInvoiceService
 
         try:
+            if not isinstance(include_booker, bool):
+                raise EventMarketplaceCheckoutError(
+                    "invalid_booker_attendance",
+                    "Booker attendance must be a boolean.",
+                    400,
+                )
             event = Event.query.filter_by(
                 public_id=str(event_public_id),
                 status=EventStatus.PUBLISHED.value,
