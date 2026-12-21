@@ -6,6 +6,7 @@ Event routes - Unified entry points for all user roles
 from flask import render_template, request, jsonify, redirect, url_for, flash, session, make_response, current_app
 from flask_login import login_required, current_user
 from datetime import date
+from decimal import Decimal
 from app.events import events_bp
 from app.events.services import EventService, SoldOutException
 from app.events.permissions import _is_event_owner
@@ -772,6 +773,21 @@ def register(identifier):
         )
         if gate_error:
             return jsonify({'success': False, 'error': gate_error}), 410
+
+        selected_ticket = None
+        if data.get('ticket_type_id'):
+            selected_ticket = TicketType.query.filter_by(
+                id=data.get('ticket_type_id'),
+                event_id=event_model.id,
+                is_active=True,
+            ).first()
+            if selected_ticket is None:
+                return jsonify({'success': False, 'error': 'Selected ticket type is unavailable.'}), 409
+        selected_ticket_is_paid = bool(
+            selected_ticket is not None
+            and selected_ticket.price is not None
+            and Decimal(str(selected_ticket.price)) > Decimal("0")
+        )
         
         # NEW: Get booking type and attendee info
         booking_type = data.get('booking_type', BookingType.SELF.value)
@@ -826,7 +842,7 @@ def register(identifier):
                              f"Please use the 'Import from spreadsheet' option."
                 }), 400
 
-        if booking_type == BookingType.GROUP.value and not view_model.is_paid_event:
+        if booking_type == BookingType.GROUP.value and not selected_ticket_is_paid:
             import json
             from app.events.models import EventRegistration
 
@@ -957,11 +973,11 @@ def register(identifier):
         attendee_nationality = data.get('attendee_nationality', '').strip()
         group_booking_id = data.get('group_booking_id')
 
-        # Check if this is a paid event using ViewModel
-        is_paid_event = view_model.is_paid_event
+        # Paid versus free checkout follows the selected ticket price, not a global event flag.
+        is_paid_event = selected_ticket_is_paid
         
         # Paid group attendees create one Events obligation and one Wallet invoice.
-        if booking_type == BookingType.GROUP.value and is_paid_event and data.get('ticket_type_id'):
+        if booking_type == BookingType.GROUP.value and selected_ticket_is_paid:
             import json
             from app.events.marketplace_checkout_service import (
                 EventMarketplaceCheckoutError,
@@ -998,7 +1014,7 @@ def register(identifier):
                 }), 202
             return redirect(purchase['checkout_url'])
 
-        if is_paid_event and data.get('ticket_type_id'):
+        if selected_ticket_is_paid:
             from app.events.marketplace_checkout_service import (
                 EventMarketplaceCheckoutError,
                 EventMarketplaceCheckoutService,
