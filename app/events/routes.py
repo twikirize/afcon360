@@ -283,13 +283,16 @@ def attendee_dashboard():
                            current_date=date.today().isoformat())
     except Exception as e:
         logger.error(f"Error loading attendee dashboard: {e}")
-        return render_template('events/attendee/attendee_dashboard.html',
+        from datetime import date
+        return render_template('events/attendee/my_registrations.html',
+                           registrations=[],
                            upcoming_registrations=[],
                            past_registrations=[],
                            upcoming_count=0,
                            attended_count=0,
                            total_spent='0.00',
-                           wallet=None)
+                           wallet_balance=0.0,
+                           current_date=date.today().isoformat())
 
 
 @events_bp.route("/my-registrations")
