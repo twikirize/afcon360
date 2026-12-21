@@ -7,7 +7,6 @@ import pytest
 from app.extensions import db
 from app.wallet.models.audit import AuditLogModel
 from app.wallet.models.marketplace_invoice import MarketplaceInvoice
-from app.wallet.models.payment_method import PaymentMethodConfig
 from app.wallet.services.marketplace_invoice_service import (
     MarketplaceInvoiceError,
     MarketplaceInvoiceService,
@@ -17,36 +16,33 @@ from app.wallet.services.marketplace_invoice_service import (
 pytestmark = pytest.mark.usefixtures("db_session")
 
 
-def _create_event_invoice(payer_user_id, *, amount="50000.00", collection_point="gate-a"):
-    PaymentMethodConfig.initialize_defaults()
-    cash = PaymentMethodConfig.query.filter_by(method_id="cash").one()
-    cash.is_enabled = True
-    cash.is_active = True
-    cash.marketplace_collection_implemented = True
-    cash.supported_currencies = list({
-        str(value).upper() for value in (cash.supported_currencies or [])
-    } | {"UGX"})
-    cash.allowed_timings = list({
-        str(value).strip().lower() for value in (cash.allowed_timings or [])
-    } | {"pay_now"})
-    db.session.commit()
-
+def _create_event_invoice(
+    payer_user_id,
+    *,
+    amount="50000.00",
+    collection_point="gate-a",
+    payment_method="cash",
+):
     reference = "event-ticket-" + uuid.uuid4().hex
-    invoice = MarketplaceInvoiceService.create_invoice(
+    invoice = MarketplaceInvoice(
         idempotency_key="cash-receipt-test:" + reference,
         service_code="events",
         service_reference=reference,
         payer_user_id=int(payer_user_id),
-        amount=amount,
+        amount=Decimal(str(amount)),
         currency="UGX",
-        payment_method="cash",
+        payment_method=payment_method,
         settlement_timing="pay_now",
-        metadata={
+        status="pending",
+        transaction_id=None,
+        invoice_metadata={
             "event_public_id": "event-" + uuid.uuid4().hex,
             "cash_collection_point_id": collection_point,
         },
-        commit=True,
+        receipt_metadata={},
     )
+    db.session.add(invoice)
+    db.session.commit()
     return invoice
 
 
@@ -283,9 +279,9 @@ def test_wallet_cash_receipt_api_requires_session_identity_and_events_authorizer
 def test_external_cash_receipt_does_not_override_wallet_selected_method(app, test_user):
     with app.app_context():
         payer_id = db.session.merge(test_user).id
-        invoice = _create_event_invoice(payer_id)
-        invoice.payment_method = "wallet"
-        db.session.commit()
+        invoice = _create_event_invoice(
+            payer_id, payment_method="wallet"
+        )
 
         with pytest.raises(MarketplaceInvoiceError) as raised:
             _record(invoice, payer_id)
@@ -303,9 +299,9 @@ def test_external_cash_receipt_can_fulfil_unselected_wallet_invoice_without_chan
 ):
     with app.app_context():
         payer_id = db.session.merge(test_user).id
-        invoice = _create_event_invoice(payer_id)
-        invoice.payment_method = "unselected"
-        db.session.commit()
+        invoice = _create_event_invoice(
+            payer_id, payment_method="unselected"
+        )
 
         result = _record(invoice, payer_id)
 
