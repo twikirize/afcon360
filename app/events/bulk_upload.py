@@ -362,31 +362,37 @@ def confirm_bulk(identifier):
             is_paid = bool(ticket_type.price and float(ticket_type.price) > 0)
 
             if is_paid:
-                # Paid external bulk bookings must pay through the existing
-                # payment service before any registrations are persisted.
-                from app.events.payment_service import EventPaymentService
-
-                payment_service = EventPaymentService()
-                payment_result = payment_service.process_ticket_purchase(
-                    user_id=current_user.id,
-                    event_id=event.id,
-                    ticket_type_id=ticket_type_id,
-                    quantity=len(attendees),
-                    payment_method=data.get('payment_method', 'wallet'),
-                    mobile_money_operator=data.get('mobile_money_operator'),
-                    mobile_money_phone=data.get('mobile_money_phone'),
-                    group_attendees=attendees,
-                    create_primary_for_payer=False,
-                    group_booking_id=group_booking_id,
+                # The spreadsheet attendees remain pending until Wallet
+                # confirms the full invoice and Events reserves the inventory.
+                from app.events.marketplace_checkout_service import (
+                    EventMarketplaceCheckoutError,
+                    EventMarketplaceCheckoutService,
                 )
-
-                if not payment_result.get('success'):
+                try:
+                    purchase = EventMarketplaceCheckoutService.create_paid_purchase(
+                        current_user,
+                        event_public_id=event.public_id,
+                        ticket_type_id=ticket_type_id,
+                        attendees=attendees,
+                        include_booker=False,
+                        request_key=group_booking_id,
+                        group_label=group_label,
+                    )
+                except EventMarketplaceCheckoutError as exc:
                     return jsonify({
                         'success': False,
-                        'error': payment_result.get('error') or 'Payment failed',
-                    }), 400
+                        'code': exc.code,
+                        'error': exc.message,
+                    }), exc.status_code
 
-                registrations = payment_result.get('registrations') or []
+                _clear_bulk_upload(upload_id)
+                return jsonify({
+                    'success': True,
+                    'payment_required': True,
+                    'payment_owner': 'wallet',
+                    'message': 'Complete payment in Wallet. Events will issue the group tickets only after full settlement.',
+                    **purchase,
+                }), 202
             else:
                 # Free external bulk registration.
                 for idx, attendee in enumerate(attendees, start=1):
@@ -422,6 +428,37 @@ def confirm_bulk(identifier):
         else:
             payment_mode = data.get('payment_mode', 'hosted')
             if payment_mode not in {'hosted', 'comped', 'invoice'}:
+            if ticket_type.price and float(ticket_type.price) > 0 and payment_mode in {'hosted', 'invoice'}:
+                from app.events.marketplace_checkout_service import (
+                    EventMarketplaceCheckoutError,
+                    EventMarketplaceCheckoutService,
+                )
+                try:
+                    purchase = EventMarketplaceCheckoutService.create_paid_purchase(
+                        current_user,
+                        event_public_id=event.public_id,
+                        ticket_type_id=ticket_type_id,
+                        attendees=attendees,
+                        include_booker=False,
+                        request_key=group_booking_id,
+                        group_label=group_label,
+                    )
+                except EventMarketplaceCheckoutError as exc:
+                    return jsonify({
+                        'success': False,
+                        'code': exc.code,
+                        'error': exc.message,
+                    }), exc.status_code
+
+                _clear_bulk_upload(upload_id)
+                return jsonify({
+                    'success': True,
+                    'payment_required': True,
+                    'payment_owner': 'wallet',
+                    'message': 'The hosted/invoice batch is pending Wallet settlement. No attendee ticket has been issued yet.',
+                    **purchase,
+                }), 202
+
                 return jsonify({
                     'success': False,
                     'error': f'Invalid coordinator payment_mode: {payment_mode}',
@@ -453,16 +490,22 @@ def confirm_bulk(identifier):
                     errors.append(f"{attendee['name']}: {err}")
                     continue
 
-                # Coordinator-managed paid registrations need non-wallet status.
-                # The service initially marks paid ticket registrations as
-                # pending payment, so update them here for hosted/comped/invoice.
-                if ticket_type.price and float(ticket_type.price) > 0:
-                    EventRegistration.query.filter_by(
+                # An explicit comp is a zero-payment entitlement. Hosted
+                # and invoice batches use the Wallet invoice path above.
+                if ticket_type.price and float(ticket_type.price) > 0 and payment_mode == 'comped':
+                    registration = EventRegistration.query.filter_by(
                         registration_ref=reg['registration_ref']
-                    ).update({
-                        'payment_status': payment_mode,
-                        'status': 'confirmed',
-                    })
+                    ).with_for_update().first()
+                    if registration is not None:
+                        registration.payment_status = 'free'
+                        registration.registration_fee = 0
+                        registration.status = 'confirmed'
+                        registration.notes = (
+                            str(registration.notes or '')
+                            + f"\nComp ticket approved by event coordinator user {current_user.id}."
+                        ).strip()
+                        reg['payment_status'] = 'free'
+                        reg['status'] = 'confirmed'
 
                 registrations.append(reg)
 
