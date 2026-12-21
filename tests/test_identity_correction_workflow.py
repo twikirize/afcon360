@@ -871,6 +871,84 @@ def test_identity_correction_totp_counter_is_single_use(app, test_user):
         db.session.commit()
 
 
+def test_identity_correction_verifies_real_totp_once(app, test_user):
+    """The real authenticator code succeeds once and cannot be replayed."""
+    import hashlib
+    import pyotp
+    from app.identity.models.user import MFASecret
+    from app.models.system_config import SystemConfig
+    from app.profile.routes import _identity_correction_verify_fresh_totp
+
+    with app.app_context():
+        attached_user = db.session.merge(test_user)
+        actor_id = int(attached_user.id)
+        attached_user.mfa_enabled = True
+        secret = pyotp.random_base32()
+
+        factor = MFASecret.query.filter_by(
+            user_id=actor_id, mfa_type="totp"
+        ).first()
+        if factor is None:
+            factor = MFASecret(
+                user_id=actor_id,
+                mfa_type="totp",
+                secret=secret,
+                is_active=True,
+            )
+            db.session.add(factor)
+        else:
+            factor.secret = secret
+            factor.is_active = True
+        db.session.commit()
+
+        fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
+        counter_key = f"identity_correction_totp:{actor_id}:{fingerprint}"
+        SystemConfig.query.filter_by(key=counter_key).delete()
+        db.session.commit()
+
+        actor = SimpleNamespace(id=actor_id)
+        code = pyotp.TOTP(secret).now()
+        assert _identity_correction_verify_fresh_totp(actor, code) is True
+        assert _identity_correction_verify_fresh_totp(actor, code) is False
+
+        SystemConfig.query.filter_by(key=counter_key).delete()
+        db.session.delete(factor)
+        attached_user.mfa_enabled = False
+        db.session.commit()
+
+
+def test_identity_correction_service_rejects_approval_without_fresh_totp(
+    app, test_user
+):
+    """The service layer cannot apply a correction without route-issued TOTP proof."""
+    public_id, profile_id, evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+    with app.app_context():
+        requester = User.query.filter_by(public_id=public_id).one()
+        profile = db.session.get(UserProfile, profile_id)
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=requester,
+            proposed_values={"full_name": "Amina Nabirye"},
+            reason="The official record supports the corrected legal name.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference=evidence_reference,
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        independent_approver = SimpleNamespace(
+            id=requester.id + 100000, role_names=["compliance_officer"]
+        )
+        with pytest.raises(PermissionError, match="fresh, unused authenticator code"):
+            IdentityCorrectionService.apply_case(
+                rows,
+                actor=independent_approver,
+                approval_reason="Independent review confirms the official identity record.",
+            )
+        db.session.rollback()
+
+
 def test_tampered_identity_evidence_storage_key_is_rejected(app, test_user):
     """A database path with traversal or a mismatched digest is not valid KYC evidence."""
     from app.media.models import Media
