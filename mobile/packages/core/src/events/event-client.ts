@@ -55,6 +55,7 @@ export type NativeEventRegistration = {
   registration_reference: string;
   ticket_number: string;
   purchase_reference?: string | null;
+  is_booker?: boolean;
   event_phase?: "upcoming" | "in_progress" | "past" | "cancelled" | "unavailable" | "undated" | "unknown";
   event: {
     public_id: string | null;
@@ -128,6 +129,7 @@ export type NativeEventPaidPurchase = {
     registration_reference: string;
     ticket_number: string;
     attendee_name: string;
+    is_booker?: boolean;
     status: string;
     payment_status: string;
   }>;
