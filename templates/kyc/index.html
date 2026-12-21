@@ -88,6 +88,94 @@
         </div>
     </div>
 
+    {# ── Submitted KYC documents ──────────────────────────────── │
+     Show user's submitted records with status and resubmit options.
+     - Verified/approved records are read-only (cannot be re-submitted).
+     - Pending/manual_review records can be resubmitted via the form.
+     - Rejected records can be resubmitted with corrected evidence.
+    #}
+    {% if records %}
+    <div class="panel mb-4">
+        <div class="panel-header">
+            <div class="panel-title">Your submitted documents</div>
+        </div>
+        <div class="panel-body">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Document</th>
+                            <th>ID Type</th>
+                            <th>ID Number</th>
+                            <th>Status</th>
+                            <th>Submitted</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for record in records %}
+                        {% set status_lower = (record.status or '').lower() %}
+                        {% set is_verified = status_lower in ['approved', 'verified'] %}
+                        {% set is_pending = status_lower in ['pending', 'manual_review', 'under_review'] %}
+                        {% set is_rejected = status_lower in ['rejected'] %}
+
+                        {% if not is_verified %}
+                        <tr>
+                            <td>
+                                {% if record.record_type %}{{ record.record_type|replace('_', ' ') }}{% elif record.id_type %}{{ record.id_type|title }}{% else %}Identity verification{% endif %}
+                            </td>
+                            <td><strong>{{ record.id_type or 'N/A' }}</strong></td>
+                            <td><code>{{ record.id_number or 'N/A' }}</code></td>
+                            <td>
+                                {% if is_pending %}
+                                    <span class="badge bg-warning text-dark">Pending Review</span>
+                                {% elif is_rejected %}
+                                    <span class="badge bg-danger">Rejected</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Unknown</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ record.created_at.strftime('%Y-%m-%d') if record.created_at else 'N/A' }}</td>
+                            <td>
+                                {% if is_pending or is_rejected %}
+                                    {% if record.id_type in ['national_id', 'passport', 'driver_license', 'voter_card'] %}
+                                        <a href="{{ url_for('kyc.upload', preselect=record.id_type|lower) }}"
+                                           class="btn btn-sm btn-outline-primary">
+                                            <i class="bi bi-upload me-1"></i> Resubmit
+                                        </a>
+                                    {% else %}
+                                        <a href="{{ url_for('kyc.upload') }}"
+                                           class="btn btn-sm btn-outline-primary">
+                                            <i class="bi bi-upload me-1"></i> Resubmit
+                                        </a>
+                                    {% endif %}
+                                {% else %}
+                                    <span class="text-muted small">Verified — immutable</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endif %}
+                        {% if is_verified %}
+                        <tr>
+                            <td>
+                                {% if record.record_type %}{{ record.record_type|replace('_', ' ') }}{% elif record.id_type %}{{ record.id_type|title }}{% else %}Identity verification{% endif %}
+                            </td>
+                            <td><strong>{{ record.id_type or 'N/A' }}</strong></td>
+                            <td><code>{{ record.id_number or 'N/A' }}</code></td>
+                            <td>
+                                <span class="badge bg-success">Approved/Verified</span>
+                            </td>
+                            <td>{{ record.created_at.strftime('%Y-%m-%d') if record.created_at else 'N/A' }}</td>
+                            <td><span class="text-muted small">Verified — immutable</span></td>
+                        </tr>
+                        {% endif %}
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
     {# Visual progress tracker — CSS steps showing pending → processing → verified #}
     <div class="panel mb-4">
         <div class="panel-header">
