@@ -56,9 +56,18 @@ export function MarketplaceInvoiceCheckout({
     setLoading(true);
     setError(null);
     try {
-      const [invoiceResult, methodsResult, pinResult, savedAttemptKey] = await Promise.all([
-        walletClient.getMarketplaceInvoice(invoiceId),
-        walletClient.getMarketplaceInvoiceMethods(invoiceId),
+      const invoiceResult = await walletClient.getMarketplaceInvoice(invoiceId);
+      const terminalStatus = ["cancelled", "failed", "refunded", "partially_refunded"].includes(
+        String(invoiceResult.status).toLowerCase()
+      );
+      const fullyPaid = (
+        String(invoiceResult.status).toLowerCase() === "paid" &&
+        Number(invoiceResult.outstanding_amount) <= 0
+      );
+      const [methodsResult, pinResult, savedAttemptKey] = await Promise.all([
+        !terminalStatus && !fullyPaid && Number(invoiceResult.outstanding_amount) > 0
+          ? walletClient.getMarketplaceInvoiceMethods(invoiceId)
+          : Promise.resolve({ methods: [] }),
         walletClient.getPinStatus(),
         SecureStore.getItemAsync(requestKeyStoreKey),
       ]);
@@ -84,6 +93,11 @@ export function MarketplaceInvoiceCheckout({
     invoice &&
     invoice.status === "paid" &&
     Number(invoice.outstanding_amount) <= 0
+  );
+  const isClosed = Boolean(
+    invoice && ["cancelled", "failed", "refunded", "partially_refunded"].includes(
+      String(invoice.status).toLowerCase()
+    )
   );
 
   const confirmEventsTicket = useCallback(async () => {
@@ -241,7 +255,14 @@ export function MarketplaceInvoiceCheckout({
             <StatusPill tone={isFullyPaid ? "green" : "gold"}>{invoice.status}</StatusPill>
           </View>
 
-          {isFullyPaid ? (
+          {isClosed ? (
+            <View style={{ gap: spacing.sm }}>
+              <Text style={{ color: "#9A342D", lineHeight: 20 }}>
+                This Wallet invoice is closed and cannot be paid again. Refresh your Event ticket history to see whether Events refunded or cancelled the pending purchase.
+              </Text>
+              <WalletButton label="Refresh invoice" onPress={() => void loadCheckout()} secondary disabled={busy} />
+            </View>
+          ) : isFullyPaid ? (
             <View style={{ gap: spacing.sm }}>
               <Text style={{ color: colors.text.ink, lineHeight: 20 }}>
                 Wallet shows the full invoice as paid. Events must still verify the reconciled invoice and confirm ticket entitlement.
