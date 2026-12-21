@@ -110,6 +110,43 @@ export type NativeEventCancellation = {
   message: string;
 };
 
+export type NativeEventPaidPurchase = {
+  purchase_reference: string;
+  wallet_invoice_id: string;
+  amount: string;
+  currency: string;
+  payment_status: string;
+  status: "pending_payment";
+  payment_owner: "wallet";
+  wallet_invoice_endpoint: string;
+  wallet_methods_endpoint: string;
+  wallet_pay_endpoint: string;
+  events_confirmation_endpoint: string;
+  checkout_url: string;
+  registrations: Array<{
+    registration_reference: string;
+    ticket_number: string;
+    attendee_name: string;
+    status: string;
+    payment_status: string;
+  }>;
+  already_processed: boolean;
+  message: string;
+};
+
+export type NativeEventPaidPurchaseConfirmation = {
+  purchase_reference: string;
+  status: "confirmed";
+  already_processed: boolean;
+  registrations: Array<{
+    registration_reference: string;
+    ticket_number: string;
+    attendee_name: string;
+    status: string;
+    payment_status: string;
+  }>;
+};
+
 export type NativeEventRegistrationList = {
   items: NativeEventRegistration[];
   limit: number;
@@ -183,6 +220,42 @@ export class MobileEventClient {
               }
             : {}),
         },
+      }
+    );
+  }
+
+  createPaidTicketPurchase(
+    eventPublicId: string,
+    ticketToken: string,
+    idempotencyKey: string,
+    input: {
+      attendees?: NativeEventAttendeeInput[];
+      includeBooker?: boolean;
+    } = {}
+  ): Promise<NativeEventPaidPurchase> {
+    return this.unwrap<NativeEventPaidPurchase>(
+      `/api/mobile/v1/events/${encodeURIComponent(eventPublicId)}/purchase`,
+      {
+        method: "POST",
+        body: {
+          ticket_token: ticketToken,
+          idempotency_key: idempotencyKey,
+          attendees: input.attendees ?? [],
+          include_booker: input.includeBooker ?? true,
+        },
+      }
+    );
+  }
+
+  confirmPaidTicketPurchase(
+    purchaseReference: string,
+    walletInvoiceId: string
+  ): Promise<NativeEventPaidPurchaseConfirmation> {
+    return this.unwrap<NativeEventPaidPurchaseConfirmation>(
+      `/api/mobile/v1/events/purchases/${encodeURIComponent(purchaseReference)}/confirm`,
+      {
+        method: "POST",
+        body: { wallet_invoice_id: walletInvoiceId },
       }
     );
   }
