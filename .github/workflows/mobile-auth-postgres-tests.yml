@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/native-mobile-apps-20261104
+      - feat/events-wallet-invoice-integration-20261221
       - main
     paths:
       - "app/__init__.py"
@@ -84,6 +85,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/wallet-shared-marketplace-checkout-20261219
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
