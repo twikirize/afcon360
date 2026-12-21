@@ -405,6 +405,19 @@ class MarketplaceInvoiceService:
                     "Wallet invoice not found for this service reference.",
                 )
 
+        # Revalidate the returned row even when the repository lookup is
+        # expected to scope by service. This keeps the service boundary fail
+        # closed if a future query/refactor or test double returns a foreign
+        # marketplace invoice.
+        if (
+            str(invoice.service_code or "").strip().lower() != code
+            or str(invoice.service_reference or "").strip() != reference
+        ):
+            raise MarketplaceInvoiceError(
+                "invoice_not_found",
+                "Wallet invoice not found for this service reference.",
+            )
+
         allocations = (
             invoice.allocations.all()
             if hasattr(invoice.allocations, "all")
