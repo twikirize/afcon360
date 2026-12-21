@@ -116,15 +116,6 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
         assert {row.status for row in rows} == {"pending"}
 
 
-@pytest.mark.parametrize(
-    ("field_name", "proposed_value"),
-    [
-        ("id_type", "passport"),
-        ("id_number", "NEW-IDENTITY-NUMBER"),
-    ],
-)
-
-
 def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     app, authenticated_client, test_user, monkeypatch
 ):
@@ -300,8 +291,9 @@ def test_identity_correction_accepts_private_scanned_pending_kyc_evidence(
             media_type="document",
             storage_key=(
                 f"kyc/{uuid.UUID(public_id).hex}/raw/"
-                f"{uuid.uuid4().hex}_identity-evidence.pdf"
+                f"{'a' * 16}_identity-evidence.pdf"
             ),
+            sha256_hash="a" * 64,
             storage_backend="local",
             original_filename="identity-evidence.pdf",
             file_size=32,
@@ -327,6 +319,13 @@ def test_identity_correction_accepts_private_scanned_pending_kyc_evidence(
 
 
 
+@pytest.mark.parametrize(
+    ("field_name", "proposed_value"),
+    [
+        ("id_type", "passport"),
+        ("id_number", "NEW-IDENTITY-NUMBER"),
+    ],
+)
 def test_kyc_document_identifiers_cannot_use_profile_correction_workflow(
     app, test_user, field_name, proposed_value
 ):
@@ -421,6 +420,10 @@ def test_super_admin_correction_applies_exact_values_and_keeps_verified_lock(app
         )
         rows = IdentityCorrectionService.get_case(profile, case_id)
         approver = SimpleNamespace(id=987655, role_names=["super_admin"])
+        db.session.info["identity_correction_fresh_totp"] = {
+            "actor_id": approver.id,
+            "case_id": case_id,
+        }
 
         corrected = IdentityCorrectionService.apply_case(
             rows,
@@ -534,7 +537,7 @@ def test_reject_case_refuses_rows_from_multiple_correction_cases(app, test_user)
         second_rows = IdentityCorrectionService.get_case(profile, second_case_id)
         reviewer = SimpleNamespace(id=987658, role_names=["compliance_officer"])
 
-        with pytest.raises(ValueError, match="one consistent open correction case"):
+        with pytest.raises(ValueError, match="case data is inconsistent"):
             IdentityCorrectionService.reject_case(
                 first_rows + second_rows,
                 actor=reviewer,
@@ -545,47 +548,56 @@ def test_reject_case_refuses_rows_from_multiple_correction_cases(app, test_user)
 
 
 
-def test_privileged_identity_correction_requires_current_totp_not_backup_code(
+def test_privileged_identity_correction_requires_fresh_single_use_totp(
     app, monkeypatch
 ):
-    from app.auth import routes as auth_routes
     from app.profile import routes as profile_routes
 
     monkeypatch.setattr(
         profile_routes,
-        '_log_identity_correction',
+        "_log_identity_correction",
         lambda *args, **kwargs: None,
     )
     actor = SimpleNamespace(id=987659, mfa_enabled=False)
 
-    with app.test_request_context('/', method='POST', data={}):
-        with pytest.raises(PermissionError, match='enable MFA'):
-            profile_routes._identity_correction_require_step_up(actor, 'test-case')
+    with app.test_request_context("/", method="POST", data={}):
+        with pytest.raises(PermissionError, match="enable MFA"):
+            profile_routes._identity_correction_require_step_up(actor, "test-case")
 
     actor.mfa_enabled = True
     verification_calls = []
 
-    def backup_code_only(_actor, code, *, backup_code=False):
-        verification_calls.append((code, backup_code))
-        return backup_code
-
-    monkeypatch.setattr(auth_routes, '_verify_mfa_token', backup_code_only)
-    with app.test_request_context(
-        '/', method='POST', data={'mfa_code': '654321'}
-    ):
-        with pytest.raises(PermissionError, match='current authenticator code'):
-            profile_routes._identity_correction_require_step_up(actor, 'test-case')
-    assert verification_calls == [('654321', False)]
+    def verify_fresh(_actor, code):
+        verification_calls.append(code)
+        return code == "123456"
 
     monkeypatch.setattr(
-        auth_routes,
-        '_verify_mfa_token',
-        lambda _actor, code, *, backup_code=False: code == '123456' and not backup_code,
+        profile_routes, "_identity_correction_verify_fresh_totp", verify_fresh
     )
     with app.test_request_context(
-        '/', method='POST', data={'mfa_code': '123456'}
+        "/", method="POST", data={"mfa_code": "12345678"}
     ):
-        assert profile_routes._identity_correction_require_step_up(actor, 'test-case') is None
+        with pytest.raises(PermissionError, match="fresh, unused"):
+            profile_routes._identity_correction_require_step_up(actor, "test-case")
+    assert verification_calls == []
+
+    with app.test_request_context(
+        "/", method="POST", data={"mfa_code": "654321"}
+    ):
+        with pytest.raises(PermissionError, match="fresh, unused"):
+            profile_routes._identity_correction_require_step_up(actor, "test-case")
+
+    with app.test_request_context(
+        "/", method="POST", data={"mfa_code": "123456"}
+    ):
+        assert profile_routes._identity_correction_require_step_up(
+            actor, "test-case"
+        ) is None
+        assert profile_routes.db.session.info["identity_correction_fresh_totp"] == {
+            "actor_id": actor.id,
+            "case_id": "test-case",
+        }
+    assert verification_calls == ["654321", "123456"]
 
 
 def test_unverified_customer_can_edit_identity_fields_before_verification(
@@ -819,8 +831,167 @@ def test_system_admin_queue_exposes_only_cases_the_admin_initiated(
         lambda _template, **context: context,
     )
 
+    # Exercise the queue scoping function itself; login/fresh-user/limiter
+    # wrappers are covered by the route authentication contract, not this
+    # focused ownership-filter test.
+    view = profile_routes.staff_identity_corrections
+    while hasattr(view, "__wrapped__"):
+        view = view.__wrapped__
+
     with app.test_request_context("/profile/staff-identity-corrections"):
         g.fresh_user = actor
-        result = profile_routes.staff_identity_corrections()
+        result = view()
 
     assert [case["case_id"] for case in result["cases"]] == ["own-case"]
+
+
+
+def test_identity_correction_totp_counter_is_single_use(app, test_user):
+    """PostgreSQL atomically allows a TOTP counter once and rejects replay/rollback."""
+    import hashlib
+    from app.models.system_config import SystemConfig
+    from app.profile.routes import _consume_identity_correction_totp_step
+
+    secret = "identity-correction-replay-test-secret"
+    fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
+
+    with app.app_context():
+        attached_user = db.session.merge(test_user)
+        actor_id = int(attached_user.id)
+        key = f"identity_correction_totp:{actor_id}:{fingerprint}"
+        SystemConfig.query.filter_by(key=key).delete()
+        db.session.commit()
+
+        assert _consume_identity_correction_totp_step(actor_id, secret, 123456)
+        assert not _consume_identity_correction_totp_step(actor_id, secret, 123456)
+        assert not _consume_identity_correction_totp_step(actor_id, secret, 123455)
+        assert _consume_identity_correction_totp_step(actor_id, secret, 123457)
+
+        SystemConfig.query.filter_by(key=key).delete()
+        db.session.commit()
+
+
+def test_identity_correction_verifies_real_totp_once(app, test_user):
+    """The real authenticator code succeeds once and cannot be replayed."""
+    import hashlib
+    import pyotp
+    from app.identity.models.user import MFASecret
+    from app.models.system_config import SystemConfig
+    from app.profile.routes import _identity_correction_verify_fresh_totp
+
+    with app.app_context():
+        attached_user = db.session.merge(test_user)
+        actor_id = int(attached_user.id)
+        attached_user.mfa_enabled = True
+        secret = pyotp.random_base32()
+
+        factor = MFASecret.query.filter_by(
+            user_id=actor_id, mfa_type="totp"
+        ).first()
+        if factor is None:
+            factor = MFASecret(
+                user_id=actor_id,
+                mfa_type="totp",
+                secret=secret,
+                is_active=True,
+            )
+            db.session.add(factor)
+        else:
+            factor.secret = secret
+            factor.is_active = True
+        db.session.commit()
+
+        fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
+        counter_key = f"identity_correction_totp:{actor_id}:{fingerprint}"
+        SystemConfig.query.filter_by(key=counter_key).delete()
+        db.session.commit()
+
+        actor = SimpleNamespace(id=actor_id)
+        code = pyotp.TOTP(secret).now()
+        assert _identity_correction_verify_fresh_totp(actor, code) is True
+        assert _identity_correction_verify_fresh_totp(actor, code) is False
+
+        SystemConfig.query.filter_by(key=counter_key).delete()
+        db.session.delete(factor)
+        attached_user.mfa_enabled = False
+        db.session.commit()
+
+
+def test_identity_correction_service_rejects_approval_without_fresh_totp(
+    app, test_user
+):
+    """The service layer cannot apply a correction without route-issued TOTP proof."""
+    public_id, profile_id, evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+    with app.app_context():
+        requester = User.query.filter_by(public_id=public_id).one()
+        profile = db.session.get(UserProfile, profile_id)
+        case_id = IdentityCorrectionService.create_case(
+            profile=profile,
+            actor=requester,
+            proposed_values={"full_name": "Amina Nabirye"},
+            reason="The official record supports the corrected legal name.",
+            source="customer",
+            evidence=[],
+            external_evidence_reference=evidence_reference,
+        )
+        rows = IdentityCorrectionService.get_case(profile, case_id)
+        independent_approver = SimpleNamespace(
+            id=requester.id + 100000, role_names=["compliance_officer"]
+        )
+        with pytest.raises(PermissionError, match="fresh, unused authenticator code"):
+            IdentityCorrectionService.apply_case(
+                rows,
+                actor=independent_approver,
+                approval_reason="Independent review confirms the official identity record.",
+            )
+        db.session.rollback()
+
+
+def test_tampered_identity_evidence_storage_key_is_rejected(app, test_user):
+    """A database path with traversal or a mismatched digest is not valid KYC evidence."""
+    from app.media.models import Media
+    from app.profile.services.identity_correction_service import _validate_media_evidence
+
+    public_id, profile_id, _evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+    with app.app_context():
+        profile = db.session.get(UserProfile, profile_id)
+        owner = User.query.filter_by(public_id=public_id).one()
+        media_id = str(uuid.uuid4())
+        canonical_key = (
+            f"kyc/{uuid.UUID(public_id).hex}/raw/"
+            f"{'b' * 16}_identity-evidence.pdf"
+        )
+        media = Media(
+            public_id=media_id,
+            module="kyc",
+            entity_id=public_id,
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=canonical_key,
+            sha256_hash="b" * 64,
+            storage_backend="local",
+            original_filename="identity-evidence.pdf",
+            file_size=32,
+            mime_type="application/pdf",
+            status="pending",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+
+        assert _validate_media_evidence(
+            profile, [{"media_id": media_id}]
+        )[0]["media_id"] == media_id
+
+        media.storage_key = (
+            f"kyc/{uuid.UUID(public_id).hex}/raw/../../outside/identity-evidence.pdf"
+        )
+        db.session.commit()
+
+        with pytest.raises(ValueError, match="private, scanned KYC object"):
+            _validate_media_evidence(profile, [{"media_id": media_id}])

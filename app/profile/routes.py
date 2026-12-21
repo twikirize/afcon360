@@ -1120,8 +1120,137 @@ def _identity_correction_can_review(user):
     })
 
 
+def _consume_identity_correction_totp_step(actor_id: int, secret: str, counter: int) -> bool:
+    """Atomically consume a TOTP counter once per user and authenticator secret."""
+    import hashlib
+    from sqlalchemy import BigInteger, cast
+    from app.models.system_config import SystemConfig
+
+    fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
+    key = f"identity_correction_totp:{int(actor_id)}:{fingerprint}"
+    now = datetime.now(timezone.utc)
+
+    try:
+        bind = db.session.get_bind()
+        if bind.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            statement = pg_insert(SystemConfig).values(
+                key=key,
+                value=str(int(counter)),
+                value_type="int",
+                category="security",
+                description="Last consumed TOTP counter for identity-correction approval",
+                updated_by=int(actor_id),
+            )
+            statement = statement.on_conflict_do_update(
+                index_elements=[SystemConfig.key],
+                set_={
+                    "value": statement.excluded.value,
+                    "value_type": "int",
+                    "category": "security",
+                    "description": "Last consumed TOTP counter for identity-correction approval",
+                    "updated_by": int(actor_id),
+                    "updated_at": now,
+                },
+                where=cast(SystemConfig.value, BigInteger)
+                < cast(statement.excluded.value, BigInteger),
+            ).returning(SystemConfig.key)
+            consumed = db.session.execute(statement).scalar_one_or_none() is not None
+        else:
+            # SQLite/other test fallback. PostgreSQL CI/production uses the
+            # atomic INSERT .. ON CONFLICT .. WHERE compare-and-update above.
+            setting = (
+                SystemConfig.query.filter_by(key=key).with_for_update().first()
+            )
+            if setting is not None:
+                try:
+                    previous_counter = int(setting.value)
+                except (TypeError, ValueError):
+                    db.session.rollback()
+                    return False
+                if previous_counter >= int(counter):
+                    db.session.rollback()
+                    return False
+                setting.value = str(int(counter))
+                setting.updated_by = int(actor_id)
+                setting.updated_at = now
+            else:
+                db.session.add(SystemConfig(
+                    key=key,
+                    value=str(int(counter)),
+                    value_type="int",
+                    category="security",
+                    description="Last consumed TOTP counter for identity-correction approval",
+                    updated_by=int(actor_id),
+                ))
+            consumed = True
+
+        if consumed:
+            db.session.commit()
+        else:
+            db.session.rollback()
+        return consumed
+    except Exception:
+        db.session.rollback()
+        current_app.logger.warning(
+            "Identity-correction TOTP replay protection failed closed",
+            exc_info=True,
+        )
+        return False
+
+
+def _identity_correction_verify_fresh_totp(actor, code: str) -> bool:
+    """Verify a current authenticator code and consume its TOTP time-step once."""
+    import hmac
+    import pyotp
+    from app.identity.models.user import MFASecret
+
+    try:
+        factor = (
+            MFASecret.query.filter_by(
+                user_id=actor.id, mfa_type="totp", is_active=True
+            )
+            .with_for_update(of=MFASecret)
+            .first()
+        )
+        if factor is None:
+            db.session.rollback()
+            return False
+
+        secret = factor.get_totp_secret()
+        totp = pyotp.TOTP(secret)
+        now = datetime.now(timezone.utc)
+        current_counter = totp.timecode(now)
+        matched_counter = None
+
+        # Keep the established one-step clock-skew tolerance, but persist the
+        # exact matched counter so the same code cannot approve twice.
+        for candidate in range(current_counter - 1, current_counter + 2):
+            expected = totp.at(candidate * totp.interval)
+            if hmac.compare_digest(expected, code):
+                matched_counter = candidate
+                break
+
+        if matched_counter is None:
+            db.session.rollback()
+            return False
+
+        factor.last_used = now
+        return _consume_identity_correction_totp_step(
+            int(actor.id), secret, matched_counter
+        )
+    except Exception:
+        db.session.rollback()
+        current_app.logger.warning(
+            "Identity-correction TOTP verification failed closed",
+            exc_info=True,
+        )
+        return False
+
+
 def _identity_correction_require_step_up(actor, case_id):
-    """Require an enrolled authenticator and a fresh TOTP for privileged actions."""
+    """Require MFA and a fresh, single-use TOTP proof for privileged decisions."""
     if not getattr(actor, "mfa_enabled", False):
         _log_identity_correction(
             "privileged_step_up_blocked", case_id, actor,
@@ -1130,14 +1259,25 @@ def _identity_correction_require_step_up(actor, case_id):
         raise PermissionError(
             "Enroll an authenticator app and enable MFA before approving identity corrections."
         )
-    from app.auth.routes import _verify_mfa_token
+
     code = (request.form.get("mfa_code") or "").strip()
-    if len(code) != 6 or not code.isdigit() or not _verify_mfa_token(actor, code, backup_code=False):
+    if (
+        len(code) != 6
+        or not code.isdigit()
+        or not _identity_correction_verify_fresh_totp(actor, code)
+    ):
         _log_identity_correction(
             "privileged_step_up_failed", case_id, actor,
-            {"reason": "invalid_or_missing_totp"},
+            {"reason": "invalid_missing_or_replayed_totp"},
         )
-        raise PermissionError("A valid current authenticator code is required for this decision.")
+        raise PermissionError(
+            "A fresh, unused current authenticator code is required for this decision."
+        )
+
+    db.session.info["identity_correction_fresh_totp"] = {
+        "actor_id": int(actor.id),
+        "case_id": str(case_id),
+    }
 
 
 def _notify_identity_correction(profile, notification_type, title, message, case_id):
@@ -1628,7 +1768,10 @@ def staff_identity_correction_action(case_id):
 @require_fresh_user
 def staff_identity_correction_evidence(case_id, media_id):
     """Serve correction evidence only to an authorized reviewer for that case."""
-    from app.profile.services.identity_correction_service import IdentityCorrectionService
+    from app.profile.services.identity_correction_service import (
+        IdentityCorrectionService,
+        _canonical_kyc_storage_key,
+    )
     from app.media.models import Media
     from app.media.storage import get_storage_backend
 
@@ -1654,17 +1797,14 @@ def staff_identity_correction_evidence(case_id, media_id):
         entity_id=str(case["target_user"].public_id),
         is_deleted=False,
     ).first_or_404()
-    storage_key = str(getattr(media, "storage_key", "") or "")
-    expected_prefix = (
-        f"kyc/{uuid.UUID(str(case['target_user'].public_id)).hex}/raw/"
+    storage_key = _canonical_kyc_storage_key(
+        media, case["target_user"].public_id
     )
     media_status = str(getattr(media, "status", "") or "").lower()
     if (
         not storage_key
         or getattr(media, "is_public", True) is not False
         or media_status not in {"pending", "processing", "ready"}
-        or not storage_key.startswith(expected_prefix)
-        or "/staging/" in storage_key
     ):
         abort(404)
 
@@ -1682,7 +1822,7 @@ def staff_identity_correction_evidence(case_id, media_id):
     if current_app.config.get("STORAGE_TYPE") == "local":
         try:
             response = send_file(
-                backend.get_raw(media.storage_key),
+                backend.get_raw(storage_key),
                 mimetype=media.mime_type or "application/octet-stream",
                 as_attachment=True,
                 download_name=media.original_filename or "identity-evidence",
@@ -1696,4 +1836,4 @@ def staff_identity_correction_evidence(case_id, media_id):
 
     # Production object storage is private. Issue a short-lived signed URL
     # only after checking staff role, case membership and target ownership.
-    return redirect(backend.get_url(media.storage_key, expires_in=300))
+    return redirect(backend.get_url(storage_key, expires_in=300))

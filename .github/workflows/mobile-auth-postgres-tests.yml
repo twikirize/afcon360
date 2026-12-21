@@ -9,6 +9,11 @@ on:
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/profile/routes.py"
+      - "app/profile/services/identity_correction_service.py"
+      - "app/media/service.py"
+      - "app/media/models.py"
+      - "tests/test_identity_correction_workflow.py"
       - "app/kyc/native_api.py"
       - "app/kyc/services.py"
       - "tests/auth/test_mobile_kyc_api.py"
@@ -266,6 +271,10 @@ jobs:
           python -m py_compile \
             app/__init__.py \
             app/auth/mobile_api.py \
+            app/profile/routes.py \
+            app/profile/services/identity_correction_service.py \
+            app/media/service.py \
+            app/media/models.py \
             app/kyc/native_api.py \
             app/kyc/services.py \
             app/auth/routes.py \
@@ -394,6 +403,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
         postgres-version: ["15", "18"]
     services:
@@ -491,3 +501,8 @@ jobs:
         run: >-
           python -m pytest -q --timeout=120
           tests/auth/test_postgresql_row_lock_regression.py
+
+      - name: Run audited identity-correction workflow tests
+        run: >-
+          python -m pytest -q --timeout=120
+          tests/test_identity_correction_workflow.py

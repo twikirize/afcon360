@@ -112,6 +112,48 @@ def _effective_actor_roles(actor) -> set[str]:
     return roles
 
 
+def _canonical_kyc_storage_key(media, target_public_id: str) -> str | None:
+    """Reconstruct the exact KYC object key; never trust a stored path prefix."""
+    if media is None:
+        return None
+
+    from flask import current_app
+    from app.media.service import MediaService
+
+    try:
+        module, canonical_entity_id = MediaService.validate_storage_identity(
+            "kyc", str(target_public_id)
+        )
+        safe_filename = MediaService.validate_storage_filename(
+            getattr(media, "original_filename", None) or "identity-evidence"
+        )
+    except (TypeError, ValueError):
+        return None
+
+    digest = str(getattr(media, "sha256_hash", "") or "").lower()
+    if (
+        len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+    ):
+        return None
+
+    module_config = current_app.config.get("MEDIA_MODULE_CONFIG", {}).get(module, {})
+    private_segment = (
+        "private/"
+        if getattr(media, "is_public", True) is False
+        and bool(module_config.get("is_public", True))
+        else ""
+    )
+    canonical_key = (
+        f"{module}/{uuid.UUID(canonical_entity_id).hex}/{private_segment}raw/"
+        f"{digest[:16]}_{safe_filename}"
+    )
+    stored_key = getattr(media, "storage_key", None)
+    if not isinstance(stored_key, str) or stored_key != canonical_key:
+        return None
+    return canonical_key
+
+
 def _validate_media_evidence(profile: UserProfile, evidence: list[dict] | None) -> list[dict]:
     """Accept only stored KYC media objects belonging to the target account."""
     evidence = list(evidence or [])
@@ -142,16 +184,13 @@ def _validate_media_evidence(profile: UserProfile, evidence: list[dict] | None) 
             entity_id=str(target_public_id),
             is_deleted=False,
         ).first()
-        storage_key = str(getattr(media, "storage_key", "") or "")
-        expected_prefix = f"kyc/{uuid.UUID(str(target_public_id)).hex}/raw/"
+        storage_key = _canonical_kyc_storage_key(media, target_public_id)
         media_status = str(getattr(media, "status", "") or "").lower()
         if (
             media is None
             or not storage_key
             or getattr(media, "is_public", True) is not False
             or media_status not in {"pending", "processing", "ready"}
-            or not storage_key.startswith(expected_prefix)
-            or "/staging/" in storage_key
         ):
             raise ValueError(
                 "Supporting evidence must be a private, scanned KYC object stored "
@@ -690,6 +729,16 @@ class IdentityCorrectionService:
             raise ValueError("An approval justification is required.")
         if privileged_override and len(approval_reason) < 20:
             raise ValueError("A privileged override requires a detailed justification (at least 20 characters).")
+
+        fresh_totp = db.session.info.pop("identity_correction_fresh_totp", None)
+        if (
+            not isinstance(fresh_totp, dict)
+            or fresh_totp.get("actor_id") != int(actor.id)
+            or fresh_totp.get("case_id") != case_id
+        ):
+            raise PermissionError(
+                "A fresh, unused authenticator code is required for this approval."
+            )
 
         external_reference = _case_external_reference(rows)
         profile = db.session.get(UserProfile, rows[0].user_profile_id)
