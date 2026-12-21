@@ -108,6 +108,11 @@ def _record_references_media(record, document_key, media):
 
     url_field = _DOCUMENT_URL_FIELDS.get(document_key)
     record_url = getattr(record, url_field, None) if url_field else None
+    # Historical KYC uploads sometimes stored the Media public_id directly
+    # before async URL generation completed; honor that only after the Media
+    # row has already passed this authenticated owner's private-media query.
+    if record_url and str(record_url) == str(getattr(media, "public_id", "")):
+        return True
     if _media_path_matches_record_url(record_url, getattr(media, "storage_key", None)):
         return True
 
