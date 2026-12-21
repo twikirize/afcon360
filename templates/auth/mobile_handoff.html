@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Signing in to Pamoja</title>
+</head>
+<body>
+  <main>
+    <h1>Signing in to Pamoja</h1>
+    <p id="handoff-status" role="status" aria-live="polite">Securely connecting your app account to this browser…</p>
+  </main>
+  <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/mobile-handoff.js') }}" defer></script>
+</body>
+</html>

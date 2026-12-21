@@ -245,7 +245,7 @@ select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
                    value="{{ profile.full_name or '' if profile else '' }}"
                    {% if is_verified %}readonly aria-disabled="true"{% endif %}>
             {% if is_verified %}
-              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Contact support to dispute.</div>
+              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Need a correction? Use the secure correction request below.</div>
             {% endif %}
           </div>
 
@@ -261,9 +261,18 @@ select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
                    value="{{ profile.date_of_birth.isoformat() if profile and profile.date_of_birth else '' }}"
                    {% if is_verified %}readonly aria-disabled="true"{% endif %}>
             {% if is_verified %}
-              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Contact support to dispute.</div>
+              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Need a correction? Use the secure correction request below.</div>
             {% endif %}
           </div>
+          {% if is_verified %}
+            <div class="field-hint" style="margin-top:1rem; padding:.85rem 1rem; border:1px solid var(--surface-3); border-radius:10px;">
+              <i class="fas fa-shield-alt"></i>
+              Your identity fields remain locked after verification.
+              <a href="{{ url_for('profile.identity_corrections') }}" target="_top" style="font-weight:700; margin-left:.25rem;">
+                Request correction of personal details
+              </a>
+            </div>
+          {% endif %}
 
         </div>
       </div>
@@ -292,7 +301,7 @@ select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
                    value="{{ profile.nationality or '' if profile else '' }}"
                    {% if is_verified %}readonly aria-disabled="true"{% endif %}>
             {% if is_verified %}
-              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Contact support to dispute.</div>
+              <div class="field-hint"><i class="fas fa-info-circle"></i> Locked after KYC verification. Need a correction? Use the secure correction request below.</div>
             {% endif %}
           </div>
         </div>

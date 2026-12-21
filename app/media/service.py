@@ -1,5 +1,6 @@
 # app/media/service.py
 
+import re
 import uuid as uuid_lib
 from sqlalchemy import or_
 from app.extensions import db
@@ -18,6 +19,53 @@ class MediaService:
         'exterior', 'living_area', 'bedroom', 'bathroom',
         'kitchen', 'amenity', 'other'
     })
+    _STORAGE_MODULE_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,63}$", re.ASCII)
+    _STORAGE_FILENAME_PATTERN = re.compile(
+        r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$", re.ASCII
+    )
+
+    @classmethod
+    def validate_storage_identity(cls, module: str, entity_id: str) -> tuple[str, str]:
+        """
+        Canonicalize the two request-derived namespace components used in
+        object keys. Media entity IDs are public UUIDs; never allow arbitrary
+        route/form strings to become filesystem or object-storage path parts.
+        """
+        from werkzeug.utils import secure_filename
+
+        if not isinstance(module, str):
+            raise ValueError("Invalid media module.")
+        safe_module = secure_filename(module)
+        if (
+            not safe_module
+            or safe_module != module
+            or cls._STORAGE_MODULE_PATTERN.fullmatch(safe_module) is None
+            or module not in current_app.config.get("MEDIA_MODULE_CONFIG", {})
+        ):
+            raise ValueError("Invalid media module.")
+
+        if not isinstance(entity_id, str):
+            raise ValueError("Media entity_id must be a public UUID.")
+        try:
+            canonical_entity_id = str(uuid_lib.UUID(entity_id))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError("Media entity_id must be a public UUID.") from exc
+        if canonical_entity_id != entity_id:
+            raise ValueError("Media entity_id must use canonical UUID format.")
+
+        return safe_module, canonical_entity_id
+
+    @classmethod
+    def validate_storage_filename(cls, filename: str) -> str:
+        """Return a path-safe ASCII filename for the storage-key namespace."""
+        from werkzeug.utils import secure_filename
+
+        if filename is not None and not isinstance(filename, str):
+            raise ValueError("Filename must be text.")
+        safe_filename = secure_filename(filename or "")[:255] or "upload"
+        if cls._STORAGE_FILENAME_PATTERN.fullmatch(safe_filename) is None:
+            raise ValueError("Filename contains unsupported path characters.")
+        return safe_filename
 
     @classmethod
     def validate_photo_category(cls, category: str) -> str:
@@ -99,7 +147,8 @@ class MediaService:
     def upload_photo(cls, file, module: str, entity_id: str,
                      uploader_user_id: int, caption: str = None,
                      is_cover: bool = False, upload_session_id: str = None,
-                     category: str = 'other', process_async: bool = True) -> dict:
+                     category: str = 'other', process_async: bool = True,
+                     is_public: bool | None = None) -> dict:
         """
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
@@ -111,14 +160,21 @@ class MediaService:
         from app.media.models import Media
         from app.media.validators import UploadValidator
         from app.media.validators import sniff_type
-        from werkzeug.utils import secure_filename
         from app.media.processors.image import ImageProcessor
         from app.media.storage import get_storage_backend
         from app.media.tasks import process_media_task
 
         category = cls.validate_photo_category(category)
-
+        module, entity_id = cls.validate_storage_identity(module, entity_id)
         module_config = cls._get_module_config(module)
+        module_public_default = bool(module_config.get("is_public", True))
+        if is_public is not None and not isinstance(is_public, bool):
+            raise ValueError("Media visibility must be a boolean.")
+        # A private module can never be made public by a caller-supplied flag.
+        media_is_public = (
+            module_public_default if is_public is None
+            else module_public_default and is_public
+        )
 
         # 1. Validate file
         is_valid, error = UploadValidator.validate(file, module, module_config)
@@ -129,7 +185,9 @@ class MediaService:
         actual_mime_type = sniff_type(file.read(32)) or (file.content_type or 'application/octet-stream').split(';')[0]
         file.seek(0)
         media_type = 'document' if actual_mime_type == 'application/pdf' else 'photo'
-        safe_filename = secure_filename(getattr(file, 'filename', '') or '')[:255] or 'upload'
+        safe_filename = cls.validate_storage_filename(
+            getattr(file, 'filename', '') or ''
+        )
 
         # 2. Check quota
         if file.content_length is not None:
@@ -207,7 +265,14 @@ class MediaService:
 
         # 10. Save raw file to storage
         backend = get_storage_backend()
-        raw_key = f"{module}/{entity_id}/raw/{sha256[:16]}_{safe_filename}"
+        storage_entity_id = uuid_lib.UUID(entity_id).hex
+        private_segment = (
+            "private/" if not media_is_public and module_public_default else ""
+        )
+        raw_key = (
+            f"{module}/{storage_entity_id}/{private_segment}"
+            f"raw/{sha256[:16]}_{safe_filename}"
+        )
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
 
@@ -234,7 +299,7 @@ class MediaService:
             caption=caption,
             processing_metadata={'photo_category': category},
             is_cover=is_cover,
-            is_public=module_config.get('is_public', True),
+            is_public=media_is_public,
         )
         db.session.add(media)
         db.session.flush()
@@ -259,7 +324,10 @@ class MediaService:
         from datetime import datetime, timezone
 
         media_id = media.id
-        raw_url = backend.get_url(raw_key)
+        raw_url = backend.get_url(
+            raw_key,
+            expires_in=300 if not media_is_public else None,
+        )
         try:
             db.session.commit()
         except Exception:

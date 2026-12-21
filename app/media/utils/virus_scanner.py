@@ -1,13 +1,14 @@
 # app/media/utils/virus_scanner.py
 """
 Virus/malware scanning for uploaded files.
-Uses ClamAV when available, falls back to magic-byte signature checks.
+Uses ClamAV when available. FAIL-CLOSED: if ClamAV is unavailable, reject upload.
 """
 
 import os
 import subprocess
 import tempfile
 import logging
+import shutil
 from typing import Tuple
 
 logger = logging.getLogger(__name__)
@@ -17,24 +18,19 @@ class VirusScanner:
     """
     Scan files for malware/viruses.
     Primary: ClamAV (clamdscan daemon)
-    Fallback: Signature-based magic byte checks
+    FAIL-CLOSED: If ClamAV daemon is not responding, the scan FAILS (rejects upload).
+    No silent fallback to weak signature checks.
     """
 
-    # Known malicious patterns (basic signature check)
-    MALICIOUS_SIGNATURES = [
-        b'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*',
-        b'<script',
-        b'<?php',
-        b'<%eval',
-        b'<%execute',
-    ]
-
     @classmethod
-    def is_clamav_available(cls) -> bool:
-        """Check if ClamAV daemon is running."""
+    def is_clamav_daemon_responding(cls) -> bool:
+        """
+        Check if ClamAV daemon is actually responding (not just executable present).
+        Uses clamdscan --ping which tests daemon connectivity.
+        """
         try:
             result = subprocess.run(
-                ['clamdscan', '--version'],
+                ['clamdscan', '--ping'],
                 capture_output=True,
                 timeout=5
             )
@@ -47,6 +43,7 @@ class VirusScanner:
         """
         Scan file using ClamAV daemon.
         Returns (is_clean, threat_name).
+        Raises on ANY error - caller must handle.
         """
         try:
             result = subprocess.run(
@@ -60,75 +57,71 @@ class VirusScanner:
             if result.returncode == 0:
                 return True, ""
             elif result.returncode == 1:
-                # Parse threat name from output
                 output = result.stdout or result.stderr
                 if "FOUND" in output:
                     threat = output.split("FOUND")[0].strip().split("/")[-1]
                     return False, threat
                 return False, "Unknown threat"
             else:
-                logger.warning(f"ClamAV scan error: {result.stderr}")
-                return True, ""  # Fail open on error
+                logger.warning(f"ClamAV daemon error (return code {result.returncode}): {result.stderr}")
+                raise RuntimeError(f"ClamAV daemon error: {result.stderr}")
 
         except subprocess.TimeoutExpired:
             logger.error("ClamAV scan timed out")
-            return True, ""  # Fail open on timeout
+            raise RuntimeError("ClamAV scan timed out")
         except Exception as e:
             logger.error(f"ClamAV scan failed: {e}")
-            return True, ""  # Fail open on error
-
-    @classmethod
-    def scan_with_signatures(cls, file_obj) -> Tuple[bool, str]:
-        """
-        Fallback: Check file against known malicious signatures.
-        Returns (is_clean, threat_name).
-        """
-        try:
-            file_obj.seek(0)
-            content = file_obj.read(4096)  # Check first 4KB
-            file_obj.seek(0)
-
-            content_lower = content.lower()
-
-            for sig in cls.MALICIOUS_SIGNATURES:
-                if sig in content or sig.lower() in content_lower:
-                    return False, f"Suspicious pattern detected: {sig[:20]}"
-
-            return True, ""
-
-        except Exception as e:
-            logger.error(f"Signature scan failed: {e}")
-            return True, ""  # Fail open on error
+            raise
 
     @classmethod
     def scan(cls, file_obj, filename: str = "upload") -> Tuple[bool, str]:
         """
         Main scan entry point.
-        Tries ClamAV first, falls back to signature check.
-        Returns (is_clean, threat_name).
+        FAIL-CLOSED: Only ClamAV scan is accepted. If ClamAV unavailable or fails, REJECT.
+        Returns (is_clean, threat_name) on success, raises on failure.
         """
-        # Write to temp file for ClamAV
-        with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(filename)[1]) as tmp:
-            file_obj.seek(0)
-            tmp.write(file_obj.read())
-            tmp_path = tmp.name
-
+        tmp_path = None
         try:
-            file_obj.seek(0)
+            # Uploaded filenames must never influence filesystem paths.
+            # ClamAV scans file content, so use a fixed suffix.
 
-            # Try ClamAV first
-            if cls.is_clamav_available():
-                is_clean, threat = cls.scan_with_clamav(tmp_path)
-                if not is_clean:
-                    return False, threat
-                return True, ""
-
-            # Fallback to signature check
-            return cls.scan_with_signatures(file_obj)
-
-        finally:
-            # Clean up temp file
+            # FileStorage and BytesIO are seekable, but object-storage
+            # response bodies (for example S3 StreamingBody) are not. Rewind
+            # when supported; otherwise stream from the current position.
             try:
-                os.unlink(tmp_path)
-            except OSError:
+                file_obj.seek(0)
+            except (AttributeError, OSError, ValueError):
                 pass
+
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".upload") as tmp:
+                tmp_path = tmp.name
+                shutil.copyfileobj(file_obj, tmp, length=1024 * 1024)
+
+            try:
+                file_obj.seek(0)
+            except (AttributeError, OSError, ValueError):
+                pass
+
+            # FAIL-CLOSED: ClamAV daemon MUST be responding
+            if not cls.is_clamav_daemon_responding():
+                raise RuntimeError("ClamAV daemon not available - upload rejected (fail-closed)")
+
+            is_clean, threat = cls.scan_with_clamav(tmp_path)
+            return is_clean, threat
+
+        except Exception as e:
+            # Log and re-raise - FAIL CLOSED
+            logger.error(f"Virus scan failed (fail-closed): {e}")
+            raise
+        finally:
+            # Guaranteed cleanup - tmp_path assigned before try block
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as cleanup_error:
+                    logger.exception("Failed to remove temporary ClamAV scan file")
+                    raise RuntimeError(
+                        "Temporary virus-scan file cleanup failed; upload rejected."
+                    ) from cleanup_error

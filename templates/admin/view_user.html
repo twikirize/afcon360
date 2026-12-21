@@ -414,6 +414,10 @@
             <a href="{{ url_for('admin.update_user', user_id=user.public_id) }}" class="btn btn-edit"><i class="bi bi-pencil-square"></i> Edit Profile</a>
             <a href="{{ url_for('admin.update_profile', user_id=user.public_id) }}" class="btn btn-info">
             <i class="bi bi-person-badge"></i> Edit Profile</a>
+            {% if profile and profile.verification_status == 'verified' %}
+            <a href="{{ url_for('profile.staff_identity_corrections', user_public_id=user.public_id) }}" class="btn btn-warning">
+            <i class="bi bi-shield-check"></i> Open Identity Correction</a>
+            {% endif %}
 
             <a href="{{ url_for('admin.manage_users') }}" class="btn btn-back"><i class="bi bi-arrow-left"></i> Back to Users</a>
         </div>

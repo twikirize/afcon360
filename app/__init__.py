@@ -1281,7 +1281,13 @@ def create_app(config_object=None) -> Flask:
             db.session.rollback()
 
         if request.path.startswith('/api/'):
-            return jsonify({"error": str(e)}), 500
+            # Exception messages can contain local paths, provider internals,
+            # SQL details, or other sensitive implementation data. Keep the
+            # full diagnostic in server/audit logs and return only a stable
+            # client-safe response for unexpected API failures.
+            return jsonify({
+                "error": "An unexpected server error occurred. Please try again."
+            }), 500
         return render_template('errors/500.html'), 500
 
     # ------------------------------------------------------------------

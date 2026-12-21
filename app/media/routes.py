@@ -1,8 +1,10 @@
 # app/media/routes.py
 
+import os
 import uuid as uuid_lib
-from flask import Blueprint, request, jsonify, current_app, send_from_directory, abort
+from flask import Blueprint, request, jsonify, current_app, send_file, abort
 from flask_login import login_required, current_user
+from werkzeug.utils import safe_join
 from app.extensions import limiter, db
 
 media_bp = Blueprint('media', __name__, url_prefix='/api/media')
@@ -10,6 +12,10 @@ media_bp = Blueprint('media', __name__, url_prefix='/api/media')
 
 def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
     """Authorize media writes against the owning entity, never a raw DB id."""
+    if module == 'kyc':
+        # KYC uploads through generic media routes are self-service only.
+        # Staff-initiated evidence is handled by the audited correction route.
+        return _is_media_entity_owner(entity_id, user)
     if module != 'accommodation':
         return True
 
@@ -23,6 +29,99 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
     return bool(prop and AccommodationIdentityService.can_manage_property(
         user, prop.owner_user_id, prop.owner_org_id
     ))
+
+
+def _is_media_entity_owner(entity_id: str, user) -> bool:
+    """Return whether an authenticated account owns the requested media entity."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    public_id = getattr(user, "public_id", None)
+    if not public_id:
+        return False
+    try:
+        return uuid_lib.UUID(str(public_id)) == uuid_lib.UUID(str(entity_id))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def _safe_local_media_storage_key(filename: str):
+    """Return a root-relative key only after Werkzeug proves path containment."""
+    if not isinstance(filename, str) or not filename:
+        return None
+    configured_root = current_app.config.get(
+        'MEDIA_LOCAL_PATH', '/tmp/afcon360_media'
+    )
+    try:
+        root = os.path.realpath(
+            os.path.expanduser(os.fspath(configured_root))
+        )
+        candidate = safe_join(root, filename)
+        if candidate is None:
+            return None
+        relative = os.path.relpath(candidate, root)
+    except (OSError, TypeError, ValueError):
+        return None
+    if relative in {"", "."} or relative == os.pardir or relative.startswith(
+        os.pardir + os.sep
+    ):
+        return None
+    return relative.replace(os.sep, "/")
+
+
+def _media_access_urls(media):
+    """Return current, short-lived links for private objects; never reuse stale URLs."""
+    if not getattr(media, "is_public", True) and getattr(media, "storage_key", None):
+        from app.media.storage import get_storage_backend
+
+        backend = get_storage_backend()
+        return {
+            "original": backend.get_url(media.storage_key, expires_in=300)
+        }
+    return media.urls
+
+
+def _media_for_local_storage_key(storage_key: str, components: list[str]):
+    """Resolve a local raw/derived object to its media privacy record."""
+    from app.media.models import Media
+
+    raw_index = (
+        3 if len(components) >= 5 and components[2] == "private"
+        else 2
+    )
+    if len(components) > raw_index + 1 and components[raw_index] == "raw":
+        return Media.query.filter_by(
+            storage_key=storage_key,
+            is_deleted=False,
+        ).first()
+
+    # Image/document variants use {module}/{entity_uuid}/{media_uuid}_{variant}.
+    variant_index = 3 if len(components) == 4 and components[2] == "private" else 2
+    if len(components) == variant_index + 1:
+        media_prefix = components[variant_index].split("_", 1)[0]
+        if len(media_prefix) == 32:
+            try:
+                media_public_id = str(uuid_lib.UUID(hex=media_prefix))
+            except (ValueError, TypeError, AttributeError):
+                return None
+            return Media.query.filter_by(
+                public_id=media_public_id,
+                is_deleted=False,
+            ).first()
+    return None
+
+
+def _check_media_database_health():
+    """Probe database availability without returning driver exception details."""
+    from sqlalchemy import literal, select
+
+    try:
+        db.session.execute(select(literal(1)))
+        return True, None
+    except Exception:
+        current_app.logger.exception(
+            "Media health database connectivity check failed"
+        )
+        return False, "Database connectivity check failed."
 
 
 @media_bp.route('/upload/<module>', methods=['POST'])
@@ -62,8 +161,12 @@ def upload(module: str):
             category=category,
         )
         return jsonify(result), 202
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Media upload rejected by validation for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid media upload details.'}), 400
     except Exception as e:
         current_app.logger.exception(f"Media upload error: {e}")
         return jsonify({'error': 'Upload failed. Please try again.'}), 500
@@ -90,8 +193,12 @@ def submit_youtube(module: str):
             caption=data.get('caption')
         )
         return jsonify(result), 201
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "YouTube media submission rejected by validation for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid YouTube media details.'}), 400
 
 
 @media_bp.route('/status/<media_public_id>', methods=['GET'])
@@ -107,11 +214,24 @@ def status(media_public_id: str):
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to view this media status'}), 403
+    if (
+        not media.is_public
+        and media.module != "accommodation"
+        and media.uploaded_by != current_user.id
+        and not _is_media_entity_owner(media.entity_id, current_user)
+    ):
+        abort(404)
     return jsonify({
         'media_id': media.public_id,
         'status': media.status,
-        'urls': media.urls,
-        'error': media.error_message
+        'urls': _media_access_urls(media),
+        # Persisted worker exceptions may contain file paths, provider details,
+        # or other internals. Keep the response contract but expose only a
+        # stable user-facing message for terminal processing failures.
+        'error': (
+            'Media processing failed. Please try again or contact support.'
+            if media.status == 'failed' else None
+        )
     })
 
 
@@ -120,11 +240,26 @@ def status(media_public_id: str):
 def get_entity_media(module: str, entity_id: str):
     """Get all media for a module entity."""
     from app.media.service import MediaService
+
+    module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(module)
+    if not module_config:
+        abort(404)
+
+    is_owner = _is_media_entity_owner(entity_id, current_user)
+    if not module_config.get('is_public', True) and not is_owner:
+        # Private entities (notably KYC) are not discoverable through the
+        # generic gallery API. Case reviewers use the case-scoped evidence route.
+        abort(404)
+
     items = MediaService.get_for_entity(module, entity_id)
+    if not is_owner:
+        # A public module may still contain individually private media rows.
+        items = [item for item in items if getattr(item, 'is_public', True)]
+
     return jsonify([{
         'media_id': m.public_id,
         'media_type': m.media_type,
-        'urls': m.urls,
+        'urls': _media_access_urls(m),
         'caption': m.caption,
         'category': (m.processing_metadata or {}).get('photo_category', 'other'),
         'is_cover': m.is_cover,
@@ -219,17 +354,11 @@ def media_health():
     Health check endpoint for media system.
     Returns system status, queue health, and processing metrics.
     """
-    from sqlalchemy import func, literal, select
+    from sqlalchemy import func, select
     from datetime import datetime, timezone
     from app.media.models import Media
 
-    try:
-        db.session.execute(select(literal(1)))
-        db_healthy = True
-        db_error = None
-    except Exception as e:
-        db_healthy = False
-        db_error = str(e)
+    db_healthy, db_error = _check_media_database_health()
 
     counts = {}
     for status_name in ['pending', 'processing', 'ready', 'failed']:
@@ -355,28 +484,86 @@ def retry_failed_media():
 @media_bp.route('/files/<path:filename>', methods=['GET'])
 def serve_local_file(filename: str):
     """
-    Serve local dev media files with correct MIME type detection and PDF inline support.
-    In production (OCI), files are served directly from object storage.
-    Only active when STORAGE_TYPE=local.
+    Serve local media through the hardened storage backend.
+
+    Public module files remain anonymously readable. Private module files are
+    owner-only here; privileged correction reviewers use the separate,
+    case-scoped evidence endpoint rather than this generic file URL.
     """
-    from flask import current_app
     if current_app.config.get('STORAGE_TYPE') != 'local':
         abort(404)
-    base = current_app.config.get('MEDIA_LOCAL_PATH', '/tmp/afcon360_media')
-    
-    # Determine explicit mimetype for PDFs and common file types to prevent browser rendering issues
-    mimetype = None
-    if filename.lower().endswith('.pdf'):
-        mimetype = 'application/pdf'
-    elif filename.lower().endswith(('.jpg', '.jpeg')):
-        mimetype = 'image/jpeg'
-    elif filename.lower().endswith('.png'):
-        mimetype = 'image/png'
 
-    response = send_from_directory(base, filename, mimetype=mimetype)
-    # Ensure inline viewing headers for documents and images
-    if filename.lower().endswith(('.pdf', '.jpg', '.jpeg', '.png')):
+    storage_key = _safe_local_media_storage_key(filename)
+    if not storage_key:
+        abort(404)
+    components = storage_key.split('/')
+    if (
+        len(components) < 2
+        or not components[0]
+        or components[0] == 'chunks'
+        or (len(components) >= 3 and components[2] == 'staging')
+    ):
+        abort(404)
+
+    module_config = current_app.config.get('MEDIA_MODULE_CONFIG', {}).get(components[0])
+    if not module_config:
+        # Unknown namespaces must not inherit the public-module default.
+        abort(404)
+
+    media_record = _media_for_local_storage_key(storage_key, components)
+    private_module = not module_config.get('is_public', True)
+    private_record = bool(media_record and not media_record.is_public)
+    if private_module or private_record:
+        if not getattr(current_user, 'is_authenticated', False):
+            abort(404)
+        try:
+            owner_public_id = str(uuid_lib.UUID(components[1]))
+        except (ValueError, TypeError, AttributeError):
+            abort(404)
+        is_entity_owner = _is_media_entity_owner(owner_public_id, current_user)
+        # KYC evidence is intentionally excluded from this generic uploader
+        # exception. A staff uploader must use the case-scoped identity evidence
+        # route; only the affected account owner may use this generic file URL.
+        is_uploader = bool(
+            media_record
+            and media_record.module != "kyc"
+            and media_record.uploaded_by == getattr(current_user, 'id', None)
+        )
+        can_manage_accommodation = bool(
+            media_record
+            and media_record.module == "accommodation"
+            and _can_manage_entity_media(
+                media_record.module,
+                media_record.entity_id,
+                current_user,
+            )
+        )
+        if not (is_entity_owner or is_uploader or can_manage_accommodation):
+            abort(404)
+
+    from app.media.storage import get_storage_backend
+    try:
+        stored_file = get_storage_backend().get_raw(storage_key)
+    except (FileNotFoundError, OSError, ValueError):
+        abort(404)
+
+    lower_name = components[-1].lower()
+    mimetype = None
+    if lower_name.endswith('.pdf'):
+        mimetype = 'application/pdf'
+    elif lower_name.endswith(('.jpg', '.jpeg')):
+        mimetype = 'image/jpeg'
+    elif lower_name.endswith('.png'):
+        mimetype = 'image/png'
+    elif lower_name.endswith('.webp'):
+        mimetype = 'image/webp'
+
+    response = send_file(stored_file, mimetype=mimetype, conditional=False, max_age=0)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if lower_name.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
         response.headers['Content-Disposition'] = 'inline'
+    if private_module or private_record:
+        response.headers['Cache-Control'] = 'private, no-store'
     return response
 
 
@@ -392,15 +579,27 @@ def init_chunked_upload():
     """Create a durable resumable-upload session."""
     from datetime import datetime, timedelta, timezone
     from app.media.models import MediaUploadSession
+    from app.media.service import MediaService
     from app.media.utils.quota_manager import QuotaManager
 
     data = request.get_json(silent=True) or request.form
     module = data.get('module')
     entity_id = data.get('entity_id')
     filename = (data.get('filename') or '').strip()
+    raw_content_type = data.get('content_type')
+    content_type = (
+        (str(raw_content_type) if raw_content_type is not None else "")
+        .split(";")[0]
+        .strip()
+        .lower()
+    )
+    raw_total_size = data.get("total_size", 0)
+    raw_total_chunks = data.get("total_chunks", 0)
+    if isinstance(raw_total_size, bool) or isinstance(raw_total_chunks, bool):
+        return jsonify({'error': 'total_size and total_chunks must be integers'}), 400
     try:
-        total_size = int(data.get('total_size', 0))
-        total_chunks = int(data.get('total_chunks', 0))
+        total_size = int(raw_total_size)
+        total_chunks = int(raw_total_chunks)
     except (TypeError, ValueError):
         return jsonify({'error': 'total_size and total_chunks must be integers'}), 400
 
@@ -408,6 +607,17 @@ def init_chunked_upload():
         return jsonify({'error': 'Missing required fields'}), 400
     if total_size <= 0 or total_chunks <= 0 or total_chunks > 5000 or total_chunks > total_size:
         return jsonify({'error': 'Invalid upload size or chunk count'}), 400
+    if not content_type:
+        return jsonify({'error': 'A valid content_type is required'}), 400
+
+    try:
+        module, entity_id = MediaService.validate_storage_identity(module, entity_id)
+    except ValueError:
+        current_app.logger.warning(
+            "Rejected chunk-upload media identity input for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid media module or entity identifier'}), 400
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
@@ -418,10 +628,17 @@ def init_chunked_upload():
     max_size = module_config.get('max_size', 20 * 1024 * 1024)
     if total_size > max_size:
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
+    allowed_types = module_config.get('allowed_types', [])
+    if content_type not in allowed_types:
+        return jsonify({'error': 'This file type is not allowed for this media module.'}), 400
     try:
         QuotaManager.enforce_quota(current_user.id, total_size, module)
-    except ValueError as exc:
-        return jsonify({'error': str(exc)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Media upload quota rejected for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Storage quota exceeded.'}), 400
 
     upload_id = str(uuid_lib.uuid4())
     upload_session = MediaUploadSession(
@@ -429,7 +646,7 @@ def init_chunked_upload():
         module=module,
         entity_id=entity_id,
         filename=filename[:255],
-        content_type=(data.get('content_type') or 'application/octet-stream')[:100],
+        content_type=content_type[:100],
         total_size=total_size,
         total_chunks=total_chunks,
         uploaded_by=current_user.id,
@@ -502,7 +719,9 @@ def upload_chunk(upload_id: str):
     if sum(row.file_size for row in other_chunks) + len(payload) > upload_session.total_size:
         return jsonify({'error': 'Uploaded chunks exceed the declared file size'}), 400
 
-    storage_key = f"chunks/{upload_id}/{chunk_index}"
+    # Use the database-resolved session UUID, not the untrusted URL segment.
+    safe_upload_id = uuid_lib.UUID(upload_session.public_id).hex
+    storage_key = f"chunks/{safe_upload_id}/{chunk_index:d}"
     backend = get_storage_backend()
     backend.save(
         BytesIO(payload),
@@ -688,7 +907,11 @@ def complete_chunked_upload(upload_id: str):
             current.status = 'uploading'
             current.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
             db.session.commit()
-        return jsonify({'error': str(exc)}), 400
+        current_app.logger.info(
+            "Chunked media upload failed validation for session %s",
+            upload_id,
+        )
+        return jsonify({'error': 'The uploaded file failed validation.'}), 400
     except Exception as exc:
         current_app.logger.exception("Chunked upload completion failed: %s", exc)
         db.session.rollback()
@@ -728,42 +951,79 @@ def presign(module: str):
     data = request.get_json(silent=True) or request.form
     entity_id = data.get('entity_id')
     filename = data.get('filename')
-    content_type = data.get('content_type', 'application/octet-stream')
-    total_size = int(data.get('total_size', 0))
+    content_type = (
+        (data.get('content_type', 'application/octet-stream') or "")
+        .split(";")[0].strip().lower()
+    )
+    raw_total_size = data.get('total_size', 0)
+    if isinstance(raw_total_size, bool):
+        return jsonify({'error': 'total_size must be a positive integer'}), 400
+    try:
+        total_size = int(raw_total_size)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'total_size must be a positive integer'}), 400
     category = data.get('category', 'other')
 
     if not all([entity_id, filename]):
         return jsonify({'error': 'entity_id and filename required'}), 400
-    if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
     try:
         from app.media.service import MediaService
+        module, entity_id = MediaService.validate_storage_identity(module, entity_id)
+        safe_filename = MediaService.validate_storage_filename(filename)
         category = MediaService.validate_photo_category(category)
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.warning(
+            "Rejected invalid pre-signed media upload request for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Invalid media upload details.'}), 400
+
+    if not _can_manage_entity_media(module, entity_id, current_user):
+        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
         return jsonify({'error': f"Unknown module: {module}"}), 400
 
     max_size = module_config.get('max_size', 20 * 1024 * 1024)
+    if total_size <= 0:
+        return jsonify({'error': 'File size must be greater than zero.'}), 400
     if total_size > max_size:
         return jsonify({'error': f"File too large. Max {max_size // (1024*1024)}MB"}), 400
+    allowed_types = module_config.get('allowed_types', [])
+    if content_type not in allowed_types:
+        return jsonify({'error': 'This file type is not allowed for this media module.'}), 400
 
     try:
         from app.media.utils.quota_manager import QuotaManager
         QuotaManager.enforce_quota(current_user.id, total_size, module)
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Pre-signed media upload quota rejected for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Storage quota exceeded.'}), 400
     except Exception:
-        pass
+        current_app.logger.exception(
+            "Pre-signed media upload quota check failed for user %s",
+            current_user.id,
+        )
+        return jsonify({'error': 'Upload could not be authorized at this time.'}), 503
 
     backend = get_storage_backend()
     try:
         # SHA-256 unknown pre-upload; use a random key to avoid collisions.
-        storage_key = f"{module}/{entity_id}/raw/{_uuid.uuid4().hex}_{filename}"
+        storage_entity_id = _uuid.UUID(entity_id).hex
+        storage_key = (
+            f"{module}/{storage_entity_id}/staging/"
+            f"{_uuid.uuid4().hex}_{safe_filename}"
+        )
         target = backend.create_presigned_upload(
-            storage_key, content_type, expires_in=900
+            storage_key,
+            content_type,
+            expires_in=900,
+            expected_size=total_size,
+            max_size=max_size,
         )
     except NotImplementedError:
         return jsonify({'error': 'pre-signed upload not supported for this storage backend'}), 501
@@ -780,10 +1040,11 @@ def presign(module: str):
         media_type=('document' if content_type.split(';')[0].strip() == 'application/pdf' else 'photo'),
         storage_key=storage_key,
         storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
-        original_filename=filename,
+        original_filename=safe_filename,
         mime_type=content_type,
         file_size=total_size,
         processing_metadata={'photo_category': category},
+        is_public=module_config.get('is_public', True),
         status='uploading',  # awaiting client confirmation of direct upload
     )
     db.session.add(media)
@@ -813,10 +1074,228 @@ def confirm_upload(media_public_id: str):
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+    if media.uploaded_by != current_user.id:
+        return jsonify({'error': 'Only the account that uploaded this file can confirm it'}), 403
+
+    # Pre-signed uploads bypass MediaService.upload_photo, so this
+    # confirmation boundary must scan the stored object before it becomes
+    # processable or receives public/derived URLs.
+    if media.status in {'pending', 'processing', 'ready'}:
+        return jsonify({
+            'media_id': media.public_id,
+            'status': media.status,
+            'poll_url': f"/api/media/status/{media.public_id}",
+            'idempotent_replay': True,
+        }), 202
+    if media.status != 'uploading':
+        return jsonify({'error': 'This upload cannot be confirmed'}), 409
 
     backend = get_storage_backend()
-    if not backend.exists(media.storage_key):
+    if not media.storage_key or not backend.exists(media.storage_key):
         return jsonify({'error': 'File not found in storage'}), 409
+
+    module_config = current_app.config.get("MEDIA_MODULE_CONFIG", {}).get(media.module) or {}
+    max_size = int(module_config.get("max_size", 20 * 1024 * 1024))
+    try:
+        metadata = backend.get_metadata(media.storage_key)
+        actual_size = int(metadata.get("ContentLength"))
+        stored_content_type = (
+            (metadata.get("ContentType") or "").split(";")[0].strip().lower()
+        )
+    except Exception:
+        current_app.logger.warning(
+            "Could not verify staged object metadata for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            "error": "The uploaded file could not be verified yet. Please retry confirmation."
+        }), 503
+
+    allowed_types = module_config.get("allowed_types", [])
+    declared_content_type = (
+        (media.mime_type or "").split(";")[0].strip().lower()
+    )
+    if (
+        actual_size <= 0
+        or actual_size != media.file_size
+        or actual_size > max_size
+        or stored_content_type != declared_content_type
+        or stored_content_type not in allowed_types
+    ):
+        media.status = "failed"
+        media.error_message = "Uploaded file metadata did not match the authorized upload."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove upload with invalid metadata for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({
+            "error": "The uploaded file did not match its authorized size or file type."
+        }), 400
+
+    try:
+        from app.media.utils.virus_scanner import VirusScanner
+        stored_file = backend.get_raw(media.storage_key)
+        if stored_file is None:
+            return jsonify({'error': 'File not found in storage'}), 409
+        try:
+            is_clean, threat = VirusScanner.scan(
+                stored_file,
+                media.original_filename or "upload",
+            )
+        finally:
+            close_file = getattr(stored_file, "close", None)
+            if callable(close_file):
+                close_file()
+    except Exception:
+        # Keep the row in uploading state so confirmation can be retried when
+        # ClamAV/object storage recovers. Never enqueue an unscanned object.
+        current_app.logger.warning(
+            "Direct-upload malware scan unavailable or failed for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            'error': 'Security scanning is temporarily unavailable. Please retry confirmation.'
+        }), 503
+
+    if not is_clean:
+        current_app.logger.warning(
+            "Direct-upload malware scan rejected media %s: %s",
+            media.public_id,
+            threat or "Unknown threat",
+        )
+        media.status = 'failed'
+        media.error_message = 'File rejected by security scanning.'
+        media.failed_at = datetime.now(timezone.utc)
+        media.processing_enqueued_at = None
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Failed to remove rejected direct-upload object for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({'error': 'File rejected by security scanning.'}), 400
+
+    # Provider MIME metadata is supplied by the uploader and is not proof
+    # of the bytes. Verify the actual content signature before promotion.
+    try:
+        from app.media.validators import sniff_type
+
+        header_stream = backend.get_raw(media.storage_key)
+        try:
+            signature = header_stream.read(32)
+        finally:
+            close_header_stream = getattr(header_stream, "close", None)
+            if callable(close_header_stream):
+                close_header_stream()
+        actual_content_type = sniff_type(signature)
+    except Exception:
+        current_app.logger.warning(
+            "Could not inspect staged upload signature for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            "error": "The uploaded file type could not be verified yet. Please retry confirmation."
+        }), 503
+
+    if actual_content_type != declared_content_type or actual_content_type not in allowed_types:
+        media.status = "failed"
+        media.error_message = "Uploaded file signature did not match its declared type."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove upload with invalid content signature for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({
+            "error": "The uploaded file content did not match its declared file type."
+        }), 400
+
+    # Direct uploads live under a private staging key. Publish/copy to the
+    # canonical raw namespace only after ClamAV has confirmed the bytes clean.
+    storage_parts = media.storage_key.split("/")
+    if len(storage_parts) < 4 or storage_parts[2] != "staging":
+        current_app.logger.warning(
+            "Rejecting legacy or non-staged pre-signed media confirmation %s",
+            media.public_id,
+        )
+        media.status = "failed"
+        media.error_message = "Direct upload must be repeated through the secure upload flow."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            backend.delete(media.storage_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove legacy direct-upload object %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({
+            'error': 'Please restart this upload using the secure upload flow.'
+        }), 409
+
+    staging_key = media.storage_key
+    try:
+        from app.media.service import MediaService
+        safe_filename = MediaService.validate_storage_filename(
+            media.original_filename or "upload"
+        )
+        final_key = (
+            f"{media.module}/{uuid_lib.UUID(media.entity_id).hex}/raw/"
+            f"{uuid_lib.UUID(media.public_id).hex}_{safe_filename}"
+        )
+        backend.promote_upload(
+            staging_key,
+            final_key,
+            media.mime_type or "application/octet-stream",
+        )
+        media.storage_key = final_key
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        try:
+            if "final_key" in locals():
+                backend.delete(final_key)
+        except Exception:
+            current_app.logger.error(
+                "Could not remove uncommitted promoted object for media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        current_app.logger.warning(
+            "Could not promote scanned direct-upload object for media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            'error': 'The scanned upload could not be published yet. Please retry confirmation.'
+        }), 503
+
+    try:
+        backend.delete(staging_key)
+    except Exception:
+        # The staging object remains private, so cleanup failure cannot expose it.
+        current_app.logger.error(
+            "Could not remove private staging object for media %s",
+            media.public_id,
+            exc_info=True,
+        )
 
     media.status = 'pending'
     media.processing_enqueued_at = datetime.now(timezone.utc)
