@@ -598,7 +598,12 @@ class EventMarketplaceCheckoutService:
             if status == "refund_pending":
                 invoice_metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
                 pending_refund = invoice_metadata.get("pending_refund")
-                if not isinstance(pending_refund, dict):
+                expected_refund_key = "event-unfulfillable-" + str(invoice.id)
+                if (
+                    not isinstance(pending_refund, dict)
+                    or pending_refund.get("idempotency_key") != expected_refund_key
+                    or not pending_refund.get("reason")
+                ):
                     return {
                         "status": "manual_review",
                         "purchase_reference": reference,
@@ -766,6 +771,26 @@ class EventMarketplaceCheckoutService:
                     "ticket_purchase_refunded",
                     "Wallet refunded this purchase. No active entry pass remains.",
                     409,
+                )
+
+            if outcome.get("status") == "refund_pending":
+                pending_refund = metadata.get("pending_refund")
+                expected_refund_key = "event-unfulfillable-" + str(invoice.id)
+                if (
+                    not isinstance(pending_refund, dict)
+                    or pending_refund.get("idempotency_key") != expected_refund_key
+                    or not pending_refund.get("reason")
+                ):
+                    raise EventMarketplaceCheckoutError(
+                        "paid_ticket_refund_unresolved",
+                        "Wallet has a pending refund that cannot be safely matched to this Event purchase. Contact support; do not pay again.",
+                        503,
+                    )
+                cls._refund_unfulfillable(
+                    user,
+                    invoice,
+                    rows,
+                    str(pending_refund["reason"]),
                 )
 
             if (outcome.get("status") != "paid" or total <= 0 or net < total or due > 0 or refunded > 0):
