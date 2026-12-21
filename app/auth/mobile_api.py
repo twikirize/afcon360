@@ -258,6 +258,45 @@ def _bearer_required(expected_client: str | None = None):
 
 
 
+# --- Native User -> browser session handoff ---
+@mobile_api_bp.post("/auth/web-handoff")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_web_handoff():
+    """Issue a one-time browser login capability for the signed-in native User."""
+    data = request.get_json(silent=True) or {}
+    try:
+        from app.auth.mobile_web_handoff import (
+            issue_mobile_web_handoff,
+            trusted_request_origin,
+        )
+
+        origin = trusted_request_origin()
+        code = issue_mobile_web_handoff(
+            g._afcon360_mobile_auth_context,
+            data.get("next_path"),
+            origin,
+        )
+    except ValueError as exc:
+        return _error("invalid_web_handoff_request", str(exc), 400)
+    except Exception:
+        logger.exception("Native User website handoff grant issuance failed")
+        return _error(
+            "web_handoff_unavailable",
+            "Pamoja could not prepare a secure website sign-in. Please try again.",
+            503,
+        )
+
+    response = jsonify({
+        "success": True,
+        "data": {"handoff_code": code, "expires_in": 60},
+    })
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response, 200
+
+
 # --- Authentication & Account Session ---
 @mobile_api_bp.post("/auth/login")
 @limiter.limit("5 per minute", key_func=get_remote_address)
