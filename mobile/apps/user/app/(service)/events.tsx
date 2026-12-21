@@ -960,7 +960,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           <Text style={{ color: palette.muted, lineHeight: 20 }}>
             {groupRegistrationMode === "third_party"
               ? "Register one attendee without creating a ticket for yourself. The ticket will be linked to this booking and appear in your ticket history."
-              : "If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only."}
+              : "Your ticket is included automatically unless you already have one. If you are already registered, Wallet will invoice only the additional guests in one payment. Add up to 24 guests; each needs a name and email address. Paid tickets are issued only after Wallet confirms full payment."}
           </Text>
           <Text style={{ color: palette.ink, fontWeight: "800" }}>{groupTicket.name} · {selectedEvent.name}</Text>
           {groupAttendees.map((attendee, index) => (
