@@ -1133,6 +1133,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           purchaseReference={pendingPaidPurchase.purchase_reference}
           eventName={pendingPaidEventName ?? "Event"}
           ticketName={pendingPaidTicketName ?? "Event ticket"}
+          bookerAlreadyRegistered={pendingPaidPurchase.booker_already_registered}
           onConfirmed={async () => {
             const ownerPublicId = pendingPaidPurchaseOwner;
             if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
