@@ -296,6 +296,91 @@ class EventMarketplaceCheckoutService:
         }
 
     @classmethod
+    def get_paid_purchase(cls, user, purchase_reference):
+        """Return a payer-scoped Wallet invoice so a pending native purchase can resume."""
+        from app.events.models import EventRegistration
+        from app.wallet.services.marketplace_invoice_service import (
+            MarketplaceInvoiceError,
+            MarketplaceInvoiceService,
+        )
+
+        reference = str(purchase_reference or "").strip()
+        if not reference.startswith("EVP-"):
+            raise EventMarketplaceCheckoutError(
+                "purchase_not_found",
+                "This paid Event purchase is not available to this account.",
+                404,
+            )
+        try:
+            invoice = MarketplaceInvoiceService.find_invoice(
+                "events", reference, for_update=False
+            )
+            if invoice is None or int(invoice.payer_user_id) != int(user.id):
+                raise EventMarketplaceCheckoutError(
+                    "purchase_not_found",
+                    "This paid Event purchase is not available to this account.",
+                    404,
+                )
+            metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
+            rows = EventRegistration.query.filter_by(
+                booked_by_user_id=int(user.id),
+                group_booking_id=reference,
+            ).order_by(EventRegistration.group_index.asc()).all()
+            expected_refs = metadata.get("registration_references") or []
+            if (
+                not rows
+                or len(rows) != len(expected_refs)
+                or [row.registration_ref for row in rows] != expected_refs
+            ):
+                raise EventMarketplaceCheckoutError(
+                    "purchase_registration_mismatch",
+                    "This Event purchase needs reconciliation before it can resume.",
+                    503,
+                )
+            from flask import url_for
+            return {
+                "purchase_reference": reference,
+                "wallet_invoice_id": str(invoice.id),
+                "checkout_url": url_for(
+                    "wallet.marketplace_invoice_checkout",
+                    invoice_id=invoice.id,
+                ),
+                "event_public_id": str(metadata.get("event_public_id") or ""),
+                "event_name": str(metadata.get("event_name") or ""),
+                "amount": str(invoice.amount),
+                "currency": str(invoice.currency),
+                "payment_status": str(invoice.status),
+                "status": "pending_payment",
+                "payment_owner": "wallet",
+                "registrations": [{
+                    "registration_reference": row.registration_ref,
+                    "ticket_number": row.ticket_number,
+                    "attendee_name": row.full_name,
+                    "status": row.status,
+                    "payment_status": row.payment_status,
+                } for row in rows],
+                "already_processed": True,
+            }
+        except EventMarketplaceCheckoutError:
+            db.session.rollback()
+            raise
+        except MarketplaceInvoiceError as exc:
+            db.session.rollback()
+            raise EventMarketplaceCheckoutError(
+                "wallet_invoice_unavailable",
+                exc.message,
+                503,
+            ) from exc
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception("Could not reload paid Event purchase %s", reference)
+            raise EventMarketplaceCheckoutError(
+                "purchase_unavailable",
+                "Wallet could not reload this Event purchase. Try again.",
+                503,
+            ) from exc
+
+    @classmethod
     def confirm_paid_purchase(cls, user, purchase_reference, *, invoice_id=None):
         from app.events.models import Event, TicketType, EventRegistration
         from app.events.services import EventService
