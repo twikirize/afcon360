@@ -1,3 +1,5 @@
+> **Historical implementation note — reviewed 2026-12-21:** This load-capacity investigation records the code paths observed on 2026-12-13. Its statement that the active paid-ticket registration route calls `EventPaymentService.process_ticket_purchase()` is superseded. Paid PWA, group, bulk and bearer-native attendee purchases now create a Wallet marketplace invoice through `EventMarketplaceCheckoutService`; Wallet owns collection and reconciliation, while Events confirms inventory and entitlement only after full settlement. The old `EventPaymentService` implementation remains legacy code and is not the active attendee route. The historical throughput measurements and production configuration observations below have not been re-measured by this implementation work.
+
 # Load Capacity Findings — 50k Tickets, 1k Hotels, 3k Transport in 5 Minutes
 
 **Date:** 2026-12-13
