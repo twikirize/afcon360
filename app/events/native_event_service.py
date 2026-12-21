@@ -218,34 +218,47 @@ class NativeEventService:
                 409,
             )
 
-        from app.events.payment_service import EventPaymentService
-        result = EventPaymentService().process_ticket_purchase(
-            user_id=int(user.id),
-            event_id=int(event.id),
-            ticket_type_id=int(ticket.id),
-            quantity=1,
-            payment_method="wallet",
-            create_primary_for_payer=True,
+        from app.profile.services.canonical_identity import get_canonical_identity
+        identity = get_canonical_identity(user)
+        registration_data = {
+            "ticket_type_id": int(ticket.id),
+            "full_name": identity.full_name or getattr(user, "username", user.email),
+            "email": identity.email or user.email,
+            "phone": identity.phone or getattr(user, "phone", None) or "",
+            "nationality": identity.nationality or "",
+        }
+        registration, qr_code, error = EventService.register_for_event(
+            event.slug,
+            int(user.id),
+            registration_data,
+            booking_type="self",
         )
-        if not result.get("success"):
-            message = str(result.get("error") or "AFCON360 could not complete this registration.")
+        if error:
+            message = str(error)
             code = "already_registered" if "already registered" in message.lower() else "ticket_registration_failed"
             raise NativeEventError(code, message, 409)
 
-        registrations = result.get("registrations") or []
-        if len(registrations) != 1 or not registrations[0].get("registration_ref"):
-            current_app.logger.error("Event registration service returned an unexpected free-ticket result for user %s", user.public_id)
-            raise NativeEventError("ticket_registration_unverified", "AFCON360 could not verify the ticket registration. Contact support before trying again.", 503)
+        reference = (registration or {}).get("registration_ref")
+        if not reference:
+            raise NativeEventError(
+                "ticket_registration_unverified",
+                "AFCON360 could not verify the free ticket registration. Contact support before trying again.",
+                503,
+            )
 
         from app.events.models import EventRegistration
-        registration = EventRegistration.query.filter_by(
-            registration_ref=registrations[0]["registration_ref"],
+        stored_registration = EventRegistration.query.filter_by(
+            registration_ref=reference,
             event_id=event.id,
-            booked_by_user_id=user.id,
+            user_id=int(user.id),
         ).first()
-        if registration is None:
-            raise NativeEventError("ticket_registration_unverified", "The registration was created but could not be verified for this account. Contact support.", 503)
-        return cls._serialize_registration(registration)
+        if stored_registration is None:
+            raise NativeEventError(
+                "ticket_registration_unverified",
+                "The free registration could not be verified for this account. Contact support.",
+                503,
+            )
+        return cls._serialize_registration(stored_registration)
 
     @staticmethod
     def _serialize_registration(registration):
