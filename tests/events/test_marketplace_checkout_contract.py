@@ -491,7 +491,7 @@ def test_stale_refund_pending_event_purchase_retries_same_wallet_refund(monkeypa
 
     now = datetime.now(timezone.utc)
     pending_refund = {
-        "idempotency_key": "event-unfulfillable-wallet-invoice-001",
+        "idempotency_key": "event-unfulfillable-wallet-invoice-refund-pending-001",
         "reason": "Ticket inventory was exhausted before fulfilment.",
     }
     invoice = SimpleNamespace(
@@ -565,3 +565,98 @@ def test_stale_refund_pending_event_purchase_retries_same_wallet_refund(monkeypa
         "booked_by_user_id": 932,
         "group_booking_id": "EVP-REFUND-PENDING-932",
     }
+
+
+def test_paid_purchase_confirmation_resumes_wallet_refund_pending_state(monkeypatch):
+    from types import SimpleNamespace
+    from app.events.models import EventRegistration
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.extensions import db
+
+    invoice = SimpleNamespace(
+        id="wallet-invoice-refund-pending-002",
+        payer_user_id=933,
+        amount=Decimal("50000.00"),
+        currency="UGX",
+        invoice_metadata={
+            "registration_references": ["ER-REFUND-PENDING-933"],
+            "pending_refund": {
+                "idempotency_key": "event-unfulfillable-wallet-invoice-refund-pending-002",
+                "reason": "Ticket inventory was exhausted before fulfilment.",
+            },
+        },
+    )
+    registration = SimpleNamespace(
+        registration_ref="ER-REFUND-PENDING-933",
+        status="pending_payment",
+        payment_status="pending",
+    )
+    user = SimpleNamespace(id=933)
+    captured = {}
+
+    class RegistrationQuery:
+        def filter_by(self, **kwargs):
+            assert kwargs == {
+                "booked_by_user_id": 933,
+                "group_booking_id": "EVP-REFUND-PENDING-933",
+            }
+            return self
+
+        def order_by(self, *_args):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def all(self):
+            return [registration]
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "find_invoice",
+        staticmethod(lambda *_args, **_kwargs: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_service_financial_outcome",
+        staticmethod(lambda **_kwargs: {
+            "status": "refund_pending",
+            "invoice_amount": "50000.00",
+            "net_collected_amount": "50000.00",
+            "outstanding_amount": "0.00",
+            "amount_refunded": "0.00",
+        }),
+    )
+    monkeypatch.setattr(EventRegistration, "query", RegistrationQuery(), raising=False)
+    monkeypatch.setattr(db.session, "rollback", lambda: None)
+
+    def retry_refund(cls, owner, invoice_arg, rows, reason):
+        captured.update(owner=owner, invoice=invoice_arg, rows=rows, reason=reason)
+        raise EventMarketplaceCheckoutError(
+            "ticket_purchase_refunded",
+            "Wallet confirmed the existing full refund.",
+            409,
+        )
+
+    monkeypatch.setattr(
+        EventMarketplaceCheckoutService,
+        "_refund_unfulfillable",
+        classmethod(retry_refund),
+    )
+
+    with pytest.raises(EventMarketplaceCheckoutError) as exc:
+        EventMarketplaceCheckoutService.confirm_paid_purchase(
+            user,
+            "EVP-REFUND-PENDING-933",
+            invoice_id=invoice.id,
+        )
+
+    assert exc.value.code == "ticket_purchase_refunded"
+    assert captured["owner"] is user
+    assert captured["invoice"] is invoice
+    assert captured["rows"] == [registration]
+    assert captured["reason"] == invoice.invoice_metadata["pending_refund"]["reason"]
