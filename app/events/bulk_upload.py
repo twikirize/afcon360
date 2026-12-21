@@ -428,6 +428,11 @@ def confirm_bulk(identifier):
         else:
             payment_mode = data.get('payment_mode', 'hosted')
             if payment_mode not in {'hosted', 'comped', 'invoice'}:
+                return jsonify({
+                    'success': False,
+                    'error': f'Invalid coordinator payment_mode: {payment_mode}',
+                }), 400
+
             if ticket_type.price and float(ticket_type.price) > 0 and payment_mode in {'hosted', 'invoice'}:
                 from app.events.marketplace_checkout_service import (
                     EventMarketplaceCheckoutError,
@@ -458,11 +463,6 @@ def confirm_bulk(identifier):
                     'message': 'The hosted/invoice batch is pending Wallet settlement. No attendee ticket has been issued yet.',
                     **purchase,
                 }), 202
-
-                return jsonify({
-                    'success': False,
-                    'error': f'Invalid coordinator payment_mode: {payment_mode}',
-                }), 400
 
             for idx, attendee in enumerate(attendees, start=1):
                 registration_data = {
