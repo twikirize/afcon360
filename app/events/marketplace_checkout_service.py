@@ -194,6 +194,12 @@ class EventMarketplaceCheckoutService:
                 "events", reference, for_update=True
             )
             if existing_invoice is not None:
+                if str(existing_invoice.status or "").lower() in {"cancelled", "failed", "refunded", "partially_refunded"}:
+                    raise EventMarketplaceCheckoutError(
+                        "purchase_closed",
+                        "This Wallet invoice is no longer payable. Start a new purchase with a new request key.",
+                        409,
+                    )
                 metadata = (
                     existing_invoice.invoice_metadata
                     if isinstance(existing_invoice.invoice_metadata, dict)
@@ -407,6 +413,12 @@ class EventMarketplaceCheckoutService:
                     "This paid Event purchase is not available to this account.",
                     404,
                 )
+            if str(invoice.status or "").lower() in {"cancelled", "failed", "refunded", "partially_refunded"}:
+                raise EventMarketplaceCheckoutError(
+                    "purchase_closed",
+                    "This Wallet invoice is no longer payable.",
+                    409,
+                )
             metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
             rows = EventRegistration.query.filter_by(
                 booked_by_user_id=int(user.id),
@@ -417,6 +429,7 @@ class EventMarketplaceCheckoutService:
                 not rows
                 or len(rows) != len(expected_refs)
                 or [row.registration_ref for row in rows] != expected_refs
+                or any(row.status not in {"pending_payment", "confirmed"} for row in rows)
             ):
                 raise EventMarketplaceCheckoutError(
                     "purchase_registration_mismatch",
