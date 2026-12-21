@@ -23,6 +23,7 @@ on:
       - "app/accommodation/routes.py"
       - "app/wallet/services/wallet_service.py"
       - "app/wallet/services/marketplace_invoice_service.py"
+      - "app/wallet/models/marketplace_invoice.py"
       - "app/wallet/api/wallet_api.py"
       - "app/notifications/events/registry.py"
       - "tests/wallet/test_external_cash_receipt.py"
@@ -99,6 +100,7 @@ on:
       - "app/accommodation/routes.py"
       - "app/wallet/services/wallet_service.py"
       - "app/wallet/services/marketplace_invoice_service.py"
+      - "app/wallet/models/marketplace_invoice.py"
       - "app/wallet/api/wallet_api.py"
       - "app/notifications/events/registry.py"
       - "tests/wallet/test_external_cash_receipt.py"
@@ -223,6 +225,7 @@ jobs:
             app/accommodation/services/payment_processors/wallet_processor.py \
             app/wallet/services/wallet_service.py \
             app/wallet/services/marketplace_invoice_service.py \
+            app/wallet/models/marketplace_invoice.py \
             app/wallet/api/wallet_api.py \
             app/notifications/events/registry.py \
             app/wallet/services/native_withdrawal_service.py \
