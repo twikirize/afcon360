@@ -75,14 +75,16 @@ def _media(user, public_id="media-private-1", storage_key="kyc/user/raw/id.pdf")
 
 def test_native_kyc_history_is_owner_scoped_and_redacts_sensitive_fields(client, monkeypatch):
     from app.kyc import native_api
+    from app.kyc.services import KycService
 
     user = SimpleNamespace(id=101, public_id="user-public-101")
     other_user_record = _record(user_id=202)
     owned_record = _record(user_id=user.id)
     _authenticate_native_user(monkeypatch, user)
     monkeypatch.setattr(
-        native_api, "_get_user_records",
-        lambda authenticated_user: [owned_record, other_user_record],
+        KycService,
+        "get_user_kyc",
+        staticmethod(lambda _user_id: [owned_record, other_user_record]),
     )
     monkeypatch.setattr(native_api, "_get_owned_private_media", lambda _user: [])
 
