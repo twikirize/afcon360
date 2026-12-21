@@ -349,9 +349,32 @@ def confirm_bulk(identifier):
                 'error': f'Only {remaining} tickets available, but {len(attendees)} requested',
             }), 400
 
-        # Generate/reuse one request key for the whole batch so retries do
-        # not create a second invoice or a second attendee group.
-        group_booking_id = str(data.get("idempotency_key") or uuid.uuid4())
+        # Generate/reuse one request key for the whole batch. When a client
+        # does not send one, derive a deterministic key from the authenticated
+        # payer, event, ticket tier and ordered attendee payload so a retry
+        # after a lost response replays the same Wallet invoice.
+        supplied_request_key = str(data.get("idempotency_key") or "").strip()
+        if supplied_request_key:
+            group_booking_id = supplied_request_key
+        else:
+            purchase_intent = {
+                "payer_user_id": int(current_user.id),
+                "event_public_id": str(event.public_id),
+                "ticket_type_id": int(ticket_type.id),
+                "attendees": [
+                    {
+                        "name": str(item.get("name") or "").strip(),
+                        "email": str(item.get("email") or "").strip().lower(),
+                        "phone": str(item.get("phone") or "").strip(),
+                        "nationality": str(item.get("nationality") or "").strip(),
+                    }
+                    for item in attendees
+                ],
+            }
+            group_booking_id = str(uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                json.dumps(purchase_intent, sort_keys=True, separators=(",", ":")),
+            ))
 
         registrations = []
         errors = list(upload_errors or [])
