@@ -416,3 +416,19 @@ def test_wallet_event_expiry_cancels_invoice_before_expiring_registration_rows()
     assert 'payment_status="pending"' in method
     assert 'row.status = EventRegistration.STATUS_EXPIRED' in method
     assert "release_capacity(" not in method
+
+
+def test_celery_schedules_dedicated_wallet_event_invoice_expiry():
+    root = Path(__file__).resolve().parents[2]
+    celery = (root / "app" / "celery_app.py").read_text()
+    tasks = (root / "app" / "events" / "tasks.py").read_text()
+    assert '"expire-stale-wallet-event-purchases"' in celery
+    assert '"task": "events.expire_stale_wallet_ticket_purchases"' in celery
+    assert '"schedule": 300.0' in celery
+    task_start = tasks.index('name="events.expire_stale_wallet_ticket_purchases"')
+    task = tasks[task_start:]
+    assert "timedelta(hours=2)" in task
+    assert 'EventRegistration.group_booking_id.like("EVP-%")' in task
+    assert "after_purchase_reference" in task
+    assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in task
+    assert "self.apply_async(" in task
