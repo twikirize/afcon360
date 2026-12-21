@@ -220,6 +220,18 @@ class EventMarketplaceCheckoutService:
                 reg.generate_refs(event.slug)
             db.session.flush()
 
+            from flask import url_for
+            if success_return_url is None:
+                success_return_url = url_for(
+                    "events.marketplace_payment_return",
+                    purchase_reference=reference,
+                )
+            if cancel_return_url is None:
+                cancel_return_url = url_for(
+                    "events.marketplace_payment_cancel",
+                    purchase_reference=reference,
+                )
+
             invoice_metadata = {
                 "events_purchase_fingerprint": fingerprint,
                 "event_id": int(event.id),
@@ -322,8 +334,10 @@ class EventMarketplaceCheckoutService:
 
             if all(r.status == "confirmed" and r.payment_status == "paid" for r in rows):
                 return cls._confirmed_response(rows, True)
-            if any(r.status != "pending_payment" for r in rows):
+            if any(r.status not in {"pending_payment", "confirmed"} for r in rows):
                 raise EventMarketplaceCheckoutError("purchase_not_fulfillable", "One or more ticket registrations are no longer eligible.", 409)
+            if any(r.status == "confirmed" for r in rows):
+                raise EventMarketplaceCheckoutError("purchase_registration_mismatch", "The paid purchase has an inconsistent partial confirmation state. Contact support.", 503)
 
             event = db.session.query(Event).filter_by(
                 id=int(metadata.get("event_id") or 0),
