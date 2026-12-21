@@ -414,6 +414,20 @@ class MarketplaceInvoiceService:
                 "Wallet cannot cancel this invoice while a payment attempt is still active.",
             )
 
+        # A succeeded attempt should have its canonical transaction allocation
+        # committed in the same transaction. If that invariant is ever broken,
+        # fail closed rather than cancel an invoice whose money trail needs
+        # reconciliation.
+        succeeded_attempt = MarketplacePaymentAttempt.query.filter(
+            MarketplacePaymentAttempt.invoice_id == invoice.id,
+            MarketplacePaymentAttempt.status == "succeeded",
+        ).with_for_update().first()
+        if succeeded_attempt is not None:
+            raise MarketplaceInvoiceError(
+                "invoice_funds_already_collected",
+                "Wallet has a successful payment attempt that requires reconciliation before invoice expiry.",
+            )
+
         now = datetime.now(timezone.utc)
         invoice.status = "cancelled"
         invoice.cancelled_at = now
