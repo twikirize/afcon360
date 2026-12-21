@@ -31,8 +31,14 @@ _DOCUMENT_URL_FIELDS = {
     "front_image": "front_image_url",
     "back_image": "back_image_url",
 }
-_OPEN_REVIEW_STATUSES = frozenset({"pending", "manual_review", "under_review"})
+_OPEN_REVIEW_STATUSES = frozenset({
+    "pending", "manual_review", "under_review", "in_review",
+})
 _VERIFIED_REVIEW_STATUSES = frozenset({"verified", "approved"})
+_USER_VISIBLE_COMPLIANCE_STATUSES = frozenset({
+    "pending", "approved", "rejected", "escalated",
+    "clarification_requested", "reupload_requested",
+})
 
 
 def _native_user():
@@ -49,6 +55,14 @@ def _iso(value):
 def _record_status(record):
     value = getattr(record, "status", None) or "pending"
     return str(getattr(value, "value", value)).lower()
+
+
+def _record_compliance_status(record):
+    value = getattr(record, "compliance_status", None)
+    if value is None:
+        return None
+    normalized = str(getattr(value, "value", value)).strip().lower()
+    return normalized if normalized in _USER_VISIBLE_COMPLIANCE_STATUSES else None
 
 
 def _safe_masked_id_number(record):
@@ -153,6 +167,7 @@ def _document_payload(record, document_key, media_items, replacement_request=Non
         "uploaded": submitted or media is not None,
         "available": media is not None,
         "review_status": status,
+        "compliance_status": _record_compliance_status(record),
         "review_scope": "submission",
         "reviewed_at": _iso(
             getattr(record, "compliance_reviewed_at", None)
@@ -215,6 +230,7 @@ def _serialize_record(record, user, media_items):
         "id_type": getattr(record, "id_type", None),
         "id_number_masked": _safe_masked_id_number(record),
         "status": _record_status(record),
+        "compliance_status": _record_compliance_status(record),
         "created_at": _iso(getattr(record, "created_at", None)),
         "updated_at": _iso(getattr(record, "updated_at", None)),
         "reviewed_at": _iso(
