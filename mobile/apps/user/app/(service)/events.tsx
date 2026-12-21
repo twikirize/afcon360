@@ -559,10 +559,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
   const register = async (ticket: NativeEventTicketType) => {
     if (!selectedEvent) return;
-    if (!user?.public_id) {
-      router.push("/login" as never);
-      return;
-    }
+    if (!user?.public_id) { router.push("/login" as never); return; }
     if (!ticket.is_available_now || selectedEvent.registration.state !== "open") {
       setError("This ticket is not currently available for registration. Refresh the event details and try again.");
       return;
