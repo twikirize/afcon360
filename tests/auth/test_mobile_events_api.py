@@ -248,6 +248,7 @@ def test_native_paid_ticket_purchase_creates_wallet_invoice_without_handling_pin
             "amount": "25000.00",
             "currency": "UGX",
             "payment_status": "pending",
+            "booker_already_registered": False,
             "registrations": [{
                 "registration_reference": "ER-PAID-925",
                 "ticket_number": "TKT-PAID-925",
