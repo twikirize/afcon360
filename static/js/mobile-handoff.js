@@ -47,19 +47,38 @@
     }
 
     const nextPath = payload.data && payload.data.next_path;
+    const fragmentIndex = typeof nextPath === "string" ? nextPath.indexOf("#") : -1;
+    const pathPart = typeof nextPath === "string"
+      ? (fragmentIndex >= 0 ? nextPath.slice(0, fragmentIndex) : nextPath)
+      : "";
+    const anchor = fragmentIndex >= 0 ? nextPath.slice(fragmentIndex + 1) : "";
+    const safeAnchor =
+      fragmentIndex < 0 || /^[A-Za-z0-9_.:-]{1,128}$/.test(anchor);
+
+    let isLocalPath = false;
+    try {
+      const target = new URL(pathPart, window.location.origin);
+      isLocalPath =
+        target.origin === window.location.origin &&
+        target.pathname === pathPart &&
+        !target.search &&
+        !target.hash;
+    } catch {
+      isLocalPath = false;
+    }
+
     if (
       typeof nextPath !== "string" ||
-      !nextPath.startsWith("/") ||
-      nextPath.startsWith("//") ||
-      nextPath.includes("\\") ||
-      nextPath.includes("%") ||
-      nextPath.includes("?") ||
-      nextPath.includes("#") ||
-      new URL(nextPath, window.location.origin).origin !== window.location.origin
+      !pathPart.startsWith("/") ||
+      pathPart.startsWith("//") ||
+      /[\\%?]/.test(pathPart) ||
+      pathPart.split("/").some(segment => segment === "." || segment === "..") ||
+      !safeAnchor ||
+      !isLocalPath
     ) {
       throw new Error("Pamoja returned an invalid destination. Return to the app and try again.");
     }
-    window.location.replace(nextPath);
+    window.location.replace(pathPart + (fragmentIndex >= 0 ? "#" + anchor : ""));
   }).catch((error) => {
     showError(error instanceof Error
       ? error.message
