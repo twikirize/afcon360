@@ -613,6 +613,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
     @bearer_required("user")
     def mobile_kyc_replace_document():
         from app.kyc.models import KycRecord
+        from app.kyc.services import KycService
         from app.kyc.reupload import (
             clear_individual_reupload_request,
             get_individual_reupload_request,
@@ -701,6 +702,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             record.rejection_reason = None
             db.session.commit()
             replacement_committed = True
+            KycService.invalidate_user_kyc_cache(user.id)
             try:
                 ForensicAuditService.log_completion(
                     audit_id=audit_id,
