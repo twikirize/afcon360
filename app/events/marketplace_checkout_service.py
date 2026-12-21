@@ -371,8 +371,9 @@ class EventMarketplaceCheckoutService:
                 "ticket_number": r.ticket_number,
                 "attendee_name": r.full_name,
                 "is_booker": bool(
-                    r.booked_by_user_id == r.user_id
-                    and int(r.user_id or 0) == int(r.booked_by_user_id or 0)
+                    r.user_id is not None
+                    and r.booked_by_user_id is not None
+                    and int(r.user_id) == int(r.booked_by_user_id)
                 ),
                 "status": r.status,
                 "payment_status": r.payment_status,
