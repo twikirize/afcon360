@@ -44,11 +44,18 @@ const palette = {
 async function paidPurchaseRequestStoreKey(
   ownerPublicId: string,
   eventPublicId: string,
-  ticketName: string
+  ticket: Pick<NativeEventTicketType, "ticket_token" | "name" | "price" | "currency">
 ): Promise<string> {
   const digest = await Crypto.digestStringAsync(
     Crypto.CryptoDigestAlgorithm.SHA256,
-    `${ownerPublicId}|${eventPublicId}|${ticketName}`
+    JSON.stringify({
+      ownerPublicId,
+      eventPublicId,
+      ticketToken: ticket.ticket_token,
+      ticketName: ticket.name,
+      price: ticket.price,
+      currency: ticket.currency.toUpperCase(),
+    })
   );
   return `afcon360.user.events.paid-purchase.${digest}`;
 }
@@ -56,7 +63,7 @@ async function paidPurchaseRequestStoreKey(
 async function paidGroupPurchaseRequestStoreKey(
   ownerPublicId: string,
   eventPublicId: string,
-  ticketName: string,
+  ticket: Pick<NativeEventTicketType, "ticket_token" | "name" | "price" | "currency">,
   attendees: NativeEventAttendeeInput[],
   includeBooker: boolean
 ): Promise<string> {
@@ -73,7 +80,10 @@ async function paidGroupPurchaseRequestStoreKey(
     JSON.stringify({
       ownerPublicId,
       eventPublicId,
-      ticketName,
+      ticketToken: ticket.ticket_token,
+      ticketName: ticket.name,
+      price: ticket.price,
+      currency: ticket.currency.toUpperCase(),
       includeBooker,
       attendees: normalizedAttendees,
     })
@@ -521,7 +531,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         const storageKey = await paidGroupPurchaseRequestStoreKey(
           ownerPublicId,
           selectedEvent.public_id,
-          groupTicket.name,
+          groupTicket,
           attendees,
           !isThirdPartyOnly
         );
@@ -622,7 +632,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         const storageKey = await paidPurchaseRequestStoreKey(
           ownerPublicId,
           selectedEvent.public_id,
-          ticket.name
+          ticket
         );
         paidPurchaseStorageKey = storageKey;
         const savedKey = await SecureStore.getItemAsync(storageKey);
