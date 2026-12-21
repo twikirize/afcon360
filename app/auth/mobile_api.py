@@ -3893,6 +3893,181 @@ def mobile_wallet_pin_set():
     return jsonify({"success": True, "data": {"pin_set": True}}), 200
 
 
+# ---------------------------------------------------------------------------
+# Wallet-owned marketplace invoice checkout
+# ---------------------------------------------------------------------------
+
+def _native_marketplace_invoice_for_payer(invoice_id, payer_user_id):
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    invoice = MarketplaceInvoiceService.get_invoice(invoice_id, for_update=False)
+    if int(invoice.payer_user_id) != int(payer_user_id):
+        raise MarketplaceInvoiceError(
+            "invoice_not_found",
+            "Wallet invoice not found.",
+        )
+    return invoice
+
+
+@mobile_api_bp.get("/wallet/marketplace/invoices/<string:invoice_id>")
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice(invoice_id):
+    """Return only the authenticated payer's Wallet invoice and collection state."""
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    user = _native_wallet_user()
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        return jsonify({
+            "success": True,
+            "data": {
+                "invoice_id": str(invoice.id),
+                "service_code": invoice.service_code,
+                "service_reference": invoice.service_reference,
+                "amount": str(invoice.amount),
+                "currency": invoice.currency,
+                "status": invoice.status,
+                "outstanding_amount": str(invoice.outstanding_amount),
+                "paid_at": invoice.paid_at.isoformat() if invoice.paid_at else None,
+                "provider_reference": invoice.provider_reference,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        status_code = 404 if exc.code == "invoice_not_found" else 409
+        return _error(exc.code, exc.message, status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace invoice lookup failed for user %s", user.public_id)
+        return _error("marketplace_invoice_unavailable", "Wallet could not retrieve this invoice.", 503)
+
+
+@mobile_api_bp.get("/wallet/marketplace/invoices/<string:invoice_id>/methods")
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_methods(invoice_id):
+    """Wallet returns the only payment methods it can currently collect."""
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = _native_wallet_user()
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        requested_amount = request.args.get("amount")
+        amount_due = MarketplaceInvoiceService._validated_collection_amount(
+            invoice, requested_amount
+        )
+        methods = MarketplaceInvoiceService.list_available_methods(
+            payer_user_id=user.id,
+            currency=invoice.currency,
+            amount=amount_due,
+            settlement_timing=invoice.settlement_timing,
+            service_country_code=invoice.service_country_code,
+            payer_country_code=invoice.payer_country_code,
+            service_code=invoice.service_code,
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "invoice_id": str(invoice.id),
+                "currency": invoice.currency,
+                "amount_due": str(amount_due),
+                "outstanding_amount": str(invoice.outstanding_amount),
+                "methods": methods,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        status_code = 404 if exc.code == "invoice_not_found" else 409
+        return _error(exc.code, exc.message, status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace payment-method lookup failed for user %s", user.public_id)
+        return _error("marketplace_methods_unavailable", "Wallet could not retrieve available payment methods.", 503)
+
+
+@mobile_api_bp.post("/wallet/marketplace/invoices/<string:invoice_id>/pay")
+@limiter.limit("6 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_pay(invoice_id):
+    """Collect a marketplace invoice using a Wallet-owned payment method."""
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = _native_wallet_user()
+    data = request.get_json(silent=True) or {}
+    payment_method = str(data.get("payment_method") or "").strip().lower()
+    pin = data.get("pin")
+    requested_amount = data.get("amount")
+    idempotency_key = str(
+        request.headers.get("Idempotency-Key")
+        or request.headers.get("X-Idempotency-Key")
+        or data.get("idempotency_key")
+        or ""
+    ).strip()
+
+    if not idempotency_key or len(idempotency_key) < 8 or len(idempotency_key) > 128:
+        return _error("idempotency_key_required", "A unique Wallet payment request key is required.", 400)
+    if payment_method != "wallet":
+        return _error(
+            "method_not_integrated",
+            "This payment method is not yet available for marketplace invoice collection.",
+            409,
+        )
+    if not isinstance(pin, str) or not pin.strip():
+        return _error("transaction_pin_required", "Enter your Wallet transaction PIN to continue.", 403)
+
+    try:
+        result = MarketplaceInvoiceService.collect_now_with_wallet_balance(
+            invoice_id=invoice_id,
+            payer_user_id=int(user.id),
+            pin=pin,
+            idempotency_key=idempotency_key,
+            amount=requested_amount,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except MarketplaceInvoiceError as exc:
+        status_by_code = {
+            "invoice_not_found": 404,
+            "invoice_access_denied": 404,
+            "invalid_idempotency_key": 400,
+            "transaction_pin_required": 403,
+            "transaction_pin_setup_required": 403,
+            "transaction_pin_invalid": 403,
+            "insufficient_funds": 409,
+            "partial_payment_not_allowed": 409,
+            "partial_payment_below_minimum": 409,
+            "amount_exceeds_outstanding": 409,
+            "payment_attempt_in_progress": 409,
+            "attempt_idempotency_conflict": 409,
+            "attempt_not_retriable": 409,
+            "wallet_account_missing": 409,
+            "wallet_account_unavailable": 409,
+            "method_not_integrated": 409,
+            "method_unavailable": 409,
+            "currency_not_supported": 409,
+            "timing_not_supported": 409,
+            "service_escrow_unavailable": 503,
+            "service_escrow_unsupported": 409,
+            "settlement_awaiting_reconciliation": 202,
+        }
+        status_code = status_by_code.get(exc.code, 409)
+        payload = {"success": status_code == 202, "code": exc.code, "message": exc.message}
+        return jsonify(payload), status_code
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace invoice collection failed for user %s", user.public_id)
+        return _error(
+            "marketplace_collection_unavailable",
+            "Wallet could not confirm this payment. Check the invoice status before retrying.",
+            503,
+        )
+
+
 @mobile_api_bp.post("/wallet/recipients/resolve")
 @limiter.limit("20 per minute", key_func=get_remote_address)
 @_bearer_required("user")

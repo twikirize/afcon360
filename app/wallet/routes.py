@@ -5,7 +5,7 @@ Complete implementation with all endpoints for user wallet operations.
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, jsonify
+from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, jsonify, g, abort
 from flask_login import login_required, current_user
 from sqlalchemy import or_
 from app.extensions import db
@@ -59,6 +59,27 @@ def _country_from_currency(currency):
 def _default_operator(currency):
     country = _country_from_currency(currency)
     return _DEFAULT_OPERATOR.get(country, 'mtn')
+
+
+def _safe_wallet_return_url(value):
+    """Accept only same-origin relative return paths stored on a Wallet invoice."""
+    from urllib.parse import unquote, urlsplit
+
+    candidate = str(value or "").strip()
+    if not candidate or "\\" in candidate or "\r" in candidate or "\n" in candidate:
+        return None
+    parsed = urlsplit(candidate)
+    decoded_path = unquote(parsed.path or "")
+    if (
+        parsed.scheme
+        or parsed.netloc
+        or not parsed.path.startswith("/")
+        or parsed.path.startswith("//")
+        or decoded_path.startswith("//")
+        or decoded_path.startswith("/\\")
+    ):
+        return None
+    return candidate
 
 
 def calculate_transaction_usage(user_id):
@@ -1844,7 +1865,13 @@ def pin_page():
             flash('You need to create a wallet first.', 'warning')
             return redirect(url_for('wallet.wallet_dashboard'))
         has_pin = bool(getattr(current_user, 'transaction_pin_hash', None))
-        return render_template('wallet/pin.html', account=account, has_pin=has_pin)
+        next_url = _safe_wallet_return_url(request.args.get("next"))
+        return render_template(
+            'wallet/pin.html',
+            account=account,
+            has_pin=has_pin,
+            next_url=next_url,
+        )
     except Exception as e:
         from app.utils.error_handler import log_error_to_audit
         log_error_to_audit(
@@ -1861,39 +1888,214 @@ def pin_page():
 @login_required
 @require_fresh_user
 def set_pin():
-    """Set or update user's transaction PIN."""
+    """Set or change a transaction PIN with current-PIN/password reauthentication."""
+    user = getattr(g, "fresh_user", current_user)
+    pin = str(request.form.get('pin') or '')
+    confirm = str(request.form.get('confirm_pin') or '')
+    return_to = _safe_wallet_return_url(
+        request.form.get("next") or request.args.get("next")
+    )
+
+    if not pin or not confirm:
+        flash('PIN and confirmation are required', 'danger')
+        return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
+    if pin != confirm:
+        flash('PINs do not match', 'danger')
+        return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
+    if not pin.isdigit() or len(pin) not in (4, 5, 6):
+        flash('Your transaction PIN must contain 4–6 digits.', 'danger')
+        return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
+
     try:
-        pin = request.form.get('pin')
-        confirm = request.form.get('confirm_pin')
+        if user.transaction_pin_hash:
+            current_pin = str(request.form.get("current_pin") or "")
+            if not current_pin or not user.verify_transaction_pin(current_pin, session=db.session):
+                db.session.commit()  # persist failed-attempt/lockout counters
+                flash('Your current transaction PIN is incorrect or locked.', 'danger')
+                return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
+        else:
+            password = str(request.form.get("password") or "")
+            if not password or not user.verify_password(password):
+                db.session.rollback()
+                flash('Enter your account password to set your first transaction PIN.', 'danger')
+                return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
 
-        if not pin or not confirm:
-            flash('PIN and confirmation are required', 'danger')
-            return redirect(url_for('wallet.pin_page'))
-
-        if pin != confirm:
-            flash('PINs do not match', 'danger')
-            return redirect(url_for('wallet.pin_page'))
-
-        # Persist via current_user and DB session
-        from app.extensions import db
-        current_user.set_transaction_pin(pin, session=db.session)
+        user.set_transaction_pin(pin, session=db.session)
         db.session.commit()
+        flash('Transaction PIN set successfully.', 'success')
+        return redirect(return_to or url_for('wallet.wallet_settings'))
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), 'danger')
+        return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Wallet transaction PIN update failed for user %s", user.id)
+        flash('Unable to update your transaction PIN. Please try again later.', 'warning')
+        return redirect(url_for('wallet.pin_page', next=return_to) if return_to else url_for('wallet.pin_page'))
 
-        flash('Transaction PIN set successfully', 'success')
-        return redirect(url_for('wallet.wallet_settings'))
-    except ValueError as e:
-        flash(str(e), 'danger')
-        return redirect(url_for('wallet.pin_page'))
-    except Exception as e:
-        from app.utils.error_handler import log_error_to_audit
-        log_error_to_audit(
-            user_id=current_user.id if current_user.is_authenticated else None,
-            error_type="SET_PIN_ERROR",
-            error_message=str(e),
-            context={"component": "set_pin"}
+
+# ---------------------------------------------------------------------------
+# Wallet-owned marketplace invoice checkout
+# ---------------------------------------------------------------------------
+
+@wallet_bp.route('/marketplace/invoices/<uuid:invoice_id>/checkout', methods=['GET', 'POST'])
+@login_required
+@require_fresh_user
+def marketplace_invoice_checkout(invoice_id):
+    """Browser checkout for an authenticated payer's Wallet-owned invoice.
+
+    Marketplace modules hand the payer to this Wallet page. Only Wallet
+    presents payment authorization and accepts the transaction PIN.
+    """
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = getattr(g, "fresh_user", current_user)
+    try:
+        invoice = MarketplaceInvoiceService.get_invoice(invoice_id, for_update=False)
+        if int(invoice.payer_user_id) != int(user.id):
+            # Hide invoice existence from other signed-in accounts.
+            abort(404)
+
+        metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
+        success_url = _safe_wallet_return_url(metadata.get("success_return_url"))
+        cancel_url = _safe_wallet_return_url(metadata.get("cancel_return_url"))
+        if invoice.status == "paid" and invoice.outstanding_amount <= Decimal("0"):
+            return redirect(success_url or url_for("wallet.wallet_dashboard"))
+        if invoice.status == "refund_pending":
+            flash(
+                "Wallet is reconciling a refund already initiated for this invoice. "
+                "Do not pay again; the service will verify the refund outcome.",
+                "warning",
+            )
+            return redirect(success_url or url_for("wallet.wallet_dashboard"))
+        if invoice.status in {"cancelled", "failed", "refunded", "partially_refunded"}:
+            flash("This invoice is no longer payable. Return to the service to review its status.", "warning")
+            return redirect(cancel_url or url_for("wallet.wallet_dashboard"))
+
+        available_methods = MarketplaceInvoiceService.list_available_methods(
+            payer_user_id=int(user.id),
+            currency=invoice.currency,
+            amount=invoice.outstanding_amount,
+            settlement_timing=invoice.settlement_timing,
+            service_country_code=invoice.service_country_code,
+            payer_country_code=invoice.payer_country_code,
+            service_code=invoice.service_code,
         )
-        flash('Unable to set PIN. Please try again later.', 'warning')
-        return redirect(url_for('wallet.pin_page'))
+        wallet_method = next(
+            (item for item in available_methods if item.get("code") == "wallet"),
+            None,
+        )
+
+        attempt_key = str(request.form.get("idempotency_key") or "").strip()
+        if request.method == "POST":
+            payment_method = str(request.form.get("payment_method") or "").strip().lower()
+            pin = str(request.form.get("pin") or "")
+            if payment_method != "wallet":
+                flash("This payment method is not available for this invoice.", "danger")
+            elif wallet_method is None:
+                flash("Wallet cannot currently collect this invoice. No payment was attempted.", "warning")
+            elif not attempt_key or len(attempt_key) < 8 or len(attempt_key) > 255:
+                flash("Refresh checkout to create a new secure payment request.", "danger")
+            elif not pin:
+                flash("Enter your Wallet transaction PIN to continue.", "danger")
+            else:
+                try:
+                    result = MarketplaceInvoiceService.collect_now_with_wallet_balance(
+                        invoice_id=invoice.id,
+                        payer_user_id=int(user.id),
+                        pin=pin,
+                        idempotency_key=attempt_key,
+                    )
+                    outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+                        service_code=invoice.service_code,
+                        service_reference=invoice.service_reference,
+                        invoice_id=invoice.id,
+                    )
+                    invoice_amount = Decimal(str(outcome.get("invoice_amount") or "0"))
+                    collected = Decimal(str(outcome.get("net_collected_amount") or "0"))
+                    outstanding = Decimal(str(outcome.get("outstanding_amount") or "0"))
+                    if (
+                        outcome.get("status") == "paid"
+                        and collected >= invoice_amount
+                        and outstanding <= Decimal("0")
+                    ):
+                        flash("Wallet confirmed payment for this invoice.", "success")
+                        return redirect(success_url or url_for("wallet.wallet_dashboard"))
+                    flash(
+                        "Wallet recorded the payment, but the invoice is not fully paid. "
+                        f"Outstanding balance: {outstanding} {invoice.currency}.",
+                        "warning",
+                    )
+                    attempt_key = ""
+                except MarketplaceInvoiceError as exc:
+                    flash(exc.message, "danger")
+                    if exc.code not in {
+                        "settlement_awaiting_reconciliation",
+                        "settlement_unverified",
+                        "attempt_reconciliation_required",
+                    }:
+                        attempt_key = ""
+                except Exception:
+                    db.session.rollback()
+                    current_app.logger.exception(
+                        "Wallet marketplace checkout failed for invoice %s", invoice.id
+                    )
+                    flash(
+                        "Wallet could not confirm this payment. Refresh the invoice status before trying again.",
+                        "danger",
+                    )
+                    attempt_key = ""
+
+                invoice = MarketplaceInvoiceService.get_invoice(invoice.id, for_update=False)
+                metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
+                wallet_method = next(
+                    (
+                        item for item in MarketplaceInvoiceService.list_available_methods(
+                            payer_user_id=int(user.id),
+                            currency=invoice.currency,
+                            amount=invoice.outstanding_amount,
+                            settlement_timing=invoice.settlement_timing,
+                            service_country_code=invoice.service_country_code,
+                            payer_country_code=invoice.payer_country_code,
+                            service_code=invoice.service_code,
+                        ) if item.get("code") == "wallet"
+                    ),
+                    None,
+                )
+
+        from uuid import uuid4
+        if not attempt_key:
+            attempt_key = uuid4().hex
+        return render_template(
+            "wallet/marketplace_invoice_checkout.html",
+            invoice=invoice,
+            wallet_method=wallet_method,
+            attempt_key=attempt_key,
+            pin_configured=bool(getattr(user, "transaction_pin_hash", None)),
+            pin_setup_url=url_for(
+                "wallet.pin_page",
+                next=url_for("wallet.marketplace_invoice_checkout", invoice_id=invoice.id),
+            ),
+            cancel_url=cancel_url or url_for("wallet.wallet_dashboard"),
+        )
+    except MarketplaceInvoiceError as exc:
+        db.session.rollback()
+        if exc.code in {"invoice_not_found", "invoice_access_denied"}:
+            abort(404)
+        flash(exc.message, "danger")
+        return redirect(url_for("wallet.wallet_dashboard"))
+    except Exception as exc:
+        from werkzeug.exceptions import HTTPException
+        if isinstance(exc, HTTPException):
+            raise
+        db.session.rollback()
+        current_app.logger.exception("Wallet marketplace checkout page unavailable")
+        flash("Wallet could not load this invoice. Please try again.", "warning")
+        return redirect(url_for("wallet.wallet_dashboard"))
 
 
 @wallet_bp.route('/fx-rates')
