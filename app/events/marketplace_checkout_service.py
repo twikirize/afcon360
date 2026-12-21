@@ -244,6 +244,7 @@ class EventMarketplaceCheckoutService:
                 event_id=event.id,
                 user_id=int(user.id),
             ).first()
+            booker_already_registered = False
             if include_booker and existing_booker_registration is not None:
                 # A confirmed self ticket already satisfies the booker's
                 # attendance. A group invoice must cover only the new guests.
@@ -260,6 +261,7 @@ class EventMarketplaceCheckoutService:
                         409,
                     )
                 rows = [row for row in rows if row["kind"] != "booker"]
+                booker_already_registered = True
 
             count = len(rows)
             total = (price * count).quantize(CENT)
@@ -333,6 +335,7 @@ class EventMarketplaceCheckoutService:
                 "ticket_type_id": int(ticket.id),
                 "ticket_type_name": ticket.name,
                 "attendee_count": count,
+                "booker_already_registered": booker_already_registered,
                 "registration_references": [r.registration_ref for r in created],
                 "collection_policy": {"allow_partial_payment": False},
                 "success_return_url": success_return_url,
@@ -372,6 +375,11 @@ class EventMarketplaceCheckoutService:
             "amount": str(invoice.amount),
             "currency": invoice.currency,
             "payment_status": invoice.status,
+            "booker_already_registered": bool(
+                (invoice.invoice_metadata or {}).get("booker_already_registered", False)
+                if isinstance(invoice.invoice_metadata, dict)
+                else False
+            ),
             "registrations": [{
                 "registration_reference": r.registration_ref,
                 "ticket_number": r.ticket_number,
@@ -475,6 +483,7 @@ class EventMarketplaceCheckoutService:
                 "amount": str(invoice.amount),
                 "currency": str(invoice.currency),
                 "payment_status": str(invoice.status),
+                "booker_already_registered": bool(metadata.get("booker_already_registered", False)),
                 "status": "pending_payment",
                 "payment_owner": "wallet",
                 "registrations": [{
