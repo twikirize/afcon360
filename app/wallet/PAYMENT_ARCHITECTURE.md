@@ -461,6 +461,7 @@ The Wallet-owned `MarketplaceInvoiceService` and invoice/attempt/allocation mode
 | `GET /events/wallet/cancel/<purchase_reference>` | PWA cancel return; does not create or confirm a paid ticket |
 | `POST /api/mobile/v1/events/<event_public_id>/purchase` | Bearer-native paid purchase: creates a pending obligation and returns Wallet invoice endpoints |
 | `GET /api/mobile/v1/events/purchases/<purchase_reference>` | Payer-scoped recovery of the existing Wallet invoice |
+| `GET /events/wallet/resume/<purchase_reference>` | PWA attendee-dashboard recovery of the same payer-owned Wallet invoice; unpaid invoices cannot resume after ticket sales close |
 | `POST /api/mobile/v1/events/purchases/<purchase_reference>/confirm` | Events consumes Wallet's verified financial outcome and fulfils the ticket if eligible |
 
 ---
