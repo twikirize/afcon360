@@ -696,6 +696,8 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             record.checked_by = None
             record.compliance_reviewed_at = None
             record.compliance_reviewed_by = None
+            record.verified_at = None
+            record.expiry_date = None
             record.rejection_reason = None
             db.session.commit()
             replacement_committed = True
