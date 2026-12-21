@@ -716,13 +716,17 @@ class EventMarketplaceCheckoutService:
             if not rows or len(rows) != len(expected_refs) or [r.registration_ref for r in rows] != expected_refs:
                 raise EventMarketplaceCheckoutError("purchase_registration_mismatch", "Pending Event registrations do not match the Wallet invoice.", 503)
 
-            if outcome.get("status") in {"refunded"} and refunded >= total:
-                for row in rows:
-                    if row.status == "pending_payment":
-                        row.status = "cancelled"
-                        row.payment_status = "refunded"
+            if outcome.get("status") == "refunded" and refunded >= total:
+                cls._mark_registrations_refunded(
+                    rows,
+                    "Wallet confirmed a full refund for this Event ticket purchase.",
+                )
                 db.session.commit()
-                raise EventMarketplaceCheckoutError("ticket_purchase_refunded", "Wallet refunded this purchase because the ticket could not be issued.", 409)
+                raise EventMarketplaceCheckoutError(
+                    "ticket_purchase_refunded",
+                    "Wallet refunded this purchase. No active entry pass remains.",
+                    409,
+                )
 
             if (outcome.get("status") != "paid" or total <= 0 or net < total or due > 0 or refunded > 0):
                 raise EventMarketplaceCheckoutError("ticket_payment_not_settled", "Wallet has not confirmed full payment. No entry ticket has been issued.", 409)
@@ -781,6 +785,18 @@ class EventMarketplaceCheckoutService:
             logger.exception("Paid Event ticket confirmation failed")
             raise EventMarketplaceCheckoutError("ticket_confirmation_unavailable", "Wallet payment could not be matched to a confirmed ticket. Refresh ticket history before retrying.", 503) from exc
 
+    @staticmethod
+    def _mark_registrations_refunded(registrations, note):
+        """Project a Wallet-confirmed full refund onto non-entitled Event rows."""
+        for row in registrations:
+            if row.status in {"pending_payment", "confirmed"}:
+                row.status = "cancelled"
+            if row.status in {"cancelled", "expired"}:
+                row.payment_status = "refunded"
+                row.notes = (
+                    str(row.notes or "") + "\\n" + str(note or "Wallet refund confirmed.")
+                ).strip()
+
     @classmethod
     def _refund_unfulfillable(cls, user, invoice, registrations, reason):
         from app.events.models import EventRegistration
@@ -797,11 +813,15 @@ class EventMarketplaceCheckoutService:
             raise EventMarketplaceCheckoutError("paid_ticket_refund_unresolved", "Wallet received payment but could not confirm the required refund. Do not pay again; contact support.", 503) from exc
         if result.get("status") != "refunded":
             raise EventMarketplaceCheckoutError("paid_ticket_refund_unresolved", "Wallet has not confirmed the refund. No entry pass has been issued.", 503)
+        fresh_rows = []
         for row in registrations:
             fresh = EventRegistration.query.filter_by(id=row.id).with_for_update().first()
-            if fresh and fresh.status == "pending_payment":
-                fresh.status = "cancelled"
-                fresh.payment_status = "refunded"
+            if fresh is not None:
+                fresh_rows.append(fresh)
+        cls._mark_registrations_refunded(
+            fresh_rows,
+            "Wallet confirmed a full refund because the Event ticket could not be fulfilled.",
+        )
         db.session.commit()
         raise EventMarketplaceCheckoutError("ticket_purchase_refunded", "The ticket became unavailable before it could be issued. Wallet has refunded the payment.", 409)
 
