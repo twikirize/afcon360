@@ -758,7 +758,7 @@ def register(identifier):
         group_label = data.get('group_label', '').strip() or None
 
         # Server-side group size cap (Phase 4.1)
-        if booking_type == BookingType.GROUP.value:
+        if booking_type == BookingType.GROUP.value and not view_model.is_paid_event:
             import json
             group_attendees_data = data.get('group_attendees_data', '[]')
             try:
@@ -918,131 +918,83 @@ def register(identifier):
         # Check if this is a paid event using ViewModel
         is_paid_event = view_model.is_paid_event
         
-        # Handle GROUP booking for paid events (attendees-only, do not re-register payer)
-        if booking_type == BookingType.GROUP.value and view_model.is_paid_event and data.get('ticket_type_id'):
+        # Paid group attendees create one Events obligation and one Wallet invoice.
+        if booking_type == BookingType.GROUP.value and is_paid_event and data.get('ticket_type_id'):
             import json
-            from app.events.models import EventRegistration
-            group_attendees_data = data.get('group_attendees_data', '[]')
-            try:
-                group_attendees = json.loads(group_attendees_data) or []
-            except Exception:
-                group_attendees = []
-
-            # Pre-check duplicates by email
-            errors = []
-            new_attendees = []
-            from app.events.models import EventRegistration as RegModel
-            for i, attendee in enumerate(group_attendees, start=1):
-                email = (attendee.get('email') or '').strip().lower()
-                name = (attendee.get('name') or '').strip()
-                phone = (attendee.get('phone') or '').strip()
-                nationality = (attendee.get('nationality') or '').strip()
-                
-                if not email or not name:
-                    continue
-                exists = RegModel.query.filter_by(event_id=event_model.id, email=email).first()
-                if exists:
-                    errors.append(f"{name} ({email}) is already registered")
-                else:
-                    attendee['group_index'] = i
-                    attendee['phone'] = phone
-                    attendee['nationality'] = nationality
-                    new_attendees.append(attendee)
-
-            if not new_attendees:
-                return jsonify({'success': False, 'error': 'No new attendees to register', 'errors': errors}), 400
-
-            # Process payment and create registrations for attendees only
-            from app.events.payment_service import EventPaymentService
-            payment_service = EventPaymentService()
-            pay_result = payment_service.process_ticket_purchase(
-                user_id=current_user.id,
-                event_id=event_model.id,
-                ticket_type_id=data['ticket_type_id'],
-                quantity=len(new_attendees),
-                payment_method=data.get('payment_method', 'wallet'),
-                mobile_money_operator=data.get('mobile_money_operator'),
-                mobile_money_phone=data.get('mobile_money_phone'),
-                group_attendees=new_attendees,
-                create_primary_for_payer=False,
-                group_booking_id=group_booking_id
+            from app.events.marketplace_checkout_service import (
+                EventMarketplaceCheckoutError,
+                EventMarketplaceCheckoutService,
             )
-            if not pay_result.get('success'):
-                return jsonify({'success': False, 'error': pay_result.get('error')}), 400
-
-            regs = pay_result.get('registrations') or []
-            # Build display-friendly group list from DB
-            group_display = []
-            first_ref = regs[0]['registration_ref']
-            for r in regs:
-                robj = EventRegistration.query.filter_by(registration_ref=r['registration_ref']).first()
-                if robj:
-                    reg_dict = EventService._registration_to_dict(robj)
-                    # Add QR code to each group member
-                    reg_dict['qr_code'] = EventService._generate_qr_code(robj.qr_token, robj.registration_ref)
-                    group_display.append(reg_dict)
-
-            # Store first attendee registration in session for confirmation
-            reg_obj = EventRegistration.query.filter_by(registration_ref=first_ref).first()
-            if reg_obj:
-                qr_code = EventService._generate_qr_code(reg_obj.qr_token, reg_obj.registration_ref)
-                session['last_registration'] = {
-                    'registration': EventService._registration_to_dict(reg_obj),
-                    'qr_code': qr_code,
-                    'event': view_model.to_dict(),
-                    'group_registrations': group_display,
-                    'errors': errors
-                }
+            raw_attendees = data.get('group_attendees_data', '[]')
+            try:
+                group_attendees = json.loads(raw_attendees) if isinstance(raw_attendees, str) else raw_attendees
+            except (TypeError, ValueError):
+                return jsonify({'success': False, 'error': 'Group attendee details are invalid.'}), 400
+            if not isinstance(group_attendees, list) or not group_attendees:
+                return jsonify({'success': False, 'error': 'Add at least one guest to create this group purchase.'}), 400
+            try:
+                purchase = EventMarketplaceCheckoutService.create_paid_purchase(
+                    current_user,
+                    event_public_id=event_model.public_id,
+                    ticket_type_id=data['ticket_type_id'],
+                    attendees=group_attendees,
+                    include_booker=False,
+                    request_key=group_booking_id or data.get('group_booking_id') or data.get('idempotency_key'),
+                    group_label=group_label,
+                )
+            except EventMarketplaceCheckoutError as exc:
+                return jsonify({'success': False, 'code': exc.code, 'error': exc.message}), exc.status_code
 
             is_ajax = request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
             if is_ajax:
-                return jsonify({'success': True, 'registration_ref': first_ref, 'redirect': url_for('events.registration_confirmation', reg_ref=first_ref), 'errors': errors})
-            else:
-                return redirect(url_for('events.registration_confirmation', reg_ref=first_ref))
+                return jsonify({
+                    'success': True,
+                    'payment_required': True,
+                    'payment_owner': 'wallet',
+                    'message': 'Your guest tickets are reserved as a pending purchase. Complete payment in Wallet to receive the tickets.',
+                    **purchase,
+                }), 202
+            return redirect(purchase['checkout_url'])
 
         if is_paid_event and data.get('ticket_type_id'):
-            # Process paid event with payment service
-            from app.events.payment_service import EventPaymentService
-            payment_service = EventPaymentService()
-            
-            payment_method = data.get('payment_method', 'wallet')
-            mobile_money_operator = data.get('mobile_money_operator')
-            mobile_money_phone = data.get('mobile_money_phone')
-            
-            # Support third-party paid: create attendee registration, not payer
-            if booking_type == BookingType.THIRD_PARTY.value:
+            from app.events.marketplace_checkout_service import (
+                EventMarketplaceCheckoutError,
+                EventMarketplaceCheckoutService,
+            )
+            is_third_party = booking_type == BookingType.THIRD_PARTY.value
+            attendee_payload = []
+            if is_third_party:
                 attendee_payload = [{
                     'name': attendee_name or data.get('full_name'),
                     'email': attendee_email or data.get('email'),
                     'phone': attendee_phone or data.get('phone'),
-                    'nationality': data.get('attendee_nationality') or data.get('nationality')
+                    'nationality': attendee_nationality or data.get('nationality'),
+                    'id_type': data.get('attendee_id_type') or data.get('id_type'),
+                    'id_number': data.get('attendee_id_number') or data.get('id_number'),
                 }]
-                payment_result = payment_service.process_ticket_purchase(
-                    user_id=current_user.id,
-                    event_id=event_model.id,
+            try:
+                purchase = EventMarketplaceCheckoutService.create_paid_purchase(
+                    current_user,
+                    event_public_id=event_model.public_id,
                     ticket_type_id=data['ticket_type_id'],
-                    quantity=1,
-                    payment_method=payment_method,
-                    mobile_money_operator=mobile_money_operator,
-                    mobile_money_phone=mobile_money_phone,
-                    group_attendees=attendee_payload,
-                    create_primary_for_payer=False
+                    attendees=attendee_payload,
+                    include_booker=not is_third_party,
+                    request_key=data.get('idempotency_key') or data.get('group_booking_id'),
+                    group_label=group_label,
                 )
-            else:
-                payment_result = payment_service.process_ticket_purchase(
-                    user_id=current_user.id,
-                    event_id=event_model.id,
-                    ticket_type_id=data['ticket_type_id'],
-                    quantity=1,
-                    payment_method=payment_method,
-                    mobile_money_operator=mobile_money_operator,
-                    mobile_money_phone=mobile_money_phone
-                )
-            
-            if not payment_result.get('success'):
-                return jsonify({'success': False, 'error': payment_result.get('error')}), 400
-            
-            registration_ref = payment_result['registrations'][0]['registration_ref']
+            except EventMarketplaceCheckoutError as exc:
+                return jsonify({'success': False, 'code': exc.code, 'error': exc.message}), exc.status_code
+
+            is_ajax = request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            if is_ajax:
+                return jsonify({
+                    'success': True,
+                    'payment_required': True,
+                    'payment_owner': 'wallet',
+                    'message': 'Complete payment in Wallet. Events will issue your ticket only after Wallet confirms full settlement.',
+                    **purchase,
+                }), 202
+            return redirect(purchase['checkout_url'])
         else:
             # Sync individual attendee fields into 'data' dict for Service compatibility
             if booking_type == BookingType.THIRD_PARTY.value:
@@ -1108,6 +1060,96 @@ def register(identifier):
     except Exception as e:
         logger.error(f"Registration route error: {e}")
         return jsonify({'success': False, 'error': "An unexpected error occurred."}), 500
+
+
+@events_bp.route("/wallet/return/<string:purchase_reference>")
+@login_required
+@require_fresh_user
+def marketplace_payment_return(purchase_reference):
+    """Turn a Wallet-confirmed invoice into Events-owned ticket entitlements."""
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
+    )
+    from app.events.models import EventRegistration, Event
+
+    try:
+        result = EventMarketplaceCheckoutService.confirm_paid_purchase(
+            current_user,
+            purchase_reference,
+        )
+        registrations = result.get("registrations") or []
+        if not registrations:
+            raise EventMarketplaceCheckoutError(
+                "ticket_confirmation_unavailable",
+                "Wallet payment was confirmed, but no Event ticket records were returned.",
+                503,
+            )
+        first_ref = registrations[0]["registration_reference"]
+        first = EventRegistration.query.filter_by(
+            registration_ref=first_ref,
+            booked_by_user_id=current_user.id,
+        ).first()
+        if first is None:
+            raise EventMarketplaceCheckoutError(
+                "ticket_confirmation_unavailable",
+                "The confirmed ticket could not be loaded for this account.",
+                503,
+            )
+        event = db.session.get(Event, first.event_id)
+        group_rows = EventRegistration.query.filter_by(
+            booked_by_user_id=current_user.id,
+            group_booking_id=purchase_reference,
+            status="confirmed",
+            payment_status="paid",
+        ).order_by(EventRegistration.group_index.asc()).all()
+        group_display = []
+        for row in group_rows:
+            item = EventService._registration_to_dict(row)
+            item["qr_code"] = EventService._generate_qr_code(row.qr_token, row.registration_ref)
+            group_display.append(item)
+        first_display = next(
+            (item for item in group_display if item.get("registration_ref") == first_ref),
+            EventService._registration_to_dict(first),
+        )
+        session["last_registration"] = {
+            "registration": first_display,
+            "qr_code": first_display.get("qr_code"),
+            "event": EventService.get_event(event.slug) if event else {},
+            "group_registrations": group_display if len(group_display) > 1 else None,
+            "errors": [],
+        }
+        flash("Wallet confirmed full payment. Your Event ticket is now issued.", "success")
+        return redirect(url_for("events.registration_confirmation", reg_ref=first_ref))
+    except EventMarketplaceCheckoutError as exc:
+        flash(exc.message, "warning" if exc.status_code < 500 else "danger")
+        return redirect("/events")
+    except Exception:
+        db.session.rollback()
+        logger.exception("Events Wallet payment return could not confirm purchase %s", purchase_reference)
+        flash("Wallet payment could not be matched to an Event ticket. Do not pay again; refresh your ticket history or contact support.", "danger")
+        return redirect("/events")
+
+
+@events_bp.route("/wallet/cancel/<string:purchase_reference>")
+@login_required
+@require_fresh_user
+def marketplace_payment_cancel(purchase_reference):
+    """Return from Wallet without creating or confirming a paid ticket."""
+    from app.events.models import EventRegistration
+
+    pending = EventRegistration.query.filter_by(
+        booked_by_user_id=current_user.id,
+        group_booking_id=purchase_reference,
+    ).first()
+    if pending is not None:
+        flash("Payment was not completed. No Event ticket or entry QR has been issued.", "info")
+        event = Event.query.filter_by(id=pending.event_id).first()
+        if event:
+            return redirect(url_for("events.landing", identifier=event.slug))
+    else:
+        flash("This Event purchase could not be found for your account.", "warning")
+    return redirect("/events")
 
 
 @events_bp.route("/registration-confirmation/<reg_ref>")
