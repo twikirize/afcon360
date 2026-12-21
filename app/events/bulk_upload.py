@@ -4,9 +4,11 @@ Bulk event registration via Excel/CSV upload.
 Two supported upload modes:
   - external_group       -> public authenticated user / organisation
                             registering attendees on their behalf.
-                            Paid events require immediate payment.
+                            Paid batches create one Wallet marketplace invoice
+                            and remain pending until fully reconciled.
   - coordinator_managed  -> authorized event organizer/coordinator.
-                            May create hosted/comped/invoice registrations.
+                            Hosted/invoice paid batches use Wallet; comped
+                            batches are explicit zero-payment entitlements.
 
 Only the official downloaded template is accepted.
 """
