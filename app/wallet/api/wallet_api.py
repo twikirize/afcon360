@@ -203,9 +203,10 @@ def record_external_cash_receipt():
             receipt_number=data.get("receipt_number"),
             authorize_collector=authorizer,
         )
-        return jsonify({"success": True, "data": result}), (
-            200 if result.get("already_processed") else 201
-        )
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Pragma"] = "no-cache"
+        return response, 200 if result.get("already_processed") else 201
     except MarketplaceInvoiceError as exc:
         db.session.rollback()
         status_by_code = {
