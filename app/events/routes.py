@@ -775,6 +775,23 @@ def register(identifier):
             elif 'ticket_type_id' in data and (not data['ticket_type_id'] or not event_model.ticket_types):
                 data['ticket_type_id'] = None
 
+        # A single active ticket tier is unambiguous and can be resolved
+        # server-side for older clients. Multiple tiers require an explicit
+        # selection; never let a missing tier fall through to the free path.
+        if not data.get("ticket_type_id"):
+            active_tiers = TicketType.query.filter_by(
+                event_id=event_model.id,
+                is_active=True,
+            ).order_by(TicketType.id.asc()).all()
+            if len(active_tiers) == 1:
+                data["ticket_type_id"] = int(active_tiers[0].id)
+            elif len(active_tiers) > 1:
+                return jsonify({
+                    "success": False,
+                    "code": "ticket_selection_required",
+                    "error": "Select a ticket type before registering.",
+                }), 400
+
         gate_error = EventService._registration_gate_error(
             event_model, data.get('ticket_type_id')
         )
