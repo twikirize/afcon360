@@ -515,6 +515,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setBusy(true);
     setError(null);
     setNotice(null);
+    let paidPurchaseStorageKey: string | null = null;
     try {
       if (Number(groupTicket.price) > 0) {
         const storageKey = await paidGroupPurchaseRequestStoreKey(
@@ -524,6 +525,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           attendees,
           !isThirdPartyOnly
         );
+        paidPurchaseStorageKey = storageKey;
         const savedRequestKey = await SecureStore.getItemAsync(storageKey);
         const requestKey = savedRequestKey || Crypto.randomUUID();
         if (!savedRequestKey) {
@@ -582,6 +584,17 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupBookingId(null);
       await loadRegistrations();
     } catch (e) {
+      const errorCode = e && typeof e === "object" && "code" in e
+        ? String((e as { code?: unknown }).code ?? "")
+        : "";
+      if (errorCode === "purchase_closed" && paidPurchaseStorageKey) {
+        try {
+          await SecureStore.deleteItemAsync(paidPurchaseStorageKey);
+        } catch {
+          // Keep the existing key rather than risk creating duplicate
+          // invoices when secure storage cannot rotate the closed request.
+        }
+      }
       if (activeOwnerRef.current === ownerPublicId) {
         setError(serviceErrorMessage(e, "group registration"));
       }
@@ -604,12 +617,14 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setBusy(true);
       setError(null);
       setNotice(null);
+      let paidPurchaseStorageKey: string | null = null;
       try {
         const storageKey = await paidPurchaseRequestStoreKey(
           ownerPublicId,
           selectedEvent.public_id,
           ticket.name
         );
+        paidPurchaseStorageKey = storageKey;
         const savedKey = await SecureStore.getItemAsync(storageKey);
         const requestKey = savedKey || Crypto.randomUUID();
         if (!savedKey) await SecureStore.setItemAsync(storageKey, requestKey);
@@ -626,6 +641,16 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         setPendingPaidPurchaseOwner(ownerPublicId);
         setPendingPaidPurchaseStorageKey(storageKey);
       } catch (e) {
+        const errorCode = e && typeof e === "object" && "code" in e
+          ? String((e as { code?: unknown }).code ?? "")
+          : "";
+        if (errorCode === "purchase_closed" && paidPurchaseStorageKey) {
+          try {
+            await SecureStore.deleteItemAsync(paidPurchaseStorageKey);
+          } catch {
+            // Retain the previous key if secure storage cannot safely rotate it.
+          }
+        }
         if (activeOwnerRef.current === ownerPublicId) {
           setError(serviceErrorMessage(e, "Wallet invoice creation"));
         }
