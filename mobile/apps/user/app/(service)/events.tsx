@@ -676,16 +676,14 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     try {
       const purchase = await eventClient.getPaidTicketPurchase(ticket.purchase_reference);
       if (activeOwnerRef.current !== ownerPublicId) return;
-      const storageKey = await paidPurchaseRequestStoreKey(
-        ownerPublicId,
-        String(ticket.event.public_id ?? ""),
-        ticket.ticket_type
-      );
       setPendingPaidPurchase(purchase);
       setPendingPaidTicketName(ticket.ticket_type);
       setPendingPaidEventName(ticket.event.name ?? "Event");
       setPendingPaidPurchaseOwner(ownerPublicId);
-      setPendingPaidPurchaseStorageKey(storageKey);
+      // A purchase resumed from history already has an Events invoice
+      // reference. Its original create-request key is not needed to pay or
+      // confirm it again.
+      setPendingPaidPurchaseStorageKey(null);
     } catch (e) {
       if (activeOwnerRef.current === ownerPublicId) {
         setError(serviceErrorMessage(e, "Wallet invoice recovery"));
@@ -1145,12 +1143,9 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
               pendingPaidPurchase.wallet_invoice_id
             );
             if (activeOwnerRef.current !== ownerPublicId) return;
-            const storageKey = pendingPaidPurchaseStorageKey || await paidPurchaseRequestStoreKey(
-              ownerPublicId,
-              pendingPaidPurchase.event_public_id,
-              pendingPaidTicketName ?? "Event ticket"
-            );
-            await SecureStore.deleteItemAsync(storageKey);
+            if (pendingPaidPurchaseStorageKey) {
+              await SecureStore.deleteItemAsync(pendingPaidPurchaseStorageKey);
+            }
             setPendingPaidPurchaseStorageKey(null);
             setNotice(
               result.already_processed
