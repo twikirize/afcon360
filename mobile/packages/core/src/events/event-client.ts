@@ -120,6 +120,7 @@ export type NativeEventPaidPurchase = {
   amount: string;
   currency: string;
   payment_status: string;
+  booker_already_registered: boolean;
   status: "pending_payment";
   payment_owner: "wallet";
   wallet_invoice_endpoint: string;
