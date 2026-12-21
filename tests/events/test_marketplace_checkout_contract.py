@@ -385,3 +385,34 @@ def test_pending_registration_reaper_excludes_wallet_purchase_records_from_capac
     assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in reaper
     assert "after_purchase_reference" in reaper
     assert "wallet_continuation_queued" in reaper
+
+
+def test_wallet_backed_event_reaper_excludes_evp_rows_from_legacy_capacity_expiry():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "tasks.py").read_text()
+    start = source.index("def expire_pending_registrations(")
+    end = source.index("def process_waitlist_auto_conversion(", start)
+    reaper = source[start:end]
+    assert 'EventRegistration.group_booking_id.like("EVP-%")' in reaper
+    assert "EventRegistration.group_booking_id.is_(None)" in reaper
+    assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in reaper
+    assert "wallet_purchase_results" in reaper
+    assert reaper.index("group_booking_id.like(\"EVP-%\")") < reaper.index(
+        "EventMarketplaceCheckoutService.expire_stale_purchase("
+    )
+
+
+def test_wallet_event_expiry_cancels_invoice_before_expiring_registration_rows():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
+    start = source.index("def expire_stale_purchase")
+    end = source.index("def get_paid_purchase", start)
+    method = source[start:end]
+    assert 'if status == "paid":' in method
+    assert "cls.confirm_paid_purchase(" in method
+    assert "MarketplaceInvoiceService.cancel_unpaid_invoice(" in method
+    assert 'if status != "cancelled":' in method
+    assert 'status="pending_payment"' in method
+    assert 'payment_status="pending"' in method
+    assert 'row.status = EventRegistration.STATUS_EXPIRED' in method
+    assert "release_capacity(" not in method
