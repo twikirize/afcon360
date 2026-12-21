@@ -57,7 +57,7 @@ export function MarketplaceInvoiceCheckout({
     setError(null);
     try {
       const invoiceResult = await walletClient.getMarketplaceInvoice(invoiceId);
-      const terminalStatus = ["cancelled", "failed", "refunded", "partially_refunded"].includes(
+      const terminalStatus = ["cancelled", "failed", "refunded", "partially_refunded", "refund_pending"].includes(
         String(invoiceResult.status).toLowerCase()
       );
       const fullyPaid = (
@@ -95,7 +95,7 @@ export function MarketplaceInvoiceCheckout({
     Number(invoice.outstanding_amount) <= 0
   );
   const isClosed = Boolean(
-    invoice && ["cancelled", "failed", "refunded", "partially_refunded"].includes(
+    invoice && ["cancelled", "failed", "refunded", "partially_refunded", "refund_pending"].includes(
       String(invoice.status).toLowerCase()
     )
   );
