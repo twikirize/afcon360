@@ -267,6 +267,14 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
     from app.kyc import native_api
     from app.kyc.models import KycRecord
     from app.kyc.reupload import make_reupload_token, set_individual_reupload_request
+    from app.kyc.services import KycService
+
+    invalidated_users = []
+    monkeypatch.setattr(
+        KycService,
+        "invalidate_user_kyc_cache",
+        staticmethod(lambda user_id: invalidated_users.append(user_id)),
+    )
 
     user = SimpleNamespace(id=101, public_id="user-public-101")
     record = _record(
@@ -365,6 +373,7 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
     assert response.get_json()["data"]["status"] == "pending"
     assert response.get_json()["data"]["documents"]["document"]["available"] is True
     assert record.compliance_notes is None
+    assert invalidated_users == [user.id]
 
 
 
