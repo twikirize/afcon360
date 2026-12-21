@@ -97,7 +97,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingPaidPurchase, setPendingPaidPurchase] = useState<NativeEventPaidPurchase | null>(null);
-  const [pendingPaidTicket, setPendingPaidTicket] = useState<NativeEventTicketType | null>(null);
+  const [pendingPaidTicketName, setPendingPaidTicketName] = useState<string | null>(null);
+  const [pendingPaidEventName, setPendingPaidEventName] = useState<string | null>(null);
   const [pendingPaidPurchaseOwner, setPendingPaidPurchaseOwner] = useState<string | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
   const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
@@ -243,7 +244,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupBookingId(null);
       setBusy(false);
       setPendingPaidPurchase(null);
-      setPendingPaidTicket(null);
+      setPendingPaidTicketName(null);
+      setPendingPaidEventName(null);
       setPendingPaidPurchaseOwner(null);
     }
   }, [user?.public_id]);
@@ -533,7 +535,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         );
         if (activeOwnerRef.current !== ownerPublicId) return;
         setPendingPaidPurchase(purchase);
-        setPendingPaidTicket(ticket);
+        setPendingPaidTicketName(ticket.name);
+        setPendingPaidEventName(selectedEvent.name);
         setPendingPaidPurchaseOwner(ownerPublicId);
       } catch (e) {
         if (activeOwnerRef.current === ownerPublicId) {
@@ -571,6 +574,28 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         // asked to repeat a registration that already exists.
         await loadRegistrations();
         setError(serviceErrorMessage(e, "Events"));
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerPublicId) setBusy(false);
+    }
+  };
+
+  const resumeWalletPurchase = async (ticket: NativeEventRegistration) => {
+    if (!ticket.purchase_reference || !user?.public_id || isOffline || !registrationsLive) return;
+    const ownerPublicId = user.public_id;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const purchase = await eventClient.getPaidTicketPurchase(ticket.purchase_reference);
+      if (activeOwnerRef.current !== ownerPublicId) return;
+      setPendingPaidPurchase(purchase);
+      setPendingPaidTicketName(ticket.ticket_type);
+      setPendingPaidEventName(ticket.event.name ?? "Event");
+      setPendingPaidPurchaseOwner(ownerPublicId);
+    } catch (e) {
+      if (activeOwnerRef.current === ownerPublicId) {
+        setError(serviceErrorMessage(e, "Wallet invoice recovery"));
       }
     } finally {
       if (activeOwnerRef.current === ownerPublicId) setBusy(false);
@@ -633,6 +658,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             </Text>
           ) : null}
           <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
+          {ticket.status === "pending_payment" && ticket.payment_status === "pending" && ticket.purchase_reference ? (
+            <ActionButton
+              label={busy ? "Loading Wallet invoice…" : "Continue Wallet payment"}
+              disabled={busy || !registrationsLive || isOffline}
+              onPress={() => void resumeWalletPurchase(ticket)}
+            />
+          ) : null}
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
             <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
@@ -1001,14 +1033,14 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         </Panel>
       ) : null}
 
-      {pendingPaidPurchase && selectedEvent && user?.public_id &&
+      {pendingPaidPurchase && user?.public_id &&
         pendingPaidPurchaseOwner === user.public_id ? (
         <MarketplaceInvoiceCheckout
           key={pendingPaidPurchase.wallet_invoice_id}
           invoiceId={pendingPaidPurchase.wallet_invoice_id}
           purchaseReference={pendingPaidPurchase.purchase_reference}
-          eventName={selectedEvent.name}
-          ticketName={pendingPaidTicket?.name ?? "Event ticket"}
+          eventName={pendingPaidEventName ?? "Event"}
+          ticketName={pendingPaidTicketName ?? "Event ticket"}
           onConfirmed={async () => {
             const ownerPublicId = pendingPaidPurchaseOwner;
             if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
@@ -1028,7 +1060,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           }}
           onClose={() => {
             setPendingPaidPurchase(null);
-            setPendingPaidTicket(null);
+            setPendingPaidTicketName(null);
+            setPendingPaidEventName(null);
             setPendingPaidPurchaseOwner(null);
           }}
         />
