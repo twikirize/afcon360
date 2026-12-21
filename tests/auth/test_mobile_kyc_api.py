@@ -296,8 +296,6 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
         def first(self):
             return record
 
-    monkeypatch.setattr(KycRecord, "query", RecordQuery(), raising=False)
-
     replacement_media = _media(
         user,
         "media-replacement-313",
@@ -329,6 +327,7 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
     )
 
     with client.application.app_context():
+        monkeypatch.setattr(KycRecord, "query", RecordQuery(), raising=False)
         token = make_reupload_token(
             kind="individual",
             entity_id=record.id,
