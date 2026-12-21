@@ -206,3 +206,15 @@ def test_unpaid_wallet_invoice_cannot_resume_after_event_registration_closes():
     assert "EventService._registration_gate_error(event, ticket.id)" in resume
     assert '"purchase_closed"' in resume
     assert "This unpaid invoice cannot be resumed." in resume
+
+
+def test_pwa_register_resolves_one_ticket_server_side_and_rejects_ambiguous_tiers():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "routes.py").read_text()
+    single_tier = source.index('if len(active_tiers) == 1:')
+    multiple_tiers = source.index('elif len(active_tiers) > 1:', single_tier)
+    selection_required = source.index('"ticket_selection_required"', multiple_tiers)
+    paid_classification = source.index("selected_ticket_is_paid = bool(", selection_required)
+    assert single_tier < multiple_tiers < selection_required < paid_classification
+    assert 'data["ticket_type_id"] = int(active_tiers[0].id)' in source
+    assert "Select a ticket type before registering." in source
