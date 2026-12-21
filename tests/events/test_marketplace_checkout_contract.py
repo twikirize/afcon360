@@ -136,3 +136,60 @@ def test_native_purchase_response_includes_only_the_confirmed_booker_identity():
     assert '"is_booker": bool(' in source
     assert "registration.booked_by_user_id" in source
     assert "registration.user_id" in source
+
+
+def test_pwa_pending_ticket_resume_redirects_to_the_same_wallet_invoice(
+    authenticated_client, monkeypatch
+):
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    captured = {}
+
+    def get_purchase(owner, reference):
+        captured["owner_id"] = owner.id
+        captured["reference"] = reference
+        return {
+            "purchase_reference": reference,
+            "wallet_invoice_id": "00000000-0000-4000-8000-000000000289",
+        }
+
+    monkeypatch.setattr(
+        EventMarketplaceCheckoutService,
+        "get_paid_purchase",
+        staticmethod(get_purchase),
+    )
+    response = authenticated_client.get(
+        "/events/wallet/resume/EVP-PWA-RECOVERY-289",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/wallet/marketplace/invoices/00000000-0000-4000-8000-000000000289/checkout"
+    )
+    assert captured["reference"] == "EVP-PWA-RECOVERY-289"
+
+
+def test_pwa_attendee_dashboard_lists_payer_owned_guest_invoices_for_recovery():
+    root = Path(__file__).resolve().parents[2]
+    service = (root / "app" / "events" / "services.py").read_text()
+    route = (root / "app" / "events" / "routes.py").read_text()
+    template = (root / "templates" / "events" / "attendee" / "my_registrations.html").read_text()
+
+    assert "Registration.user_id == int(user_id)" in service
+    assert "Registration.booked_by_user_id == int(user_id)" in service
+    assert 'reg_dict["is_purchase_owner"] = bool(' in service
+    assert 'reg_dict["purchase_reference"] =' in service
+    assert 'def marketplace_payment_resume(purchase_reference):' in route
+    assert 'url_for("wallet.marketplace_invoice_checkout"' in route
+    assert "reg.status == 'pending_payment'" in template
+    assert "reg.is_purchase_owner" in template
+    assert "events.marketplace_payment_resume" in template
+    assert "View QR Code" in template
+
+
+def test_pwa_dashboard_does_not_offer_resume_or_qr_for_unowned_pending_registrations():
+    root = Path(__file__).resolve().parents[2]
+    template = (root / "templates" / "events" / "attendee" / "my_registrations.html").read_text()
+    assert "reg.purchase_reference and reg.is_purchase_owner" in template
+    assert "reg.status in ['confirmed', 'checked_in', 'attended'] and reg.payment_status in ['free', 'paid']" in template
