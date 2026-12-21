@@ -76,6 +76,13 @@ def _safe_masked_id_number(record):
     return "*" * len(value)
 
 
+def _user_visible_rejection_reason(record):
+    if _record_status(record) != "rejected":
+        return None
+    reason = str(getattr(record, "rejection_reason", None) or "").strip()
+    return reason[:500] or None
+
+
 def _record_media_scope(record):
     scope = getattr(record, "scope", None)
     if not isinstance(scope, dict):
@@ -260,14 +267,19 @@ def _serialize_record(record, user, media_items):
             else None
         ),
         "expiry_date": _iso(getattr(record, "expiry_date", None)),
+        "rejection_reason": _user_visible_rejection_reason(record),
         "documents": documents,
     }
 
 
-def _accepted_document_types():
+def _kyc_settings():
     from app.kyc_config_schema import get_kyc_settings
 
-    settings = get_kyc_settings() or {}
+    return get_kyc_settings() or {}
+
+
+def _accepted_document_types():
+    settings = _kyc_settings()
     accepted = settings.get(
         "kyc_accepted_id_types",
         ["national_id", "passport", "driver_license", "voter_card"],
@@ -279,6 +291,10 @@ def _accepted_document_types():
         for value in accepted
         if isinstance(value, str) and value.strip()
     }
+
+
+def _selfie_required():
+    return bool(_kyc_settings().get("kyc_require_selfie", True))
 
 
 def _canonical_id_number(user, id_type):
@@ -495,7 +511,7 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
                     "Upload a clear image or PDF of your identity document.",
                     400,
                 )
-            if id_type in _IDENTITY_DOCUMENT_TYPES and (
+            if id_type in _IDENTITY_DOCUMENT_TYPES and _selfie_required() and (
                 selfie_file is None or not (selfie_file.filename or "").strip()
             ):
                 return error_response(
