@@ -401,7 +401,27 @@ class EventMarketplaceCheckoutService:
         if not reference:
             raise EventMarketplaceCheckoutError("purchase_reference_required", "A purchase reference is required.", 400)
         try:
-            invoice = MarketplaceInvoiceService.find_invoice("events", reference, for_update=True)
+            # Keep database lock ordering consistent with invoice creation:
+            # Event row first, then Wallet invoice, then Event registrations.
+            invoice_preview = MarketplaceInvoiceService.find_invoice(
+                "events", reference, for_update=False
+            )
+            if invoice_preview is None or int(invoice_preview.payer_user_id) != int(user.id):
+                raise EventMarketplaceCheckoutError("purchase_not_found", "This Event purchase is not available to this account.", 404)
+            preview_metadata = (
+                invoice_preview.invoice_metadata
+                if isinstance(invoice_preview.invoice_metadata, dict)
+                else {}
+            )
+            event_lock_id = preview_metadata.get("event_id")
+            if event_lock_id:
+                db.session.query(Event).filter_by(
+                    id=int(event_lock_id)
+                ).with_for_update().first()
+
+            invoice = MarketplaceInvoiceService.find_invoice(
+                "events", reference, for_update=True
+            )
             if invoice is None or int(invoice.payer_user_id) != int(user.id):
                 raise EventMarketplaceCheckoutError("purchase_not_found", "This Event purchase is not available to this account.", 404)
             if invoice_id is not None and str(invoice.id) != str(invoice_id):
