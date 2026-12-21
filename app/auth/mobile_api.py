@@ -3110,6 +3110,30 @@ def mobile_event_purchase_ticket(event_public_id):
         return _error("event_purchase_unavailable", "AFCON360 could not create this ticket invoice. No payment was attempted.", 503)
 
 
+@mobile_api_bp.get("/events/purchases/<string:purchase_reference>")
+@limiter.limit("30 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_paid_purchase(purchase_reference):
+    """Reload the payer's existing Wallet invoice for an unfinished ticket purchase."""
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
+    )
+
+    try:
+        result = EventMarketplaceCheckoutService.get_paid_purchase(
+            _native_events_user(),
+            purchase_reference,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except EventMarketplaceCheckoutError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native Event purchase recovery failed")
+        return _error("purchase_unavailable", "This Event purchase could not be reloaded.", 503)
+
+
 @mobile_api_bp.post("/events/purchases/<string:purchase_reference>/confirm")
 @limiter.limit("10 per minute", key_func=get_remote_address)
 @_bearer_required("user")
