@@ -377,29 +377,37 @@ def test_stale_paid_event_purchase_is_sent_to_normal_entitlement_confirmation(mo
 def test_pending_registration_reaper_excludes_wallet_purchase_records_from_capacity_release():
     root = Path(__file__).resolve().parents[2]
     source = (root / "app" / "events" / "tasks.py").read_text()
-    start = source.index("def expire_pending_registrations(")
-    end = source.index("def process_waitlist_auto_conversion", start)
-    reaper = source[start:end]
-    assert 'EventRegistration.group_booking_id.like("EVP-%")' in reaper
-    assert '~EventRegistration.group_booking_id.like("EVP-%")' in reaper
-    assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in reaper
-    assert "after_purchase_reference" in reaper
-    assert "wallet_continuation_queued" in reaper
+    legacy_start = source.index("def expire_pending_registrations(")
+    legacy_end = source.index("def process_waitlist_auto_conversion", legacy_start)
+    legacy_reaper = source[legacy_start:legacy_end]
+
+    assert "EventRegistration.group_booking_id.is_(None)" in legacy_reaper
+    assert '~EventRegistration.group_booking_id.like("EVP-%")' in legacy_reaper
+    assert "EventMarketplaceCheckoutService.expire_stale_purchase(" not in legacy_reaper
+    assert "capacity_released" in legacy_reaper
+
+    wallet_start = source.index("def expire_stale_wallet_ticket_purchases(")
+    wallet_reaper = source[wallet_start:]
+    assert 'EventRegistration.group_booking_id.like("EVP-%")' in wallet_reaper
+    assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in wallet_reaper
+    assert "after_purchase_reference" in wallet_reaper
+    assert "continuation_queued" in wallet_reaper
+
+    celery = (root / "app" / "celery_app.py").read_text(encoding="utf-8-sig")
+    assert '"task": "events.expire_stale_wallet_ticket_purchases"' in celery
 
 
-def test_wallet_backed_event_reaper_excludes_evp_rows_from_legacy_capacity_expiry():
+def test_wallet_backed_event_reaper_pages_only_wallet_owned_invoice_references():
     root = Path(__file__).resolve().parents[2]
     source = (root / "app" / "events" / "tasks.py").read_text()
-    start = source.index("def expire_pending_registrations(")
-    end = source.index("def process_waitlist_auto_conversion(", start)
-    reaper = source[start:end]
+    start = source.index("def expire_stale_wallet_ticket_purchases(")
+    reaper = source[start:]
+    assert "EventRegistration.payment_status == EventRegistration.PAYMENT_PENDING" in reaper
+    assert "EventRegistration.status == EventRegistration.STATUS_PENDING_PAYMENT" in reaper
     assert 'EventRegistration.group_booking_id.like("EVP-%")' in reaper
-    assert "EventRegistration.group_booking_id.is_(None)" in reaper
+    assert "EventRegistration.group_booking_id > cursor" in reaper
+    assert "MarketplaceInvoiceService" not in reaper
     assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in reaper
-    assert "wallet_purchase_results" in reaper
-    assert reaper.index("group_booking_id.like(\"EVP-%\")") < reaper.index(
-        "EventMarketplaceCheckoutService.expire_stale_purchase("
-    )
 
 
 def test_wallet_event_expiry_cancels_invoice_before_expiring_registration_rows():
