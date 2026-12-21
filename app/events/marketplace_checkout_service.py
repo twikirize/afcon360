@@ -428,8 +428,23 @@ class EventMarketplaceCheckoutService:
                     "This Wallet invoice is no longer payable.",
                     409,
                 )
+            invoice_status = str(invoice.status or "").strip().lower()
+            if invoice_status in {
+                "cancelled",
+                "failed",
+                "refunded",
+                "partially_refunded",
+                "refund_pending",
+                "partially_paid",
+                "cash_received",
+            }:
+                raise EventMarketplaceCheckoutError(
+                    "purchase_closed",
+                    "This Wallet invoice is closed or requires reconciliation. It cannot be paid again.",
+                    409,
+                )
             metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
-            if str(invoice.status or "").lower() != "paid":
+            if invoice_status != "paid":
                 from app.events.models import Event, TicketType
                 from app.events.services import EventService
 
