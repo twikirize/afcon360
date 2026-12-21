@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
+import * as SecureStore from "expo-secure-store";
 import type {
   WalletMarketplaceInvoice,
   WalletMarketplaceMethod,
@@ -14,6 +15,7 @@ import {
 import { walletClient } from "../../services/api";
 import { WalletPin } from "./WalletPin";
 import { WalletButton, WalletField } from "./WalletUI";
+import { newIdempotencyKey } from "./types";
 
 type Props = {
   invoiceId: string;
@@ -45,21 +47,22 @@ export function MarketplaceInvoiceCheckout({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-
-  const requestKey = useMemo(
-    () => `event-invoice-${invoiceId}`.slice(0, 120),
-    [invoiceId]
-  );
+  const [requestKey, setRequestKey] = useState<string | null>(null);
+  const requestKeyStoreKey = `afcon360.user.events.wallet-attempt.${invoiceId}`;
 
   const loadCheckout = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [invoiceResult, methodsResult, pinResult] = await Promise.all([
+      const [invoiceResult, methodsResult, pinResult, savedAttemptKey] = await Promise.all([
         walletClient.getMarketplaceInvoice(invoiceId),
         walletClient.getMarketplaceInvoiceMethods(invoiceId),
         walletClient.getPinStatus(),
+        SecureStore.getItemAsync(requestKeyStoreKey),
       ]);
+      const activeAttemptKey = savedAttemptKey || `event-invoice-${invoiceId}`.slice(0, 120);
+      await SecureStore.setItemAsync(requestKeyStoreKey, activeAttemptKey);
+      setRequestKey(activeAttemptKey);
       setInvoice(invoiceResult);
       setMethods(methodsResult.methods ?? []);
       setPinStatus(pinResult);
@@ -101,8 +104,14 @@ export function MarketplaceInvoiceCheckout({
     }
   }, [isFullyPaid, confirmed, busy, onConfirmed]);
 
+  const rotateAttemptKey = useCallback(async () => {
+    const nextKey = newIdempotencyKey();
+    await SecureStore.setItemAsync(requestKeyStoreKey, nextKey);
+    setRequestKey(nextKey);
+  }, [requestKeyStoreKey]);
+
   const pay = useCallback(async () => {
-    if (!walletMethod || !pinStatus?.pin_set || pinStatus.locked || !paymentPin.trim()) return;
+    if (!walletMethod || !pinStatus?.pin_set || pinStatus.locked || !paymentPin.trim() || !requestKey) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -127,13 +136,30 @@ export function MarketplaceInvoiceCheckout({
         );
       }
     } catch (e) {
+      const code = e && typeof e === "object" && "code" in e
+        ? String((e as { code?: unknown }).code ?? "")
+        : "";
       setError(
         e instanceof Error
           ? e.message
           : "Wallet could not confirm this payment. Refresh the invoice before trying again."
       );
-      // Keep the same invoice and request key. Never create a second Events
-      // purchase because a Wallet response was ambiguous.
+      // A definitive rejected attempt is terminal in Wallet. Rotate only for
+      // these known errors; retain the same key for uncertain network outcomes.
+      if ([
+        "transaction_pin_invalid",
+        "insufficient_funds",
+        "wallet_account_missing",
+        "wallet_account_unavailable",
+        "attempt_not_retriable",
+      ].includes(code)) {
+        try {
+          await rotateAttemptKey();
+        } catch {
+          setError("Wallet rejected the previous attempt. Secure storage could not prepare a new request key, so payment remains disabled until the app can safely save it.");
+          setRequestKey(null);
+        }
+      }
       try {
         const latest = await walletClient.getMarketplaceInvoice(invoiceId);
         setInvoice(latest);
@@ -147,7 +173,7 @@ export function MarketplaceInvoiceCheckout({
       setPaymentPin("");
       setBusy(false);
     }
-  }, [walletMethod, pinStatus, paymentPin, invoiceId, requestKey, onConfirmed]);
+  }, [walletMethod, pinStatus, paymentPin, invoiceId, requestKey, onConfirmed, rotateAttemptKey]);
 
   const updatePin = useCallback(async () => {
     if (!newPin.trim() || newPin !== confirmPin) {
@@ -264,7 +290,7 @@ export function MarketplaceInvoiceCheckout({
               <WalletButton
                 label={busy ? "Authorizing Wallet payment…" : `Pay ${invoice.outstanding_amount} ${invoice.currency}`}
                 onPress={() => void pay()}
-                disabled={busy || !paymentPin.trim()}
+                disabled={busy || !paymentPin.trim() || !requestKey}
               />
               <WalletButton label="Refresh invoice" onPress={() => void loadCheckout()} secondary disabled={busy} />
             </View>
