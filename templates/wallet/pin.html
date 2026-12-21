@@ -1,0 +1,58 @@
+{% extends "wallet/base_wallet.html" %}
+
+{% block title %}Transaction PIN — AFCON360{% endblock %}
+{% block topbar_title %}Transaction PIN{% endblock %}
+
+{% block content %}
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">{{ "Change transaction PIN" if has_pin else "Set transaction PIN" }}</h1>
+    <p class="page-subheading">Your PIN is checked by Wallet when you authorize a payment. It is never shared with Events or other marketplace services.</p>
+  </div>
+</div>
+
+<div class="panel" style="max-width: 620px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-lock panel-title-icon green"></i> Wallet security</div>
+  </div>
+  <div class="panel-body" style="padding: 24px;">
+    <form method="POST" action="{{ url_for('wallet.set_pin') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if next_url %}
+        <input type="hidden" name="next" value="{{ next_url }}">
+      {% endif %}
+      {% if has_pin %}
+        <div class="form-group">
+          <label class="form-label" for="current_pin">Current transaction PIN</label>
+          <input class="form-control" id="current_pin" name="current_pin" type="password"
+                 inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6"
+                 autocomplete="current-password" required>
+        </div>
+      {% else %}
+        <div class="form-group">
+          <label class="form-label" for="password">Account password</label>
+          <input class="form-control" id="password" name="password" type="password"
+                 autocomplete="current-password" required>
+          <small class="form-help">Confirm your account password before setting your first transaction PIN.</small>
+        </div>
+      {% endif %}
+      <div class="form-group">
+        <label class="form-label" for="pin">New transaction PIN</label>
+        <input class="form-control" id="pin" name="pin" type="password"
+               inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6"
+               autocomplete="new-password" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="confirm_pin">Confirm new PIN</label>
+        <input class="form-control" id="confirm_pin" name="confirm_pin" type="password"
+               inputmode="numeric" pattern="[0-9]{4,6}" minlength="4" maxlength="6"
+               autocomplete="new-password" required>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary" type="submit">Save transaction PIN</button>
+        <a class="btn btn-secondary" href="{{ next_url or url_for('wallet.wallet_settings') }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
