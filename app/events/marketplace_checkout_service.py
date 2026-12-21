@@ -59,32 +59,76 @@ class EventMarketplaceCheckoutService:
 
     @staticmethod
     def _available_paid_ticket_capacity(ticket, event_id):
-        """Return sellable capacity after existing paid-invoice soft reservations.
+        """Return sellable tier/event capacity after pending paid invoice demand.
 
-        Wallet checkout can remain open while a payer sets up a PIN, so an
-        unpaid Event invoice must not decrement canonical inventory. Its
-        pending Event rows still count as soft demand to prevent creating an
-        unbounded number of invoices for the same final seats.
+        An unpaid Wallet invoice does not decrement canonical inventory. Its
+        pending Event rows count as soft demand against both its ticket tier
+        and any Event-wide max_capacity shared by multiple tiers.
         """
-        from app.events.models import EventRegistration
+        from app.events.models import Event, EventRegistration
 
-        capacity = int(ticket.capacity or 0)
-        if capacity <= 0:
-            return None  # unlimited ticket tier
+        ticket_capacity = int(ticket.capacity or 0)
+        event = db.session.get(Event, int(event_id))
+        if event is None:
+            raise EventMarketplaceCheckoutError(
+                "event_not_found",
+                "This Event is no longer available.",
+                404,
+            )
 
-        if ticket.available_seats is None:
-            ticket._sync_available_seats()
-            return max(0, int(ticket.available_seats or 0))
-
-        pending_count = (
+        pending_tier = (
             EventRegistration.query.filter_by(
                 event_id=int(event_id),
                 ticket_type_id=int(ticket.id),
                 status=EventRegistration.STATUS_PENDING_PAYMENT,
                 payment_status=EventRegistration.PAYMENT_PENDING,
             ).count()
-        )
-        return max(0, int(ticket.available_seats or 0) - int(pending_count or 0))
+        ) if ticket_capacity > 0 and ticket.available_seats is not None else 0
+
+        if ticket_capacity > 0:
+            if ticket.available_seats is None:
+                # _sync_available_seats counts all non-cancelled/non-expired
+                # Event rows, including pending invoice rows, so do not
+                # subtract pending_tier a second time in this branch.
+                ticket._sync_available_seats()
+                tier_remaining = max(0, int(ticket.available_seats or 0))
+            else:
+                tier_remaining = max(
+                    0,
+                    int(ticket.available_seats or 0) - int(pending_tier or 0),
+                )
+        else:
+            tier_remaining = None  # unlimited ticket tier
+
+        event_capacity = int(event.max_capacity or 0)
+        if event_capacity > 0:
+            confirmed_event = (
+                EventRegistration.query.filter_by(event_id=int(event_id))
+                .filter(
+                    EventRegistration.status.in_(("confirmed", "checked_in"))
+                )
+                .count()
+            )
+            pending_event = (
+                EventRegistration.query.filter_by(
+                    event_id=int(event_id),
+                    status=EventRegistration.STATUS_PENDING_PAYMENT,
+                    payment_status=EventRegistration.PAYMENT_PENDING,
+                ).count()
+            )
+            event_remaining = max(
+                0,
+                event_capacity - int(confirmed_event or 0) - int(pending_event or 0),
+            )
+        else:
+            event_remaining = None
+
+        finite_limits = [
+            value
+            for value in (tier_remaining, event_remaining)
+            if value is not None
+        ]
+        return min(finite_limits) if finite_limits else None
 
     @staticmethod
     def _normalize(user, guests, include_booker, max_attendees=25):
