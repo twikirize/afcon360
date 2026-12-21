@@ -12,6 +12,7 @@ on:
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
       - "static/js/mobile-handoff.js"
+      - "tests/js/mobile-handoff.test.mjs"
       - "tests/auth/test_mobile_web_handoff.py"
       - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
@@ -84,6 +85,7 @@ on:
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
       - "static/js/mobile-handoff.js"
+      - "tests/js/mobile-handoff.test.mjs"
       - "tests/auth/test_mobile_web_handoff.py"
       - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
@@ -186,6 +188,11 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Set up Node.js for browser handoff regression tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -244,6 +251,9 @@ jobs:
               env.parse(path.read_text(encoding="utf-8"))
               print("JINJA_PARSE_OK", path)
           PY
+
+      - name: Test browser-side native handoff destination handling
+        run: node --test tests/js/mobile-handoff.test.mjs
 
       - name: Require one Alembic head
         run: |
