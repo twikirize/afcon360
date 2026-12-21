@@ -81,7 +81,7 @@ The driver app polls offers and active trip state. Push delivery, continuous/bac
 ## Remaining domain and release gaps
 
 - Native Wallet has merged API support for balances, history, PIN, recipient resolution, same-currency transfers and provider-verified deposits. Withdrawals remain disabled; cross-currency transfers and generic refunds are not available.
-- Native accommodation APIs remain in draft PR #45 and native event/free-ticket APIs remain in draft PR #46; until those server PRs merge and app integration passes, these screens must not be represented as release-ready live functionality. PR #46 deliberately rejects paid tickets. Tourism and account-only website pages use the native-to-browser handoff, automatically switching only the current browser session to the signed-in native User.
+- Native accommodation APIs remain in draft PR #45 and native event/free-ticket APIs remain in draft PR #46; until those server PRs merge and app integration passes, these screens must not be represented as release-ready live functionality. PR #46 deliberately rejects paid tickets. Protected account and wallet-creation pages use the native-to-browser handoff, automatically switching only the current browser session to the signed-in native User; public tourism and privacy pages remain ordinary public links.
 - Push/FCM/APNs device registration and live socket delivery are not implemented.
 - Live-like end-to-end tests and physical Android/iOS device acceptance are still required.
 - Production API deployment, signing credentials, EAS project linking, store developer accounts, privacy/legal approvals and store submissions remain external release gates.
