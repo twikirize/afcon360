@@ -4,8 +4,8 @@ on:
   push:
     branches:
       - feat/native-mobile-apps-20261104
-      - feat/events-wallet-invoice-integration-20261221
       - main
+      - feat/events-wallet-invoice-integration-20261221
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
@@ -13,16 +13,22 @@ on:
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
       - "static/js/mobile-handoff.js"
+      - "tests/js/mobile-handoff.test.mjs"
       - "tests/auth/test_mobile_web_handoff.py"
       - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
       - "app/events/marketplace_checkout_service.py"
       - "app/events/routes.py"
       - "app/events/bulk_upload.py"
+      - "app/events/attendee_accounts.py"
+      - "app/events/inventory.py"
+      - "app/events/services.py"
+      - "app/events/payment_service.py"
       - "app/events/tasks.py"
       - "app/celery_app.py"
       - "app/wallet/PAYMENT_ARCHITECTURE.md"
       - "app/wallet/WALLET_ARCHITECTURE.md"
+      - "docs/engineering/findings/2026-12-13-load-capacity-findings.md"
       - "templates/events/attendee/register.html"
       - "templates/events/attendee/my_registrations.html"
       - "tests/events/test_marketplace_checkout_contract.py"
@@ -96,7 +102,6 @@ on:
   pull_request:
     branches:
       - main
-      - fix/wallet-shared-marketplace-checkout-20261219
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
@@ -104,16 +109,22 @@ on:
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
       - "static/js/mobile-handoff.js"
+      - "tests/js/mobile-handoff.test.mjs"
       - "tests/auth/test_mobile_web_handoff.py"
       - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
       - "app/events/marketplace_checkout_service.py"
       - "app/events/routes.py"
       - "app/events/bulk_upload.py"
+      - "app/events/attendee_accounts.py"
+      - "app/events/inventory.py"
+      - "app/events/services.py"
+      - "app/events/payment_service.py"
       - "app/events/tasks.py"
       - "app/celery_app.py"
       - "app/wallet/PAYMENT_ARCHITECTURE.md"
       - "app/wallet/WALLET_ARCHITECTURE.md"
+      - "docs/engineering/findings/2026-12-13-load-capacity-findings.md"
       - "templates/events/attendee/register.html"
       - "templates/events/attendee/my_registrations.html"
       - "tests/events/test_marketplace_checkout_contract.py"
@@ -224,6 +235,11 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Set up Node.js for browser handoff regression tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -250,6 +266,10 @@ jobs:
             app/events/marketplace_checkout_service.py \
             app/events/routes.py \
             app/events/bulk_upload.py \
+            app/events/attendee_accounts.py \
+            app/events/inventory.py \
+            app/events/services.py \
+            app/events/payment_service.py \
             app/events/tasks.py \
             app/celery_app.py \
             app/accommodation/services/native_booking_service.py \
@@ -293,6 +313,9 @@ jobs:
               env.parse(path.read_text(encoding="utf-8"))
               print("JINJA_PARSE_OK", path)
           PY
+
+      - name: Test browser-side native handoff destination handling
+        run: node --test tests/js/mobile-handoff.test.mjs
 
       - name: Require one Alembic head
         run: |

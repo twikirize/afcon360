@@ -3015,11 +3015,55 @@ def mobile_event_registrations():
             limit=request.args.get("limit", 20, type=int),
             offset=request.args.get("offset", 0, type=int),
         )
-        return jsonify({"success": True, "data": result}), 200
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
     except Exception:
         db.session.rollback()
         logger.exception("Native event ticket history failed")
         return _error("event_tickets_unavailable", "Your event tickets could not be loaded.", 503)
+
+
+@mobile_api_bp.get("/events/registrations/<string:registration_reference>/access-pass")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_registration_access_pass(registration_reference):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    try:
+        result = NativeEventService.get_access_pass(
+            _native_events_user(),
+            registration_reference,
+        )
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
+    except NativeEventError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native event access-pass request failed")
+        return _error("access_pass_unavailable", "This ticket's entry pass could not be verified.", 503)
+
+
+@mobile_api_bp.post("/events/registrations/<string:registration_reference>/cancel")
+@limiter.limit("5 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_registration_cancel(registration_reference):
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    try:
+        result = NativeEventService.cancel_registration(
+            _native_events_user(),
+            registration_reference,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except NativeEventError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native event registration cancellation failed")
+        return _error("cancellation_unavailable", "This registration could not be cancelled. Check its status before trying again.", 503)
 
 
 @mobile_api_bp.get("/events/registrations/<string:registration_reference>")
@@ -3029,7 +3073,10 @@ def mobile_event_registration(registration_reference):
     from app.events.native_event_service import NativeEventError, NativeEventService
     try:
         result = NativeEventService.get_registration(_native_events_user(), registration_reference)
-        return jsonify({"success": True, "data": result}), 200
+        response = jsonify({"success": True, "data": result})
+        response.headers["Cache-Control"] = "private, no-store, max-age=0"
+        response.headers["Vary"] = "Authorization"
+        return response, 200
     except NativeEventError as exc:
         return _error(exc.code, exc.message, exc.status_code)
     except Exception:
@@ -3059,14 +3106,28 @@ def mobile_event_detail(event_public_id):
 def mobile_event_register_free_ticket(event_public_id):
     from app.events.native_event_service import NativeEventError, NativeEventService
     data = request.get_json(silent=True) or {}
-    token = str(data.get("ticket_token") or "")
+    token = str(data.get("ticket_token") or "").strip()
     if not token:
         return _error("ticket_selection_required", "Select a ticket type before registering.", 400)
+
+    group_attendees = data.get("group_attendees")
+    group_booking_id = data.get("group_booking_id")
+    group_label = data.get("group_label")
+    include_booker = data.get("include_booker")
+    if group_attendees is not None and not isinstance(group_attendees, list):
+        return _error("invalid_group_attendees", "Group attendees must be supplied as a list.", 400)
+    if include_booker is not None and not isinstance(include_booker, bool):
+        return _error("invalid_booker_attendance", "include_booker must be a boolean.", 400)
+
     try:
         result = NativeEventService.register_free_ticket(
             _native_events_user(),
             event_public_id=event_public_id,
             ticket_token=token,
+            group_attendees=group_attendees,
+            group_booking_id=group_booking_id,
+            group_label=group_label,
+            include_booker=include_booker,
         )
         return jsonify({"success": True, "data": result}), 201
     except NativeEventError as exc:
