@@ -740,7 +740,8 @@ def register(identifier):
                                event_data=json_context,
                                user_data=user_data,
                                user_registered=json_context.get('user_registered', False),
-                               registration_closed=json_context.get('event_is_expired', False))
+                               registration_closed=json_context.get('event_is_expired', False),
+                               purchase_idempotency_key=uuid.uuid4().hex)
     
     # POST handling
     event_model = EventModel.query.filter_by(slug=identifier).first()
