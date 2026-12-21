@@ -161,7 +161,11 @@ export class MobileWalletClient {
   private async unwrap<T>(path: string, options?: RequestOptions): Promise<T> {
     const response = await this.api.request<Envelope<T>>(path, options);
     if (!response.success || response.data === undefined) {
-      throw new Error(response.message ?? "AFCON360 could not complete the wallet request.");
+      const error = new Error(
+        response.message ?? "AFCON360 could not complete the wallet request."
+      );
+      Object.assign(error, { code: response.code });
+      throw error;
     }
     return response.data;
   }
