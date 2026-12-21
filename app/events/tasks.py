@@ -2,13 +2,15 @@
 """
 Celery background tasks for the Events module.
 
-These tasks must not create financial truth or mutate payment state.
-Payment state is owned by EventPaymentService / wallet.
+These tasks must not create financial truth or move money.
+Wallet owns marketplace invoice, payment-attempt, allocation, collection,
+cancellation and refund state. Events owns registration, ticket inventory,
+ticket status and access-pass entitlement.
 
 This file handles:
-  - asynchronous QR generation and confirmation email
-  - reaping expired pending registrations
-  - releasing capacity back to the ticket pool
+  - asynchronous Event notifications and registration work
+  - expiry of unpaid Wallet-backed Event invoice purchases through Wallet
+  - release of genuine inventory holds and eligible pending registrations
   - converting waitlisted attendees when capacity becomes available
 """
 
