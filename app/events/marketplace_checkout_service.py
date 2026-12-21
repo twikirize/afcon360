@@ -466,7 +466,6 @@ class EventMarketplaceCheckoutService:
                 "failed",
                 "refunded",
                 "partially_refunded",
-                "refund_pending",
                 "partially_paid",
                 "cash_received",
             }:
@@ -476,7 +475,7 @@ class EventMarketplaceCheckoutService:
                     409,
                 )
             metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
-            if invoice_status != "paid":
+            if invoice_status not in {"paid", "refund_pending"}:
                 from app.events.models import Event, TicketType
                 from app.events.services import EventService
 
