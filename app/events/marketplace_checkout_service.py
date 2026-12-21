@@ -149,6 +149,26 @@ class EventMarketplaceCheckoutService:
             price = _amount(ticket.price)
             currency = str(event.currency or "USD").strip().upper()
             rows = cls._normalize(user, attendees, include_booker, max_attendees=max_attendees)
+            existing_booker_registration = EventRegistration.query.filter_by(
+                event_id=event.id,
+                user_id=int(user.id),
+            ).first()
+            if include_booker and existing_booker_registration is not None:
+                # A confirmed self ticket already satisfies the booker's
+                # attendance. A group invoice must cover only the new guests.
+                if not any(row["kind"] == "guest" for row in rows):
+                    raise EventMarketplaceCheckoutError(
+                        "already_registered",
+                        "You already have a registration for this event.",
+                        409,
+                    )
+                if existing_booker_registration.status == "pending_payment":
+                    raise EventMarketplaceCheckoutError(
+                        "booker_registration_pending",
+                        "Your existing ticket is still awaiting payment. Resolve it before creating another ticket purchase.",
+                        409,
+                    )
+                rows = [row for row in rows if row["kind"] != "booker"]
             count = len(rows)
             total = (price * count).quantize(CENT)
             fingerprint_payload = {
@@ -192,8 +212,6 @@ class EventMarketplaceCheckoutService:
             for row in rows:
                 if EventRegistration.query.filter_by(event_id=event.id, email=row["email"]).first():
                     raise EventMarketplaceCheckoutError("attendee_already_registered", row["name"] + " is already registered for this event.", 409)
-                if row["kind"] == "booker" and EventRegistration.query.filter_by(event_id=event.id, user_id=int(user.id)).first():
-                    raise EventMarketplaceCheckoutError("already_registered", "You already have a registration for this event. Add only additional guests.", 409)
 
             if ticket.capacity and ticket.capacity > 0:
                 available = ticket.available_seats if ticket.available_seats is not None else ticket.capacity
@@ -304,6 +322,10 @@ class EventMarketplaceCheckoutService:
                 "registration_reference": r.registration_ref,
                 "ticket_number": r.ticket_number,
                 "attendee_name": r.full_name,
+                "is_booker": bool(
+                    r.booked_by_user_id == r.user_id
+                    and int(r.user_id or 0) == int(r.booked_by_user_id or 0)
+                ),
                 "status": r.status,
                 "payment_status": r.payment_status,
             } for r in registrations],
