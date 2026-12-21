@@ -120,9 +120,14 @@ export const userOfflineRepository = {
     // The Home summary is read-only. Do not cache ticket QR payloads.
     const summary: NativeEventRegistrationList = {
       ...response,
-      // Keep the history DTO shape but never persist a QR credential.
+      // Remove the credential property entirely from persisted summary items.
       // Access passes are fetched separately, on demand, from the live API.
-      items: (response.items ?? []).map(item => ({ ...item, qr_code: "" })),
+      items: (response.items ?? []).map(item => {
+        const { qr_code: _legacyQr, ...safeItem } = item as typeof item & {
+          qr_code?: string;
+        };
+        return safeItem as typeof item;
+      }),
     };
     await saveBestEffort(
       await scopeFor(userPublicId),
