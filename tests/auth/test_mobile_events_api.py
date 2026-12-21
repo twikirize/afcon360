@@ -1671,3 +1671,161 @@ def test_event_payment_service_persists_optional_third_party_identity_fields(mon
     assert created[0].full_name == "Guest Attendee"
     assert created[0].email == "guest@example.test"
     assert result["registration_ref"] == "ER-GUEST-EVENT-00000001"
+
+def test_native_paid_ticket_purchase_creates_wallet_invoice_without_handling_pin(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    user = SimpleNamespace(
+        id=925,
+        public_id="native-event-user-925",
+        email="payer925@example.test",
+    )
+    _authenticated_mobile_user(monkeypatch, user)
+    event = SimpleNamespace(id=9250, public_id="event-public-925", status="published")
+    ticket = SimpleNamespace(id=9251, price=Decimal("25000.00"))
+    captured = {}
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+
+    def create(owner, **kwargs):
+        captured["owner"] = owner
+        captured.update(kwargs)
+        return {
+            "purchase_reference": "EVP-NATIVE-925",
+            "wallet_invoice_id": "wallet-invoice-925",
+            "event_public_id": "event-public-925",
+            "event_name": "Test Event 925",
+            "checkout_url": "/wallet/marketplace/invoices/wallet-invoice-925/checkout",
+            "amount": "25000.00",
+            "currency": "UGX",
+            "payment_status": "pending",
+            "booker_already_registered": False,
+            "registrations": [{
+                "registration_reference": "ER-PAID-925",
+                "ticket_number": "TKT-PAID-925",
+                "status": "pending_payment",
+                "payment_status": "pending",
+            }],
+            "already_processed": False,
+        }
+
+    monkeypatch.setattr(
+        EventMarketplaceCheckoutService,
+        "create_paid_purchase",
+        staticmethod(create),
+    )
+
+    response = client.post(
+        "/api/mobile/v1/events/event-public-925/purchase",
+        json={
+            "ticket_token": "signed-paid-ticket-925",
+            "idempotency_key": "native-paid-purchase-925",
+            "include_booker": True,
+        },
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    payload = response.get_json()
+    assert response.status_code == 202
+    assert payload["data"]["payment_owner"] == "wallet"
+    assert payload["data"]["wallet_invoice_id"] == "wallet-invoice-925"
+    assert payload["data"]["wallet_pay_endpoint"].endswith("/wallet-invoice-925/pay")
+    assert payload["data"]["events_confirmation_endpoint"].endswith("/EVP-NATIVE-925/confirm")
+    assert payload["data"]["registrations"][0]["status"] == "pending_payment"
+    assert "qr_code" not in payload["data"]["registrations"][0]
+    assert captured["owner"] is user
+    assert captured["request_key"] == "native-paid-purchase-925"
+
+
+def test_native_paid_ticket_purchase_rejects_pin_at_events_boundary(client, monkeypatch):
+    from app.events.native_event_service import NativeEventService
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    user = SimpleNamespace(
+        id=926,
+        public_id="native-event-user-926",
+        email="payer926@example.test",
+    )
+    _authenticated_mobile_user(monkeypatch, user)
+    event = SimpleNamespace(id=9260, public_id="event-public-926")
+    ticket = SimpleNamespace(id=9261, price=Decimal("1000.00"))
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_get_public_event",
+        staticmethod(lambda _public_id: event),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_load_ticket_token",
+        staticmethod(lambda _event, _token: ticket),
+    )
+    monkeypatch.setattr(
+        EventMarketplaceCheckoutService,
+        "create_paid_purchase",
+        staticmethod(lambda *_args, **_kwargs: pytest.fail("Events must reject PIN before creating a purchase")),
+    )
+
+    response = client.post(
+        "/api/mobile/v1/events/event-public-926/purchase",
+        json={
+            "ticket_token": "signed-paid-ticket-926",
+            "idempotency_key": "native-paid-purchase-926",
+            "pin": "1234",
+        },
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["code"] == "wallet_owns_payment_authorization"
+
+
+def test_native_paid_ticket_confirmation_consumes_events_verified_wallet_outcome(client, monkeypatch):
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    user = SimpleNamespace(id=927, public_id="native-event-user-927")
+    _authenticated_mobile_user(monkeypatch, user)
+    captured = {}
+
+    def confirm(owner, reference, *, invoice_id=None):
+        captured.update(owner=owner, reference=reference, invoice_id=invoice_id)
+        return {
+            "purchase_reference": reference,
+            "status": "confirmed",
+            "already_processed": False,
+            "registrations": [{
+                "registration_reference": "ER-PAID-927",
+                "ticket_number": "TKT-PAID-927",
+                "status": "confirmed",
+                "payment_status": "paid",
+            }],
+        }
+
+    monkeypatch.setattr(
+        EventMarketplaceCheckoutService,
+        "confirm_paid_purchase",
+        staticmethod(confirm),
+    )
+    response = client.post(
+        "/api/mobile/v1/events/purchases/EVP-NATIVE-927/confirm",
+        json={"wallet_invoice_id": "wallet-invoice-927"},
+        headers={"Authorization": "Bearer native-events-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["status"] == "confirmed"
+    assert captured == {
+        "owner": user,
+        "reference": "EVP-NATIVE-927",
+        "invoice_id": "wallet-invoice-927",
+    }
