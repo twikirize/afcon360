@@ -347,6 +347,40 @@ def test_wallet_cash_receipt_api_rejects_forged_collector_id(
     assert response.get_json()["code"] == "collector_mismatch"
 
 
+
+
+def test_wallet_cash_receipt_api_fails_closed_without_events_authorizer(
+    app, authenticated_client, test_user, monkeypatch
+):
+    from flask_wtf import csrf as csrf_module
+
+    monkeypatch.setattr(csrf_module, "validate_csrf", lambda _token: None)
+    with app.app_context():
+        collector_id = db.session.merge(test_user).id
+        invoice = _create_event_invoice(collector_id)
+        invoice_id = str(invoice.id)
+        app.extensions.pop("pamoja_cash_receipt_authorizer", None)
+
+    response = authenticated_client.post(
+        "/api/wallet/cash-receipts",
+        json={
+            "invoice_id": invoice_id,
+            "amount": "50000.00",
+            "currency": "UGX",
+            "collector_id": collector_id,
+            "collection_point": "gate-a",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        },
+        headers={"X-CSRF-Token": "test-csrf"},
+    )
+    assert response.status_code == 503
+    assert response.get_json()["code"] == "cashier_authorization_unavailable"
+    with app.app_context():
+        stored = MarketplaceInvoiceService.get_invoice(invoice_id)
+        assert stored.status == "pending"
+        assert stored.receipt_metadata == {}
+
+
 def test_wallet_cash_receipt_api_rejects_missing_required_fields(
     app, authenticated_client, monkeypatch
 ):
