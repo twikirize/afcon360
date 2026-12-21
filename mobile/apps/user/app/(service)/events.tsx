@@ -1189,6 +1189,35 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             );
             await loadRegistrations();
           }}
+          onRefundPending={async () => {
+            const ownerPublicId = pendingPaidPurchaseOwner;
+            if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
+              throw new Error("Your signed-in account changed. Reopen the purchase from your account.");
+            }
+            try {
+              await eventClient.confirmPaidTicketPurchase(
+                pendingPaidPurchase.purchase_reference,
+                pendingPaidPurchase.wallet_invoice_id
+              );
+              throw new Error("Wallet has not confirmed the refund. No ticket is issued and no payment has been requested again.");
+            } catch (e) {
+              const code = e && typeof e === "object" && "code" in e
+                ? String((e as { code?: unknown }).code ?? "")
+                : "";
+              if (code !== "ticket_purchase_refunded") throw e;
+              if (activeOwnerRef.current !== ownerPublicId) return;
+              if (pendingPaidPurchaseStorageKey) {
+                await SecureStore.deleteItemAsync(pendingPaidPurchaseStorageKey);
+              }
+              setPendingPaidPurchaseStorageKey(null);
+              setPendingPaidPurchase(null);
+              setPendingPaidTicketName(null);
+              setPendingPaidEventName(null);
+              setPendingPaidPurchaseOwner(null);
+              setNotice("Wallet confirmed the full refund. No Event ticket or entry QR was issued.");
+              await loadRegistrations();
+            }
+          }}
           onClose={() => {
             setPendingPaidPurchase(null);
             setPendingPaidTicketName(null);
