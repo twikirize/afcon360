@@ -3,8 +3,10 @@
 Atomic ticket-inventory reservation primitives for high-concurrency onsales.
 
 This module is the ONLY place that mutates ``TicketType.available_seats``.
-Every former read-modify-write decrement path (services.py, payment_service.py)
-must route through these functions so inventory can never be oversold or leaked.
+All actual decrements/increments must route through these atomic primitives.
+Wallet-backed paid Event invoices are soft reservations only: their pending
+registration rows reduce the availability offered to later checkout attempts,
+but do not mutate this inventory field until Wallet confirms full payment.
 
 Reservation lifecycle (mirrors Accommodation RoomHold + AvailabilityService):
 
