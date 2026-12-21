@@ -442,15 +442,17 @@ def test_celery_schedules_dedicated_wallet_event_invoice_expiry():
     assert "self.apply_async(" in task
 
 
-def test_payer_recovery_rejects_refund_pending_invoices():
+def test_payer_recovery_allows_read_only_refund_pending_verification():
     root = Path(__file__).resolve().parents[2]
     source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
     start = source.index("def get_paid_purchase")
     end = source.index("def confirm_paid_purchase", start)
     method = source[start:end]
     assert '"refund_pending"' in method
+    assert 'if invoice_status not in {"paid", "refund_pending"}:' in method
     assert '"partially_refunded"' in method
     assert '"purchase_closed"' in method
+    assert '"payment_owner": "wallet"' in method
 
 
 def test_wallet_confirmed_full_refund_revokes_paid_event_rows():
