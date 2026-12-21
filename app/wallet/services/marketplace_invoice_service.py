@@ -5,12 +5,15 @@ Transport and other marketplace modules may create an obligation and report
 service lifecycle facts. They must not debit wallets, call provider gateways,
 record cash as received, or mark an invoice paid directly.
 """
+import hashlib
 import logging
+import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.extensions import db
@@ -1109,6 +1112,348 @@ class MarketplaceInvoiceService:
         return {
             "invoice_id": str(invoice.id),
             "status": "cash_received",
+            "already_processed": False,
+        }
+
+    @classmethod
+    def record_external_cash_receipt(
+        cls,
+        *,
+        invoice_id: Any,
+        amount: Any,
+        currency: str,
+        collector_user_id: int,
+        collection_point: str,
+        received_at: Any,
+        authorize_collector: Any,
+        receipt_number: Optional[str] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """Record cash physically received by an authorized Events cashier.
+
+        The Wallet API supplies a server-side authorize_collector callback.
+        The callback must resolve the event and collection point from
+        server-owned state and prove that the collector is currently assigned
+        to receive cash there. Client-supplied IDs are never authorization.
+
+        This records an external receipt, not a Wallet transaction. It leaves
+        transaction_id and payment allocations untouched. The invoice row
+        lock serializes receipt retries for this invoice; a PostgreSQL
+        transaction advisory lock serializes receipt-number uniqueness across
+        invoices without adding a schema migration.
+
+        Callback interface:
+            authorize_collector(
+                invoice_id, service_code, service_reference, invoice_metadata,
+                collector_user_id, collection_point
+            ) -> bool
+        """
+        from app.wallet.models.audit import AuditLogModel
+        from app.notifications.events import EventType, emit_event
+
+        invoice = cls.get_invoice(invoice_id, for_update=True)
+        service_code = str(invoice.service_code or "").strip().lower()
+        if service_code != "events":
+            raise MarketplaceInvoiceError(
+                "invalid_invoice_service",
+                "External host cash receipts are currently supported for Events invoices only.",
+            )
+        invoice_payment_method = str(invoice.payment_method or "").strip().lower()
+        if invoice_payment_method not in {"cash", "unselected"}:
+            raise MarketplaceInvoiceError(
+                "cash_method_required",
+                "A host cash receipt is valid only for a Cash or unselected Wallet invoice.",
+            )
+
+        try:
+            collector_id = int(collector_user_id)
+        except (TypeError, ValueError) as exc:
+            raise MarketplaceInvoiceError(
+                "invalid_collector",
+                "A valid authenticated cashier is required.",
+            ) from exc
+        if isinstance(collector_user_id, bool) or collector_id <= 0:
+            raise MarketplaceInvoiceError(
+                "invalid_collector",
+                "A valid authenticated cashier is required.",
+            )
+
+        point_id = str(collection_point or "").strip()
+        if not point_id or len(point_id) > 255:
+            raise MarketplaceInvoiceError(
+                "invalid_collection_point",
+                "A valid event collection point is required.",
+            )
+
+        normalized_amount = _money(amount)
+        normalized_currency = _currency(currency)
+        if normalized_currency != str(invoice.currency or "").strip().upper():
+            raise MarketplaceInvoiceError(
+                "currency_mismatch",
+                "The receipt currency does not match the Wallet invoice.",
+            )
+
+        timestamp_text = str(received_at or "").strip()
+        try:
+            parsed_received_at = datetime.fromisoformat(
+                timestamp_text.replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError) as exc:
+            raise MarketplaceInvoiceError(
+                "invalid_timestamp",
+                "Provide the time cash was physically received as an ISO-8601 timestamp.",
+            ) from exc
+        if parsed_received_at.tzinfo is None or parsed_received_at.utcoffset() is None:
+            raise MarketplaceInvoiceError(
+                "invalid_timestamp",
+                "The cash receipt timestamp must include a timezone.",
+            )
+        received_at_utc = parsed_received_at.astimezone(timezone.utc)
+        recorded_at = datetime.now(timezone.utc)
+        if received_at_utc > recorded_at + timedelta(minutes=5):
+            raise MarketplaceInvoiceError(
+                "invalid_timestamp",
+                "The cash receipt timestamp cannot be in the future.",
+            )
+        invoice_created_at = invoice.created_at
+        if invoice_created_at is not None:
+            if invoice_created_at.tzinfo is None or invoice_created_at.utcoffset() is None:
+                raise MarketplaceInvoiceError(
+                    "invoice_timestamp_invalid",
+                    "The Wallet invoice creation timestamp is invalid.",
+                )
+            invoice_created_at_utc = invoice_created_at.astimezone(timezone.utc)
+            if received_at_utc < invoice_created_at_utc - timedelta(minutes=5):
+                raise MarketplaceInvoiceError(
+                    "invalid_timestamp",
+                    "The cash receipt timestamp cannot predate the Wallet invoice.",
+                )
+
+        supplied_receipt_number = str(receipt_number or "").strip() or None
+        if supplied_receipt_number and (
+            len(supplied_receipt_number) > 100
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{2,99}", supplied_receipt_number) is None
+        ):
+            raise MarketplaceInvoiceError(
+                "invalid_receipt_number",
+                "The receipt number contains unsupported characters or is too long.",
+            )
+
+        idempotency_key = hashlib.sha256(
+            (
+                f"{invoice.id}|{collector_id}|"
+                f"{received_at_utc.isoformat()}"
+            ).encode("utf-8")
+        ).hexdigest()
+
+        # The domain adapter is deliberately supplied by Events. Wallet does
+        # not infer event ownership, staff roles, or collection-point scope.
+        if not callable(authorize_collector):
+            raise MarketplaceInvoiceError(
+                "cashier_authorization_unavailable",
+                "Events cashier authorization is not available; no receipt was recorded.",
+            )
+        try:
+            authorized = authorize_collector(
+                invoice_id=str(invoice.id),
+                service_code=service_code,
+                service_reference=str(invoice.service_reference),
+                invoice_metadata=dict(invoice.invoice_metadata or {}),
+                collector_user_id=collector_id,
+                collection_point=point_id,
+            )
+        except Exception as exc:
+            logger.exception("Events cashier authorization failed for Wallet invoice %s", invoice.id)
+            raise MarketplaceInvoiceError(
+                "cashier_authorization_unavailable",
+                "Events cashier authorization could not be verified.",
+            ) from exc
+        if authorized is not True:
+            raise MarketplaceInvoiceError(
+                "collector_unauthorized",
+                "This user is not authorized to receive cash for this event at this collection point.",
+            )
+
+        current_receipt = dict(invoice.receipt_metadata or {})
+        if _status_value(invoice.status) == "cash_received":
+            try:
+                existing_amount = Decimal(str(current_receipt.get("amount") or "0")).quantize(_MONEY_QUANTUM)
+            except Exception:
+                existing_amount = None
+            try:
+                existing_collector_id = int(current_receipt.get("collector_user_id") or -1)
+            except (TypeError, ValueError):
+                existing_collector_id = -1
+            replay_matches = (
+                current_receipt.get("collection_channel") == "external_cash_to_host"
+                and current_receipt.get("idempotency_key") == idempotency_key
+                and existing_collector_id == collector_id
+                and str(current_receipt.get("collection_point") or "") == point_id
+                and str(current_receipt.get("received_at") or "") == received_at_utc.isoformat()
+                and existing_amount == normalized_amount
+                and str(current_receipt.get("currency") or "").upper() == normalized_currency
+                and (
+                    supplied_receipt_number is None
+                    or supplied_receipt_number == str(current_receipt.get("receipt_number") or "")
+                )
+            )
+            if replay_matches:
+                return {
+                    "invoice_id": str(invoice.id),
+                    "status": "cash_received",
+                    "receipt_number": str(current_receipt.get("receipt_number")),
+                    "amount": str(normalized_amount),
+                    "currency": normalized_currency,
+                    "collector_id": collector_id,
+                    "collection_point": point_id,
+                    "timestamp": received_at_utc.isoformat(),
+                    "already_processed": True,
+                }
+            raise MarketplaceInvoiceError(
+                "duplicate_receipt",
+                "A different cash receipt has already been recorded for this invoice.",
+            )
+
+        before_status = _status_value(invoice.status)
+        if before_status not in {"pending", "due"} or invoice.transaction_id is not None:
+            raise MarketplaceInvoiceError(
+                "invoice_not_eligible",
+                "This invoice is not in a state that permits an external cash receipt.",
+            )
+
+        # Calculate the true outstanding obligation using positive allocations:
+        # refund allocations reduce net collected funds rather than increasing
+        # the amount already paid.
+        allocations = (
+            invoice.allocations.all()
+            if hasattr(invoice.allocations, "all")
+            else list(invoice.allocations or [])
+        )
+        collected = Decimal("0")
+        refunded = Decimal("0")
+        for allocation in allocations:
+            allocation_amount = Decimal(str(allocation.amount or 0))
+            metadata = (
+                allocation.allocation_metadata
+                if isinstance(allocation.allocation_metadata, dict)
+                else {}
+            )
+            if metadata.get("type") == "refund":
+                refunded += allocation_amount
+            else:
+                collected += allocation_amount
+        invoice_total = Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM)
+        outstanding = max(
+            invoice_total - collected + refunded,
+            Decimal("0"),
+        ).quantize(_MONEY_QUANTUM)
+        if outstanding <= 0 or normalized_amount != outstanding:
+            raise MarketplaceInvoiceError(
+                "amount_mismatch",
+                "The cash amount must exactly match the invoice's outstanding total.",
+            )
+
+        resolved_receipt_number = supplied_receipt_number or (
+            "PWR-" + uuid.uuid4().hex.upper()
+        )
+        # Serialize duplicate-number checks across different invoice rows.
+        db.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:receipt_number, 0))"),
+            {"receipt_number": resolved_receipt_number},
+        )
+        receipt_number_owner = MarketplaceInvoice.query.filter(
+            func.jsonb_extract_path_text(
+                MarketplaceInvoice.receipt_metadata, "receipt_number"
+            ) == resolved_receipt_number,
+            MarketplaceInvoice.id != invoice.id,
+        ).first()
+        if receipt_number_owner is not None:
+            raise MarketplaceInvoiceError(
+                "receipt_number_conflict",
+                "This receipt number has already been used.",
+            )
+
+        receipt_data = {
+            **current_receipt,
+            "receipt_type": "external_cash_receipt",
+            "collection_channel": "external_cash_to_host",
+            "invoice_id": str(invoice.id),
+            "service_code": service_code,
+            "service_reference": str(invoice.service_reference),
+            "amount": str(normalized_amount),
+            "currency": normalized_currency,
+            "collector_user_id": collector_id,
+            "collection_point": point_id,
+            "received_at": received_at_utc.isoformat(),
+            "recorded_at": recorded_at.isoformat(),
+            "receipt_number": resolved_receipt_number,
+            "idempotency_key": idempotency_key,
+        }
+
+        invoice.status = "cash_received"
+        invoice.cash_received_at = received_at_utc
+        invoice.cash_received_by_user_id = collector_id
+        invoice.receipt_metadata = receipt_data
+        db.session.add(invoice)
+        db.session.add(AuditLogModel(
+            actor_id=collector_id,
+            action="marketplace_external_cash_receipt_recorded",
+            description="Authorized Events cashier recorded cash physically received by the event host.",
+            before_state={
+                "invoice_id": str(invoice.id),
+                "status": before_status,
+                "outstanding_amount": str(outstanding),
+            },
+            after_state={
+                "invoice_id": str(invoice.id),
+                "status": "cash_received",
+                "receipt_number": resolved_receipt_number,
+                "amount": str(normalized_amount),
+                "currency": normalized_currency,
+                "collector_user_id": collector_id,
+                "collection_point": point_id,
+                "received_at": received_at_utc.isoformat(),
+            },
+            request_id=idempotency_key[:100],
+            audit_metadata={"receipt_type": "external_cash_receipt"},
+        ))
+
+        event_envelope = emit_event(
+            EventType.CASH_RECEIPT_RECORDED,
+            payload={
+                "invoice_id": str(invoice.id),
+                "service_code": service_code,
+                "service_reference": str(invoice.service_reference),
+                "amount": str(normalized_amount),
+                "currency": normalized_currency,
+                "collector_id": collector_id,
+                "collection_point": point_id,
+                "timestamp": received_at_utc.isoformat(),
+                "receipt_number": resolved_receipt_number,
+            },
+            aggregate_type="marketplace_invoice",
+            aggregate_id=str(invoice.id),
+            actor_type="user",
+            actor_id=collector_id,
+            session=db.session,
+        )
+        if event_envelope is None:
+            raise MarketplaceInvoiceError(
+                "cash_receipt_event_failed",
+                "The cash receipt event could not be recorded; retry without issuing a ticket.",
+            )
+
+        if commit:
+            db.session.commit()
+        return {
+            "invoice_id": str(invoice.id),
+            "status": "cash_received",
+            "receipt_number": resolved_receipt_number,
+            "amount": str(normalized_amount),
+            "currency": normalized_currency,
+            "collector_id": collector_id,
+            "collection_point": point_id,
+            "timestamp": received_at_utc.isoformat(),
             "already_processed": False,
         }
 
