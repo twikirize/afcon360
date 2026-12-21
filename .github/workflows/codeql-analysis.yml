@@ -66,8 +66,10 @@ jobs:
                       "app/profile/routes.py",
                       "app/profile/services/identity_correction_service.py",
                       "app/media/service.py"
-                    ]
-                    | index(.most_recent_instance.location.path) != null
+                    ] as $identity_paths
+                    | . as $alert
+                    | $identity_paths
+                    | index($alert.most_recent_instance.location.path) != null
                   )
               ]
             | length
