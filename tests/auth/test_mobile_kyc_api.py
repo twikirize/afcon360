@@ -11,7 +11,15 @@ def _authenticate_native_user(monkeypatch, user, client="user"):
     captured = {}
 
     def require_mobile_context(expected_client=None):
+        from flask import jsonify
+
         captured["expected_client"] = expected_client
+        if expected_client and expected_client != client:
+            return None, (jsonify({
+                "success": False,
+                "code": "wrong_mobile_client",
+                "message": "This endpoint is not available to this client.",
+            }), 403)
         return {"user": user, "record": {"client": client}}, None
 
     monkeypatch.setattr(mobile_api, "require_mobile_context", require_mobile_context)
@@ -108,8 +116,9 @@ def test_native_kyc_route_requires_user_client_context(client, monkeypatch):
     )
 
     assert captured["expected_client"] == "user"
-    # The bearer guard owns client rejection; the route never runs under Driver context.
-    assert response.status_code == 200 or response.status_code in {401, 403}
+    # The bearer guard owns client rejection; the KYC route does not run for Driver.
+    assert response.status_code == 403
+    assert response.get_json()["code"] == "wrong_mobile_client"
 
 
 def test_native_kyc_document_access_streams_only_record_linked_private_media(
@@ -176,8 +185,8 @@ def test_native_kyc_initial_submission_uses_authenticated_owner_and_private_medi
     })
 
     def upload(_file, _user, key):
-        return (document, "/private/document-reference", True) if key == "document" else (
-            selfie, "/private/selfie-reference", True
+        return (document, document.public_id, True) if key == "document" else (
+            selfie, selfie.public_id, True
         )
 
     monkeypatch.setattr(native_api, "_upload_private_kyc_file", upload)
