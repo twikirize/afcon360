@@ -881,7 +881,8 @@ invoice                   → Invoice (placeholder)
 | `WalletService` | wallet | Core financial operations |
 | `PaymentGateway` | wallet | Provider abstraction |
 | `MobileMoneyService` | wallet | Mobile money integration |
-| `EventMarketplaceCheckoutService` | events | Events invoice orchestration and ticket entitlement; Wallet owns collection |\n| `EventPaymentService` | events | Legacy direct-debit implementation retained for historical compatibility/tests; not used by active attendee purchase routes |
+| `EventMarketplaceCheckoutService` | events | Events invoice orchestration and ticket entitlement; Wallet owns collection |
+| `EventPaymentService` | events | Legacy direct-debit implementation retained for historical compatibility/tests; not used by active attendee purchase routes |
 | `PaymentOptionService` | accommodation | Available methods query |
 | `PaymentPolicyService` | accommodation | Property payment policies |
 
