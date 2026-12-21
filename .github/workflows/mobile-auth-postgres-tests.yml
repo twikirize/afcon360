@@ -11,6 +11,7 @@ on:
       - "app/kyc/native_api.py"
       - "app/kyc/services.py"
       - "tests/auth/test_mobile_kyc_api.py"
+      - "tests/test_kyc_reupload.py"
       - "app/auth/routes.py"
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
@@ -95,6 +96,7 @@ on:
       - "app/kyc/native_api.py"
       - "app/kyc/services.py"
       - "tests/auth/test_mobile_kyc_api.py"
+      - "tests/test_kyc_reupload.py"
       - "app/auth/routes.py"
       - "app/auth/mobile_web_handoff.py"
       - "templates/auth/mobile_handoff.html"
@@ -311,6 +313,7 @@ jobs:
           tests/auth/test_mobile_driver_demand_api.py
           tests/auth/test_mobile_wallet_api.py
           tests/auth/test_mobile_kyc_api.py
+          tests/test_kyc_reupload.py
           tests/auth/test_mobile_wallet_marketplace_checkout.py
           tests/wallet/test_marketplace_invoice_allocation_refunds.py
           tests/wallet/test_marketplace_invoice_web_checkout.py
