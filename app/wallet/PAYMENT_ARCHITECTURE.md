@@ -1,7 +1,7 @@
 # AFCON360 Payment System Architecture
 
 **Complete technical reference for engineers, admins, and operators.**  
-**Date:** 2026-12-19  
+**Date:** 2026-12-21  
 **Status:** Wallet-owned marketplace invoice flow is the adopted cross-module payment contract. Existing module-specific payment paths and provider capabilities remain at different implementation stages; current gaps are called out below.
 
 ---
@@ -35,7 +35,7 @@ The **Wallet module** is the sole owner of payment authorization, payment-method
 - `MarketplaceInvoiceService` / `MarketplaceInvoice` — Wallet-owned obligation, payment-attempt, allocation, and settlement boundary
 - `AccommodationBookingPayment` — thin accommodation index mapped to `TransactionModel` via `wallet_txn_id`
 - `Transport BookingPayment` — thin transport index mapped to `TransactionModel` via `wallet_txn_id`
-- `EventRegistration` — stores `wallet_txn_id` and `payment_status` directly; no separate ledger table
+- `EventRegistration` — stores the Events-side registration/payment projection; it must not store a Wallet invoice ID in `wallet_txn_id`
 - `WalletService` — core financial operations (deposit, withdraw, transfer)
 - `PaymentGateway` — external provider integrations (Flutterwave, Paystack, Mobile Money)
 - `AccountModel` — chart of accounts (user wallets, org wallets, platform accounts)
@@ -387,7 +387,7 @@ If `cash` is globally enabled but the property does not accept it, cash is hidde
 | Field | Type | Description |
 |-------|------|-------------|
 | `payment_status` | VARCHAR(30) | Events-side projection of Wallet outcome such as `free`, `pending`, `due`, `partially_paid`, `paid`, `failed`, `refunded`, or `partially_refunded` |
-| `wallet_txn_id` | VARCHAR(255) | Reference to the canonical Wallet transaction when one exists |
+| `wallet_txn_id` | VARCHAR(255) | Optional reference to a canonical Wallet transaction when one exists; it is not the marketplace invoice ID |
 | `registration_fee` | FLOAT | Legacy/domain display field; it is not a Wallet ledger or settlement authority |
 
 Constants:
@@ -401,7 +401,7 @@ Events remains authoritative for event and ticket definitions, ticket eligibilit
 
 **Events owns:**
 - Event, ticket type, published price, event currency, attendee and registration rules.
-- Ticket availability and any temporary inventory hold needed while payment is pending.
+- Ticket availability checks and atomic inventory consumption when a paid ticket is fulfilled. The current invoice flow does not hold seats while a Wallet invoice remains open.
 - Creation of a Wallet invoice using a stable event/ticket reference, the authenticated payer, the server-calculated amount/currency, and an idempotency key.
 - Defining ticket fulfilment rules, including whether the event requires full payment or explicitly permits a deposit/partial-payment threshold.
 - Interpreting Wallet's verified invoice state and deciding whether to keep a reservation pending, confirm registration, issue/withhold a ticket, or cancel/revoke access under the event's rules.
@@ -418,12 +418,12 @@ Events must not call `WalletService.withdraw()`, `WalletService.deposit()`, `Wal
 
 ### 5.3 Adopted Paid-Ticket Flow
 
-1. **Quote and reserve:** Events validates the event and ticket, calculates the price and currency on the server, and applies its inventory/hold rules.
+1. **Check availability and quote:** Events validates the published event and active ticket, calculates price/currency on the server, and checks current availability. The current paid invoice flow does not consume or hold seats while the payer is still in Wallet checkout.
 2. **Create obligation:** Events asks Wallet to create an idempotent invoice for the payer and the Event ticket purchase. Invoice creation does not debit money and does not create a paid registration.
 3. **Choose and authorize payment:** Wallet presents only methods it can currently collect for those invoice terms. The payer chooses an available method within Wallet checkout. Wallet handles any transaction PIN or provider authorization. Events does not choose the payment rail or handle credentials.
 4. **Collect and reconcile:** Wallet performs the selected Wallet-balance or supported provider collection, verifies provider callbacks/status, reconciles attempts and posts canonical Wallet transactions, ledger entries and invoice allocations. A provider acceptance or pending callback is not settled money.
 5. **Report the financial outcome:** Wallet reports the invoice state and reconciled totals to Events: `paid` when the full obligation is satisfied; `partially_paid` with the amount received and outstanding balance when only part is satisfied; and `pending`, `due`, `failed` or `cancelled` when it is not fully paid. It also reports refund states and references. Wallet does not decide what ticket status follows.
-6. **Apply Event ticket policy:** Events matches the result to the correct payer, event, ticket, amount, currency and service reference, then applies its own rules. If full payment is required, a pending, due, failed or partially paid invoice does not qualify for a paid ticket. If the event explicitly allows a deposit, instalment or partial-payment threshold, Events may confirm the permitted entitlement only when its configured rule is satisfied. Otherwise it keeps the registration/reservation pending or cancels/releases it. Events alone issues or withholds the ticket/access credential.
+6. **Apply Event ticket policy:** Events matches the result to the correct payer, event, ticket, amount, currency and service reference, then applies its own rules. For the current paid-ticket contract, partial payment is disabled and only a fully reconciled `paid` invoice qualifies. Events then atomically consumes ticket inventory and confirms registrations. If availability or event eligibility has changed while checkout was open, Events withholds the ticket and requests a full refund through Wallet. Events alone issues or withholds the access credential.
 7. **Refund/cancel:** Events applies its event/ticket cancellation and entitlement rules, then requests a refund through Wallet. Wallet executes and reconciles the financial refund and reports `refunded` or `partially_refunded` with amounts. Events then updates, cancels or revokes the ticket/registration under its own rules; Events never makes a compensating deposit or withdrawal itself.
 8. **Free ticket:** A genuinely free registration has no payment obligation and remains an Events-only registration flow.
 
@@ -431,19 +431,21 @@ A repeated request must resolve to the same invoice/purchase intent. Reusing an 
 
 ### 5.4 Existing Implementation and Migration Status
 
-The current `app/events/payment_service.py` contains a legacy implementation that directly calls `WalletService.withdraw()`, invokes `MobileMoneyService.process_deposit()`, and attempts compensation inside Events. That is a description of existing code, **not the adopted architecture**. It must not be extended as the implementation pattern for new or native Event checkout. The Events paid-purchase integration remains incomplete until it consumes the Wallet invoice contract end to end.
+The `app/events/payment_service.py` file still contains a legacy direct-debit/provider implementation. It is **not the adopted architecture** and must not be extended. The current PWA paid-ticket route, coordinator/external bulk paid-ticket paths, and bearer-native paid-ticket API create Wallet invoices through `EventMarketplaceCheckoutService`; that service reads Wallet's reconciled financial outcome before Events confirms the registration. The legacy class may be removed only after a fresh repository-wide caller audit and regression coverage for any remaining non-attendee flows.
 
 The older `EventPaymentService.get_available_payment_methods(...)` is also not the final authority for marketplace payment-method availability. Wallet must calculate and expose the methods it can actually settle for the specific invoice terms. Event-level acceptance preferences may be supplied as policy context, but Wallet enforces the final eligible-method intersection.
 
 ### 5.5 Current Wallet Marketplace-Invoice Capability Gaps
 
-The Wallet-owned `MarketplaceInvoiceService` and invoice/attempt/allocation models provide a foundation, but the current implementation is not yet the complete Event checkout described above:
+The Wallet-owned `MarketplaceInvoiceService` and invoice/attempt/allocation models now support the initial Events pay-now contract, with an explicit limit on collection methods:
 
-- `create_invoice()` currently requires a `payment_method` when the invoice is created. The adopted Events flow requires Events to create the obligation before the payer selects a payment rail inside Wallet. Wallet's API contract must support that separation.
-- `settle_after_completion()` currently implements Wallet-balance collection and cash-receipt handling; digital marketplace collection such as Mobile Money/card is not yet implemented through this invoice lifecycle.
-- The current collection/refund helpers resolve Transport-specific escrow. Event settlement must use the correct Event/provider/organiser settlement policy, not reuse Transport escrow by assumption.
-- The complete pay-now flow, provider initiation, signed callback verification, reconciliation, and Wallet-to-Events payment-status notification/query contract must be proven before Events can issue paid tickets.
-- Transaction PIN authorization remains Wallet-owned. Any missing PIN prompt or authorization capability must be implemented in Wallet, not duplicated in Events.
+- `create_invoice()` accepts an unselected payment method, so Events can create the obligation before the payer chooses a method in Wallet. Invoice creation does not move money.
+- Wallet exposes Wallet-balance collection for Events only when a payer account and Events settlement/escrow account are configured. Browser and bearer-native checkout collect through `collect_now_with_wallet_balance()`, with payer-present PIN authorization and an idempotency key.
+- Event invoices set `collection_policy.allow_partial_payment = false`. Events confirms only after Wallet reports the full reconciled invoice amount as paid, with no outstanding or refunded amount.
+- Mobile Money, card and other provider methods remain unavailable for Event invoice collection until Wallet implements and verifies provider initiation, callbacks, reconciliation and refunds through this invoice lifecycle. A provider configuration flag must not expose an unimplemented method.
+- Transport-specific cash receipt and Transport settlement helpers are not reusable as Event settlement. Wallet must have the correct Events service settlement account configured; otherwise method discovery fails closed.
+- If ticket availability or Event eligibility changes before payment is fulfilled, Events does not issue a ticket. It requests a Wallet refund and cancels pending registrations only after Wallet confirms the refund.
+- Wallet PIN authorization, financial ledger operations and refunds remain Wallet-owned; Events must not duplicate PIN or provider handling.
 
 ### 5.6 Event Routes
 
@@ -639,7 +641,7 @@ Events Module:
 
 **Boundary:** Events never debits a wallet, initiates Mobile Money/card collection, verifies a transaction PIN, or declares an invoice paid. Wallet alone owns those operations and communicates the authoritative invoice state. Free registrations do not need a Wallet invoice.
 
-**Current implementation note:** `app/events/payment_service.py` still contains legacy direct Wallet/provider calls. This is not the target integration and must not be extended. The Wallet invoice service itself still needs the Events pay-now and supported-provider capabilities documented in §5.5 before this boundary is complete.
+**Current implementation note:** paid attendee purchases now use `EventMarketplaceCheckoutService` → Wallet invoice creation/checkout → Wallet financial outcome → Events inventory/entitlement confirmation. External provider collection remains disabled for Events, and the legacy `EventPaymentService` file remains outside the new paid-attendee flow.
 
 **Key files:**
 - `app/events/payment_service.py` — legacy direct-payment path; migration target is Wallet marketplace invoices
@@ -721,12 +723,12 @@ Admin Module:
 
 | Gap | Impact | Location |
 |------|--------|----------|
-| `accommodation/services/wallet_service.py` is a placeholder | Accommodation wallet payments always succeed without real ledger | `app/accommodation/services/wallet_service.py` |
+| `accommodation/services/wallet_service.py` is a placeholder | Accommodation wallet payments still require a complete Wallet-ledger integration | `app/accommodation/services/wallet_service.py` |
 | Card payment processor not implemented | No real card processing | `app/accommodation/services/payment_processors/card_processor.py` |
 | Invoice processor not implemented | No real invoice generation | `app/accommodation/services/payment_processors/invoice_processor.py` |
 | `availability_service.py` has `NameError: name 'datetime' is not defined` | Blocks full app import | `app/accommodation/services/availability_service.py:143` |
-| Events still contains a legacy direct-debit/provider path instead of the adopted Wallet-invoice boundary | Events can bypass Wallet-owned payment choice, PIN authorization and final settlement lifecycle | `app/events/payment_service.py` |
-| Marketplace invoices do not yet support the agreed Events checkout end to end | Invoice creation currently requires a payment method; marketplace settlement currently supports Wallet balance/cash only and uses Transport-specific escrow helpers | `app/wallet/services/marketplace_invoice_service.py` |
+| Event marketplace provider collection remains disabled | Wallet-balance pay-now is the only Event invoice collection method; Mobile Money/card cannot be offered until Wallet's invoice provider lifecycle is implemented and verified | `app/wallet/services/marketplace_invoice_service.py` |
+| Legacy Events payment implementation remains in the repository | Must not be used by paid attendee checkout; remove only after all remaining consumers are audited | `app/events/payment_service.py` |
 
 ### 10.2 Refactoring Opportunities
 
@@ -745,9 +747,11 @@ Admin Module:
 - [ ] Implement escrow auto-release Celery task
 - [ ] Add payment reconciliation reports
 - [ ] Implement dual authorization approval UI
-- [ ] Extend Wallet marketplace invoices to support obligation creation before payer payment-method selection.
-- [ ] Implement and verify Wallet-owned pay-now and asynchronous provider settlement/reconciliation for Events.
-- [ ] Replace the legacy Events direct-debit/provider flow with Wallet invoice consumption; keep Events out of PIN and provider handling.
+- [x] Support Wallet invoice creation before payer payment-method selection.
+- [x] Implement the initial Wallet-balance pay-now flow for Events with PIN authorization, idempotent collection and financial outcome verification.
+- [x] Route paid PWA, bearer-native and organizer bulk ticket obligations through Wallet invoices; keep Events out of PIN and provider handling.
+- [ ] Implement and verify Mobile Money/card provider collection, callbacks and refund reconciliation through Wallet invoices before advertising those methods to Events.
+- [ ] Audit every remaining legacy `EventPaymentService` consumer before removing the old implementation.
 
 ---
 
