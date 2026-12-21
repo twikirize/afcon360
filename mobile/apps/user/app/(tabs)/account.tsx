@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useRef } from "react";
 import {
   Alert,
   Pressable,
@@ -13,7 +13,7 @@ import { PamojaScreen as AppScreen, PamojaPageHeader as PageHeader } from "../..
 import { useAuth } from "../../src/auth/AuthProvider";
 import { SignInScreen } from "../../src/auth/SignInScreen";
 import { AuthLink } from "@afcon360/mobile-ui/auth";
-import { getSelectedApiBaseUrl, SERVER_SELECTION_ENABLED } from "../../src/services/api";
+import { createWebsiteHandoffUrl, SERVER_SELECTION_ENABLED } from "../../src/services/api";
 
 const palette = {
   ...basePalette,
@@ -95,37 +95,17 @@ function accountInitials(value: string): string {
 export default function Account() {
   const router = useRouter();
   const { user, logout } = useAuth();
-  const [websiteBaseUrl, setWebsiteBaseUrl] = useState("https://www.pamoja.space");
-
-  useEffect(() => {
-    let mounted = true;
-    void getSelectedApiBaseUrl()
-      .then(url => {
-        if (mounted) setWebsiteBaseUrl(url);
-      })
-      .catch(() => {
-        if (mounted) setWebsiteBaseUrl("https://www.pamoja.space");
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
   const openWebsite = useCallback(async (path: string) => {
     try {
-      const base = new URL(websiteBaseUrl);
-      const target = new URL(path, base.origin + "/");
-      if (target.origin !== base.origin || (target.protocol !== "https:" && target.protocol !== "http:")) {
-        throw new Error("That account page is not available on the selected AFCON360 server.");
-      }
-      await WebBrowser.openBrowserAsync(target.toString());
+      const handoffUrl = await createWebsiteHandoffUrl(path);
+      await WebBrowser.openBrowserAsync(handoffUrl);
     } catch (error) {
       Alert.alert(
         "Website unavailable",
         error instanceof Error ? error.message : "AFCON360 could not open that account page."
       );
     }
-  }, [websiteBaseUrl]);
+  }, []);
 
   const signOut = async () => {
     try {

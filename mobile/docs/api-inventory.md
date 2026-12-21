@@ -8,6 +8,8 @@ Protected native client routes under `/api/mobile/v1` are bearer-only and pin Fl
 
 ## Identity and session
 
+The browser-only exchange endpoint is `POST /auth/mobile-handoff/exchange` (outside the native API prefix); the app opens `/auth/mobile-handoff#handoff=<one-time-code>`. The browser removes the fragment before a same-origin, CSRF-protected exchange.
+
 | Capability | Native route | Current implementation |
 |---|---|---|
 | Password sign-in | `POST /auth/login` | Uses existing `authenticate_user()`, account lockout and device session. |
@@ -17,6 +19,7 @@ Protected native client routes under `/api/mobile/v1` are bearer-only and pin Fl
 | Refresh | `POST /auth/refresh` | Rotating, one-use opaque refresh tokens; replay revokes the device session. |
 | Logout | `POST /auth/logout` | Revokes current Identity device session and Auth server session. |
 | Identity | `GET /auth/me` | Minimal user identity and eligible contexts. |
+| Native website handoff | `POST /auth/web-handoff` | Bearer-protected issuance of a 60-second, single-use browser handoff code; the code is not a native access or refresh token. |
 | Account closure | `POST /auth/account-deletion` | Shared closure service, reauth, MFA, session/API-key revocation, identifier scrubbing and record retention controls. |
 | Web deletion resource | `GET/POST /apps/delete-account` | Public information page; POST requires signed-in owner, current password, confirmation and TOTP when enabled. |
 

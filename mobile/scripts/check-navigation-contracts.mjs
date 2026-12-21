@@ -6,14 +6,14 @@ const root = path.resolve(import.meta.dirname, "..");
 // Every external website handoff and intentional native deep link must be reviewed and visibly labelled.
 const approved = [
   ["apps/user/app/(tabs)/account.tsx", 'WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy")', "Privacy notice"],
-  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(target.toString())", "Opens on Pamoja website"],
+  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Opens on Pamoja website"],
   ["apps/driver/app/login.tsx", 'WebBrowser.openBrowserAsync(SITE + "/transport/become-driver")', "Continue driver registration on website"],
   ["apps/user/src/auth/SignInScreen.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
   ["apps/driver/app/login.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
   ["apps/driver/app/(tabs)/account.tsx", 'WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy")', "Privacy notice"],
   ["apps/user/src/components/wallet/WalletScreen.tsx", "Linking.openURL(checkout.toString())", "Starting secure checkout…"],
   ["apps/user/src/components/wallet/WalletScreen.tsx", "Linking.openURL(checkout.toString())", "Open Flutterwave checkout"],
-  ["apps/user/src/components/wallet/WalletBalance.tsx", 'WebBrowser.openBrowserAsync(SITE + "/wallet/create")', "Create your wallet on the Pamoja website"],
+  ["apps/user/src/components/wallet/WalletBalance.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Create your wallet on the Pamoja website"],
   ["apps/user/app/(service)/settings.tsx", "Linking.openURL(officialDownloadsUrl)", "Open official downloads"],
   ["apps/user/app/(service)/settings.tsx", "WebBrowser.openBrowserAsync(officialDownloadsUrl)", "Open official downloads"],
   ["apps/user/app/(tabs)/explore.tsx", 'WebBrowser.openBrowserAsync(SITE + "/tourism")', "Explore tourism on website"],
@@ -21,7 +21,7 @@ const approved = [
   // assigned driver's number exactly as /transport/rides/<reference> does, and
   // handing it to the platform dialler keeps the call off the app's network.
   ["apps/user/app/(service)/ride-status/[reference].tsx", 'Linking.openURL("tel:" + trip.driverPhone)', "Call your driver"],
-  ["apps/user/src/components/workspace/AccountWebsiteHandoff.tsx", "WebBrowser.openBrowserAsync(target.toString())", "Open on Pamoja website"],
+  ["apps/user/src/components/workspace/AccountWebsiteHandoff.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Open on Pamoja website"],
   ["apps/user/app/server-settings.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
   ["apps/user/app/connection.tsx", "Linking.openURL(deepLink)", "Save & Connect to Metro"],
 ];
