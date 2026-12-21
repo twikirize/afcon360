@@ -80,16 +80,43 @@ def test_paid_guest_identification_type_requires_a_number(monkeypatch):
 
 def test_paid_purchase_and_confirmation_never_delegate_payment_to_legacy_events_service():
     root = Path(__file__).resolve().parents[2]
-    paths = [
-        root / "app" / "events" / "routes.py",
-        root / "app" / "events" / "bulk_upload.py",
-        root / "app" / "auth" / "mobile_api.py",
-        root / "app" / "events" / "native_event_service.py",
-    ]
-    for path in paths:
-        source = path.read_text(encoding="utf-8-sig")
-        assert "process_ticket_purchase(" not in source, path.as_posix()
-        assert "EventPaymentService" not in source, path.as_posix()
+
+    # The PWA and organizer bulk paid-ticket paths must use the invoice service.
+    for relative_path in (
+        Path("app/events/routes.py"),
+        Path("app/events/bulk_upload.py"),
+    ):
+        source = (root / relative_path).read_text(encoding="utf-8-sig")
+        assert "EventPaymentService" not in source, relative_path.as_posix()
+        assert "process_ticket_purchase(" not in source, relative_path.as_posix()
+
+    # The bearer-native paid-purchase handler is the paid boundary. Do not scan
+    # NativeEventService globally: its free-registration flow intentionally
+    # retains the legacy free-ticket registration helper.
+    mobile_source = (root / "app/auth/mobile_api.py").read_text(encoding="utf-8-sig")
+    purchase_start = mobile_source.index("def mobile_event_purchase_ticket(")
+    purchase_end = mobile_source.index(
+        '@mobile_api_bp.get("/events/purchases/<string:purchase_reference>")',
+        purchase_start,
+    )
+    paid_purchase_handler = mobile_source[purchase_start:purchase_end]
+    assert "EventMarketplaceCheckoutService.create_paid_purchase(" in paid_purchase_handler
+    assert "EventPaymentService" not in paid_purchase_handler
+    assert "process_ticket_purchase(" not in paid_purchase_handler
+    assert "WalletService.withdraw(" not in paid_purchase_handler
+    assert "WalletService.transfer(" not in paid_purchase_handler
+
+    confirm_start = mobile_source.index(
+        "def mobile_event_confirm_paid_purchase("
+    )
+    confirm_end = mobile_source.index(
+        "# ---------------------------------------------------------------------------",
+        confirm_start,
+    )
+    confirm_handler = mobile_source[confirm_start:confirm_end]
+    assert "EventMarketplaceCheckoutService.confirm_paid_purchase(" in confirm_handler
+    assert "EventPaymentService" not in confirm_handler
+    assert "process_ticket_purchase(" not in confirm_handler
 
 
 def test_paid_ticket_confirmation_requires_wallet_reconciliation_and_events_inventory_gate():
@@ -130,12 +157,50 @@ def test_paid_purchase_replays_invoice_before_applying_existing_booker_deduplica
     assert 'rows = [row for row in rows if row["kind"] != "booker"]' in source
 
 
-def test_native_purchase_response_includes_only_the_confirmed_booker_identity():
+def test_paid_purchase_summary_identifies_only_the_actual_booker_and_is_shared_with_recovery():
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    booker = SimpleNamespace(
+        registration_ref="ER-BOOKER-001",
+        ticket_number="TKT-BOOKER-001",
+        full_name="Event Booker",
+        user_id=701,
+        booked_by_user_id=701,
+        status="pending_payment",
+        payment_status="pending",
+    )
+    linked_guest = SimpleNamespace(
+        registration_ref="ER-GUEST-001",
+        ticket_number="TKT-GUEST-001",
+        full_name="Linked Guest",
+        user_id=702,
+        booked_by_user_id=701,
+        status="pending_payment",
+        payment_status="pending",
+    )
+    unlinked_guest = SimpleNamespace(
+        registration_ref="ER-GUEST-002",
+        ticket_number="TKT-GUEST-002",
+        full_name="Unlinked Guest",
+        user_id=None,
+        booked_by_user_id=701,
+        status="pending_payment",
+        payment_status="pending",
+    )
+
+    assert EventMarketplaceCheckoutService._registration_summary(booker)["is_booker"] is True
+    assert EventMarketplaceCheckoutService._registration_summary(linked_guest)["is_booker"] is False
+    assert EventMarketplaceCheckoutService._registration_summary(unlinked_guest)["is_booker"] is False
+
     root = Path(__file__).resolve().parents[2]
-    source = (root / "app" / "events" / "native_event_service.py").read_text()
-    assert '"is_booker": bool(' in source
-    assert "registration.booked_by_user_id" in source
-    assert "registration.user_id" in source
+    source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
+    response_start = source.index("def _response(")
+    recovery_start = source.index("def get_paid_purchase(")
+    expiry_start = source.index("def expire_stale_purchase(")
+    response_block = source[response_start:recovery_start]
+    recovery_block = source[recovery_start:expiry_start]
+    assert "EventMarketplaceCheckoutService._registration_summary(registration)" in response_block
+    assert "cls._registration_summary(row)" in recovery_block
 
 
 def test_pwa_pending_ticket_resume_redirects_to_the_same_wallet_invoice(

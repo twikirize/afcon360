@@ -441,6 +441,22 @@ class EventMarketplaceCheckoutService:
             raise EventMarketplaceCheckoutError("event_purchase_unavailable", "AFCON360 could not create this ticket invoice. No payment was attempted.", 503) from exc
 
     @staticmethod
+    def _registration_summary(registration):
+        """Expose a booker marker only when the attendee is the actual payer/booker."""
+        return {
+            "registration_reference": registration.registration_ref,
+            "ticket_number": registration.ticket_number,
+            "attendee_name": registration.full_name,
+            "is_booker": bool(
+                registration.user_id is not None
+                and registration.booked_by_user_id is not None
+                and int(registration.user_id) == int(registration.booked_by_user_id)
+            ),
+            "status": registration.status,
+            "payment_status": registration.payment_status,
+        }
+
+    @staticmethod
     def _response(invoice, event, reference, registrations, already_processed):
         from flask import url_for
         return {
@@ -457,18 +473,10 @@ class EventMarketplaceCheckoutService:
                 if isinstance(invoice.invoice_metadata, dict)
                 else False
             ),
-            "registrations": [{
-                "registration_reference": r.registration_ref,
-                "ticket_number": r.ticket_number,
-                "attendee_name": r.full_name,
-                "is_booker": bool(
-                    r.user_id is not None
-                    and r.booked_by_user_id is not None
-                    and int(r.user_id) == int(r.booked_by_user_id)
-                ),
-                "status": r.status,
-                "payment_status": r.payment_status,
-            } for r in registrations],
+            "registrations": [
+                EventMarketplaceCheckoutService._registration_summary(registration)
+                for registration in registrations
+            ],
             "already_processed": bool(already_processed),
         }
 
@@ -577,13 +585,10 @@ class EventMarketplaceCheckoutService:
                 "booker_already_registered": bool(metadata.get("booker_already_registered", False)),
                 "status": "pending_payment",
                 "payment_owner": "wallet",
-                "registrations": [{
-                    "registration_reference": row.registration_ref,
-                    "ticket_number": row.ticket_number,
-                    "attendee_name": row.full_name,
-                    "status": row.status,
-                    "payment_status": row.payment_status,
-                } for row in rows],
+                "registrations": [
+                    cls._registration_summary(row)
+                    for row in rows
+                ],
                 "already_processed": True,
             }
         except EventMarketplaceCheckoutError:
