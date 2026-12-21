@@ -107,6 +107,43 @@ export type WalletWithdrawalStatus = {
   manual_review_required: boolean;
 };
 
+export type WalletMarketplaceInvoice = {
+  invoice_id: string;
+  service_code: string;
+  service_reference: string;
+  amount: string;
+  currency: string;
+  status: string;
+  outstanding_amount: string;
+  paid_at: string | null;
+  provider_reference: string | null;
+};
+
+export type WalletMarketplaceMethod = {
+  code: string;
+  label: string;
+  description: string;
+  requires_transaction_pin: boolean;
+  transaction_pin_configured: boolean | null;
+};
+
+export type WalletMarketplaceMethods = {
+  invoice_id: string;
+  currency: string;
+  amount_due: string;
+  outstanding_amount: string;
+  methods: WalletMarketplaceMethod[];
+};
+
+export type WalletMarketplacePaymentResult = {
+  invoice_id: string;
+  status: string;
+  transaction_id?: string | null;
+  outstanding_amount?: string;
+  already_processed?: boolean;
+  message?: string;
+};
+
 type Envelope<T> = {
   success: boolean;
   code?: string;
@@ -249,5 +286,38 @@ export class MobileWalletClient {
         note: input.note?.trim() ?? "",
       },
     });
+  }
+
+
+  getMarketplaceInvoice(invoiceId: string): Promise<WalletMarketplaceInvoice> {
+    return this.unwrap<WalletMarketplaceInvoice>(
+      `/api/mobile/v1/wallet/marketplace/invoices/${encodeURIComponent(invoiceId)}`
+    );
+  }
+
+  getMarketplaceInvoiceMethods(invoiceId: string): Promise<WalletMarketplaceMethods> {
+    return this.unwrap<WalletMarketplaceMethods>(
+      `/api/mobile/v1/wallet/marketplace/invoices/${encodeURIComponent(invoiceId)}/methods`
+    );
+  }
+
+  payMarketplaceInvoice(input: {
+    invoiceId: string;
+    pin: string;
+    idempotencyKey: string;
+    amount?: string;
+  }): Promise<WalletMarketplacePaymentResult> {
+    return this.unwrap<WalletMarketplacePaymentResult>(
+      `/api/mobile/v1/wallet/marketplace/invoices/${encodeURIComponent(input.invoiceId)}/pay`,
+      {
+        method: "POST",
+        headers: { "X-Idempotency-Key": input.idempotencyKey },
+        body: {
+          payment_method: "wallet",
+          pin: input.pin,
+          ...(input.amount ? { amount: input.amount } : {}),
+        },
+      }
+    );
   }
 }
