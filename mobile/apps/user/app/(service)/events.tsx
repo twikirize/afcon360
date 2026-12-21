@@ -17,12 +17,13 @@ import {
   NativeEventAttendeeInput,
   NativeEventDetail,
   NativeEventRegistration,
+  NativeEventPaidPurchase,
   NativeEventSummary,
   NativeEventTicketType,
 } from "@afcon360/mobile-core";
 import { eventClient } from "../../src/services/api";
 import { serviceErrorMessage } from "../../src/services/service-errors";
-import { TicketPurchase } from "../../src/components/events/TicketPurchase";
+import { MarketplaceInvoiceCheckout } from "../../src/components/wallet/MarketplaceInvoiceCheckout";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { userOfflineRepository } from "../../src/offline/repositories";
 
@@ -95,7 +96,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [accessPassError, setAccessPassError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
+  const [pendingPaidPurchase, setPendingPaidPurchase] = useState<NativeEventPaidPurchase | null>(null);
+  const [pendingPaidPurchaseOwner, setPendingPaidPurchaseOwner] = useState<string | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
   const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
   const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
@@ -239,7 +241,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupAttendees([]);
       setGroupBookingId(null);
       setBusy(false);
-      setPurchaseTicket(null);
+      setPendingPaidPurchase(null);
+      setPendingPaidPurchaseOwner(null);
     }
   }, [user?.public_id]);
 
@@ -277,6 +280,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupTicket(null);
     setGroupAttendees([]);
     setGroupBookingId(null);
+    setPendingPaidPurchase(null);
+    setPendingPaidPurchaseOwner(null);
     setSelectedEvent(null);
     try {
       const detail = await eventClient.getEvent(event.public_id);
@@ -513,7 +518,27 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       return;
     }
     if (Number(ticket.price) > 0) {
-      setPurchaseTicket(ticket);
+      const ownerPublicId = user.public_id;
+      setBusy(true);
+      setError(null);
+      setNotice(null);
+      try {
+        const purchase = await eventClient.createPaidTicketPurchase(
+          selectedEvent.public_id,
+          ticket.ticket_token,
+          Crypto.randomUUID(),
+          { includeBooker: true }
+        );
+        if (activeOwnerRef.current !== ownerPublicId) return;
+        setPendingPaidPurchase(purchase);
+        setPendingPaidPurchaseOwner(ownerPublicId);
+      } catch (e) {
+        if (activeOwnerRef.current === ownerPublicId) {
+          setError(serviceErrorMessage(e, "Wallet invoice creation"));
+        }
+      } finally {
+        if (activeOwnerRef.current === ownerPublicId) setBusy(false);
+      }
       return;
     }
 
@@ -973,14 +998,39 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         </Panel>
       ) : null}
 
-      {purchaseTicket && selectedEvent && user?.public_id && (
-        <TicketPurchase
-          key={`${selectedEvent.public_id}:${purchaseTicket.ticket_token}`}
-          event={selectedEvent}
-          ticket={purchaseTicket}
-          onClose={() => setPurchaseTicket(null)}
+      {pendingPaidPurchase && selectedEvent && user?.public_id &&
+        pendingPaidPurchaseOwner === user.public_id ? (
+        <MarketplaceInvoiceCheckout
+          key={pendingPaidPurchase.wallet_invoice_id}
+          invoiceId={pendingPaidPurchase.wallet_invoice_id}
+          purchaseReference={pendingPaidPurchase.purchase_reference}
+          eventName={selectedEvent.name}
+          ticketName={selectedEvent.ticket_availability.find(
+            ticket => ticket.ticket_token === groupTicket?.ticket_token
+          )?.name ?? "Event ticket"}
+          onConfirmed={async () => {
+            const ownerPublicId = pendingPaidPurchaseOwner;
+            if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
+              throw new Error("Your signed-in account changed. Reopen the ticket from your account.");
+            }
+            const result = await eventClient.confirmPaidTicketPurchase(
+              pendingPaidPurchase.purchase_reference,
+              pendingPaidPurchase.wallet_invoice_id
+            );
+            if (activeOwnerRef.current !== ownerPublicId) return;
+            setNotice(
+              result.already_processed
+                ? "Wallet payment and your Event ticket were already confirmed."
+                : "Wallet confirmed full payment and Events issued your ticket."
+            );
+            await loadRegistrations();
+          }}
+          onClose={() => {
+            setPendingPaidPurchase(null);
+            setPendingPaidPurchaseOwner(null);
+          }}
         />
-      )}
+      ) : null}
 
 {!dashboardMode ? ticketHistoryPanel : null}
     </AppScreen>
