@@ -440,3 +440,14 @@ def test_celery_schedules_dedicated_wallet_event_invoice_expiry():
     assert "after_purchase_reference" in task
     assert "EventMarketplaceCheckoutService.expire_stale_purchase(" in task
     assert "self.apply_async(" in task
+
+
+def test_payer_recovery_rejects_refund_pending_invoices():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
+    start = source.index("def get_paid_purchase")
+    end = source.index("def confirm_paid_purchase", start)
+    method = source[start:end]
+    assert '"refund_pending"' in method
+    assert '"partially_refunded"' in method
+    assert '"purchase_closed"' in method
