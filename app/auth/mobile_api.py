@@ -3060,8 +3060,21 @@ def mobile_event_purchase_ticket(event_public_id):
         return _error("ticket_selection_required", "Select a ticket type before purchasing.", 400)
     if len(idempotency_key) < 8 or len(idempotency_key) > 100:
         return _error("idempotency_key_required", "Provide a unique purchase request key between 8 and 100 characters.", 400)
-    if "pin" in data:
-        return _error("wallet_owns_payment_authorization", "Transaction PINs are accepted only by Wallet. Create the invoice first, then authorize payment in Wallet.", 400)
+    if any(
+        key in data
+        for key in (
+            "pin",
+            "payment_method",
+            "mobile_money_operator",
+            "mobile_money_phone",
+            "provider_reference",
+        )
+    ):
+        return _error(
+            "wallet_owns_payment_authorization",
+            "Payment methods, provider details and transaction PINs are accepted only by Wallet. Create the invoice first, then continue through Wallet checkout.",
+            400,
+        )
     if not isinstance(include_booker, bool):
         return _error("invalid_booker_attendance", "include_booker must be a boolean.", 400)
 
