@@ -79,6 +79,7 @@ class EventType:
     PAYMENT_SUCCESSFUL = 'payment.successful'
     PAYMENT_FAILED = 'payment.failed'
     PAYMENT_REFUNDED = 'payment.refunded'
+    CASH_RECEIPT_RECORDED = 'cash_receipt.recorded'
     DEPOSIT_CONFIRMED = 'wallet.deposit_confirmed'
     WITHDRAWAL_COMPLETED = 'wallet.withdrawal_completed'
     TRANSACTION_COMPLETED = 'wallet.transaction_completed'
@@ -309,6 +310,14 @@ def _bootstrap_registry() -> None:
     register_event(E.TRANSACTION_COMPLETED, 1, 'Wallet transaction settled', 'transaction', ['user_id'])
     register_event(E.LARGE_TRANSACTION_DETECTED, 1, 'Transaction exceeded threshold',
                    'transaction', ['user_id', 'amount'])
+    register_event(
+        E.CASH_RECEIPT_RECORDED,
+        1,
+        'Physical cash receipt recorded by an authorized marketplace host cashier',
+        'marketplace_invoice',
+        ['invoice_id', 'service_code', 'service_reference', 'amount', 'currency',
+         'collector_id', 'collection_point', 'timestamp', 'receipt_number'],
+    )
 
     # accommodation
     register_event(E.PROPERTY_SUBMITTED, 1, 'Property submitted for review', 'property')
