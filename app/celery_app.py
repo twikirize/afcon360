@@ -195,6 +195,11 @@ def make_celery(app=None):
             "task": "events.release_expired_ticket_holds",
             "schedule": 60.0,  # every minute: tight enough to honour the 10-min TTL
         },
+        # --- Wallet-backed Event invoice expiry (two-hour unpaid window) ---
+        "expire-stale-wallet-event-purchases": {
+            "task": "events.expire_stale_wallet_ticket_purchases",
+            "schedule": 300.0,  # every 5 minutes; the task itself pages through batches
+        },
 
         # --- Database backup & disaster recovery ---
         "backup-scheduled-run": {

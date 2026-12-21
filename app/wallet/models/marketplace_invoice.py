@@ -220,8 +220,9 @@ class MarketplaceInvoice(db.Model):
 
     # 'pending' means the invoice exists but the service is not yet completed;
     # 'due' means settlement is now permitted; 'paid' means Wallet has a
-    # completed canonical transaction; 'cash_received' records cash received
-    # directly by a driver without pretending cash entered the platform ledger.
+    # completed canonical transaction; 'cash_received' records physical cash
+    # received by the service recipient (Transport driver or marketplace host)
+    # without pretending cash entered the platform Wallet ledger.
     status = db.Column(
         String(24), nullable=False, default="pending", server_default="pending",
     )

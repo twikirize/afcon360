@@ -551,6 +551,8 @@
                     </div>
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="booking_type" id="booking_type" value="self">
+                    <input type="hidden" name="idempotency_key" value="{{ purchase_idempotency_key }}">
+
                     {% if show_tier_picker %}
                     <input type="hidden" name="ticket_type_id" id="ticket_type_id_hidden">
                     {% elif is_single_free %}
@@ -696,6 +698,7 @@
                             </h2>
 
                             <!-- Booker inclusion toggle -->
+                            <input type="hidden" name="include_booker" id="include_booker" value="false">
                             <div class="booker-inclusion-toggle" id="booker-toggle" onclick="toggleBookerInclusion()">
                                 <div class="toggle-checkbox" id="booker-checkbox"></div>
                                 <div>
@@ -804,12 +807,14 @@ document.addEventListener('DOMContentLoaded', function () {
     var submitLabel    = document.getElementById('submit-label');
     var bookerCard     = document.getElementById('booker-attendee-card');
     var bookerCheckbox = document.getElementById('booker-checkbox');
+    var bookerInput    = document.getElementById('include_booker');
 
     // Booker inclusion state — default: not included (checkbox unchecked)
     var bookerIncluded = false;
 
     window.toggleBookerInclusion = function () {
         bookerIncluded = !bookerIncluded;
+        if (bookerInput) bookerInput.value = bookerIncluded ? 'true' : 'false';
         bookerCheckbox.classList.toggle('checked', bookerIncluded);
         bookerCard.style.display = bookerIncluded ? '' : 'none';
         renumberCards();

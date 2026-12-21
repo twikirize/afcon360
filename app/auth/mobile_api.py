@@ -3142,14 +3142,140 @@ def mobile_event_register_free_ticket(event_public_id):
 @limiter.limit("5 per minute", key_func=get_remote_address)
 @_bearer_required("user")
 def mobile_event_purchase_ticket(event_public_id):
-    # Deliberately fail closed. Events may create the ticket obligation, but
-    # Wallet must own invoice checkout, PIN authorization, collection and
-    # settlement. No PIN is read here and no payment service is invoked.
-    return _error(
-        "paid_ticket_checkout_unavailable",
-        "Paid Events checkout is unavailable until Wallet-owned invoice authorization and settlement are enabled. The PIN was not processed and no Wallet debit was attempted.",
-        409,
+    """Create a pending Event obligation; Wallet alone handles collection and PIN."""
+    from app.events.native_event_service import NativeEventError, NativeEventService
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
     )
+
+    user = _native_events_user()
+    data = request.get_json(silent=True) or {}
+    ticket_token = str(data.get("ticket_token") or "").strip()
+    idempotency_key = str(data.get("idempotency_key") or "").strip()
+    attendees = data.get("attendees") or []
+    include_booker = data.get("include_booker", True)
+
+    if not ticket_token:
+        return _error("ticket_selection_required", "Select a ticket type before purchasing.", 400)
+    if len(idempotency_key) < 8 or len(idempotency_key) > 100:
+        return _error("idempotency_key_required", "Provide a unique purchase request key between 8 and 100 characters.", 400)
+    if any(
+        key in data
+        for key in (
+            "pin",
+            "payment_method",
+            "mobile_money_operator",
+            "mobile_money_phone",
+            "provider_reference",
+        )
+    ):
+        return _error(
+            "wallet_owns_payment_authorization",
+            "Payment methods, provider details and transaction PINs are accepted only by Wallet. Create the invoice first, then continue through Wallet checkout.",
+            400,
+        )
+    if not isinstance(include_booker, bool):
+        return _error("invalid_booker_attendance", "include_booker must be a boolean.", 400)
+
+    try:
+        event = NativeEventService._get_public_event(event_public_id)
+        ticket = NativeEventService._load_ticket_token(event, ticket_token)
+        if Decimal(str(ticket.price or "0")) <= Decimal("0"):
+            return _error("not_a_paid_ticket", "This ticket is free. Use the registrations endpoint instead.", 409)
+
+        purchase = EventMarketplaceCheckoutService.create_paid_purchase(
+            user,
+            event_public_id=event_public_id,
+            ticket_type_id=int(ticket.id),
+            attendees=attendees,
+            include_booker=include_booker,
+            request_key=idempotency_key,
+        )
+        invoice_id = purchase["wallet_invoice_id"]
+        return jsonify({
+            "success": True,
+            "data": {
+                "purchase_reference": purchase["purchase_reference"],
+                "wallet_invoice_id": invoice_id,
+                "event_public_id": purchase["event_public_id"],
+                "event_name": purchase["event_name"],
+                "amount": purchase["amount"],
+                "currency": purchase["currency"],
+                "payment_status": purchase["payment_status"],
+                "booker_already_registered": purchase["booker_already_registered"],
+                "status": "pending_payment",
+                "payment_owner": "wallet",
+                "wallet_invoice_endpoint": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}",
+                "wallet_methods_endpoint": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}/methods",
+                "wallet_pay_endpoint": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}/pay",
+                "events_confirmation_endpoint": f"/api/mobile/v1/events/purchases/{purchase['purchase_reference']}/confirm",
+                "checkout_url": purchase["checkout_url"],
+                "registrations": purchase["registrations"],
+                "already_processed": purchase["already_processed"],
+                "message": "Wallet must confirm full payment before Events issues ticket access.",
+            },
+        }), 200 if purchase["already_processed"] else 202
+    except NativeEventError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except EventMarketplaceCheckoutError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native Event Wallet invoice creation failed for user %s", user.public_id)
+        return _error("event_purchase_unavailable", "AFCON360 could not create this ticket invoice. No payment was attempted.", 503)
+
+
+@mobile_api_bp.get("/events/purchases/<string:purchase_reference>")
+@limiter.limit("30 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_paid_purchase(purchase_reference):
+    """Reload the payer's existing Wallet invoice for an unfinished ticket purchase."""
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
+    )
+
+    try:
+        result = EventMarketplaceCheckoutService.get_paid_purchase(
+            _native_events_user(),
+            purchase_reference,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except EventMarketplaceCheckoutError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native Event purchase recovery failed")
+        return _error("purchase_unavailable", "This Event purchase could not be reloaded.", 503)
+
+
+@mobile_api_bp.post("/events/purchases/<string:purchase_reference>/confirm")
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_event_confirm_paid_purchase(purchase_reference):
+    """Confirm ticket entitlement only from the Wallet invoice's reconciled outcome."""
+    from app.events.marketplace_checkout_service import (
+        EventMarketplaceCheckoutError,
+        EventMarketplaceCheckoutService,
+    )
+
+    user = _native_events_user()
+    data = request.get_json(silent=True) or {}
+    invoice_id = str(data.get("wallet_invoice_id") or "").strip() or None
+    try:
+        result = EventMarketplaceCheckoutService.confirm_paid_purchase(
+            user,
+            purchase_reference,
+            invoice_id=invoice_id,
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except EventMarketplaceCheckoutError as exc:
+        return _error(exc.code, exc.message, exc.status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native Event Wallet settlement confirmation failed for user %s", user.public_id)
+        return _error("ticket_confirmation_unavailable", "Wallet settlement could not be verified. Refresh the invoice before retrying.", 503)
 
 
 # ---------------------------------------------------------------------------
@@ -4585,3 +4711,8 @@ def mobile_driver_earnings():
             "platform_commission_rate": str(rate_pct),
         })
     return jsonify({"success": True, "data": {"by_currency": earnings}}), 200
+
+# Native User KYC endpoints are kept in the KYC domain module.
+from app.kyc.native_api import register_mobile_kyc_routes as _register_mobile_kyc_routes
+
+_register_mobile_kyc_routes(mobile_api_bp, _bearer_required, _error, logger)

@@ -1,5 +1,11 @@
 """
-Event Payment Service - Integration with wallet and mobile money systems
+LEGACY EventPaymentService - retained for historical compatibility/tests.
+
+Do not use this service for active attendee paid-ticket checkout. Paid PWA,
+bulk and native attendee routes create Wallet marketplace invoices through
+EventMarketplaceCheckoutService. Wallet owns payment methods, PIN authorization,
+collection, reconciliation and refunds; this service's direct-debit/provider
+flow is not the adopted integration and must not be extended.
 """
 from decimal import Decimal
 from datetime import datetime, timezone
@@ -22,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 class EventPaymentService:
-    """Payment service for event ticket purchases"""
+    """Deprecated direct-debit implementation; not used by active ticket routes."""
 
     def __init__(self):
         # Wallet services are created only when a paid flow selects wallet
