@@ -4,11 +4,18 @@ from types import SimpleNamespace
 import uuid
 
 from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import NoInspectionAvailable
 
 
 def _user_id(user):
-    """Read the ORM identity without refreshing a detached fixture instance."""
-    return sa_inspect(user).identity[0]
+    """Read an ORM identity without refreshing a detached fixture object."""
+    try:
+        identity = sa_inspect(user).identity
+    except NoInspectionAvailable:
+        identity = None
+    if identity:
+        return int(identity[0])
+    return int(user.id)
 
 
 def _invoice(user, *, status="pending", metadata=None):
@@ -64,18 +71,20 @@ def test_marketplace_web_checkout_hides_an_invoice_from_another_payer(
 
 
 def test_marketplace_web_checkout_redirects_only_after_wallet_confirms_full_payment(
-    authenticated_client, test_user, monkeypatch
+    app, authenticated_client, test_user, monkeypatch
 ):
     from app.extensions import db
     from app.identity.models.user import User
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
-    user = db.session.get(User, _user_id(test_user))
-    user.transaction_pin_hash = "configured-pin-hash"
-    db.session.commit()
+    user_id = _user_id(test_user)
+    with app.app_context():
+        user = db.session.get(User, user_id)
+        user.transaction_pin_hash = "configured-pin-hash"
+        db.session.commit()
 
     invoice = _invoice(
-        user,
+        SimpleNamespace(id=user_id),
         metadata={"success_return_url": "/events/wallet-return/event-purchase-web-001"},
     )
     captured = {}
@@ -137,7 +146,7 @@ def test_marketplace_web_checkout_redirects_only_after_wallet_confirms_full_paym
     )
     assert captured == {
         "invoice_id": invoice.id,
-        "payer_user_id": user.id,
+        "payer_user_id": user_id,
         "pin": "1234",
         "idempotency_key": "web-wallet-event-pay-001",
     }
@@ -145,18 +154,20 @@ def test_marketplace_web_checkout_redirects_only_after_wallet_confirms_full_paym
 
 
 def test_marketplace_web_checkout_does_not_redirect_for_partial_or_pending_payment(
-    authenticated_client, test_user, monkeypatch
+    app, authenticated_client, test_user, monkeypatch
 ):
     from app.extensions import db
     from app.identity.models.user import User
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
-    user = db.session.get(User, test_user.id)
-    user.transaction_pin_hash = "configured-pin-hash"
-    db.session.commit()
+    user_id = _user_id(test_user)
+    with app.app_context():
+        user = db.session.get(User, user_id)
+        user.transaction_pin_hash = "configured-pin-hash"
+        db.session.commit()
 
     invoice = _invoice(
-        user,
+        SimpleNamespace(id=user_id),
         metadata={"success_return_url": "/events/wallet-return/must-not-be-used"},
     )
     monkeypatch.setattr(
