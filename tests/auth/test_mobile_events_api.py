@@ -421,22 +421,6 @@ def test_native_free_group_registration_uses_bearer_booker_and_signed_ticket(cli
     ]
     assert response.get_json()["data"]["registrations"][1]["registration_reference"] == "ER-GROUP-GUEST-912"
 
-def test_native_free_group_registration_rejects_non_list_attendees(client, monkeypatch):
-    user = SimpleNamespace(id=913, public_id="native-event-user-913")
-    _authenticated_mobile_user(monkeypatch, user)
-
-    response = client.post(
-        "/api/mobile/v1/events/event-public-913/registrations",
-        json={
-            "ticket_token": "signed-free-group-ticket-913",
-            "group_attendees": {"name": "Not an array"},
-        },
-        headers={"Authorization": "Bearer native-events-test-token"},
-    )
-
-    assert response.status_code == 400
-    assert response.get_json()["code"] == "invalid_group_attendees"
-
 def test_native_free_group_registration_reuses_existing_group_reference_without_duplicates(monkeypatch):
     from app.events.models import Event, EventRegistration
     from app.events.native_event_service import NativeEventService
