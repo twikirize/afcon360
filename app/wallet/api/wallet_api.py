@@ -15,7 +15,7 @@ from flask import Blueprint, request, jsonify, current_app
 from flask_login import login_required, current_user
 
 # SECURITY: Rate limiting for financial endpoints
-from app.extensions import limiter
+from app.extensions import db, limiter
 
 from app.wallet.services.wallet_service import WalletService
 from app.wallet.services.currency_service import CurrencyService
