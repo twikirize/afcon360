@@ -381,6 +381,8 @@ class NativeEventService:
             )
             if create_booker and existing_primary is not None:
                 raise NativeEventError("booker_already_registered", "You already have a ticket for this event.", 409)
+            if existing_primary is not None and not normalized_guests:
+                raise NativeEventError("already_registered", "You already have a ticket for this event.", 409)
             if not create_booker and not normalized_guests:
                 raise NativeEventError("attendees_required", "Add at least one guest attendee.", 400)
 
@@ -441,8 +443,9 @@ class NativeEventService:
                     id_type=attendee["id_type"],
                     id_number=attendee["id_number"],
                     ticket_type=ticket.name,
-                    ticket_number="",  # generated from the database sequence after flush
-                    qr_token="",       # generated from the database sequence after flush
+                    registration_ref="TMP-" + uuid.uuid4().hex,
+                    ticket_number="TMP-" + uuid.uuid4().hex,
+                    qr_token="TMP-" + uuid.uuid4().hex,
                     registration_fee=Decimal("0"),
                     payment_status="free",
                     status="confirmed",
@@ -485,7 +488,7 @@ class NativeEventService:
             ) from exc
 
     @staticmethod
-    def _serialize_registration(registration):
+    def _serialize_registration(registration, viewer_user_id=None):
         from app.events.services import EventService
         event = db.session.get(EventService._get_event_model_class(), registration.event_id)
         return {
@@ -498,7 +501,6 @@ class NativeEventService:
                 and str(registration.group_booking_id or "").startswith("EVP-")
                 else None
             ),
-            "qr_code": EventService._generate_qr_code(registration.qr_token, registration.registration_ref),
             "event": {
                 "public_id": str(event.public_id) if event else None,
                 "name": event.name if event else None,
@@ -528,7 +530,7 @@ class NativeEventService:
         ))
         rows = q.order_by(EventRegistration.created_at.desc()).offset(offset).limit(limit).all()
         return {
-            "items": [cls._serialize_registration(item) for item in rows],
+            "items": [cls._serialize_registration(item, int(user.id)) for item in rows],
             "limit": limit,
             "offset": offset,
         }
@@ -545,4 +547,4 @@ class NativeEventService:
         )).first()
         if registration is None:
             raise NativeEventError("registration_not_found", "Ticket registration not found.", 404)
-        return cls._serialize_registration(registration)
+        return cls._serialize_registration(registration, int(user.id))
