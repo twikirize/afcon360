@@ -318,6 +318,15 @@ class NativeEventService:
             if locked_event is None:
                 raise NativeEventError("event_unavailable", "This event is no longer accepting registrations.", 409)
             event = locked_event
+            from app.events.models import TicketType
+            locked_ticket = TicketType.query.filter_by(
+                id=int(ticket.id),
+                event_id=int(event.id),
+                is_active=True,
+            ).with_for_update().first()
+            if locked_ticket is None or Decimal(str(locked_ticket.price or "0")) > Decimal("0"):
+                raise NativeEventError("ticket_type_unavailable", "The selected free ticket is no longer available.", 409)
+            ticket = locked_ticket
             gate_error = EventService._registration_gate_error(event, ticket.id)
             if gate_error:
                 raise NativeEventError("registration_closed", gate_error, 409)
@@ -387,6 +396,19 @@ class NativeEventService:
                 raise NativeEventError("attendees_required", "Add at least one guest attendee.", 400)
 
             attendees_to_create = []
+            for attendee_email in [booker_email if create_booker else None] + [row["email"] for row in normalized_guests]:
+                if not attendee_email:
+                    continue
+                existing_email = EventRegistration.query.filter_by(
+                    event_id=event.id,
+                    email=attendee_email,
+                ).first()
+                if existing_email is not None:
+                    raise NativeEventError(
+                        "attendee_already_registered",
+                        "An attendee using this email address is already registered for this event.",
+                        409,
+                    )
             if create_booker:
                 attendees_to_create.append({
                     "user_id": int(user.id),
@@ -466,7 +488,13 @@ class NativeEventService:
                     raise NativeEventError("ticket_reference_unavailable", "A ticket reference could not be generated.", 503)
                 row.generate_refs(event.slug)
             db.session.commit()
-            EventService.invalidate_registration_availability(event)
+            try:
+                EventService.invalidate_registration_availability(event)
+            except Exception:
+                current_app.logger.warning(
+                    "Could not invalidate availability after native free registration",
+                    exc_info=True,
+                )
             if normalized_group_id:
                 return {
                     "group_booking_id": normalized_group_id,
