@@ -115,6 +115,7 @@ export type NativeEventCancellation = {
 export type NativeEventPaidPurchase = {
   purchase_reference: string;
   wallet_invoice_id: string;
+  event_public_id: string;
   amount: string;
   currency: string;
   payment_status: string;
