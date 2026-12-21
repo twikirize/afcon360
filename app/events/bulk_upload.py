@@ -349,8 +349,9 @@ def confirm_bulk(identifier):
                 'error': f'Only {remaining} tickets available, but {len(attendees)} requested',
             }), 400
 
-        # Generate one group ID for the entire batch.
-        group_booking_id = str(uuid.uuid4())
+        # Generate/reuse one request key for the whole batch so retries do
+        # not create a second invoice or a second attendee group.
+        group_booking_id = str(data.get("idempotency_key") or uuid.uuid4())
 
         registrations = []
         errors = list(upload_errors or [])
