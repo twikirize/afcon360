@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/native-mobile-apps-20261104
+      - feat/events-wallet-invoice-integration-20261221
       - main
     paths:
       - "app/__init__.py"
@@ -15,6 +16,16 @@ on:
       - "tests/auth/test_mobile_web_handoff.py"
       - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
+      - "app/events/marketplace_checkout_service.py"
+      - "app/events/routes.py"
+      - "app/events/bulk_upload.py"
+      - "app/events/tasks.py"
+      - "app/celery_app.py"
+      - "app/wallet/PAYMENT_ARCHITECTURE.md"
+      - "app/wallet/WALLET_ARCHITECTURE.md"
+      - "templates/events/attendee/register.html"
+      - "templates/events/attendee/my_registrations.html"
+      - "tests/events/test_marketplace_checkout_contract.py"
       - "tests/auth/test_mobile_events_api.py"
       - "app/accommodation/services/native_booking_service.py"
       - "app/accommodation/services/marketplace_service.py"
@@ -85,6 +96,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/wallet-shared-marketplace-checkout-20261219
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
@@ -95,6 +107,16 @@ on:
       - "tests/auth/test_mobile_web_handoff.py"
       - "tests/auth/test_mobile_web_handoff_redis.py"
       - "app/events/native_event_service.py"
+      - "app/events/marketplace_checkout_service.py"
+      - "app/events/routes.py"
+      - "app/events/bulk_upload.py"
+      - "app/events/tasks.py"
+      - "app/celery_app.py"
+      - "app/wallet/PAYMENT_ARCHITECTURE.md"
+      - "app/wallet/WALLET_ARCHITECTURE.md"
+      - "templates/events/attendee/register.html"
+      - "templates/events/attendee/my_registrations.html"
+      - "tests/events/test_marketplace_checkout_contract.py"
       - "tests/auth/test_mobile_events_api.py"
       - "app/accommodation/services/native_booking_service.py"
       - "app/accommodation/services/marketplace_service.py"
@@ -225,6 +247,11 @@ jobs:
             app/transport/services/booking_service.py \
             app/transport/services/driver_demand_service.py \
             app/events/native_event_service.py \
+            app/events/marketplace_checkout_service.py \
+            app/events/routes.py \
+            app/events/bulk_upload.py \
+            app/events/tasks.py \
+            app/celery_app.py \
             app/accommodation/services/native_booking_service.py \
             app/accommodation/services/marketplace_service.py \
             app/accommodation/services/booking_service.py \
@@ -258,6 +285,8 @@ jobs:
               Path("templates/auth/mobile_handoff.html"),
               Path("templates/wallet/marketplace_invoice_checkout.html"),
               Path("templates/wallet/pin.html"),
+              Path("templates/events/attendee/register.html"),
+              Path("templates/events/attendee/my_registrations.html"),
               Path("templates/notifications/email/password_reset.html"),
           ]
           for path in sorted(template_paths):
@@ -297,6 +326,7 @@ jobs:
           tests/wallet/test_marketplace_invoice_web_checkout.py
           tests/auth/test_native_wallet_withdrawals.py
           tests/auth/test_mobile_events_api.py
+          tests/events/test_marketplace_checkout_contract.py
           tests/auth/test_mobile_accommodation_api.py
           tests/auth/test_mobile_transport_booking_parity_api.py
           tests/wallet/test_f01_balance_boundary.py

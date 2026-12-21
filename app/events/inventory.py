@@ -10,18 +10,24 @@ Reservation lifecycle (mirrors Accommodation RoomHold + AvailabilityService):
 
     reserved -> confirmed | released | expired | cancelled
 
-Public high-volume path is reserve-then-pay:
+For flows that explicitly reserve inventory before fulfilment:
 
     1. reserve_capacity()      : atomically decrement inventory + create a
                                  TicketHold with a short TTL (default 10 min)
-    2. client pays via Wallet  : idempotent WalletService.withdraw(client_request_id)
-    3. confirm_reservation()   : mark the hold confirmed, create EventRegistration
-    4. on TTL expiry / cancel  : release_capacity() returns inventory to the pool
+    2. the owning service verifies its payment/fulfilment preconditions
+    3. confirm_reservation()   : mark the hold confirmed and link its registration
+    4. on TTL expiry / cancel  : release_capacity() returns the held seats
 
-Legacy inline paths (register_for_event_optimistic, EventPaymentService) use
-decrement_capacity() / increment_capacity() which perform the same atomic
-decrement/increment without creating a hold. They share the same lock ordering
-and event-level cap logic via _atomic_decrement().
+Paid Event marketplace invoices deliberately do not use a TicketHold. The
+attendee has a pending purchase record while Wallet checkout is open; after
+Wallet reports a fully reconciled paid invoice, Events calls decrement_capacity()
+inside the ticket-confirmation transaction. If the ticket can no longer be
+fulfilled, Events requests a Wallet refund and does not decrement inventory.
+
+Historical inline paths such as EventPaymentService remain in the repository
+for compatibility/testing, but active paid-ticket routes must not use them.
+All inventory changes still share the same lock ordering and event-level cap
+logic via _atomic_decrement().
 
 Invariants preserved:
   * Wallet remains the sole owner of money; this module only stores wallet_txn_id.
