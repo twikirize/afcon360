@@ -202,7 +202,7 @@ def test_unpaid_wallet_invoice_cannot_resume_after_event_registration_closes():
     method_start = source.index("def get_paid_purchase")
     method_end = source.index("def confirm_paid_purchase", method_start)
     resume = source[method_start:method_end]
-    assert 'if invoice_status != "paid":' in resume
+    assert 'if invoice_status not in {"paid", "refund_pending"}:' in resume
     assert "EventService._registration_gate_error(event, ticket.id)" in resume
     assert '"purchase_closed"' in resume
     assert "This unpaid invoice cannot be resumed." in resume
