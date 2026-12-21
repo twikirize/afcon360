@@ -794,7 +794,7 @@ class EventMarketplaceCheckoutService:
             if row.status in {"cancelled", "expired"}:
                 row.payment_status = "refunded"
                 row.notes = (
-                    str(row.notes or "") + "\\n" + str(note or "Wallet refund confirmed.")
+                    str(row.notes or "") + "\n" + str(note or "Wallet refund confirmed.")
                 ).strip()
 
     @classmethod
