@@ -669,12 +669,18 @@ def test_paid_ticket_creation_subtracts_existing_pending_wallet_invoice_soft_hol
     from app.events.models import EventRegistration
     from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
 
+    from app.extensions import db
+    from app.events.models import Event
+    monkeypatch.setattr(db.session, "get", lambda _model, _id: SimpleNamespace(max_capacity=0))
     ticket = SimpleNamespace(id=9401, capacity=3, available_seats=2)
     captured = {}
 
     class PendingRegistrationQuery:
         def filter_by(self, **kwargs):
             captured["filters"] = kwargs
+            return self
+
+        def filter(self, *_args):
             return self
 
         def count(self):
@@ -706,6 +712,8 @@ def test_paid_ticket_creation_recomputes_capacity_when_cached_seats_are_null(mon
     from app.events.models import EventRegistration
     from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
 
+    from app.extensions import db
+    monkeypatch.setattr(db.session, "get", lambda _model, _id: SimpleNamespace(max_capacity=0))
     calls = {"sync": 0, "query": 0}
     ticket = SimpleNamespace(
         id=9411,
@@ -748,9 +756,12 @@ def test_unlimited_paid_ticket_capacity_does_not_create_soft_hold_count_queries(
     from app.events.models import EventRegistration
     from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
 
+    from app.extensions import db
+    monkeypatch.setattr(db.session, "get", lambda _model, _id: SimpleNamespace(max_capacity=0))
+
     class NoQuery:
         def filter_by(self, **_kwargs):
-            raise AssertionError("Unlimited ticket tiers must not query capacity reservations")
+            raise AssertionError("Unlimited ticket tiers without an Event cap must not query capacity reservations")
 
     monkeypatch.setattr(EventRegistration, "query", NoQuery(), raising=False)
     ticket = SimpleNamespace(id=9421, capacity=0, available_seats=0)
@@ -759,3 +770,49 @@ def test_unlimited_paid_ticket_capacity_does_not_create_soft_hold_count_queries(
         ticket,
         event_id=9420,
     ) is None
+
+
+def test_paid_ticket_creation_counts_pending_invoices_against_event_wide_capacity(monkeypatch):
+    from types import SimpleNamespace
+    from app.extensions import db
+    from app.events.models import EventRegistration
+    from app.events.marketplace_checkout_service import EventMarketplaceCheckoutService
+
+    monkeypatch.setattr(
+        db.session,
+        "get",
+        lambda _model, _id: SimpleNamespace(max_capacity=10),
+    )
+    ticket = SimpleNamespace(id=9431, capacity=0, available_seats=0)
+
+    class EventCapacityQuery:
+        def __init__(self):
+            self.filters = {}
+
+        def filter_by(self, **kwargs):
+            self.filters = kwargs
+            return self
+
+        def filter(self, *_args):
+            return self
+
+        def count(self):
+            if self.filters.get("status") == EventRegistration.STATUS_PENDING_PAYMENT:
+                return 2
+            return 7
+
+    monkeypatch.setattr(
+        EventRegistration,
+        "query",
+        EventCapacityQuery(),
+        raising=False,
+    )
+
+    available = EventMarketplaceCheckoutService._available_paid_ticket_capacity(
+        ticket,
+        event_id=9430,
+    )
+
+    assert available == 1
+
+
