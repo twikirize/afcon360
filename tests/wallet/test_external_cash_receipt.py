@@ -173,6 +173,22 @@ def test_external_cash_receipt_rejects_unauthorized_collector(app, test_user):
         assert stored.receipt_metadata == {}
 
 
+def test_external_cash_receipt_cannot_predate_invoice(app, test_user):
+    from datetime import timedelta
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        invoice = _create_event_invoice(payer_id)
+        timestamp = (invoice.created_at - timedelta(days=1)).isoformat()
+
+        with pytest.raises(MarketplaceInvoiceError) as raised:
+            _record(invoice, payer_id, timestamp=timestamp)
+
+        assert raised.value.code == "invalid_timestamp"
+        db.session.rollback()
+        assert MarketplaceInvoiceService.get_invoice(invoice.id).status == "pending"
+
+
 def test_external_cash_receipt_requires_timezone_aware_timestamp(app, test_user):
     with app.app_context():
         payer_id = db.session.merge(test_user).id
