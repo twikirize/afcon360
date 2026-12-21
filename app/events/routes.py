@@ -811,8 +811,13 @@ def register(identifier):
         # Single group_booking_id generation site (Phase 0.4)
         group_booking_id = None
         if booking_type == BookingType.GROUP.value:
-            group_booking_id = str(uuid.uuid4())
-            logger.info("Created group_booking_id: %s", group_booking_id)
+            supplied_group_key = str(
+                data.get("group_booking_id")
+                or data.get("idempotency_key")
+                or ""
+            ).strip()
+            group_booking_id = supplied_group_key or str(uuid.uuid4())
+            logger.info("Using group purchase request key: %s", group_booking_id)
         
         group_label = data.get('group_label', '').strip() or None
 
