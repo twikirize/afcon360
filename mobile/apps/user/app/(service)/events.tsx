@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as Crypto from "expo-crypto";
+import * as SecureStore from "expo-secure-store";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Image, Pressable, Text, TextInput, View } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
@@ -39,6 +40,18 @@ const palette = {
   border: "#E6EAE4",
   warningSoft: "#FFF4D5",
 };
+
+async function paidPurchaseRequestStoreKey(
+  ownerPublicId: string,
+  eventPublicId: string,
+  ticketName: string
+): Promise<string> {
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    `${ownerPublicId}|${eventPublicId}|${ticketName}`
+  );
+  return `afcon360.user.events.paid-purchase.${digest}`;
+}
 
 function displayDate(start: string | null, end: string | null): string {
   if (!start) return "Date to be announced";
@@ -100,6 +113,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [pendingPaidTicketName, setPendingPaidTicketName] = useState<string | null>(null);
   const [pendingPaidEventName, setPendingPaidEventName] = useState<string | null>(null);
   const [pendingPaidPurchaseOwner, setPendingPaidPurchaseOwner] = useState<string | null>(null);
+  const [pendingPaidPurchaseStorageKey, setPendingPaidPurchaseStorageKey] = useState<string | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
   const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
   const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
@@ -247,6 +261,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setPendingPaidTicketName(null);
       setPendingPaidEventName(null);
       setPendingPaidPurchaseOwner(null);
+      setPendingPaidPurchaseStorageKey(null);
     }
   }, [user?.public_id]);
 
@@ -473,6 +488,35 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setError(null);
     setNotice(null);
     try {
+      if (Number(groupTicket.price) > 0) {
+        const purchase = await eventClient.createPaidTicketPurchase(
+          selectedEvent.public_id,
+          groupTicket.ticket_token,
+          groupBookingId,
+          {
+            attendees,
+            includeBooker: !isThirdPartyOnly,
+          }
+        );
+        if (activeOwnerRef.current !== ownerPublicId) return;
+        const storageKey = await paidPurchaseRequestStoreKey(
+          ownerPublicId,
+          selectedEvent.public_id,
+          groupTicket.name
+        );
+        await SecureStore.setItemAsync(storageKey, groupBookingId);
+        setPendingPaidPurchase(purchase);
+        setPendingPaidTicketName(groupTicket.name);
+        setPendingPaidEventName(selectedEvent.name);
+        setPendingPaidPurchaseOwner(ownerPublicId);
+        setPendingPaidPurchaseStorageKey(storageKey);
+        setGroupTicket(null);
+        setGroupRegistrationMode("group");
+        setGroupAttendees([]);
+        setGroupBookingId(null);
+        return;
+      }
+
       const result = await eventClient.registerFreeTicket(
         selectedEvent.public_id,
         groupTicket.ticket_token,
@@ -529,10 +573,18 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setError(null);
       setNotice(null);
       try {
+        const storageKey = await paidPurchaseRequestStoreKey(
+          ownerPublicId,
+          selectedEvent.public_id,
+          ticket.name
+        );
+        const savedKey = await SecureStore.getItemAsync(storageKey);
+        const requestKey = savedKey || Crypto.randomUUID();
+        if (!savedKey) await SecureStore.setItemAsync(storageKey, requestKey);
         const purchase = await eventClient.createPaidTicketPurchase(
           selectedEvent.public_id,
           ticket.ticket_token,
-          Crypto.randomUUID(),
+          requestKey,
           { includeBooker: true }
         );
         if (activeOwnerRef.current !== ownerPublicId) return;
@@ -540,6 +592,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         setPendingPaidTicketName(ticket.name);
         setPendingPaidEventName(selectedEvent.name);
         setPendingPaidPurchaseOwner(ownerPublicId);
+        setPendingPaidPurchaseStorageKey(storageKey);
       } catch (e) {
         if (activeOwnerRef.current === ownerPublicId) {
           setError(serviceErrorMessage(e, "Wallet invoice creation"));
@@ -591,10 +644,16 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     try {
       const purchase = await eventClient.getPaidTicketPurchase(ticket.purchase_reference);
       if (activeOwnerRef.current !== ownerPublicId) return;
+      const storageKey = await paidPurchaseRequestStoreKey(
+        ownerPublicId,
+        String(ticket.event.public_id ?? ""),
+        ticket.ticket_type
+      );
       setPendingPaidPurchase(purchase);
       setPendingPaidTicketName(ticket.ticket_type);
       setPendingPaidEventName(ticket.event.name ?? "Event");
       setPendingPaidPurchaseOwner(ownerPublicId);
+      setPendingPaidPurchaseStorageKey(storageKey);
     } catch (e) {
       if (activeOwnerRef.current === ownerPublicId) {
         setError(serviceErrorMessage(e, "Wallet invoice recovery"));
@@ -1053,6 +1112,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
               pendingPaidPurchase.wallet_invoice_id
             );
             if (activeOwnerRef.current !== ownerPublicId) return;
+            const storageKey = pendingPaidPurchaseStorageKey || await paidPurchaseRequestStoreKey(
+              ownerPublicId,
+              pendingPaidPurchase.event_public_id,
+              pendingPaidTicketName ?? "Event ticket"
+            );
+            await SecureStore.deleteItemAsync(storageKey);
+            setPendingPaidPurchaseStorageKey(null);
             setNotice(
               result.already_processed
                 ? "Wallet payment and your Event ticket were already confirmed."
@@ -1065,6 +1131,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             setPendingPaidTicketName(null);
             setPendingPaidEventName(null);
             setPendingPaidPurchaseOwner(null);
+      setPendingPaidPurchaseStorageKey(null);
           }}
         />
       ) : null}
