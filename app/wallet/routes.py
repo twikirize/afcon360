@@ -1865,7 +1865,13 @@ def pin_page():
             flash('You need to create a wallet first.', 'warning')
             return redirect(url_for('wallet.wallet_dashboard'))
         has_pin = bool(getattr(current_user, 'transaction_pin_hash', None))
-        return render_template('wallet/pin.html', account=account, has_pin=has_pin)
+        next_url = _safe_wallet_return_url(request.args.get("next"))
+        return render_template(
+            'wallet/pin.html',
+            account=account,
+            has_pin=has_pin,
+            next_url=next_url,
+        )
     except Exception as e:
         from app.utils.error_handler import log_error_to_audit
         log_error_to_audit(
@@ -1947,7 +1953,7 @@ def marketplace_invoice_checkout(invoice_id):
         MarketplaceInvoiceService,
     )
 
-    user = getattr(__import__("flask").g, "fresh_user", current_user)
+    user = getattr(g, "fresh_user", current_user)
     try:
         invoice = MarketplaceInvoiceService.get_invoice(invoice_id, for_update=False)
         if int(invoice.payer_user_id) != int(user.id):
@@ -2072,7 +2078,6 @@ def marketplace_invoice_checkout(invoice_id):
     except MarketplaceInvoiceError as exc:
         db.session.rollback()
         if exc.code in {"invoice_not_found", "invoice_access_denied"}:
-            from flask import abort
             abort(404)
         flash(exc.message, "danger")
         return redirect(url_for("wallet.wallet_dashboard"))
