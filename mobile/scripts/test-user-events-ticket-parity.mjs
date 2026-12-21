@@ -4,7 +4,8 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const screen = read("../apps/user/app/(service)/events.tsx");
 const workspaceRoute = read("../apps/user/app/(workspace)/events.tsx");
 const serviceRoute = read("../apps/user/app/(service)/events.tsx");
-const purchase = read("../apps/user/src/components/events/TicketPurchase.tsx");
+const walletCheckout = read("../apps/user/src/components/wallet/MarketplaceInvoiceCheckout.tsx");
+const walletClient = read("../packages/core/src/wallet/wallet-client.ts");
 const client = read("../packages/core/src/events/event-client.ts");
 const offline = read("../apps/user/src/offline/repositories.ts");
 const openEventStart = screen.indexOf("const openEvent = async");
@@ -76,19 +77,35 @@ const checks = [
       screen.includes("Identification (optional)") &&
       screen.includes('attendee.id_number ?? ""') &&
       screen.includes('updateGroupAttendee(index, "id_number", value)')],
-  ["Paid checkout remains visibly unavailable and does not collect or submit a PIN",
-    purchase.includes("Paid ticket purchase unavailable") &&
-      purchase.includes("No PIN was requested") &&
-      !purchase.includes("<TextInput") &&
-      !purchase.includes("<WalletField") &&
-      !purchase.includes("secureTextEntry") &&
-      !purchase.includes("transactionPin") &&
-      !purchase.includes("purchaseTicket(")],
-  ["Native Event client does not expose unapproved paid-purchase APIs",
-    !client.includes("getPaidTicketPaymentMethods") &&
-      !client.includes("purchaseTicket(") &&
-      !client.includes("getPaidTicketPurchaseStatus") &&
-      !client.includes("/purchase-status")],
+  ["Paid ticket purchase creates a payer-scoped Events invoice before Wallet checkout",
+    screen.includes("eventClient.createPaidTicketPurchase(") &&
+      screen.includes("setPendingPaidPurchaseOwner(ownerPublicId)") &&
+      client.includes("/purchase") &&
+      client.includes("idempotency_key: idempotencyKey")],
+  ["Paid checkout uses Wallet-only invoice, methods and PIN-authorized payment APIs",
+    walletCheckout.includes("walletClient.getMarketplaceInvoice(invoiceId)") &&
+      walletCheckout.includes("walletClient.getMarketplaceInvoiceMethods(invoiceId)") &&
+      walletCheckout.includes("walletClient.payMarketplaceInvoice(") &&
+      walletCheckout.includes("walletClient.setPin(") &&
+      walletClient.includes("/wallet/marketplace/invoices/")],
+  ["Events confirms the ticket only after Wallet reports a fully paid invoice",
+    walletCheckout.includes('invoice.status === "paid"') &&
+      screen.includes("eventClient.confirmPaidTicketPurchase(") &&
+      client.includes("/confirm")],
+  ["Pending paid tickets resume the same payer-owned Wallet invoice",
+    screen.includes("ticket.purchase_reference") &&
+      screen.includes("eventClient.getPaidTicketPurchase(") &&
+      client.includes("/events/purchases/")],
+  ["Events never receives or submits the Wallet PIN",
+    screen.includes("createPaidTicketPurchase(") &&
+      !screen.includes("paymentPin") &&
+      !screen.includes("transactionPin") &&
+      !screen.includes("pin:") &&
+      !client.includes("pin:")],
+  ["Wallet checkout withholds unsupported provider collection methods",
+    walletCheckout.includes("!walletMethod") &&
+      walletCheckout.includes("No payment has been attempted") &&
+      walletClient.includes('payment_method: "wallet"')],
   ["Events screen cannot turn paid checkout responses into confirmed ticket history",
     !screen.includes("onSetBusy={setBusy}") &&
       !screen.includes("onPurchase={(registration)")],
