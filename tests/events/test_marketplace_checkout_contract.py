@@ -193,3 +193,15 @@ def test_pwa_dashboard_does_not_offer_resume_or_qr_for_unowned_pending_registrat
     template = (root / "templates" / "events" / "attendee" / "my_registrations.html").read_text()
     assert "reg.purchase_reference and reg.is_purchase_owner" in template
     assert "reg.status in ['confirmed', 'checked_in', 'attended'] and reg.payment_status in ['free', 'paid']" in template
+
+
+def test_unpaid_wallet_invoice_cannot_resume_after_event_registration_closes():
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
+    method_start = source.index("def get_paid_purchase")
+    method_end = source.index("def confirm_paid_purchase", method_start)
+    resume = source[method_start:method_end]
+    assert 'str(invoice.status or "").lower() != "paid"' in resume
+    assert "EventService._registration_gate_error(event, ticket.id)" in resume
+    assert '"purchase_closed"' in resume
+    assert "This unpaid invoice cannot be resumed." in resume
