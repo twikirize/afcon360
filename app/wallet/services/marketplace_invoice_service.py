@@ -940,6 +940,19 @@ class MarketplaceInvoiceService:
                 "invalid_timestamp",
                 "The cash receipt timestamp cannot be in the future.",
             )
+        invoice_created_at = invoice.created_at
+        if invoice_created_at is not None:
+            if invoice_created_at.tzinfo is None or invoice_created_at.utcoffset() is None:
+                raise MarketplaceInvoiceError(
+                    "invoice_timestamp_invalid",
+                    "The Wallet invoice creation timestamp is invalid.",
+                )
+            invoice_created_at_utc = invoice_created_at.astimezone(timezone.utc)
+            if received_at_utc < invoice_created_at_utc - timedelta(minutes=5):
+                raise MarketplaceInvoiceError(
+                    "invalid_timestamp",
+                    "The cash receipt timestamp cannot predate the Wallet invoice.",
+                )
 
         supplied_receipt_number = str(receipt_number or "").strip() or None
         if supplied_receipt_number and (
