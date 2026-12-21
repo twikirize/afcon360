@@ -9,7 +9,12 @@ on:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
       - "app/events/native_event_service.py"
+      - "app/events/marketplace_checkout_service.py"
+      - "app/events/routes.py"
+      - "app/events/bulk_upload.py"
+      - "templates/events/attendee/register.html"
       - "tests/auth/test_mobile_events_api.py"
+      - "tests/events/test_marketplace_checkout_contract.py"
       - "app/accommodation/services/native_booking_service.py"
       - "app/accommodation/services/marketplace_service.py"
       - "app/accommodation/services/booking_service.py"
@@ -83,7 +88,12 @@ on:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
       - "app/events/native_event_service.py"
+      - "app/events/marketplace_checkout_service.py"
+      - "app/events/routes.py"
+      - "app/events/bulk_upload.py"
+      - "templates/events/attendee/register.html"
       - "tests/auth/test_mobile_events_api.py"
+      - "tests/events/test_marketplace_checkout_contract.py"
       - "app/accommodation/services/native_booking_service.py"
       - "app/accommodation/services/marketplace_service.py"
       - "app/accommodation/services/booking_service.py"
@@ -211,6 +221,9 @@ jobs:
             app/transport/services/booking_service.py \
             app/transport/services/driver_demand_service.py \
             app/events/native_event_service.py \
+            app/events/marketplace_checkout_service.py \
+            app/events/routes.py \
+            app/events/bulk_upload.py \
             app/accommodation/services/native_booking_service.py \
             app/accommodation/services/marketplace_service.py \
             app/accommodation/services/booking_service.py \
@@ -281,6 +294,7 @@ jobs:
           tests/wallet/test_marketplace_invoice_web_checkout.py
           tests/auth/test_native_wallet_withdrawals.py
           tests/auth/test_mobile_events_api.py
+          tests/events/test_marketplace_checkout_contract.py
           tests/auth/test_mobile_accommodation_api.py
           tests/auth/test_mobile_transport_booking_parity_api.py
           tests/wallet/test_f01_balance_boundary.py
