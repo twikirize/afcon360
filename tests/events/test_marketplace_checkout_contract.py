@@ -202,7 +202,7 @@ def test_unpaid_wallet_invoice_cannot_resume_after_event_registration_closes():
     method_start = source.index("def get_paid_purchase")
     method_end = source.index("def confirm_paid_purchase", method_start)
     resume = source[method_start:method_end]
-    assert 'str(invoice.status or "").lower() != "paid"' in resume
+    assert 'if invoice_status != "paid":' in resume
     assert "EventService._registration_gate_error(event, ticket.id)" in resume
     assert '"purchase_closed"' in resume
     assert "This unpaid invoice cannot be resumed." in resume
@@ -414,7 +414,7 @@ def test_wallet_event_expiry_cancels_invoice_before_expiring_registration_rows()
     root = Path(__file__).resolve().parents[2]
     source = (root / "app" / "events" / "marketplace_checkout_service.py").read_text()
     start = source.index("def expire_stale_purchase")
-    end = source.index("def get_paid_purchase", start)
+    end = source.index("def confirm_paid_purchase", start)
     method = source[start:end]
     assert 'if status == "paid":' in method
     assert "cls.confirm_paid_purchase(" in method
