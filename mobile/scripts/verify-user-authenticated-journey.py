@@ -2122,6 +2122,9 @@ def main() -> None:
         timeout=30,
         label="native events screen",
     )
+    # The disposable E2E database has no published event fixtures. Wait for
+    # the explicit empty result so the test proves the Events API finished
+    # loading instead of passing on the static page heading alone.
     # The disposable E2E database has no published event fixtures. The
     # empty-state message is below the fold on shorter Android viewports, so
     # scroll the page body while waiting instead of treating clipped content
@@ -2130,6 +2133,7 @@ def main() -> None:
         "No published events matched that search.",
         timeout=30,
         label="native Events discovery completed",
+        max_swipes=6,
     )
     save_screen("09-events")
     mark_stage("events_screen")
