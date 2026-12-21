@@ -267,6 +267,13 @@ class NativeEventService:
         return {
             "registration_reference": registration.registration_ref,
             "ticket_number": registration.ticket_number,
+            "purchase_reference": (
+                str(registration.group_booking_id)
+                if viewer_user_id is not None
+                and registration.booked_by_user_id == int(viewer_user_id)
+                and str(registration.group_booking_id or "").startswith("EVP-")
+                else None
+            ),
             "qr_code": EventService._generate_qr_code(registration.qr_token, registration.registration_ref),
             "event": {
                 "public_id": str(event.public_id) if event else None,
