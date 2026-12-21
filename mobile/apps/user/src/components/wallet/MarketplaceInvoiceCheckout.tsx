@@ -106,6 +106,7 @@ export function MarketplaceInvoiceCheckout({
     setError(null);
     try {
       await onConfirmed();
+      await SecureStore.deleteItemAsync(requestKeyStoreKey);
       setConfirmed(true);
       setNotice("Wallet confirmed full payment and Events has issued your ticket. Your entry QR is available in ticket history.");
     } catch (e) {
@@ -142,6 +143,7 @@ export function MarketplaceInvoiceCheckout({
       setInvoice(latest);
       if (latest.status === "paid" && Number(latest.outstanding_amount) <= 0) {
         await onConfirmed();
+        await SecureStore.deleteItemAsync(requestKeyStoreKey);
         setConfirmed(true);
         setNotice("Wallet confirmed full payment and Events has issued your ticket. Your entry QR is available in ticket history.");
       } else {
