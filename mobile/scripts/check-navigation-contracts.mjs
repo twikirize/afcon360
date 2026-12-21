@@ -7,6 +7,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const approved = [
   ["apps/user/app/(tabs)/account.tsx", 'WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy")', "Privacy notice"],
   ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Opens on Pamoja website"],
+  ["apps/user/app/(service)/verification.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Open secure verification centre"],
   ["apps/driver/app/login.tsx", 'WebBrowser.openBrowserAsync(SITE + "/transport/become-driver")', "Continue driver registration on website"],
   ["apps/user/src/auth/SignInScreen.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
   ["apps/driver/app/login.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
