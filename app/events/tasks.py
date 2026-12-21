@@ -253,6 +253,8 @@ def expire_pending_registrations(
     with app.app_context():
         cutoff_time = datetime.now(timezone.utc) - timedelta(hours=2)
 
+        from sqlalchemy import or_
+
         batch_size = max(1, min(int(batch_size), 50))
         after_registration_id = max(0, int(after_registration_id))
         expired_registrations = (
@@ -262,6 +264,10 @@ def expire_pending_registrations(
                 EventRegistration.status == EventRegistration.STATUS_PENDING_PAYMENT,
                 EventRegistration.created_at <= cutoff_time,
                 EventRegistration.id > after_registration_id,
+                or_(
+                    EventRegistration.group_booking_id.is_(None),
+                    ~EventRegistration.group_booking_id.like("EVP-%"),
+                ),
             )
             .order_by(EventRegistration.id.asc())
             .limit(batch_size)
@@ -335,6 +341,61 @@ def expire_pending_registrations(
                 f"released {len(capacity_released)} capacity buckets"
             )
 
+        # Wallet-backed paid purchases are not inventory holds. Do not let
+        # the legacy reaper expire them or increment ticket capacity directly.
+        # Wallet first cancels stale unpaid invoices; already-paid invoices go
+        # through Events' normal fulfilment/refund decision.
+        wallet_purchase_refs = (
+            db.session.query(EventRegistration.group_booking_id)
+            .filter(
+                EventRegistration.payment_status == EventRegistration.PAYMENT_PENDING,
+                EventRegistration.status == EventRegistration.STATUS_PENDING_PAYMENT,
+                EventRegistration.created_at <= cutoff_time,
+                EventRegistration.group_booking_id.like("EVP-%"),
+            )
+            .distinct()
+            .order_by(EventRegistration.group_booking_id.asc())
+            .limit(batch_size)
+            .all()
+        )
+        wallet_purchase_results = []
+        if wallet_purchase_refs:
+            from app.events.marketplace_checkout_service import (
+                EventMarketplaceCheckoutError,
+                EventMarketplaceCheckoutService,
+            )
+            for (purchase_reference,) in wallet_purchase_refs:
+                try:
+                    result = EventMarketplaceCheckoutService.expire_stale_purchase(
+                        purchase_reference,
+                        cutoff_time=cutoff_time,
+                    )
+                    wallet_purchase_results.append({
+                        "purchase_reference": purchase_reference,
+                        **result,
+                    })
+                except EventMarketplaceCheckoutError as exc:
+                    logger.warning(
+                        "Could not safely expire Wallet-backed Event purchase %s: %s",
+                        purchase_reference,
+                        exc.code,
+                    )
+                    wallet_purchase_results.append({
+                        "purchase_reference": purchase_reference,
+                        "status": "retry",
+                        "error_code": exc.code,
+                    })
+                except Exception:
+                    db.session.rollback()
+                    logger.exception(
+                        "Wallet-backed Event purchase reaper failed for %s",
+                        purchase_reference,
+                    )
+                    wallet_purchase_results.append({
+                        "purchase_reference": purchase_reference,
+                        "status": "retry",
+                    })
+
         continuation_queued = False
         if len(expired_registrations) >= batch_size:
             try:
@@ -356,6 +417,7 @@ def expire_pending_registrations(
             "capacity_released": capacity_released,
             "batch_size": batch_size,
             "continuation_queued": continuation_queued,
+            "wallet_purchase_results": wallet_purchase_results,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
