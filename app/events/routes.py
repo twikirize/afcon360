@@ -639,22 +639,64 @@ def export_attendees(identifier):
 
 @events_bp.route("/api/<identifier>/payment-methods")
 @login_required
+@require_fresh_user
 def api_payment_methods(identifier):
-    """Get available payment methods for an event"""
-    event = EventService.get_event(identifier)
+    """Expose only methods Wallet currently supports for the selected ticket."""
+    event = Event.query.filter_by(slug=identifier).first()
     if not event:
-        return jsonify({'success': False, 'error': 'Event not found'}), 404
-    
-    from app.events.payment_service import EventPaymentService
-    payment_service = EventPaymentService()
-    
-    payment_methods = payment_service.get_available_payment_methods(event.currency, event.id)
-    
-    return jsonify({
-        'success': True,
-        'payment_methods': payment_methods,
-        'currency': event.currency
-    })
+        return jsonify({"success": False, "error": "Event not found"}), 404
+    ticket_id = request.args.get("ticket_type_id", type=int)
+    if not ticket_id:
+        return jsonify({
+            "success": True,
+            "payment_owner": "wallet",
+            "payment_methods": [],
+            "message": "Choose a ticket first. Wallet determines the available collection methods after the invoice is created.",
+            "currency": event.currency,
+        }), 200
+    ticket = TicketType.query.filter_by(
+        id=ticket_id,
+        event_id=event.id,
+        is_active=True,
+    ).first()
+    if ticket is None:
+        return jsonify({"success": False, "error": "Ticket type not found"}), 404
+    if not ticket.price or Decimal(str(ticket.price)) <= Decimal("0"):
+        return jsonify({
+            "success": True,
+            "payment_owner": "events",
+            "payment_methods": [],
+            "message": "Free tickets do not require Wallet payment.",
+            "currency": event.currency,
+        }), 200
+    try:
+        from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+        methods = MarketplaceInvoiceService.list_available_methods(
+            payer_user_id=int(current_user.id),
+            currency=str(event.currency or "USD").upper(),
+            amount=Decimal(str(ticket.price)),
+            settlement_timing="pay_now",
+            service_country_code=None,
+            payer_country_code=None,
+            service_code="events",
+        )
+        return jsonify({
+            "success": True,
+            "payment_owner": "wallet",
+            "payment_methods": methods,
+            "currency": event.currency,
+            "message": "Wallet owns payment-method selection and authorization.",
+        }), 200
+    except Exception:
+        db.session.rollback()
+        logger.exception("Wallet payment-method lookup failed for Event %s", event.public_id)
+        return jsonify({
+            "success": True,
+            "payment_owner": "wallet",
+            "payment_methods": [],
+            "message": "Wallet could not confirm an available collection method. Create no payment outside Wallet.",
+            "currency": event.currency,
+        }), 200
 
 
 @events_bp.route("/<identifier>/register", methods=['GET', 'POST'])
