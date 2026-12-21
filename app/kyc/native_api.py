@@ -100,6 +100,15 @@ def _media_path_matches_record_url(record_url, storage_key):
 def _record_references_media(record, document_key, media):
     if not media or getattr(media, "module", None) != "kyc":
         return False
+    if getattr(media, "uploaded_by", None) != getattr(record, "user_id", None):
+        return False
+    record_user = getattr(record, "user", None)
+    record_owner_public_id = getattr(record_user, "public_id", None)
+    if (
+        record_owner_public_id
+        and str(getattr(media, "entity_id", "")) != str(record_owner_public_id)
+    ):
+        return False
     mapped_id = _record_media_scope(record).get(document_key)
     if mapped_id:
         # Once a durable association exists, it is authoritative. Do not fall
