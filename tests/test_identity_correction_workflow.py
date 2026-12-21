@@ -116,15 +116,6 @@ def test_verified_customer_can_open_a_multi_field_correction_case(app, authentic
         assert {row.status for row in rows} == {"pending"}
 
 
-@pytest.mark.parametrize(
-    ("field_name", "proposed_value"),
-    [
-        ("id_type", "passport"),
-        ("id_number", "NEW-IDENTITY-NUMBER"),
-    ],
-)
-
-
 def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     app, authenticated_client, test_user, monkeypatch
 ):
@@ -328,6 +319,13 @@ def test_identity_correction_accepts_private_scanned_pending_kyc_evidence(
 
 
 
+@pytest.mark.parametrize(
+    ("field_name", "proposed_value"),
+    [
+        ("id_type", "passport"),
+        ("id_number", "NEW-IDENTITY-NUMBER"),
+    ],
+)
 def test_kyc_document_identifiers_cannot_use_profile_correction_workflow(
     app, test_user, field_name, proposed_value
 ):
