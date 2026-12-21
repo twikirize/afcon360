@@ -1,7 +1,6 @@
 import React from "react";
-import { Alert, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
-import { createWebsiteHandoffUrl } from "../../services/api";
 import { colors, spacing } from "../../theme/tokens";
 import {
   PamojaPanel as Panel,
@@ -21,21 +20,12 @@ type WalletBalanceProps = {
   onStartDeposit: () => void;
 };
 
-// The wallet-create form remains web-only; it uses the authenticated browser handoff.
+// The wallet-create form is web-only: there is no native create screen, so the
+// prompt hands off to the page the dashboard banner links to (wallet.wallet_create_page).
+const SITE = "https://www.pamoja.space";
+
 export function WalletBalance({ accounts, selectedCurrency, onCurrencySelect, loading, onStartDeposit }: WalletBalanceProps) {
   const selectedAccount = accounts.find((a) => a.currency === selectedCurrency);
-
-  const openWalletCreate = async () => {
-    try {
-      const handoffUrl = await createWebsiteHandoffUrl("/wallet/create");
-      await WebBrowser.openBrowserAsync(handoffUrl);
-    } catch (error) {
-      Alert.alert(
-        "Pamoja website unavailable",
-        error instanceof Error ? error.message : "Pamoja could not open wallet creation."
-      );
-    }
-  };
 
   return (
     <>
@@ -50,7 +40,7 @@ export function WalletBalance({ accounts, selectedCurrency, onCurrencySelect, lo
             <Text style={{ color: colors.text.muted, lineHeight: 20 }}>
               You don't have a wallet yet. Create one to start sending and receiving money.
             </Text>
-            <WalletButton label="Create Wallet" onPress={() => void openWalletCreate()} />
+            <WalletButton label="Create Wallet" onPress={() => void WebBrowser.openBrowserAsync(SITE + "/wallet/create")} />
             <Text style={{ color: colors.text.muted, fontSize: 12, lineHeight: 18 }}>
               Create your wallet on the Pamoja website.
             </Text>

@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Text } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import {
@@ -8,7 +8,7 @@ import {
   PamojaScreen as AppScreen,
   PamojaSectionTitle as SectionTitle,
 } from "../PamojaScreen";
-import { createWebsiteHandoffUrl } from "../../services/api";
+import { getSelectedApiBaseUrl } from "../../services/api";
 
 type AccountWebsiteHandoffProps = {
   eyebrow: string;
@@ -27,10 +27,33 @@ export function AccountWebsiteHandoff({
   actionLabel = "Open on Pamoja website",
   explanation,
 }: AccountWebsiteHandoffProps) {
+  const [websiteBaseUrl, setWebsiteBaseUrl] = useState("https://www.pamoja.space");
+
+  useEffect(() => {
+    let mounted = true;
+    void getSelectedApiBaseUrl()
+      .then((url) => {
+        if (mounted) setWebsiteBaseUrl(url);
+      })
+      .catch(() => {
+        if (mounted) setWebsiteBaseUrl("https://www.pamoja.space");
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const openWebsite = useCallback(async () => {
     try {
-      const handoffUrl = await createWebsiteHandoffUrl(websitePath);
-      await WebBrowser.openBrowserAsync(handoffUrl);
+      const base = new URL(websiteBaseUrl);
+      const target = new URL(websitePath, base.origin + "/");
+      if (
+        target.origin !== base.origin ||
+        (target.protocol !== "https:" && target.protocol !== "http:")
+      ) {
+        throw new Error("That page is not available on the selected Pamoja server.");
+      }
+      await WebBrowser.openBrowserAsync(target.toString());
     } catch (error) {
       Alert.alert(
         "Pamoja website unavailable",
@@ -39,7 +62,7 @@ export function AccountWebsiteHandoff({
           : "Pamoja could not open that account page."
       );
     }
-  }, [websitePath]);
+  }, [websiteBaseUrl, websitePath]);
 
   return (
     <AppScreen>

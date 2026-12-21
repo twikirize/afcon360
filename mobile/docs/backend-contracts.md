@@ -18,12 +18,11 @@ Audit baseline: `70816040885e3d52a7158719dc163afe99180b38` (main, 8 November 202
 | POST | `/api/mobile/v1/auth/refresh` | Rotates one-time opaque refresh tokens; detects replay and revokes the device/server session. |
 | POST | `/api/mobile/v1/auth/logout` | Revokes the current device and server sessions. |
 | GET | `/api/mobile/v1/auth/me` | Returns minimal account identity and eligible contexts. |
-| POST | `/api/mobile/v1/auth/web-handoff` | Issues a 60-second, single-use, origin- and destination-bound capability for the authenticated native User; never returns native credentials. |
 | POST | `/api/mobile/v1/auth/account-deletion` | Reauthenticates and calls the shared account-closure service. |
 | POST | `/api/mobile/v1/auth/password-reset/request` | Sends a short-lived email code when an active account with a registered email matches; always returns the same generic 202 response to avoid account enumeration. |
 | POST | `/api/mobile/v1/auth/password-reset/confirm` | Validates the one-time code, applies the canonical password-strength policy, changes the password and revokes existing server/device sessions. |
 
-Access tokens are random opaque values, with only SHA-256 digests as Redis keys; access lifetime is 10 minutes and refresh lifetime is 30 days. Native website handoff uses a separate one-time code stored under a SHA-256 digest, bound to the configured `PUBLIC_BASE_URL` and a validated local path, with a 60-second TTL. The browser redeems it through the CSRF-protected `POST /auth/mobile-handoff/exchange` endpoint; it rotates only the current browser session, clears any prior remember-cookie, and establishes a non-fresh Flask-Login session for the native User. Deployed environments must configure `PUBLIC_BASE_URL` to the exact public origin; host-header fallback is disabled. Redis and the existing Identity `Session` plus Auth `ServerSession` records are checked fail-closed on protected requests. Refresh replay revokes the device session. No new database table or migration was added.
+Access tokens are random opaque values, with only SHA-256 digests as Redis keys; access lifetime is 10 minutes and refresh lifetime is 30 days. Redis and the existing Identity `Session` plus Auth `ServerSession` records are checked fail-closed on protected requests. Refresh replay revokes the device session. No new database table or migration was added.
 
 Native password recovery uses a six-digit code delivered to the account's registered email address. The code expires after 10 minutes, is stored as a keyed hash, is rate-limited, and is atomically consumed once; incorrect attempts do not consume the code. The request endpoint deliberately gives the same response when no matching active account exists. A successful password reset revokes previous server and native device sessions. The User and Driver apps keep this flow inside their native screens.
 
@@ -81,7 +80,7 @@ The driver app polls offers and active trip state. Push delivery, continuous/bac
 ## Remaining domain and release gaps
 
 - Native Wallet has merged API support for balances, history, PIN, recipient resolution, same-currency transfers and provider-verified deposits. Withdrawals remain disabled; cross-currency transfers and generic refunds are not available.
-- Native accommodation APIs remain in draft PR #45 and native event/free-ticket APIs remain in draft PR #46; until those server PRs merge and app integration passes, these screens must not be represented as release-ready live functionality. PR #46 deliberately rejects paid tickets. Protected account and wallet-creation pages use the native-to-browser handoff, automatically switching only the current browser session to the signed-in native User; public tourism and privacy pages remain ordinary public links.
+- Native accommodation APIs remain in draft PR #45 and native event/free-ticket APIs remain in draft PR #46; until those server PRs merge and app integration passes, these screens must not be represented as release-ready live functionality. PR #46 deliberately rejects paid tickets. Tourism remains an explicit website handoff.
 - Push/FCM/APNs device registration and live socket delivery are not implemented.
 - Live-like end-to-end tests and physical Android/iOS device acceptance are still required.
 - Production API deployment, signing credentials, EAS project linking, store developer accounts, privacy/legal approvals and store submissions remain external release gates.
