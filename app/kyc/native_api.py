@@ -251,7 +251,11 @@ def _serialize_record(record, user, media_items):
             getattr(record, "compliance_reviewed_at", None)
             or getattr(record, "verified_at", None)
         ),
-        "verified_at": _iso(getattr(record, "verified_at", None)),
+        "verified_at": (
+            _iso(getattr(record, "verified_at", None))
+            if _record_status(record) in _VERIFIED_REVIEW_STATUSES
+            else None
+        ),
         "expiry_date": _iso(getattr(record, "expiry_date", None)),
         "documents": documents,
     }
