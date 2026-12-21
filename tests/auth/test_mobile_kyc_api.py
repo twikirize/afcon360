@@ -283,6 +283,8 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
         checked_by=909,
         compliance_reviewed_at=datetime.now(timezone.utc),
         compliance_reviewed_by=909,
+        verified_at=datetime.now(timezone.utc),
+        expiry_date=datetime.now(timezone.utc),
         rejection_reason="The uploaded image is not clear enough.",
         scope={},
     )
@@ -357,6 +359,8 @@ def test_native_kyc_replacement_consumes_the_owner_bound_request(client, monkeyp
     assert record.checked_by is None
     assert record.compliance_reviewed_at is None
     assert record.compliance_reviewed_by is None
+    assert record.verified_at is None
+    assert record.expiry_date is None
     assert record.rejection_reason is None
     assert response.get_json()["data"]["status"] == "pending"
     assert response.get_json()["data"]["documents"]["document"]["available"] is True
