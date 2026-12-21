@@ -5,7 +5,7 @@ Complete implementation with all endpoints for user wallet operations.
 
 from datetime import datetime, timezone
 from decimal import Decimal
-from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, jsonify
+from flask import Blueprint, render_template, redirect, url_for, flash, request, current_app, jsonify, g, abort
 from flask_login import login_required, current_user
 from sqlalchemy import or_
 from app.extensions import db
@@ -1883,7 +1883,7 @@ def pin_page():
 @require_fresh_user
 def set_pin():
     """Set or change a transaction PIN with current-PIN/password reauthentication."""
-    user = getattr(__import__("flask").g, "fresh_user", current_user)
+    user = getattr(g, "fresh_user", current_user)
     pin = str(request.form.get('pin') or '')
     confirm = str(request.form.get('confirm_pin') or '')
     return_to = _safe_wallet_return_url(
@@ -1952,7 +1952,6 @@ def marketplace_invoice_checkout(invoice_id):
         invoice = MarketplaceInvoiceService.get_invoice(invoice_id, for_update=False)
         if int(invoice.payer_user_id) != int(user.id):
             # Hide invoice existence from other signed-in accounts.
-            from flask import abort
             abort(404)
 
         metadata = invoice.invoice_metadata if isinstance(invoice.invoice_metadata, dict) else {}
@@ -2077,7 +2076,10 @@ def marketplace_invoice_checkout(invoice_id):
             abort(404)
         flash(exc.message, "danger")
         return redirect(url_for("wallet.wallet_dashboard"))
-    except Exception:
+    except Exception as exc:
+        from werkzeug.exceptions import HTTPException
+        if isinstance(exc, HTTPException):
+            raise
         db.session.rollback()
         current_app.logger.exception("Wallet marketplace checkout page unavailable")
         flash("Wallet could not load this invoice. Please try again.", "warning")
