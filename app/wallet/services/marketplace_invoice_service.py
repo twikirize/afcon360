@@ -883,10 +883,11 @@ class MarketplaceInvoiceService:
                 "invalid_invoice_service",
                 "External host cash receipts are currently supported for Events invoices only.",
             )
-        if str(invoice.payment_method or "").strip().lower() != "cash":
+        invoice_payment_method = str(invoice.payment_method or "").strip().lower()
+        if invoice_payment_method not in {"cash", "unselected"}:
             raise MarketplaceInvoiceError(
                 "cash_method_required",
-                "This invoice has not selected the Cash payment method in Wallet.",
+                "A host cash receipt is valid only for a Cash or unselected Wallet invoice.",
             )
 
         try:
