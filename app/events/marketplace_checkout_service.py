@@ -1,5 +1,6 @@
 """Events-owned paid ticket obligations fulfilled from Wallet invoices."""
 from decimal import Decimal, InvalidOperation
+from datetime import datetime, timezone
 import uuid
 import hashlib
 import json
@@ -515,6 +516,140 @@ class EventMarketplaceCheckoutService:
             ) from exc
 
     @classmethod
+    def expire_stale_purchase(cls, purchase_reference, *, cutoff_time):
+        """Expire old pending Event purchases only after Wallet closes the invoice.
+
+        Paid invoices go through the ordinary Events fulfilment/refund path.
+        Unpaid invoices are cancelled by Wallet first. No inventory is released
+        here because paid invoice registrations never decrement inventory
+        before settlement.
+        """
+        from app.events.models import EventRegistration
+        from app.identity.models.user import User
+        from app.wallet.services.marketplace_invoice_service import (
+            MarketplaceInvoiceError,
+            MarketplaceInvoiceService,
+        )
+
+        reference = str(purchase_reference or "").strip()
+        if not reference.startswith("EVP-"):
+            return {"status": "ignored", "purchase_reference": reference}
+
+        try:
+            invoice = MarketplaceInvoiceService.find_invoice(
+                "events", reference, for_update=False
+            )
+            if invoice is None:
+                raise EventMarketplaceCheckoutError(
+                    "wallet_invoice_not_found",
+                    "The Wallet invoice for this pending Event purchase could not be found.",
+                    503,
+                )
+
+            created_at = invoice.created_at
+            if created_at is not None and created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if created_at is not None and created_at > cutoff_time:
+                return {"status": "not_due", "purchase_reference": reference}
+
+            status = str(invoice.status or "").strip().lower()
+            if status == "paid":
+                payer_id = int(invoice.payer_user_id)
+                invoice_id = invoice.id
+                db.session.rollback()
+                payer = db.session.get(User, payer_id)
+                if payer is None:
+                    raise EventMarketplaceCheckoutError(
+                        "purchase_payer_unavailable",
+                        "The payer account for this Wallet invoice could not be loaded.",
+                        503,
+                    )
+                try:
+                    result = cls.confirm_paid_purchase(
+                        payer,
+                        reference,
+                        invoice_id=invoice_id,
+                    )
+                    return {
+                        "status": "confirmed",
+                        "purchase_reference": reference,
+                        "already_processed": bool(result.get("already_processed")),
+                    }
+                except EventMarketplaceCheckoutError as exc:
+                    if exc.code == "ticket_purchase_refunded":
+                        return {"status": "refunded", "purchase_reference": reference}
+                    raise
+
+            if status in {"pending", "due"}:
+                cancellation = MarketplaceInvoiceService.cancel_unpaid_invoice(
+                    invoice.id,
+                    reason="Event ticket checkout expired after two hours without payment.",
+                    initiated_by_user_id=None,
+                )
+                status = str(cancellation.get("status") or "").lower()
+                if status != "cancelled":
+                    return {"status": "retry", "purchase_reference": reference}
+
+            if status not in {"cancelled", "failed", "refunded"}:
+                return {
+                    "status": "manual_review",
+                    "purchase_reference": reference,
+                    "invoice_status": status,
+                }
+
+            rows = EventRegistration.query.filter_by(
+                booked_by_user_id=int(invoice.payer_user_id),
+                group_booking_id=reference,
+                status="pending_payment",
+                payment_status="pending",
+            ).with_for_update().all()
+            now = datetime.now(timezone.utc).isoformat()
+            for row in rows:
+                row.status = EventRegistration.STATUS_EXPIRED
+                row.payment_status = (
+                    EventRegistration.PAYMENT_REFUNDED
+                    if status == "refunded"
+                    else EventRegistration.PAYMENT_EXPIRED
+                )
+                row.notes = (
+                    str(row.notes or "")
+                    + f"\nWallet invoice {status}; Event registration expired at {now}."
+                ).strip()
+            if rows:
+                db.session.commit()
+            else:
+                db.session.rollback()
+            return {
+                "status": "expired",
+                "purchase_reference": reference,
+                "invoice_status": status,
+                "registrations_expired": len(rows),
+            }
+        except EventMarketplaceCheckoutError:
+            db.session.rollback()
+            raise
+        except MarketplaceInvoiceError as exc:
+            db.session.rollback()
+            if exc.code in {
+                "invoice_attempt_in_progress",
+                "invoice_funds_already_collected",
+            }:
+                return {"status": "retry", "purchase_reference": reference}
+            raise EventMarketplaceCheckoutError(
+                "wallet_invoice_expiry_unavailable",
+                exc.message,
+                503,
+            ) from exc
+        except Exception as exc:
+            db.session.rollback()
+            logger.exception("Could not expire stale Event purchase %s", reference)
+            raise EventMarketplaceCheckoutError(
+                "purchase_expiry_unavailable",
+                "The pending Event purchase could not be safely expired.",
+                503,
+            ) from exc
+
+    @classmethod
     def confirm_paid_purchase(cls, user, purchase_reference, *, invoice_id=None):
         from app.events.models import Event, TicketType, EventRegistration
         from app.events.services import EventService
@@ -579,6 +714,14 @@ class EventMarketplaceCheckoutService:
 
             if all(r.status == "confirmed" and r.payment_status == "paid" for r in rows):
                 return cls._confirmed_response(rows, True)
+            if any(r.status in {"expired", "cancelled"} for r in rows):
+                db.session.rollback()
+                return cls._refund_unfulfillable(
+                    user,
+                    invoice,
+                    rows,
+                    "The pending Event ticket registration expired or was cancelled before Wallet payment completed.",
+                )
             if any(r.status not in {"pending_payment", "confirmed"} for r in rows):
                 raise EventMarketplaceCheckoutError("purchase_not_fulfillable", "One or more ticket registrations are no longer eligible.", 409)
             if any(r.status == "confirmed" for r in rows):
