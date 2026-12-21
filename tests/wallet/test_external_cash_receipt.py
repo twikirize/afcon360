@@ -264,6 +264,24 @@ def test_wallet_cash_receipt_api_requires_session_identity_and_events_authorizer
     assert body["data"]["receipt_number"].startswith("PWR-")
 
 
+def test_external_cash_receipt_does_not_override_wallet_selected_method(app, test_user):
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        invoice = _create_event_invoice(payer_id)
+        invoice.payment_method = "wallet"
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as raised:
+            _record(invoice, payer_id)
+
+        assert raised.value.code == "cash_method_required"
+        db.session.rollback()
+        stored = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert stored.status == "pending"
+        assert stored.payment_method == "wallet"
+        assert stored.receipt_metadata == {}
+
+
 def test_external_cash_receipt_can_fulfil_unselected_wallet_invoice_without_changing_method(
     app, test_user
 ):
