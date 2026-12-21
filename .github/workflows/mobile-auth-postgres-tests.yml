@@ -18,6 +18,10 @@ on:
       - "app/wallet/services/wallet_service.py"
       - "app/wallet/services/marketplace_invoice_service.py"
       - "app/wallet/models/marketplace_invoice.py"
+      - "app/wallet/routes.py"
+      - "templates/wallet/marketplace_invoice_checkout.html"
+      - "templates/wallet/pin.html"
+      - "tests/wallet/test_marketplace_invoice_web_checkout.py"
       - "app/wallet/services/native_withdrawal_service.py"
       - "app/wallet/models/config.py"
       - "migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py"
@@ -88,6 +92,10 @@ on:
       - "app/wallet/services/wallet_service.py"
       - "app/wallet/services/marketplace_invoice_service.py"
       - "app/wallet/models/marketplace_invoice.py"
+      - "app/wallet/routes.py"
+      - "templates/wallet/marketplace_invoice_checkout.html"
+      - "templates/wallet/pin.html"
+      - "tests/wallet/test_marketplace_invoice_web_checkout.py"
       - "app/wallet/services/native_withdrawal_service.py"
       - "app/wallet/models/config.py"
       - "migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py"
@@ -208,6 +216,8 @@ jobs:
             app/accommodation/services/booking_service.py \
             app/accommodation/services/payment_processors/wallet_processor.py \
             app/wallet/services/wallet_service.py \
+            app/wallet/routes.py \
+            app/wallet/services/marketplace_invoice_service.py \
             app/wallet/services/native_withdrawal_service.py \
             app/wallet/models/config.py \
             migrations/versions/20261113120000_add_native_withdrawals_feature_gate.py \
@@ -231,6 +241,8 @@ jobs:
           env = Environment()
           template_paths = [
               *Path("templates/mobile_apps").glob("*.html"),
+              Path("templates/wallet/marketplace_invoice_checkout.html"),
+              Path("templates/wallet/pin.html"),
               Path("templates/notifications/email/password_reset.html"),
           ]
           for path in sorted(template_paths):
@@ -266,6 +278,7 @@ jobs:
           tests/auth/test_mobile_wallet_api.py
           tests/auth/test_mobile_wallet_marketplace_checkout.py
           tests/wallet/test_marketplace_invoice_allocation_refunds.py
+          tests/wallet/test_marketplace_invoice_web_checkout.py
           tests/auth/test_native_wallet_withdrawals.py
           tests/auth/test_mobile_events_api.py
           tests/auth/test_mobile_accommodation_api.py
