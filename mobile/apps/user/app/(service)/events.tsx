@@ -97,6 +97,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingPaidPurchase, setPendingPaidPurchase] = useState<NativeEventPaidPurchase | null>(null);
+  const [pendingPaidTicket, setPendingPaidTicket] = useState<NativeEventTicketType | null>(null);
   const [pendingPaidPurchaseOwner, setPendingPaidPurchaseOwner] = useState<string | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
   const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
@@ -242,6 +243,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupBookingId(null);
       setBusy(false);
       setPendingPaidPurchase(null);
+      setPendingPaidTicket(null);
       setPendingPaidPurchaseOwner(null);
     }
   }, [user?.public_id]);
@@ -531,6 +533,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         );
         if (activeOwnerRef.current !== ownerPublicId) return;
         setPendingPaidPurchase(purchase);
+        setPendingPaidTicket(ticket);
         setPendingPaidPurchaseOwner(ownerPublicId);
       } catch (e) {
         if (activeOwnerRef.current === ownerPublicId) {
@@ -1005,9 +1008,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           invoiceId={pendingPaidPurchase.wallet_invoice_id}
           purchaseReference={pendingPaidPurchase.purchase_reference}
           eventName={selectedEvent.name}
-          ticketName={selectedEvent.ticket_availability.find(
-            ticket => ticket.ticket_token === groupTicket?.ticket_token
-          )?.name ?? "Event ticket"}
+          ticketName={pendingPaidTicket?.name ?? "Event ticket"}
           onConfirmed={async () => {
             const ownerPublicId = pendingPaidPurchaseOwner;
             if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
@@ -1027,6 +1028,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           }}
           onClose={() => {
             setPendingPaidPurchase(null);
+            setPendingPaidTicket(null);
             setPendingPaidPurchaseOwner(null);
           }}
         />
