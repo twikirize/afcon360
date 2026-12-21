@@ -54,6 +54,7 @@ export type NativeEventList = {
 export type NativeEventRegistration = {
   registration_reference: string;
   ticket_number: string;
+  purchase_reference?: string | null;
   event_phase?: "upcoming" | "in_progress" | "past" | "cancelled" | "unavailable" | "undated" | "unknown";
   event: {
     public_id: string | null;
@@ -257,6 +258,14 @@ export class MobileEventClient {
         method: "POST",
         body: { wallet_invoice_id: walletInvoiceId },
       }
+    );
+  }
+
+  getPaidTicketPurchase(
+    purchaseReference: string
+  ): Promise<NativeEventPaidPurchase> {
+    return this.unwrap<NativeEventPaidPurchase>(
+      `/api/mobile/v1/events/purchases/${encodeURIComponent(purchaseReference)}`
     );
   }
 
