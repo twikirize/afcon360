@@ -24,6 +24,7 @@ type Props = {
   ticketName: string;
   bookerAlreadyRegistered?: boolean;
   onConfirmed: () => Promise<void>;
+  onRefundPending?: () => Promise<void>;
   onClose: () => void;
 };
 
@@ -34,6 +35,7 @@ export function MarketplaceInvoiceCheckout({
   ticketName,
   bookerAlreadyRegistered = false,
   onConfirmed,
+  onRefundPending,
   onClose,
 }: Props) {
   const [invoice, setInvoice] = useState<WalletMarketplaceInvoice | null>(null);
@@ -94,8 +96,11 @@ export function MarketplaceInvoiceCheckout({
     invoice.status === "paid" &&
     Number(invoice.outstanding_amount) <= 0
   );
+  const isRefundPending = Boolean(
+    invoice && String(invoice.status).toLowerCase() === "refund_pending"
+  );
   const isClosed = Boolean(
-    invoice && ["cancelled", "failed", "refunded", "partially_refunded", "refund_pending"].includes(
+    invoice && ["cancelled", "failed", "refunded", "partially_refunded"].includes(
       String(invoice.status).toLowerCase()
     )
   );
@@ -120,6 +125,26 @@ export function MarketplaceInvoiceCheckout({
       setBusy(false);
     }
   }, [isFullyPaid, confirmed, busy, onConfirmed]);
+
+  const retryRefundVerification = useCallback(async () => {
+    if (!isRefundPending || !onRefundPending || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await onRefundPending();
+      setNotice("Wallet has reconciled the refund. No Event ticket was issued.");
+      await loadCheckout();
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Wallet has not confirmed the refund yet. Do not pay again; retry verification later."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [isRefundPending, onRefundPending, busy, loadCheckout]);
 
   const rotateAttemptKey = useCallback(async () => {
     const nextKey = newIdempotencyKey();
@@ -257,7 +282,24 @@ export function MarketplaceInvoiceCheckout({
             <StatusPill tone={isFullyPaid ? "green" : "gold"}>{invoice.status}</StatusPill>
           </View>
 
-          {isClosed ? (
+          {isRefundPending ? (
+            <View style={{ gap: spacing.sm }}>
+              <Text style={{ color: "#9A342D", lineHeight: 20 }}>
+                Wallet has already started a refund for this Event purchase. No further payment can be made. Verify the same refund request with Wallet; do not create another purchase.
+              </Text>
+              <WalletButton
+                label={busy ? "Checking Wallet refund…" : "Retry refund verification"}
+                onPress={() => void retryRefundVerification()}
+                disabled={busy || !onRefundPending}
+              />
+              <WalletButton
+                label="Refresh invoice"
+                onPress={() => void loadCheckout()}
+                secondary
+                disabled={busy}
+              />
+            </View>
+          ) : isClosed ? (
             <View style={{ gap: spacing.sm }}>
               <Text style={{ color: "#9A342D", lineHeight: 20 }}>
                 This Wallet invoice is closed and cannot be paid again. Refresh your Event ticket history to see whether Events refunded or cancelled the pending purchase.
