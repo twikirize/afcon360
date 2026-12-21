@@ -1210,10 +1210,6 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 await SecureStore.deleteItemAsync(pendingPaidPurchaseStorageKey);
               }
               setPendingPaidPurchaseStorageKey(null);
-              setPendingPaidPurchase(null);
-              setPendingPaidTicketName(null);
-              setPendingPaidEventName(null);
-              setPendingPaidPurchaseOwner(null);
               setNotice("Wallet confirmed the full refund. No Event ticket or entry QR was issued.");
               await loadRegistrations();
             }
