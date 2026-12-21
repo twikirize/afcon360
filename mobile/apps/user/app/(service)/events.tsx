@@ -378,6 +378,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       router.push("/login" as never);
       return;
     }
+    groupOwnerRef.current = user.public_id;
     setError(null);
     setGroupRegistrationMode("group");
     setGroupTicket(ticket);
@@ -390,6 +391,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       router.push("/login" as never);
       return;
     }
+    groupOwnerRef.current = user.public_id;
     setError(null);
     setGroupRegistrationMode("third_party");
     setGroupTicket(ticket);
@@ -427,9 +429,15 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       router.push("/login" as never);
       return;
     }
-    if (!selectedEvent || !groupTicket || !groupBookingId) return;
-
     const ownerPublicId = user.public_id;
+    if (groupOwnerRef.current !== ownerPublicId) {
+      setGroupTicket(null);
+      setGroupAttendees([]);
+      setGroupBookingId(null);
+      setError("Your account changed. Start a new registration.");
+      return;
+    }
+    if (!selectedEvent || !groupTicket || !groupBookingId) return;
     const attendees = groupAttendees.map(attendee => ({
       name: attendee.name.trim(),
       email: attendee.email.trim().toLowerCase(),
@@ -504,10 +512,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
 
   const register = async (ticket: NativeEventTicketType) => {
     if (!selectedEvent) return;
-    if (!user?.public_id) {
-      router.push("/login" as never);
-      return;
-    }
+    if (!user?.public_id) { router.push("/login" as never); return; }
     if (!ticket.is_available_now || selectedEvent.registration.state !== "open") {
       setError("This ticket is not currently available for registration. Refresh the event details and try again.");
       return;
@@ -549,6 +554,8 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     }
   };
 
+  const groupStateOwnedByCurrentUser =
+    Boolean(user?.public_id) && groupOwnerRef.current === user?.public_id;
   const ticketHistoryMatchesAccount = Boolean(user?.public_id) && registrationsOwner === user?.public_id;
   const ticketHistoryItems = registrations.filter(ticket => {
     if (ticketHistoryFilter === "all") return true;
@@ -836,7 +843,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         </Panel>
       ) : null}
 
-      {groupTicket && selectedEvent ? (
+      {groupTicket && selectedEvent && groupStateOwnedByCurrentUser ? (
         <Panel>
           <SectionTitle>{groupRegistrationMode === "third_party" ? "Register someone else" : "Register a group"}</SectionTitle>
           <Text style={{ color: palette.muted, lineHeight: 20 }}>
