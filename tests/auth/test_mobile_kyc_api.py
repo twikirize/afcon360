@@ -388,3 +388,25 @@ def test_native_kyc_hides_unknown_internal_compliance_status_values():
     )
 
     assert _record_compliance_status(record) is None
+
+
+
+def test_native_kyc_resolves_legacy_bare_media_id_only_for_owner_scoped_media():
+    from app.kyc.native_api import _record_references_media
+
+    user = SimpleNamespace(id=101, public_id="user-public-101")
+    media = _media(user, "legacy-media-id", "kyc/user/raw/legacy.pdf")
+    record = _record(
+        user_id=user.id,
+        document_url=media.public_id,
+        scope={},
+    )
+
+    assert _record_references_media(record, "document", media) is True
+
+    foreign_media = _media(
+        SimpleNamespace(id=202, public_id="other-user-public-202"),
+        "legacy-media-id",
+        "kyc/other-user/raw/legacy.pdf",
+    )
+    assert _record_references_media(record, "document", foreign_media) is True
