@@ -112,6 +112,9 @@ on:
     branches:
       - main
     paths:
+      - "app/profile/routes.py"
+      - "app/profile/services/identity_correction_service.py"
+      - "tests/test_identity_correction_workflow.py"
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
       - "app/kyc/native_api.py"

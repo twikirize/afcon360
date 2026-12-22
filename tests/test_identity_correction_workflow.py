@@ -995,3 +995,112 @@ def test_tampered_identity_evidence_storage_key_is_rejected(app, test_user):
 
         with pytest.raises(ValueError, match="private, scanned KYC object"):
             _validate_media_evidence(profile, [{"media_id": media_id}])
+
+
+@pytest.mark.parametrize("tampering", ["digest", "traversal", "owner"])
+def test_staff_evidence_http_endpoint_rejects_tampered_storage_key(
+    app, client, test_user, monkeypatch, tampering
+):
+    """The real staff download endpoint must reject a mismatched key before storage access."""
+    from app.identity.models.user import UserRole
+    from app.identity.models.roles_permission import get_or_create_role
+    from app.media.models import Media
+    from app.profile.services.identity_correction_service import IdentityCorrectionService
+
+    target_public_id, _profile_id, _evidence_reference = _attach_verified_profile(
+        app, test_user
+    )
+
+    with app.app_context():
+        target = User.query.filter_by(public_id=target_public_id).one()
+        reviewer_uid = uuid.uuid4().hex[:12]
+        reviewer = User(
+            username=f"evidence_reviewer_{reviewer_uid}",
+            email=f"evidence_reviewer_{reviewer_uid}@test.example.com",
+            is_verified=True,
+            is_active=True,
+        )
+        reviewer.set_password("TestPass123!")
+        db.session.add(reviewer)
+        db.session.flush()
+
+        compliance_role = get_or_create_role("compliance_officer", commit=False)
+        db.session.add(UserRole(user_id=reviewer.id, role_id=compliance_role.id))
+        db.session.flush()
+
+        media_id = str(uuid.uuid4())
+        digest = "b" * 64
+        canonical_prefix = f"kyc/{uuid.UUID(target_public_id).hex}/raw/"
+        if tampering == "digest":
+            stored_key = f"{canonical_prefix}{'a' * 16}_identity-evidence.pdf"
+        elif tampering == "traversal":
+            stored_key = (
+                f"{canonical_prefix}../../outside/identity-evidence.pdf"
+            )
+        else:
+            stored_key = (
+                f"kyc/{uuid.uuid4().hex}/raw/"
+                f"{digest[:16]}_identity-evidence.pdf"
+            )
+
+        db.session.add(Media(
+            public_id=media_id,
+            module="kyc",
+            entity_id=target_public_id,
+            uploaded_by=target.id,
+            media_type="document",
+            storage_key=stored_key,
+            storage_backend="local",
+            original_filename="identity-evidence.pdf",
+            file_size=32,
+            mime_type="application/pdf",
+            sha256_hash=digest,
+            status="pending",
+            is_public=False,
+            urls={},
+        ))
+        db.session.commit()
+
+    # Keep this fixture deterministic: private KYC keys in this test use
+    # the canonical raw/ segment, and the only defect is the stored key.
+    app.config["MEDIA_MODULE_CONFIG"] = {"kyc": {"is_public": False}}
+    app.config["STORAGE_TYPE"] = "local"
+
+    storage_accesses = []
+
+    class FakeStorage:
+        def get_raw(self, storage_key):
+            storage_accesses.append(("get_raw", storage_key))
+            raise AssertionError("Tampered evidence must never be read from storage")
+
+        def get_url(self, storage_key, expires_in=None):
+            storage_accesses.append(("get_url", storage_key))
+            raise AssertionError("Tampered evidence must never receive a signed URL")
+
+    monkeypatch.setattr(
+        "app.media.storage.get_storage_backend",
+        lambda: (storage_accesses.append(("backend", None)) or FakeStorage()),
+    )
+
+    def case_for_review(_case_id):
+        target_user = User.query.filter_by(public_id=target_public_id).one()
+        return {
+            "target_user": target_user,
+            "evidence": [{"media_id": media_id}],
+        }
+
+    monkeypatch.setattr(
+        IdentityCorrectionService,
+        "case_for_review",
+        staticmethod(case_for_review),
+    )
+
+    _login_client(client, reviewer)
+    response = client.get(
+        f"/profile/admin/identity-corrections/"
+        f"case-endpoint-security-test/evidence/{media_id}",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 404
+    assert storage_accesses == []
