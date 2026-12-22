@@ -29,6 +29,21 @@ Native password recovery uses a six-digit code delivered to the account's regist
 
 **MFA contract:** TOTP and backup codes use the canonical Auth verifier. Native SMS sign-in is only offered when the account has a verified E.164 phone number and a real owner-configured SMS provider (Twilio or Africa's Talking) is available. The server sends a one-time, short-lived code and returns the masked destination; it does not fall back to console logging. The native UI may display the SMS challenge, but live provider delivery and end-to-end acceptance remain release tests.
 
+## Native User personal verification boundary
+
+The bearer-authenticated Native User KYC API is now implemented on `main` by backend PR #299. It is User-only and owner-scoped:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/mobile/v1/kyc` | Returns the authenticated User's KYC history, document metadata, review statuses and safe user-facing compliance information. |
+| POST | `/api/mobile/v1/kyc` | Submits an initial individual KYC record and private identity documents. |
+| POST | `/api/mobile/v1/kyc/replacements` | Replaces evidence only for an active compliance-requested replacement using the owner-bound re-upload capability. |
+| GET | `/api/mobile/v1/kyc/documents/<media_public_id>` | Streams an owner-authorized private document for inline preview; `?download=1` requests a download. |
+
+The API enforces Bearer-authenticated User context, derives record ownership server-side, returns allowlisted/masked metadata, and does not expose raw ID numbers, storage keys, permanent file URLs, reviewer IDs or internal compliance notes. Private document access is authenticated, owner- and record-linked, audited, and returned with private/no-store response headers. The API reuses the existing KYC and Media services and does not require a database migration.
+
+**Current UI scope:** this PR adds a protected Native User Verification hub, shows only account checks currently exposed by `/api/mobile/v1/auth/me`, and opens the established `/kyc/` website workflow using the one-time native-to-browser handoff. It does not yet consume the new native KYC endpoints to render native KYC history, upload evidence, replace documents, or preview/download documents inside the app. The handoff remains the supported in-app route until that native UI integration is implemented and verified in a separate app change.
+
 ## Implemented User / Wallet contract
 
 The native Wallet screen calls the canonical Wallet API and does not calculate balances or maintain a separate ledger. The following endpoints are present on `main`:

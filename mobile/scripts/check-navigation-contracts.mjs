@@ -7,6 +7,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const approved = [
   ["apps/user/app/(tabs)/account.tsx", 'WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy")', "Privacy notice"],
   ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Opens on Pamoja website"],
+  ["apps/user/app/(service)/verification.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Open secure verification centre"],
   ["apps/driver/app/login.tsx", 'WebBrowser.openBrowserAsync(SITE + "/transport/become-driver")', "Continue driver registration on website"],
   ["apps/user/src/auth/SignInScreen.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
   ["apps/driver/app/login.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
@@ -71,6 +72,9 @@ const nativeInternalRoutes = [
 
   // Account workspace mirrors the website's left navigation while reusing
   // the existing native service screens in the right content pane.
+  ["apps/user/app/(tabs)/account.tsx", 'router.push("/(service)/verification" as never)'],
+  ["apps/user/app/(service)/_layout.tsx", '<Stack.Screen name="verification" />'],
+  ["apps/user/app/(service)/verification.tsx", 'createWebsiteHandoffUrl("/kyc/")'],
   ["apps/user/app/(tabs)/account.tsx", 'router.push("/(workspace)" as never)'],
   ["apps/user/app/(tabs)/account.tsx", 'title="Open full dashboard"'],
   ["apps/user/app/(tabs)/account.tsx", 'title="Dashboard"'],
@@ -454,3 +458,20 @@ for (const [passed, message] of workspaceVisualChecks) {
   if (!passed) throw new Error("Workspace visual contract failed: " + message);
 }
 console.log("Workspace visual contract passed: dynamic tabs, hero image, Fraunces/DM Sans and SVG landscape.");
+
+const verificationScreenSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(service)/verification.tsx"),
+  "utf8"
+);
+const verificationContracts = [
+  [verificationScreenSource.includes("user?.email_verified === true"), "Native Verification must show the email-verification state returned by /auth/me."],
+  [verificationScreenSource.includes("user?.mfa_enabled === true"), "Native Verification must show the MFA state returned by /auth/me."],
+  [verificationScreenSource.includes('createWebsiteHandoffUrl("/kyc/")'), "KYC document management must use the authenticated one-time website handoff."],
+  [verificationScreenSource.includes("WebBrowser.openBrowserAsync(handoffUrl)"), "The KYC handoff must open through the system browser."],
+  [!verificationScreenSource.includes("document_url") && !verificationScreenSource.includes("AsyncStorage"), "Native Verification must not expose raw KYC file URLs or cache identity documents in AsyncStorage."],
+  [serviceLayoutSource.includes('<Stack.Screen name="verification" />'), "The Verification route must remain inside the authenticated service stack."]
+];
+for (const [passed, message] of verificationContracts) {
+  if (!passed) throw new Error("Native User verification contract failed: " + message);
+}
+console.log("Native User verification contract passed: verified account checks and secure KYC website handoff without local document copies.");
