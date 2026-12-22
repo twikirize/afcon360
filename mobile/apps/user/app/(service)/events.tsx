@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as Crypto from "expo-crypto";
+import * as SecureStore from "expo-secure-store";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Image, Pressable, Text, TextInput, View } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
@@ -17,12 +18,13 @@ import {
   NativeEventAttendeeInput,
   NativeEventDetail,
   NativeEventRegistration,
+  NativeEventPaidPurchase,
   NativeEventSummary,
   NativeEventTicketType,
 } from "@afcon360/mobile-core";
 import { eventClient } from "../../src/services/api";
 import { serviceErrorMessage } from "../../src/services/service-errors";
-import { TicketPurchase } from "../../src/components/events/TicketPurchase";
+import { MarketplaceInvoiceCheckout } from "../../src/components/wallet/MarketplaceInvoiceCheckout";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { userOfflineRepository } from "../../src/offline/repositories";
 
@@ -38,6 +40,56 @@ const palette = {
   border: "#E6EAE4",
   warningSoft: "#FFF4D5",
 };
+
+async function paidPurchaseRequestStoreKey(
+  ownerPublicId: string,
+  eventPublicId: string,
+  ticket: Pick<NativeEventTicketType, "ticket_token" | "name" | "price" | "currency">
+): Promise<string> {
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    JSON.stringify({
+      ownerPublicId,
+      eventPublicId,
+      ticketToken: ticket.ticket_token,
+      ticketName: ticket.name,
+      price: ticket.price,
+      currency: ticket.currency.toUpperCase(),
+    })
+  );
+  return `afcon360.user.events.paid-purchase.${digest}`;
+}
+
+async function paidGroupPurchaseRequestStoreKey(
+  ownerPublicId: string,
+  eventPublicId: string,
+  ticket: Pick<NativeEventTicketType, "ticket_token" | "name" | "price" | "currency">,
+  attendees: NativeEventAttendeeInput[],
+  includeBooker: boolean
+): Promise<string> {
+  const normalizedAttendees = attendees.map(attendee => ({
+    name: attendee.name.trim(),
+    email: attendee.email.trim().toLowerCase(),
+    phone: attendee.phone?.trim() || "",
+    nationality: attendee.nationality?.trim() || "",
+    id_type: attendee.id_type ?? "",
+    id_number: attendee.id_number?.trim() || "",
+  }));
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    JSON.stringify({
+      ownerPublicId,
+      eventPublicId,
+      ticketToken: ticket.ticket_token,
+      ticketName: ticket.name,
+      price: ticket.price,
+      currency: ticket.currency.toUpperCase(),
+      includeBooker,
+      attendees: normalizedAttendees,
+    })
+  );
+  return `afcon360.user.events.paid-group.${digest}`;
+}
 
 function displayDate(start: string | null, end: string | null): string {
   if (!start) return "Date to be announced";
@@ -95,7 +147,11 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [accessPassError, setAccessPassError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [purchaseTicket, setPurchaseTicket] = useState<NativeEventTicketType | null>(null);
+  const [pendingPaidPurchase, setPendingPaidPurchase] = useState<NativeEventPaidPurchase | null>(null);
+  const [pendingPaidTicketName, setPendingPaidTicketName] = useState<string | null>(null);
+  const [pendingPaidEventName, setPendingPaidEventName] = useState<string | null>(null);
+  const [pendingPaidPurchaseOwner, setPendingPaidPurchaseOwner] = useState<string | null>(null);
+  const [pendingPaidPurchaseStorageKey, setPendingPaidPurchaseStorageKey] = useState<string | null>(null);
   const [groupTicket, setGroupTicket] = useState<NativeEventTicketType | null>(null);
   const [groupRegistrationMode, setGroupRegistrationMode] = useState<"group" | "third_party">("group");
   const [groupAttendees, setGroupAttendees] = useState<NativeEventAttendeeInput[]>([]);
@@ -239,7 +295,11 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupAttendees([]);
       setGroupBookingId(null);
       setBusy(false);
-      setPurchaseTicket(null);
+      setPendingPaidPurchase(null);
+      setPendingPaidTicketName(null);
+      setPendingPaidEventName(null);
+      setPendingPaidPurchaseOwner(null);
+      setPendingPaidPurchaseStorageKey(null);
     }
   }, [user?.public_id]);
 
@@ -277,6 +337,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setGroupTicket(null);
     setGroupAttendees([]);
     setGroupBookingId(null);
+    setPendingPaidPurchase(null);
+    setPendingPaidTicketName(null);
+    setPendingPaidEventName(null);
+    setPendingPaidPurchaseOwner(null);
     setSelectedEvent(null);
     try {
       const detail = await eventClient.getEvent(event.public_id);
@@ -469,7 +533,45 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     setBusy(true);
     setError(null);
     setNotice(null);
+    let paidPurchaseStorageKey: string | null = null;
     try {
+      if (Number(groupTicket.price) > 0) {
+        const storageKey = await paidGroupPurchaseRequestStoreKey(
+          ownerPublicId,
+          selectedEvent.public_id,
+          groupTicket,
+          attendees,
+          !isThirdPartyOnly
+        );
+        paidPurchaseStorageKey = storageKey;
+        const savedRequestKey = await SecureStore.getItemAsync(storageKey);
+        const requestKey = savedRequestKey || Crypto.randomUUID();
+        if (!savedRequestKey) {
+          await SecureStore.setItemAsync(storageKey, requestKey);
+        }
+        if (activeOwnerRef.current !== ownerPublicId) return;
+        const purchase = await eventClient.createPaidTicketPurchase(
+          selectedEvent.public_id,
+          groupTicket.ticket_token,
+          requestKey,
+          {
+            attendees,
+            includeBooker: !isThirdPartyOnly,
+          }
+        );
+        if (activeOwnerRef.current !== ownerPublicId) return;
+        setPendingPaidPurchase(purchase);
+        setPendingPaidTicketName(groupTicket.name);
+        setPendingPaidEventName(selectedEvent.name);
+        setPendingPaidPurchaseOwner(ownerPublicId);
+        setPendingPaidPurchaseStorageKey(storageKey);
+        setGroupTicket(null);
+        setGroupRegistrationMode("group");
+        setGroupAttendees([]);
+        setGroupBookingId(null);
+        return;
+      }
+
       const result = await eventClient.registerFreeTicket(
         selectedEvent.public_id,
         groupTicket.ticket_token,
@@ -500,6 +602,17 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       setGroupBookingId(null);
       await loadRegistrations();
     } catch (e) {
+      const errorCode = e && typeof e === "object" && "code" in e
+        ? String((e as { code?: unknown }).code ?? "")
+        : "";
+      if (errorCode === "purchase_closed" && paidPurchaseStorageKey) {
+        try {
+          await SecureStore.deleteItemAsync(paidPurchaseStorageKey);
+        } catch {
+          // Keep the existing key rather than risk creating duplicate
+          // invoices when secure storage cannot rotate the closed request.
+        }
+      }
       if (activeOwnerRef.current === ownerPublicId) {
         setError(serviceErrorMessage(e, "group registration"));
       }
@@ -518,7 +631,50 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
       return;
     }
     if (Number(ticket.price) > 0) {
-      setPurchaseTicket(ticket);
+      const ownerPublicId = user.public_id;
+      setBusy(true);
+      setError(null);
+      setNotice(null);
+      let paidPurchaseStorageKey: string | null = null;
+      try {
+        const storageKey = await paidPurchaseRequestStoreKey(
+          ownerPublicId,
+          selectedEvent.public_id,
+          ticket
+        );
+        paidPurchaseStorageKey = storageKey;
+        const savedKey = await SecureStore.getItemAsync(storageKey);
+        const requestKey = savedKey || Crypto.randomUUID();
+        if (!savedKey) await SecureStore.setItemAsync(storageKey, requestKey);
+        const purchase = await eventClient.createPaidTicketPurchase(
+          selectedEvent.public_id,
+          ticket.ticket_token,
+          requestKey,
+          { includeBooker: true }
+        );
+        if (activeOwnerRef.current !== ownerPublicId) return;
+        setPendingPaidPurchase(purchase);
+        setPendingPaidTicketName(ticket.name);
+        setPendingPaidEventName(selectedEvent.name);
+        setPendingPaidPurchaseOwner(ownerPublicId);
+        setPendingPaidPurchaseStorageKey(storageKey);
+      } catch (e) {
+        const errorCode = e && typeof e === "object" && "code" in e
+          ? String((e as { code?: unknown }).code ?? "")
+          : "";
+        if (errorCode === "purchase_closed" && paidPurchaseStorageKey) {
+          try {
+            await SecureStore.deleteItemAsync(paidPurchaseStorageKey);
+          } catch {
+            // Retain the previous key if secure storage cannot safely rotate it.
+          }
+        }
+        if (activeOwnerRef.current === ownerPublicId) {
+          setError(serviceErrorMessage(e, "Wallet invoice creation"));
+        }
+      } finally {
+        if (activeOwnerRef.current === ownerPublicId) setBusy(false);
+      }
       return;
     }
 
@@ -548,6 +704,32 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         // asked to repeat a registration that already exists.
         await loadRegistrations();
         setError(serviceErrorMessage(e, "Events"));
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerPublicId) setBusy(false);
+    }
+  };
+
+  const resumeWalletPurchase = async (ticket: NativeEventRegistration) => {
+    if (!ticket.purchase_reference || !user?.public_id || isOffline || !registrationsLive) return;
+    const ownerPublicId = user.public_id;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const purchase = await eventClient.getPaidTicketPurchase(ticket.purchase_reference);
+      if (activeOwnerRef.current !== ownerPublicId) return;
+      setPendingPaidPurchase(purchase);
+      setPendingPaidTicketName(ticket.ticket_type);
+      setPendingPaidEventName(ticket.event.name ?? "Event");
+      setPendingPaidPurchaseOwner(ownerPublicId);
+      // A purchase resumed from history already has an Events invoice
+      // reference. Its original create-request key is not needed to pay or
+      // confirm it again.
+      setPendingPaidPurchaseStorageKey(null);
+    } catch (e) {
+      if (activeOwnerRef.current === ownerPublicId) {
+        setError(serviceErrorMessage(e, "Wallet invoice recovery"));
       }
     } finally {
       if (activeOwnerRef.current === ownerPublicId) setBusy(false);
@@ -612,6 +794,13 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             </Text>
           ) : null}
           <Text style={{ color: palette.ink, fontWeight: "700" }}>{registrationPrice(ticket)}</Text>
+          {ticket.status === "pending_payment" && ticket.payment_status === "pending" && ticket.purchase_reference ? (
+            <ActionButton
+              label={busy ? "Loading Wallet invoice…" : "Continue Wallet payment"}
+              disabled={busy || !registrationsLive || isOffline}
+              onPress={() => void resumeWalletPurchase(ticket)}
+            />
+          ) : null}
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             <StatusPill tone={ticket.status === "confirmed" ? "green" : "gold"}>{ticket.status}</StatusPill>
             <StatusPill tone={ticket.payment_status === "free" || ticket.payment_status === "paid" ? "green" : "gold"}>{ticket.payment_status}</StatusPill>
@@ -821,12 +1010,12 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
                 {canRegister ? (
                   <>
                     <ActionButton label={busy ? "Registering…" : "Register for free"} disabled={busy || Boolean(groupTicket)} onPress={() => void register(ticket)} />
-                    <ActionButton label="Register someone else" disabled={busy || Boolean(groupTicket)} onPress={() => beginThirdPartyRegistration(ticket)} />
-                    <ActionButton label="Register a group" disabled={busy || Boolean(groupTicket)} onPress={() => beginGroupRegistration(ticket)} />
+                    <ActionButton label="Register someone else" disabled={busy || Boolean(groupTicket)} onPress={() => void beginThirdPartyRegistration(ticket)} />
+                    <ActionButton label="Register a group" disabled={busy || Boolean(groupTicket)} onPress={() => void beginGroupRegistration(ticket)} />
                   </>
                 ) : !isFree && ticket.is_available_now && selectedEvent.registration.state === "open" ? (
                   <ActionButton
-                    label="Paid checkout unavailable"
+                    label={busy ? "Creating Wallet invoice…" : "Continue with Wallet"}
                     disabled={busy}
                     onPress={() => void register(ticket)}
                   />
@@ -849,7 +1038,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
           <Text style={{ color: palette.muted, lineHeight: 20 }}>
             {groupRegistrationMode === "third_party"
               ? "Register one attendee without creating a ticket for yourself. The ticket will be linked to this booking and appear in your ticket history."
-              : "If you do not already have a ticket for this event, your registration will be included as the first attendee. If you are already registered, this will add only the additional attendees. Add up to 24 guests; each needs a name and email address. This group flow is for free tickets only."}
+              : "Your ticket is included automatically unless you already have one. If you are already registered, Wallet will invoice only the additional guests in one payment. Add up to 24 guests; each needs a name and email address. Paid tickets are issued only after Wallet confirms full payment."}
           </Text>
           <Text style={{ color: palette.ink, fontWeight: "800" }}>{groupTicket.name} · {selectedEvent.name}</Text>
           {groupAttendees.map((attendee, index) => (
@@ -962,7 +1151,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
             label={busy
               ? groupRegistrationMode === "third_party" ? "Registering attendee…" : "Registering group…"
               : groupRegistrationMode === "third_party" ? "Confirm guest registration" : "Confirm group registration"}
-            disabled={busy || groupAttendees.length < 1 ||
+            disabled={busy || !groupBookingId || groupAttendees.length < 1 ||
               (groupRegistrationMode === "third_party" && groupAttendees.length !== 1) ||
               groupAttendees.some(item => !item.name.trim() || !item.email.trim())}
             onPress={() => void submitGroupRegistration()}
@@ -980,14 +1169,70 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
         </Panel>
       ) : null}
 
-      {purchaseTicket && selectedEvent && user?.public_id && (
-        <TicketPurchase
-          key={`${selectedEvent.public_id}:${purchaseTicket.ticket_token}`}
-          event={selectedEvent}
-          ticket={purchaseTicket}
-          onClose={() => setPurchaseTicket(null)}
+      {pendingPaidPurchase && user?.public_id &&
+        pendingPaidPurchaseOwner === user.public_id ? (
+        <MarketplaceInvoiceCheckout
+          key={pendingPaidPurchase.wallet_invoice_id}
+          invoiceId={pendingPaidPurchase.wallet_invoice_id}
+          purchaseReference={pendingPaidPurchase.purchase_reference}
+          eventName={pendingPaidEventName ?? "Event"}
+          ticketName={pendingPaidTicketName ?? "Event ticket"}
+          bookerAlreadyRegistered={pendingPaidPurchase.booker_already_registered}
+          onConfirmed={async () => {
+            const ownerPublicId = pendingPaidPurchaseOwner;
+            if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
+              throw new Error("Your signed-in account changed. Reopen the ticket from your account.");
+            }
+            const result = await eventClient.confirmPaidTicketPurchase(
+              pendingPaidPurchase.purchase_reference,
+              pendingPaidPurchase.wallet_invoice_id
+            );
+            if (activeOwnerRef.current !== ownerPublicId) return;
+            if (pendingPaidPurchaseStorageKey) {
+              await SecureStore.deleteItemAsync(pendingPaidPurchaseStorageKey);
+            }
+            setPendingPaidPurchaseStorageKey(null);
+            setNotice(
+              result.already_processed
+                ? "Wallet payment and your Event ticket were already confirmed."
+                : "Wallet confirmed full payment and Events issued your ticket."
+            );
+            await loadRegistrations();
+          }}
+          onRefundPending={async () => {
+            const ownerPublicId = pendingPaidPurchaseOwner;
+            if (!ownerPublicId || activeOwnerRef.current !== ownerPublicId) {
+              throw new Error("Your signed-in account changed. Reopen the purchase from your account.");
+            }
+            try {
+              await eventClient.confirmPaidTicketPurchase(
+                pendingPaidPurchase.purchase_reference,
+                pendingPaidPurchase.wallet_invoice_id
+              );
+              throw new Error("Wallet has not confirmed the refund. No ticket is issued and no payment has been requested again.");
+            } catch (e) {
+              const code = e && typeof e === "object" && "code" in e
+                ? String((e as { code?: unknown }).code ?? "")
+                : "";
+              if (code !== "ticket_purchase_refunded") throw e;
+              if (activeOwnerRef.current !== ownerPublicId) return;
+              if (pendingPaidPurchaseStorageKey) {
+                await SecureStore.deleteItemAsync(pendingPaidPurchaseStorageKey);
+              }
+              setPendingPaidPurchaseStorageKey(null);
+              setNotice("Wallet confirmed the full refund. No Event ticket or entry QR was issued.");
+              await loadRegistrations();
+            }
+          }}
+          onClose={() => {
+            setPendingPaidPurchase(null);
+            setPendingPaidTicketName(null);
+            setPendingPaidEventName(null);
+            setPendingPaidPurchaseOwner(null);
+      setPendingPaidPurchaseStorageKey(null);
+          }}
         />
-      )}
+      ) : null}
 
 {!dashboardMode ? ticketHistoryPanel : null}
     </AppScreen>

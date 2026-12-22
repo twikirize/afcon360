@@ -4,7 +4,8 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const screen = read("../apps/user/app/(service)/events.tsx");
 const workspaceRoute = read("../apps/user/app/(workspace)/events.tsx");
 const serviceRoute = read("../apps/user/app/(service)/events.tsx");
-const purchase = read("../apps/user/src/components/events/TicketPurchase.tsx");
+const walletCheckout = read("../apps/user/src/components/wallet/MarketplaceInvoiceCheckout.tsx");
+const walletClient = read("../packages/core/src/wallet/wallet-client.ts");
 const client = read("../packages/core/src/events/event-client.ts");
 const offline = read("../apps/user/src/offline/repositories.ts");
 const openEventStart = screen.indexOf("const openEvent = async");
@@ -83,19 +84,72 @@ const checks = [
       screen.includes("Identification (optional)") &&
       screen.includes('attendee.id_number ?? ""') &&
       screen.includes('updateGroupAttendee(index, "id_number", value)')],
-  ["Paid checkout remains visibly unavailable and does not collect or submit a PIN",
-    purchase.includes("Paid ticket purchase unavailable") &&
-      purchase.includes("No PIN was requested") &&
-      !purchase.includes("<TextInput") &&
-      !purchase.includes("<WalletField") &&
-      !purchase.includes("secureTextEntry") &&
-      !purchase.includes("transactionPin") &&
-      !purchase.includes("purchaseTicket(")],
-  ["Native Event client does not expose unapproved paid-purchase APIs",
-    !client.includes("getPaidTicketPaymentMethods") &&
-      !client.includes("purchaseTicket(") &&
-      !client.includes("getPaidTicketPurchaseStatus") &&
-      !client.includes("/purchase-status")],
+  ["Paid ticket purchase creates a payer-scoped Events invoice before Wallet checkout",
+    screen.includes("eventClient.createPaidTicketPurchase(") &&
+      screen.includes("setPendingPaidPurchaseOwner(ownerPublicId)") &&
+      client.includes("/purchase") &&
+      client.includes("idempotency_key: idempotencyKey")],
+  ["Paid checkout uses Wallet-only invoice, methods and PIN-authorized payment APIs",
+    walletCheckout.includes("walletClient.getMarketplaceInvoice(invoiceId)") &&
+      walletCheckout.includes("walletClient.getMarketplaceInvoiceMethods(invoiceId)") &&
+      walletCheckout.includes("walletClient.payMarketplaceInvoice(") &&
+      walletCheckout.includes("walletClient.setPin(") &&
+      walletClient.includes("/wallet/marketplace/invoices/")],
+  ["Wallet invoice renders before optional checkout dependencies resolve", (() => {
+    const start = walletCheckout.indexOf("const loadCheckout = useCallback");
+    const end = walletCheckout.indexOf("}, [invoiceId]);", start);
+    const block = start >= 0 && end > start ? walletCheckout.slice(start, end) : "";
+    const invoiceFetch = block.indexOf("walletClient.getMarketplaceInvoice(invoiceId)");
+    const invoicePublish = block.indexOf("setInvoice(invoiceResult)");
+    const methodsFetch = block.indexOf("walletClient.getMarketplaceInvoiceMethods(invoiceId)");
+    return invoiceFetch >= 0 && invoicePublish > invoiceFetch &&
+      methodsFetch > invoicePublish && block.includes("setLoading(false)") &&
+      block.includes("Promise.allSettled");
+  })()],
+  ["Paid, closed and non-payable invoices skip methods, PIN and SecureStore lookups", (() => {
+    const start = walletCheckout.indexOf("const loadCheckout = useCallback");
+    const end = walletCheckout.indexOf("}, [invoiceId]);", start);
+    const block = start >= 0 && end > start ? walletCheckout.slice(start, end) : "";
+    const guard = block.indexOf("if (terminalStatus || fullyPaid || Number(invoiceResult.outstanding_amount) <= 0)");
+    return guard >= 0 &&
+      guard < block.indexOf("walletClient.getMarketplaceInvoiceMethods(invoiceId)") &&
+      guard < block.indexOf("SecureStore.getItemAsync(requestKeyStoreKey)") &&
+      guard < block.indexOf("walletClient.getPinStatus()");
+  })()],
+  ["Optional Wallet failures are independent and PIN failures never prompt false PIN setup", (() =>
+    walletCheckout.includes('methodsResult.status === "fulfilled"') &&
+    walletCheckout.includes('savedAttemptKeyResult.status === "fulfilled"') &&
+    walletCheckout.includes("pinStatusError ? (") &&
+    walletCheckout.includes("No PIN setup or payment was attempted.")
+  )()],
+  ["Events confirms the ticket only after Wallet reports a fully paid invoice",
+    walletCheckout.includes('String(invoice.status).toLowerCase() === "paid"') &&
+      screen.includes("eventClient.confirmPaidTicketPurchase(") &&
+      client.includes("/confirm")],
+  ["Pending paid tickets resume the same payer-owned Wallet invoice",
+    screen.includes("ticket.purchase_reference") &&
+      screen.includes("eventClient.getPaidTicketPurchase(") &&
+      client.includes("/events/purchases/")],
+  ["Events never receives or submits the Wallet PIN",
+    screen.includes("createPaidTicketPurchase(") &&
+      !screen.includes("paymentPin") &&
+      !screen.includes("transactionPin") &&
+      !screen.includes("pin:") &&
+      !client.includes("pin:")],
+  ["Wallet checkout withholds unsupported provider collection methods",
+    walletCheckout.includes("!walletMethod") &&
+      walletCheckout.includes("No payment has been attempted") &&
+      walletClient.includes('payment_method: "wallet"')],
+  ["Refund-pending Wallet invoices expose verification only and never another payment control",
+    walletCheckout.includes("isRefundPending") &&
+      walletCheckout.includes("Retry refund verification") &&
+      walletCheckout.includes("onRefundPending") &&
+      walletCheckout.includes("No further payment can be made")],
+  ["Native refund verification delegates the existing refund to Events and Wallet",
+    screen.includes("onRefundPending={async") &&
+      screen.includes('code !== "ticket_purchase_refunded"') &&
+      screen.includes("Wallet confirmed the full refund") &&
+      client.includes("confirmPaidTicketPurchase")],
   ["Events screen cannot turn paid checkout responses into confirmed ticket history",
     !screen.includes("onSetBusy={setBusy}") &&
       !screen.includes("onPurchase={(registration)")],
