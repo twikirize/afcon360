@@ -54,6 +54,47 @@ def mark_stage(stage: str) -> None:
     PROGRESS.write_text(json.dumps(progress, indent=2) + "\n", encoding="utf-8")
 
 
+def auth_logout_request_count() -> int | None:
+    """Count server-confirmed mobile logout requests in the isolated E2E log."""
+    request_log = os.environ.get("AFCON360_E2E_REQUEST_LOG")
+    if not request_log:
+        return None
+    try:
+        rows = Path(request_log).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+
+    count = 0
+    for row in rows:
+        fields = row.split("\t")
+        if (
+            len(fields) >= 3
+            and fields[1].strip().upper() == "POST"
+            and fields[2].strip().split("?", 1)[0]
+            == "/api/mobile/v1/auth/logout"
+        ):
+            count += 1
+    return count
+
+
+def assert_no_new_auth_logout_requests(before: int | None, label: str) -> None:
+    """Prove a workspace menu selection did not revoke its authenticated session."""
+    if before is None:
+        return
+    after = auth_logout_request_count()
+    if after is None:
+        return
+    if after > before:
+        raise AssertionError(
+            f"Selecting workspace drawer item {label!r} unexpectedly issued "
+            f"{after - before} POST /api/mobile/v1/auth/logout request(s)."
+        )
+    print(
+        f"PASS: workspace drawer item {label!r} did not issue an auth logout request.",
+        flush=True,
+    )
+
+
 def run_adb(
     *args: str,
     check: bool = True,
@@ -212,6 +253,17 @@ def wait_for_text(
             time.sleep(1)
             continue
         last = tree_text(root)
+        if (
+            label.startswith("workspace active tab ")
+            and "Sign in securely" in last
+            and "Username or email" in last
+        ):
+            target = label.removeprefix("workspace active tab ")
+            raise AssertionError(
+                f"Opening {target!r} from the workspace drawer returned to the "
+                "signed-out login screen. A navigation tap may have escaped the "
+                "drawer and activated Sign out."
+            )
         if all(needle in last for needle in needles):
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
@@ -275,6 +327,83 @@ def bounds_center(value: str) -> tuple[int, int] | None:
         return None
     left, top, right, bottom = rect
     return ((left + right) // 2, (top + bottom) // 2)
+
+
+def node_is_within(
+    node: ET.Element,
+    container: ET.Element,
+    parents: dict[ET.Element, ET.Element],
+) -> bool:
+    """Return whether a UIAutomator node is nested inside a specific container."""
+    current: ET.Element | None = node
+    while current is not None:
+        if current is container:
+            return True
+        current = parents.get(current)
+    return False
+
+
+def workspace_drawer_navigation_scroll_view(
+    root: ET.Element,
+    parents: dict[ET.Element, ET.Element] | None = None,
+) -> ET.Element | None:
+    """Find the menu ScrollView inside the open drawer, never the page behind it.
+
+    The drawer has a unique "Close navigation" control. Its parent is the drawer
+    panel, and the panel contains the navigation ScrollView. UIAutomator may
+    report scrollable="false" even while the drawer list is visible, so identify
+    the container by its hierarchy and bounds rather than that unreliable flag.
+    """
+    if parents is None:
+        parents = {
+            child: parent
+            for parent in root.iter("node")
+            for child in parent
+        }
+
+    close_button = next(
+        (
+            node for node in root.iter("node")
+            if node.attrib.get("content-desc", "").strip() == "Close navigation"
+            and node.attrib.get("clickable") == "true"
+        ),
+        None,
+    )
+    if close_button is None:
+        return None
+
+    drawer_panel = parents.get(close_button)
+    if drawer_panel is None:
+        return None
+    panel_bounds = bounds_rect(drawer_panel.attrib.get("bounds", ""))
+    if panel_bounds is None:
+        return None
+
+    screen_width, screen_height = screen_dimensions()
+    panel_left, panel_top, panel_right, panel_bottom = panel_bounds
+    candidates: list[tuple[int, ET.Element]] = []
+    for node in drawer_panel.iter("node"):
+        if "ScrollView" not in node.attrib.get("class", ""):
+            continue
+        rect = bounds_rect(node.attrib.get("bounds", ""))
+        if rect is None:
+            continue
+        left, top, right, bottom = rect
+        if (
+            left < panel_left
+            or top < panel_top
+            or right > panel_right
+            or bottom > panel_bottom
+            or right - left < int(screen_width * 0.20)
+            or right - left > int(screen_width * 0.90)
+            or bottom - top < int(screen_height * 0.30)
+        ):
+            continue
+        candidates.append(((right - left) * (bottom - top), node))
+
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
 
 
 def screen_dimensions() -> tuple[int, int]:
@@ -366,33 +495,37 @@ def swipe_drawer_navigation(
     root: ET.Element | None = None,
     duration: str = "450",
 ) -> tuple[int, int, int]:
-    """Scroll the workspace drawer itself, not the underlying page or tab bar."""
+    """Scroll only the workspace drawer's own menu viewport."""
     if root is None:
         root = dump_tree()
-    width, height = screen_dimensions()
-    candidates: list[tuple[int, tuple[int, int, int, int]]] = []
-    for node in root.iter("node"):
-        rect = bounds_rect(node.attrib.get("bounds", ""))
-        if rect is None:
-            continue
-        left, top, right, bottom = rect
-        if (
-            node.attrib.get("scrollable", "").lower() == "true"
-            and "ScrollView" in node.attrib.get("class", "")
-            and right - left >= int(width * 0.20)
-            and right - left <= int(width * 0.90)
-            and bottom - top >= int(height * 0.30)
-        ):
-            candidates.append(((right - left) * (bottom - top), rect))
-    if candidates:
-        _, (left, top, right, bottom) = max(candidates, key=lambda item: item[0])
-    else:
-        left, right = 0, int(width * 0.86)
-        top, bottom = int(height * 0.12), int(height * 0.82)
+    parents = {
+        child: parent
+        for parent in root.iter("node")
+        for child in parent
+    }
+    drawer_scroll = workspace_drawer_navigation_scroll_view(root, parents)
+    if drawer_scroll is None:
+        raise AssertionError(
+            "Cannot scroll workspace navigation: the open drawer menu "
+            "ScrollView could not be identified. Refusing to swipe the page behind it."
+        )
 
+    width, height = screen_dimensions()
+    rect = bounds_rect(drawer_scroll.attrib.get("bounds", ""))
+    if rect is None:
+        raise AssertionError(
+            "Cannot scroll workspace navigation: drawer menu bounds are invalid."
+        )
+    left, top, right, bottom = rect
     top = max(top, int(height * 0.12))
     bottom = min(bottom, int(height * 0.82))
     span = bottom - top
+    if span < 120:
+        raise AssertionError(
+            "Cannot scroll workspace navigation: the visible drawer menu viewport "
+            "is too small for a safe swipe."
+        )
+
     x = (left + right) // 2
     if direction == "down":
         start_y, end_y = top + int(span * 0.82), top + int(span * 0.18)
@@ -402,7 +535,7 @@ def swipe_drawer_navigation(
         raise ValueError(f"Unknown drawer swipe direction: {direction!r}")
     print(
         "ANDROID_DRAWER_SWIPE: "
-        f"direction={direction}, band=[{top},{bottom}], "
+        f"direction={direction}, drawer_band=[{top},{bottom}], "
         f"gesture=({x},{start_y})->({x},{end_y})",
         flush=True,
     )
@@ -508,9 +641,8 @@ def tap_text(
     Never fall back to a non-clickable parent or a full-screen view.
     Never tap into the Android system navigation area. allow_tab_bar only
     permits the app tab band. allow_bottom_action is reserved for the
-    explicit Rider sticky actions/payment choice listed below; it permits any
-    app-content position above the system-navigation boundary, but never inside
-    Android system UI.
+    explicit Rider sticky actions/payment choice listed below. Drawer navigation
+    is scoped to the open drawer's own menu ScrollView, never the page behind it.
     """
     bottom_action_labels = {
         "See Ride Options",
@@ -552,13 +684,13 @@ def tap_text(
     regular_tap_limit_y = int(screen_height * 0.85)
     tab_bar_top_y = regular_tap_limit_y
     system_navigation_top_y = int(screen_height * 0.96)
-    # Drawer choices must stay above the persistent app bottom bar. They are
-    # intentionally not part of the lower app-content exceptions: a drawer may
-    # contain labels such as Wallet and Account that also exist in the primary
-    # bar, and selecting the latter would silently leave the workspace.
+    # Drawer selections may be below the app's bottom tab bar, but only inside
+    # the drawer menu viewport. The scoped hierarchy check below prevents a tap
+    # from escaping onto an overlapping page control; Android system navigation
+    # remains excluded in every case.
     tap_limit_y = (
         system_navigation_top_y
-        if (allow_tab_bar or allow_bottom_action or allow_drawer_footer)
+        if (allow_tab_bar or allow_bottom_action or allow_drawer_footer or allow_drawer_navigation)
         else regular_tap_limit_y
     )
 
@@ -572,8 +704,27 @@ def tap_text(
                 for parent in root.iter("node")
                 for child in parent
             }
+            drawer_navigation_scroll = (
+                workspace_drawer_navigation_scroll_view(root, parents)
+                if allow_drawer_navigation else None
+            )
+            if allow_drawer_navigation and drawer_navigation_scroll is None:
+                last_diagnostics = [
+                    "the open workspace drawer menu ScrollView could not be identified; "
+                    "refusing to choose a same-named control elsewhere on the screen"
+                ]
+                time.sleep(0.5)
+                continue
+            drawer_navigation_bounds = (
+                bounds_rect(drawer_navigation_scroll.attrib.get("bounds", ""))
+                if drawer_navigation_scroll is not None else None
+            )
             matches = []
             for node in root.iter("node"):
+                if allow_drawer_navigation and not node_is_within(
+                    node, drawer_navigation_scroll, parents
+                ):
+                    continue
                 text_value = node.attrib.get("text", "").strip()
                 description = node.attrib.get("content-desc", "").strip()
                 if text_value != value and description != value:
@@ -593,9 +744,23 @@ def tap_text(
                 disabled_clickable_ancestor = False
                 depth = 0
                 while ancestor is not None:
+                    if allow_drawer_navigation and not node_is_within(
+                        ancestor, drawer_navigation_scroll, parents
+                    ):
+                        break
                     center = bounds_center(ancestor.attrib.get("bounds", ""))
                     if center is not None:
                         cx, cy = center
+                        if allow_drawer_navigation and (
+                            drawer_navigation_bounds is None
+                            or not (
+                                drawer_navigation_bounds[0] <= cx < drawer_navigation_bounds[2]
+                                and drawer_navigation_bounds[1] <= cy < drawer_navigation_bounds[3]
+                            )
+                        ):
+                            ancestor = parents.get(ancestor)
+                            depth += 1
+                            continue
                         # Body actions stay above the bottom tab bar. Explicit
                         # tab actions may use the app tab band, but never the
                         # Android system navigation area.
@@ -604,9 +769,9 @@ def tap_text(
                                 ancestor = parents.get(ancestor)
                                 depth += 1
                                 continue
-                        elif allow_drawer_footer or allow_bottom_action:
-                            # The exact footer/action labels may reach app
-                            # content below 85%, but never Android system UI.
+                        elif allow_drawer_footer or allow_bottom_action or allow_drawer_navigation:
+                            # The drawer menu and exact footer/action labels may
+                            # reach below 85%, but never Android system UI.
                             if cy >= system_navigation_top_y:
                                 ancestor = parents.get(ancestor)
                                 depth += 1
@@ -655,8 +820,8 @@ def tap_text(
                 if y >= tap_limit_y or too_high_for_tab:
                     allowed_region = (
                         "app tab-bar band" if allow_tab_bar
+                        else "workspace drawer menu area above Android system navigation" if allow_drawer_navigation
                         else "app area above system navigation" if allow_bottom_action
-                        else "workspace drawer area above the primary bottom navigation" if allow_drawer_navigation
                         else "content area"
                     )
                     last_diagnostics = [
@@ -1773,6 +1938,7 @@ def main() -> None:
                 ("Edit Profile", "edit-profile"),
                 ("Settings", "settings"),
             )
+            logout_requests_before_workspace_navigation = auth_logout_request_count()
             for label, slug in module_tabs:
                 tap_text("Open workspace navigation")
                 tap_text_scrolling(
@@ -1781,10 +1947,17 @@ def main() -> None:
                     allow_drawer_navigation=True,
                     max_swipes=4,
                 )
-                wait_for_text(
+                workspace_screen = wait_for_text(
                     label,
                     timeout=35,
                     label=f"workspace active tab {label}",
+                )
+                if "Close navigation" in workspace_screen or "Close navigation menu" in workspace_screen:
+                    raise AssertionError(
+                        f"Selecting workspace drawer item {label!r} did not close the drawer."
+                    )
+                assert_no_new_auth_logout_requests(
+                    logout_requests_before_workspace_navigation, label
                 )
                 save_screen(f"workspace-tab-{slug}")
                 mark_stage(f"workspace_tab_{slug.replace('-', '_')}")
@@ -1792,7 +1965,12 @@ def main() -> None:
             # Return to workspace Home, then enlarge the emulator viewport to
             # exercise the shared wide-screen header/sidebar composition.
             tap_text("Open workspace navigation")
-            tap_text("Home", last=True)
+            tap_text_scrolling(
+                "Home",
+                last=True,
+                allow_drawer_navigation=True,
+                max_swipes=4,
+            )
             wait_for_text(
                 "Trips",
                 "Your next ride",
