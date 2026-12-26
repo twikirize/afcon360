@@ -5,7 +5,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { homeDesign } from '../../theme/tokens';
 
-export const WalletCard = ({ fontFamily, loading = false }: { fontFamily?: string; loading?: boolean }) => {
+export const WalletCard = ({
+  fontFamily,
+  loading = false,
+  subtitle,
+}: {
+  fontFamily?: string;
+  loading?: boolean;
+  subtitle?: string;
+}) => {
   const router = useRouter();
 
   if (loading) {
@@ -47,7 +55,9 @@ export const WalletCard = ({ fontFamily, loading = false }: { fontFamily?: strin
           </View>
           <View style={styles.textWrap}>
             <Text style={[styles.title, fontFamily ? { fontFamily } : undefined]}>Your Pamoja Wallet</Text>
-            <Text style={[styles.subtitle, fontFamily ? { fontFamily } : undefined]}>Pay, book and enjoy more</Text>
+            <Text style={[styles.subtitle, fontFamily ? { fontFamily } : undefined]}>
+              {subtitle ?? 'Pay, book and enjoy more'}
+            </Text>
           </View>
         </View>
         <TouchableOpacity

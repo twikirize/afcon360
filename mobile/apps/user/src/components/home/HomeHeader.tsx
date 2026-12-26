@@ -71,10 +71,10 @@ export const HomeHeader = () => {
         ) : null}
         <TouchableOpacity
           style={styles.iconButton}
-          onPress={() => router.push("/(tabs)/account" as never)}
+          onPress={() => router.push((user ? "/(workspace)/account" : "/login") as never)}
           accessibilityRole="button"
-          accessibilityLabel="Open Account"
-          accessibilityHint="Opens your Account tab"
+          accessibilityLabel={user ? "Open Account" : "Sign in"}
+          accessibilityHint={user ? "Opens your Account workspace" : "Opens the Pamoja sign-in page"}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           activeOpacity={0.75}
         >

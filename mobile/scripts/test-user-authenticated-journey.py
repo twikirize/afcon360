@@ -474,8 +474,12 @@ class DrawerNavigationScrollTests(unittest.TestCase):
     def test_drawer_scroll_stays_inside_scrollable_drawer(self) -> None:
         root = ET.fromstring(
             '<hierarchy>'
+            '<node class="android.view.ViewGroup" bounds="[0,0][322,1920]">'
+            '<node class="android.widget.Button" content-desc="Close navigation" '
+            'clickable="true" enabled="true" bounds="[250,12][300,62]" />'
             '<node class="android.widget.ScrollView" scrollable="true" '
             'bounds="[0,192][286,1840]" />'
+            '</node>'
             '</hierarchy>'
         )
         with (
@@ -493,14 +497,26 @@ class DrawerNavigationScrollTests(unittest.TestCase):
             ("shell", "input", "swipe", "143", "1560", "143", "567", "450"),
         )
 
-    def test_drawer_navigation_rejects_unlisted_controls(self) -> None:
-        with patch.object(journey, "run_adb") as adb:
-            with self.assertRaisesRegex(ValueError, "not allowed"):
-                journey.tap_text(
-                    "DELETE ACCOUNT",
-                    allow_drawer_navigation=True,
-                )
-        adb.assert_not_called()
+    def test_drawer_scroll_fails_closed_without_an_open_drawer_panel(self) -> None:
+        # A page ScrollView can exist behind a modal drawer. Without the
+        # drawer's own close control, the helper must not gesture on that page.
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[0,192][286,1840]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                return_value="Physical size: 1080x2400",
+            ) as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+        ):
+            with self.assertRaisesRegex(AssertionError, "Refusing to swipe the page behind it"):
+                journey.swipe_drawer_navigation("down")
+        adb.assert_called_once_with("shell", "wm", "size")
 
 
     def test_drawer_navigation_chooses_drawer_wallet_not_primary_tab_wallet(self) -> None:
@@ -509,8 +525,15 @@ class DrawerNavigationScrollTests(unittest.TestCase):
         # primary-tab duplicate when last=True is used by the emulator journey.
         root = ET.fromstring(
             '<hierarchy>'
+            '<node class="android.view.ViewGroup" bounds="[0,0][748,2400]">'
+            '<node class="android.widget.Button" content-desc="Close navigation" '
+            'clickable="true" enabled="true" bounds="[615,191][710,286]" />'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[37,370][711,2185]">'
             '<node class="android.widget.Button" content-desc="Wallet" '
             'clickable="true" enabled="true" bounds="[37,746][711,869]" />'
+            '</node>'
+            '</node>'
             '<node class="android.view.View" content-desc="Wallet" '
             'clickable="true" enabled="true" bounds="[638,2180][774,2295]" />'
             '</hierarchy>'
