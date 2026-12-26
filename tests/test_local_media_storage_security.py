@@ -965,7 +965,7 @@ def test_oci_storage_reports_authoritative_object_metadata(app, monkeypatch):
 
 
 def test_private_media_file_in_public_module_is_not_publicly_served(
-    app, client, local_backend, test_user, test_admin
+    app, client, local_backend, test_user, test_host
 ):
     """Per-item privacy is enforced for anonymous, unrelated and owner accounts."""
     from app.media.models import Media
@@ -1013,15 +1013,17 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
         )
         db.session.add(media)
         db.session.commit()
-        other_public_id = db.session.merge(test_admin).public_id
+        other_public_id = db.session.merge(test_host).public_id
 
     anonymous_response = client.get(f"/api/media/files/{storage_key}")
     assert anonymous_response.status_code == 404
 
     other_client = app.test_client()
+    from tests.conftest import _login_client
     with other_client.session_transaction() as session:
         session["_user_id"] = other_public_id
         session["_fresh"] = True
+    _login_client(other_client, test_host)
     other_response = other_client.get(f"/api/media/files/{storage_key}")
     assert other_response.status_code == 404
 
@@ -1043,15 +1045,17 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
 
 
 def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
-    app, client, local_backend, test_user, test_admin
+    app, client, local_backend, test_user
 ):
     """Staff-uploaded KYC evidence stays behind the case-scoped evidence route."""
     from app.media.models import Media
+    from app.identity.models.user import User, UserRole
+    from app.identity.models.roles_permission import get_or_create_role
+    import uuid
 
     backend, _media_root = local_backend
     with app.app_context():
         owner = db.session.merge(test_user)
-        staff = db.session.merge(test_admin)
         owner_public_id = owner.public_id
         storage_key = (
             f"kyc/{uuid.UUID(owner_public_id).hex}/raw/"
@@ -1066,7 +1070,7 @@ def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
             public_id=str(uuid.uuid4()),
             module="kyc",
             entity_id=owner_public_id,
-            uploaded_by=staff.id,
+            uploaded_by=owner.id,
             media_type="document",
             storage_key=storage_key,
             storage_backend="local",
@@ -1079,6 +1083,23 @@ def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
         )
         db.session.add(media)
         db.session.commit()
+
+        # Create a compliance officer (not owner) as the staff uploader
+        staff_uid = uuid.uuid4().hex[:8]
+        staff = User(
+            username=f"media_staff_{staff_uid}",
+            email=f"media_staff_{staff_uid}@test.example.com",
+            is_verified=True,
+            is_active=True,
+        )
+        staff.set_password("TestPass123!")
+        db.session.add(staff)
+        db.session.flush()
+
+        compliance_role = get_or_create_role("compliance_officer", commit=False)
+        db.session.add(UserRole(user_id=staff.id, role_id=compliance_role.id))
+        db.session.flush()
+
         staff_public_id = staff.public_id
 
     staff_client = app.test_client()
@@ -1098,7 +1119,7 @@ def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
 
 
 def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
-    app, client, test_user, test_admin, monkeypatch
+    app, client, test_user, test_host, monkeypatch
 ):
     """A public module's private media URL is not disclosed by its status endpoint."""
     from app.media.models import Media
@@ -1126,7 +1147,7 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
         db.session.commit()
         media_public_id = media.public_id
 
-    _login_client(client, test_admin)
+    _login_client(client, test_host)
     response = client.get(f"/api/media/status/{media_public_id}")
     assert response.status_code == 404
 
