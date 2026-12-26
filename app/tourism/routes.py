@@ -36,7 +36,7 @@ def home():
 
 @tourism_bp.route("/detail/<string:slug>", endpoint="detail")
 @login_required
-@require_role('fan', 'admin', 'owner')
+@require_role('user', 'admin', 'owner')
 def detail(slug):
     # Log access with forensic audit
     ForensicAuditService.log_attempt(
