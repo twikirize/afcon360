@@ -13,7 +13,7 @@ export default function LoginScreen() {
   const { user, loading } = useAuth();
 
   useEffect(() => {
-    if (!loading && user) router.replace("/(workspace)");
+    if (!loading && user) router.replace("/(tabs)");
   }, [loading, user, router]);
 
   return <SignInScreen />;

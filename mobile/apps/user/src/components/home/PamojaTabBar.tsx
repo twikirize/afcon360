@@ -16,7 +16,7 @@ const TAB_LABELS: Record<string, string> = {
   dashboard: 'Dashboard',
   explore: 'Explore',
   wallet: 'Wallet',
-  account: 'More',
+  account: 'Account',
 };
 
 const TAB_ICONS: Record<string, TabIcon> = {

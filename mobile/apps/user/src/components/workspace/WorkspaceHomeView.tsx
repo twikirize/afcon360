@@ -581,7 +581,7 @@ export function WorkspaceHomeView() {
             ]}
           >
             <View style={[styles.quickIconBox, { backgroundColor: action.bg }]}>
-              <Ionicons name={action.icon} size={19} color={action.color} />
+              <Ionicons name={action.icon} size={15} color={action.color} />
             </View>
             <Text
               numberOfLines={1}
@@ -644,8 +644,8 @@ export function WorkspaceHomeView() {
 
       <View style={styles.sectionBlock}>
         <HomeSectionHeader
-          title="Your services"
-          actionLabel="Full history"
+          title="Latest rides"
+          actionLabel="View all trips"
           onActionPress={openRides}
           titleFontFamily={fontsLoaded ? "Fraunces" : undefined}
           actionFontFamily={fontsLoaded ? "DMSans" : undefined}
@@ -859,7 +859,7 @@ const styles = StyleSheet.create({
   content: { paddingTop: 0, paddingBottom: 36 },
   heroBand: {
     backgroundColor: FOREST_DEEP,
-    paddingTop: 10,
+    paddingTop: 8,
     paddingBottom: 6,
     position: "relative",
     overflow: "visible",
@@ -876,7 +876,7 @@ const styles = StyleSheet.create({
   },
   heroGreeting: {
     paddingHorizontal: 18,
-    paddingBottom: 14,
+    paddingBottom: 10,
   },
   heroGreetingTitle: {
     color: "#F3DCA0",
@@ -892,7 +892,7 @@ const styles = StyleSheet.create({
   scene: {
     borderRadius: 20,
     overflow: "hidden",
-    minHeight: 182,
+    minHeight: 170,
     marginHorizontal: 16,
     backgroundColor: FOREST_DEEP,
     shadowColor: "#04160D",
@@ -901,7 +901,7 @@ const styles = StyleSheet.create({
     shadowRadius: 18,
     elevation: 6,
   },
-  sceneBody: { padding: 18, minHeight: 182, justifyContent: "flex-end", zIndex: 2 },
+  sceneBody: { padding: 18, minHeight: 170, justifyContent: "flex-end", zIndex: 2 },
   dmSans: { fontFamily: "DMSans" },
   fraunces: { fontFamily: "Fraunces" },
   sceneSkeletonEyebrow: {
@@ -952,22 +952,22 @@ const styles = StyleSheet.create({
   goldButtonText: { color: INK, fontSize: 13, fontWeight: "800" },
   quickGrid: {
     flexDirection: "row",
-    gap: 10,
+    gap: 8,
     marginHorizontal: 16,
-    marginTop: 14,
+    marginTop: 10,
   },
   quickCard: {
     flex: 1,
-    minHeight: 78,
-    borderRadius: 16,
+    flexDirection: "row",
+    borderRadius: 14,
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#E3EBE4",
-    paddingVertical: 10,
-    paddingHorizontal: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 3,
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 4,
     shadowColor: "#0B3A27",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -976,13 +976,13 @@ const styles = StyleSheet.create({
   },
   quickCardPressed: { opacity: 0.82 },
   quickIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 24,
+    height: 24,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
-  quickLabel: { color: "#122419", fontSize: 11, fontWeight: "600" },
+  quickLabel: { color: "#122419", fontSize: 10.5, fontWeight: "600" },
   upcomingBlock: {
     marginTop: 18,
     marginHorizontal: 16,
@@ -1017,7 +1017,7 @@ const styles = StyleSheet.create({
   retryButton: { alignSelf: "flex-start", paddingVertical: 4 },
   retryText: { color: homeDesign.primaryGreen, fontSize: 12, fontWeight: "900" },
   sectionBlock: { marginTop: 4 },
-  sectionHeader: { marginTop: 18 },
+  sectionHeader: { marginTop: 14 },
   underlineTabBar: {
     flexDirection: "row",
     marginHorizontal: 16,
