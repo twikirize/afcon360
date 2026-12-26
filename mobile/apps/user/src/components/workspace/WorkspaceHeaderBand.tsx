@@ -22,7 +22,9 @@ type Props = {
   avatarInitial: string;
   onOpenMenu?: () => void;
   onOpenAccount: () => void;
+  onOpenNotifications?: () => void;
   showMenu?: boolean;
+  seamless?: boolean;
 };
 
 export function WorkspaceHeaderBand({
@@ -32,7 +34,9 @@ export function WorkspaceHeaderBand({
   avatarInitial,
   onOpenMenu,
   onOpenAccount,
+  onOpenNotifications,
   showMenu = true,
+  seamless = false,
 }: Props) {
   const fontsLoaded = useWorkspaceTypography();
 
@@ -49,26 +53,32 @@ export function WorkspaceHeaderBand({
           colors={[
             "rgba(4, 32, 21, 0.90)",
             "rgba(4, 45, 29, 0.86)",
-            "rgba(11, 75, 47, 0.82)",
+            seamless ? "#0B3A27" : "rgba(11, 75, 47, 0.82)",
           ]}
           locations={[0, 0.55, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 0, y: 1 }}
-          style={[styles.overlay, { paddingTop: topInset + 6 }]}
+          style={[
+            styles.overlay,
+            { paddingTop: topInset + 8 },
+            seamless ? styles.overlaySeamless : styles.overlayBordered,
+          ]}
         >
           <View style={styles.topRow}>
-            {showMenu ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open workspace navigation"
-                onPress={onOpenMenu}
-                style={styles.iconButton}
-              >
-                <Ionicons name="menu-outline" size={22} color="#FFFFFF" />
-              </Pressable>
-            ) : (
-              <View style={styles.iconButtonPlaceholder} />
-            )}
+            <View style={styles.leftSlot}>
+              {showMenu ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open workspace navigation"
+                  onPress={onOpenMenu}
+                  style={styles.iconButton}
+                >
+                  <Ionicons name="menu-outline" size={22} color="#FFFFFF" />
+                </Pressable>
+              ) : (
+                <View style={styles.iconButtonPlaceholder} />
+              )}
+            </View>
 
             <Text
               style={[styles.title, fontsLoaded ? styles.fraunces : undefined]}
@@ -79,16 +89,29 @@ export function WorkspaceHeaderBand({
               {title}
             </Text>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open your account"
-              onPress={onOpenAccount}
-              style={styles.avatar}
-            >
-              <Text style={[styles.avatarText, fontsLoaded ? styles.dmSans : undefined]}>
-                {avatarInitial}
-              </Text>
-            </Pressable>
+            <View style={styles.rightSlot}>
+              {onOpenNotifications ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Open notifications"
+                  onPress={onOpenNotifications}
+                  style={styles.bellButton}
+                  hitSlop={6}
+                >
+                  <Ionicons name="notifications-outline" size={21} color="#FFFFFF" />
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open your account"
+                onPress={onOpenAccount}
+                style={styles.avatar}
+              >
+                <Text style={[styles.avatarText, fontsLoaded ? styles.dmSans : undefined]}>
+                  {avatarInitial}
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
           <View style={styles.tabRow}>
@@ -115,36 +138,62 @@ export function WorkspaceHeaderBand({
 
 const styles = StyleSheet.create({
   band: { overflow: "hidden" },
-  image: { opacity: 0.82 },
-  overlay: { paddingHorizontal: 14, paddingBottom: 0 },
+  image: { opacity: 0.78 },
+  overlay: { paddingHorizontal: 16 },
+  overlaySeamless: { paddingBottom: 0 },
+  overlayBordered: {
+    paddingBottom: 0,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(242, 178, 26, 0.28)",
+  },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     minHeight: 44,
   },
+  leftSlot: {
+    minWidth: 74,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-start",
+  },
+  rightSlot: {
+    minWidth: 74,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 8,
+  },
   iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    backgroundColor: "rgba(255,255,255,0.16)",
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.14)",
     alignItems: "center",
     justifyContent: "center",
   },
-  iconButtonPlaceholder: { width: 40, height: 40 },
+  iconButtonPlaceholder: { width: 38, height: 38 },
+  bellButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   title: {
     flex: 1,
     minWidth: 0,
     textAlign: "center",
     color: "#FFFFFF",
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: "600",
     marginHorizontal: 8,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: GOLD,
     alignItems: "center",
     justifyContent: "center",

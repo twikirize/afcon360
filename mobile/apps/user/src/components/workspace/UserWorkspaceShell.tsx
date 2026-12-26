@@ -84,25 +84,32 @@ function MenuRow({
       <Ionicons
         name={item.icon}
         size={19}
-        color={active ? "#FFFFFF" : "#647168"}
+        color={active ? "#FFFFFF" : "rgba(255, 255, 255, 0.76)"}
       />
       <Text style={[styles.menuLabel, active ? styles.menuLabelActive : null]}>
         {item.label}
       </Text>
-      {active ? <View style={styles.activeMark} /> : null}
     </Pressable>
   );
 }
 
 function NavigationPanel({
   pathname,
+  displayName,
+  avatarInitial,
+  signingOut,
   onSelect,
   onBack,
+  onSignOut,
   onClose,
 }: {
   pathname: string;
+  displayName: string;
+  avatarInitial: string;
+  signingOut: boolean;
   onSelect: (href: string) => void;
   onBack: () => void;
+  onSignOut: () => void;
   onClose?: () => void;
 }) {
   const renderItems = (items: WorkspaceItem[]) =>
@@ -119,11 +126,13 @@ function NavigationPanel({
     <View style={styles.navigationPanel}>
       <View style={styles.brandRow}>
         <View style={styles.brandMark}>
-          <Text style={styles.brandMarkText}>P</Text>
+          <Text style={styles.brandMarkText}>{avatarInitial}</Text>
         </View>
         <View style={styles.brandCopy}>
-          <Text style={styles.brandName}>Pamoja</Text>
-          <Text style={styles.brandCaption}>Your account workspace</Text>
+          <Text numberOfLines={1} style={styles.brandName}>
+            {displayName ? `Hello, ${displayName}` : "Hello"}
+          </Text>
+          <Text style={styles.brandCaption}>Pamoja Workspace</Text>
         </View>
         {onClose ? (
           <Pressable
@@ -133,7 +142,7 @@ function NavigationPanel({
             hitSlop={10}
             style={styles.closeButton}
           >
-            <Ionicons name="close" size={21} color="#536157" />
+            <Ionicons name="close" size={20} color="rgba(255, 255, 255, 0.78)" />
           </Pressable>
         ) : null}
       </View>
@@ -143,13 +152,29 @@ function NavigationPanel({
         contentContainerStyle={styles.navScrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.groupLabel}>YOUR PAMOJA</Text>
         {renderItems(SERVICE_ITEMS)}
         {renderItems([PARTNER_ITEM])}
 
         <View style={styles.groupDivider} />
-        <Text style={styles.groupLabel}>ACCOUNT</Text>
+        <Text style={styles.groupLabel}>Account</Text>
         {renderItems(ACCOUNT_ITEMS)}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Sign out"
+          onPress={onSignOut}
+          disabled={signingOut}
+          style={({ pressed }) => [
+            styles.signOutRow,
+            pressed ? styles.menuRowPressed : null,
+            signingOut ? styles.signOutDisabled : null,
+          ]}
+        >
+          <Ionicons name="log-out-outline" size={19} color="#E07A5F" />
+          <Text style={styles.signOutLabel}>
+            {signingOut ? "Signing out…" : "Sign out"}
+          </Text>
+        </Pressable>
       </ScrollView>
 
       <Pressable
@@ -158,10 +183,9 @@ function NavigationPanel({
         onPress={onBack}
         style={styles.backToApp}
       >
-        <Ionicons name="arrow-back-outline" size={17} color="#496254" />
+        <Ionicons name="arrow-back-outline" size={16} color="rgba(255, 255, 255, 0.62)" />
         <Text style={styles.backToAppText}>Return to app Home</Text>
       </Pressable>
-      <Text style={styles.previewCaption}>Pamoja account workspace</Text>
     </View>
   );
 }
@@ -172,8 +196,10 @@ export function UserWorkspaceShell() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { user } = useAuth();
-  const avatarInitial = (user?.display_name || user?.username || "P").trim().charAt(0).toUpperCase() || "P";
+  const [signingOut, setSigningOut] = useState(false);
+  const { user, logout } = useAuth();
+  const displayName = (user?.display_name?.trim() || user?.username || "").trim();
+  const avatarInitial = (displayName || "P").charAt(0).toUpperCase() || "P";
   const wideLayout = width >= 820;
 
   const activeLabel = useMemo(() => {
@@ -191,6 +217,17 @@ export function UserWorkspaceShell() {
     router.replace("/(tabs)" as never);
   };
 
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await logout();
+    } finally {
+      setSigningOut(false);
+      setDrawerOpen(false);
+    }
+  };
+
   return (
     <WorkspaceTypographyProvider>
       <View style={[styles.shell, !wideLayout ? styles.mobileShell : null]}>
@@ -198,17 +235,23 @@ export function UserWorkspaceShell() {
         <SafeAreaView style={styles.desktopSidebar} edges={["top", "left", "bottom"]}>
           <NavigationPanel
             pathname={pathname}
+            displayName={displayName}
+            avatarInitial={avatarInitial}
+            signingOut={signingOut}
             onSelect={navigate}
             onBack={returnToApp}
+            onSignOut={() => void handleSignOut()}
           />
         </SafeAreaView>
       ) : (
         <WorkspaceHeaderBand
           topInset={insets.top}
-          title={activeLabel}
+          title={activeLabel === "Home" ? "Pamoja" : activeLabel}
           tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
           avatarInitial={avatarInitial}
+          seamless={activeLabel === "Home"}
           onOpenMenu={() => setDrawerOpen(true)}
+          onOpenNotifications={() => router.push("/(service)/notifications" as never)}
           onOpenAccount={() => navigate("/(workspace)/account")}
         />
       )}
@@ -217,10 +260,12 @@ export function UserWorkspaceShell() {
         {wideLayout ? (
           <WorkspaceHeaderBand
             topInset={insets.top}
-            title={activeLabel}
+            title={activeLabel === "Home" ? "Pamoja" : activeLabel}
             tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
             avatarInitial={avatarInitial}
             showMenu={false}
+            seamless={activeLabel === "Home"}
+            onOpenNotifications={() => router.push("/(service)/notifications" as never)}
             onOpenAccount={() => navigate("/(workspace)/account")}
           />
         ) : null}
@@ -245,8 +290,12 @@ export function UserWorkspaceShell() {
           >
             <NavigationPanel
               pathname={pathname}
+              displayName={displayName}
+              avatarInitial={avatarInitial}
+              signingOut={signingOut}
               onSelect={navigate}
               onBack={returnToApp}
+              onSignOut={() => void handleSignOut()}
               onClose={() => setDrawerOpen(false)}
             />
           </SafeAreaView>
@@ -265,43 +314,46 @@ const styles = StyleSheet.create({
   },
   mobileShell: { flexDirection: "column" },
   desktopSidebar: {
-    width: 252,
+    width: 268,
     flexShrink: 0,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#103221",
     borderRightWidth: 1,
-    borderRightColor: "#E5EAE5",
+    borderRightColor: "rgba(255, 255, 255, 0.08)",
   },
   navigationPanel: {
     flex: 1,
     paddingHorizontal: 14,
-    paddingTop: 16,
-    paddingBottom: 10,
-    backgroundColor: "#FFFFFF",
+    paddingTop: 18,
+    paddingBottom: 12,
+    backgroundColor: "#103221",
   },
   brandRow: {
-    minHeight: 62,
+    minHeight: 58,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 5,
-    marginBottom: 20,
+    gap: 12,
+    paddingHorizontal: 6,
+    paddingBottom: 16,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(255, 255, 255, 0.10)",
   },
   brandMark: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#0B4A2A",
+    backgroundColor: "#F2B21A",
   },
   brandMarkText: {
-    color: "#F6C947",
-    fontSize: 22,
-    fontWeight: "900",
+    color: "#0B3A27",
+    fontSize: 16,
+    fontWeight: "800",
   },
-  brandCopy: { flex: 1, gap: 1 },
-  brandName: { color: "#173D28", fontSize: 18, fontWeight: "900" },
-  brandCaption: { color: "#7A857D", fontSize: 10, fontWeight: "600" },
+  brandCopy: { flex: 1, minWidth: 0, gap: 2 },
+  brandName: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+  brandCaption: { color: "rgba(255, 255, 255, 0.60)", fontSize: 12, fontWeight: "400" },
   closeButton: {
     width: 36,
     height: 36,
@@ -310,63 +362,66 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   navScroll: { flex: 1 },
-  navScrollContent: { paddingBottom: 16, gap: 4 },
+  navScrollContent: { paddingBottom: 16, gap: 2 },
   groupLabel: {
-    color: "#8A948D",
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 1.1,
-    marginTop: 8,
-    marginBottom: 8,
-    paddingHorizontal: 10,
+    color: "rgba(255, 255, 255, 0.50)",
+    fontSize: 12,
+    fontWeight: "500",
+    marginBottom: 6,
+    paddingHorizontal: 14,
   },
   menuRow: {
-    minHeight: 47,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 12,
-    borderRadius: 11,
-    backgroundColor: "transparent",
-  },
-  menuRowActive: { backgroundColor: "#0E5B36" },
-  menuRowPressed: { opacity: 0.78 },
-  menuLabel: {
-    color: "#4E5B52",
-    fontSize: 13,
-    fontWeight: "600",
-    flex: 1,
-  },
-  menuLabelActive: { color: "#FFFFFF", fontWeight: "900" },
-  activeMark: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#F6C947",
-  },
-  groupDivider: {
-    height: 1,
-    backgroundColor: "#E8ECE8",
-    marginHorizontal: 8,
-    marginVertical: 13,
-  },
-  backToApp: {
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: "transparent",
+  },
+  menuRowActive: { backgroundColor: "rgba(255, 255, 255, 0.13)" },
+  menuRowPressed: { backgroundColor: "rgba(255, 255, 255, 0.08)" },
+  menuLabel: {
+    color: "rgba(255, 255, 255, 0.84)",
+    fontSize: 14,
+    fontWeight: "400",
+    flex: 1,
+  },
+  menuLabelActive: { color: "#FFFFFF", fontWeight: "600" },
+  signOutRow: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 14,
+    marginTop: 4,
+    borderRadius: 12,
+  },
+  signOutDisabled: { opacity: 0.6 },
+  signOutLabel: {
+    color: "#E07A5F",
+    fontSize: 14,
+    fontWeight: "500",
+    flex: 1,
+  },
+  groupDivider: {
+    height: 1,
+    backgroundColor: "rgba(255, 255, 255, 0.10)",
+    marginHorizontal: 8,
+    marginVertical: 14,
+  },
+  backToApp: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
     borderTopWidth: 1,
-    borderTopColor: "#E8ECE8",
-    marginTop: 8,
+    borderTopColor: "rgba(255, 255, 255, 0.10)",
+    paddingTop: 10,
+    marginTop: 6,
   },
-  backToAppText: { color: "#496254", fontSize: 11, fontWeight: "800" },
-  previewCaption: {
-    color: "#9AA39C",
-    fontSize: 9,
-    paddingHorizontal: 10,
-    paddingTop: 2,
-  },
+  backToAppText: { color: "rgba(255, 255, 255, 0.62)", fontSize: 12.5, fontWeight: "500" },
   contentPane: {
     flex: 1,
     minWidth: 0,
@@ -409,19 +464,17 @@ const styles = StyleSheet.create({
   },
   drawerScrim: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(12, 28, 18, 0.42)",
+    backgroundColor: "rgba(6, 20, 13, 0.55)",
   },
   drawerSidebar: {
-    width: 286,
-    maxWidth: "86%",
+    width: 290,
+    maxWidth: "84%",
     height: "100%",
-    backgroundColor: "#FFFFFF",
-    borderRightWidth: 1,
-    borderRightColor: "#DFE7E0",
+    backgroundColor: "#103221",
     elevation: 20,
-    shadowColor: "#102C1B",
-    shadowOffset: { width: 5, height: 0 },
-    shadowOpacity: 0.2,
-    shadowRadius: 18,
+    shadowColor: "#04100A",
+    shadowOffset: { width: 8, height: 0 },
+    shadowOpacity: 0.42,
+    shadowRadius: 24,
   },
 });

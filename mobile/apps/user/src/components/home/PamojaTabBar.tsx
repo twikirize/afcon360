@@ -16,7 +16,7 @@ const TAB_LABELS: Record<string, string> = {
   dashboard: 'Dashboard',
   explore: 'Explore',
   wallet: 'Wallet',
-  account: 'Account',
+  account: 'More',
 };
 
 const TAB_ICONS: Record<string, TabIcon> = {
@@ -27,7 +27,7 @@ const TAB_ICONS: Record<string, TabIcon> = {
 };
 
 const TAB_HREF: Record<string, string> = {
-  index: '/',
+  index: '/(tabs)',
   dashboard: '/(workspace)',
   explore: '/(tabs)/explore',
   wallet: '/(tabs)/wallet',

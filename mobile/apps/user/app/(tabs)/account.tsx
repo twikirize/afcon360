@@ -147,9 +147,9 @@ export default function Account() {
   return (
     <AppScreen>
       <PageHeader
-        eyebrow="Account"
-        title="Your account."
-        description="Manage your profile, personal settings, preferences and security."
+        eyebrow="More"
+        title="More on Pamoja."
+        description="Manage your profile, settings, preferences, security and app details."
       />
 
       <View style={styles.profileHero}>

@@ -25,7 +25,7 @@ export default function UserTabs() {
       <Tabs.Screen name="dashboard" options={{ title: 'Dashboard' }} />
       <Tabs.Screen name="explore" options={{ title: 'Explore' }} />
       <Tabs.Screen name="wallet" options={{ title: 'Wallet' }} />
-      <Tabs.Screen name="account" options={{ title: 'Account' }} />
+      <Tabs.Screen name="account" options={{ title: 'More' }} />
       <Tabs.Screen name="activity" options={{ href: null }} />
     </Tabs>
   );
