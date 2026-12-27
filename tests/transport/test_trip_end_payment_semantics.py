@@ -97,120 +97,96 @@ def test_cash_stays_pending_after_trip_completion_until_receipt_confirmed(
         assert booking.payment_gateway_reference is None
 
 
-def test_transport_choices_delegate_to_wallet_and_hide_unintegrated_methods(
-        app, test_user, monkeypatch):
-    from types import SimpleNamespace
+def test_transport_choices_use_only_wallet_marketplace_methods(monkeypatch):
     from app.transport.services import payment_methods
-    from app.wallet.models.payment_method import PaymentMethodConfig
-    from app.wallet.models.ledger import AccountModel
-    from app.extensions import db
-
-    with app.app_context():
-        payer_id = db.session.merge(test_user).id
-        configured = [
-            SimpleNamespace(
-                method_id=code, display_name=label, method_type=kind,
-                marketplace_collection_implemented=implemented,
-                allowed_timings=["pay_on_completion"],
-                supports_currency=lambda currency: currency == "USD",
-            )
-            for code, label, kind, implemented in (
-                ("cash", "Cash", "cash", True),
-                ("wallet", "AFCON360 Wallet", "wallet", True),
-                ("mobile_money_mtn_ug", "MTN Mobile Money", "mobile_money", False),
-            )
-        ]
-
-        class ConfigQuery:
-            def filter_by(self, **kwargs):
-                return self
-            def all(self):
-                return configured
-
-        class NoWalletAccountQuery:
-            def filter_by(self, **kwargs):
-                return self
-            def first(self):
-                return None
-
-        monkeypatch.setattr(PaymentMethodConfig, "query", ConfigQuery())
-        monkeypatch.setattr(AccountModel, "query", NoWalletAccountQuery())
-
-        methods = payment_methods.get_available_transport_payment_methods(
-            payer_id, currency_code="USD", amount=25
-        )
-        assert [method["code"] for method in methods] == ["cash", "wallet"]
-        assert methods[0]["status"] == "ready"
-        assert methods[1]["status"] == "needs_setup"
-
-
-def test_wallet_choice_currency_and_timing_are_delegated_unchanged(monkeypatch):
-    from app.transport.services import payment_methods
-    from app.wallet.services.wallet_service import WalletService
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
     seen = []
 
-    def wallet_status(*, user_id, currency, amount, settlement_timing):
-        seen.append({
-            "user_id": user_id,
-            "currency": currency,
-            "amount": amount,
-            "settlement_timing": settlement_timing,
-        })
-        methods = [{"code": "cash", "status": "ready"}]
-        if currency == "USD":
-            methods.append({"code": "wallet", "status": "ready"})
-        return methods
+    def wallet_methods(**kwargs):
+        seen.append(kwargs)
+        return [
+            {"code": "cash", "label": "Cash", "category": "offline", "default": True},
+            {"code": "wallet", "label": "Pamoja Wallet", "category": "digital"},
+        ]
 
     monkeypatch.setattr(
-        WalletService, "get_user_payment_method_status", staticmethod(wallet_status)
+        MarketplaceInvoiceService, "list_available_methods", staticmethod(wallet_methods)
     )
+
     methods = payment_methods.get_available_transport_payment_methods(
         123, currency_code="USD", amount=25, payment_timing="pay_on_completion"
     )
+
     assert [method["code"] for method in methods] == ["cash", "wallet"]
-    assert seen[-1] == {
-        "user_id": 123,
+    assert all(method["status"] == "ready" for method in methods)
+    assert seen == [{
+        "payer_user_id": 123,
         "currency": "USD",
-        "amount": 25,
+        "amount": Decimal("25"),
         "settlement_timing": "pay_on_completion",
-    }
-
-    methods_ugx = payment_methods.get_available_transport_payment_methods(
-        123, currency_code="UGX", amount=25000, payment_timing="pay_on_completion"
-    )
-    assert [method["code"] for method in methods_ugx] == ["cash"]
-    assert seen[-1]["currency"] == "UGX"
+        "service_country_code": None,
+        "payer_country_code": None,
+        "service_code": "transport",
+    }]
 
 
-def test_anonymous_transport_choices_do_not_advertise_wallet(monkeypatch):
-    from types import SimpleNamespace
+def test_transport_passes_currency_timing_and_market_context_to_wallet(monkeypatch):
     from app.transport.services import payment_methods
-    from app.wallet.models.payment_method import PaymentMethodConfig
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
-    configured = [
-        SimpleNamespace(
-            method_id=code, display_name=label, method_type="offline",
-            marketplace_collection_implemented=True,
-            allowed_timings=["pay_on_completion"],
-            supports_currency=lambda currency: currency == "USD",
-        )
-        for code, label in (("cash", "Cash"), ("wallet", "Wallet"))
-    ]
+    seen = []
 
-    class Query:
-        def filter_by(self, **kwargs):
-            return self
+    def wallet_methods(**kwargs):
+        seen.append(kwargs)
+        return [{"code": "cash", "label": "Cash", "category": "offline"}]
 
-        def all(self):
-            return configured
-
-    monkeypatch.setattr(PaymentMethodConfig, "query", Query())
-    methods = payment_methods.get_available_transport_payment_methods(
-        None, currency_code="USD"
+    monkeypatch.setattr(
+        MarketplaceInvoiceService, "list_available_methods", staticmethod(wallet_methods)
     )
+
+    methods = payment_methods.get_available_transport_payment_methods(
+        123,
+        currency_code="ugx",
+        amount="25000.00",
+        payment_timing="pay_on_completion",
+        service_country_code="ug",
+        payer_country_code="ke",
+    )
+
     assert [method["code"] for method in methods] == ["cash"]
-    assert methods[0]["status"] == "ready"
+    assert seen == [{
+        "payer_user_id": 123,
+        "currency": "UGX",
+        "amount": Decimal("25000.00"),
+        "settlement_timing": "pay_on_completion",
+        "service_country_code": "UG",
+        "payer_country_code": "KE",
+        "service_code": "transport",
+    }]
+
+
+def test_anonymous_transport_options_are_requested_from_wallet(monkeypatch):
+    from app.transport.services import payment_methods
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    seen = {}
+
+    def wallet_methods(**kwargs):
+        seen.update(kwargs)
+        return [{"code": "cash", "label": "Cash", "category": "offline"}]
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService, "list_available_methods", staticmethod(wallet_methods)
+    )
+
+    methods = payment_methods.get_available_transport_payment_methods(
+        None, currency_code="USD", amount=25
+    )
+
+    assert seen["payer_user_id"] is None
+    assert seen["service_code"] == "transport"
+    assert [method["code"] for method in methods] == ["cash"]
 
 
 def test_payment_validation_accepts_canonical_ugx_for_east_africa():
