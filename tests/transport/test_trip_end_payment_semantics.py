@@ -1,5 +1,6 @@
 """Transport settlement is separate from the ride lifecycle."""
 from datetime import datetime, timezone
+from decimal import Decimal
 import uuid
 
 import pytest
