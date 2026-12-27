@@ -265,6 +265,7 @@ jobs:
           tests/test_transport_admin_canonical_overview.py
           tests/transport/test_ride_request_create.py
           tests/transport/test_trip_end_payment_semantics.py
+          tests/transport/test_wallet_marketplace_method_consumer.py
           tests/transport/test_wallet_invoice_boundary.py
           tests/transport/test_location_lifecycle_booking_set.py
           tests/transport/test_cancel_fee_scheduled_p1.py
@@ -533,6 +534,8 @@ jobs:
               tests/transport/test_rider_booking_rating.py
               tests/test_transport_road_route_preview_frontend.py
               tests/transport/test_ride_request_create.py
+              tests/transport/test_trip_end_payment_semantics.py
+              tests/transport/test_wallet_marketplace_method_consumer.py
               tests/transport/test_driver_offer_contract.py
               # Fresh recovery-derived contracts must run in the DB-backed lane.
               tests/transport/test_driver_self_location_api.py
