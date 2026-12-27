@@ -242,11 +242,11 @@ A Pamoja readiness decision is not a government endorsement. Authority officers 
 
 ### 6.1 Principles and ownership
 
-- Each paid TourRegistration creates a Wallet-owned marketplace invoice using service_code = tourism and a stable registration public ID as its service reference.
+- Each TourRegistration that requires payment creates a Wallet-owned marketplace invoice using service_code = tourism and a stable registration public ID as its service reference.
 - The invoice amount is the customer's actual booking price in the departure's service currency. It is not the operator bond amount.
 - Create the obligation through MarketplaceInvoiceService.create_invoice() with service_code = tourism. The invoice may be created without selecting a payment method and does not move money; the exact collection path must be separately proven.
 - The inspected MarketplaceInvoiceService currently filters marketplace methods to Wallet balance and Transport-only cash; cash, mobile-money providers, cards and other provider rails are not available to Tourism. See Section 11 for the exact interface limits.
-- Pending provider acceptance is not settled money. Tourism confirms a paid registration only from Wallet's authoritative settled outcome.
+- A pending invoice or payment attempt is not settled money. Tourism confirms a paid registration only from Wallet's authoritative settled outcome.
 - Refunds are requested through Wallet against the original invoice and payment allocation. A rail without a verified refund implementation is not advertised as refundable until Wallet resolves that limitation.
 - Tourism never edits Wallet balances, TransactionModel, ledger entries or provider callbacks.
 - Do not use a Transport-specific settlement-after-completion path for Tourism unless Wallet has explicitly implemented and approved the Tourism service path.
@@ -324,7 +324,7 @@ The following controls are mandatory:
 | Tourist cancels | Apply the versioned cancellation terms accepted at booking, subject to consumer rights and payment-provider rules |
 | Participant is substituted | Revalidate eligibility and identity requirements; preserve the booking audit history |
 | Force majeure / park closure / safety advisory | Offer safe reschedule or refund under disclosed terms. Do not promise full refund of non-recoverable supplier costs unless a reserve, insurance or contractual recovery source covers it |
-| Cash received outside a supported Wallet rail | Record only through a separately approved, auditable cash process. Never fabricate a customer Wallet credit or claim a refund before physical return is verified |
+| Cash offered or received outside an approved Tourism rail | Do not mark the registration paid, create a Tourism cash receipt or credit Wallet. Treat the report as an exception/dispute; any off-platform arrangement requires separate owner/legal approval and independently verified evidence |
 | Wallet/provider outage | Keep payment/registration pending, preserve idempotency, reconcile before fulfilment; do not issue a paid entitlement from an uncertain outcome |
 
 The 48-hour post-tour reporting target does not extinguish claims or liability that may arise later under applicable law, insurance, card-provider rules or a serious safety incident. A dispute hold and a legal limitation period are not the same thing.
@@ -646,7 +646,7 @@ Each phase produces an evidence report. The owner reviews and explicitly authori
 - Force majeure and destination closure stop unsafe fulfilment and invoke disclosed remedies.
 - Partial group cancellation affects only the cancelling participant's entitlement unless the booking contract says otherwise.
 - A serious incident blocks routine completion/release until the case is triaged.
-- A customer is not told a refund is complete until Wallet or the documented cash-return process confirms it.
+- A customer is not told a refund is complete until Wallet confirms the refund against the original eligible allocation. A non-Wallet or physical-return exception remains disabled unless separately approved and evidenced.
 - The 48-hour reporting target does not reject a later legally valid claim or a serious incident.
 
 ### Security, privacy and module isolation
