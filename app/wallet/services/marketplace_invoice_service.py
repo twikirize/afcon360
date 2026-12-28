@@ -356,9 +356,7 @@ class MarketplaceInvoiceService:
                     "category": category,
                     "gateway": config.provider_name if config.provider_name != "afcon360" else None,
                     "description": description,
-                    "requires_transaction_pin": (
-                        requires_transaction_pin or requires_fare_authorization
-                    ),
+                    "requires_transaction_pin": requires_transaction_pin,
                     "transaction_pin_configured": transaction_pin_configured,
                     "requires_fare_authorization": requires_fare_authorization,
                     "metadata": {
