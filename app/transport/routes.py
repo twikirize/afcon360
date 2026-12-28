@@ -1596,6 +1596,87 @@ def rides_show(booking_reference):
         logger.warning(f"Ride {booking_reference}: rating lookup failed: {e}")
         existing_rating = None
 
+    fare_authorization_context = None
+    try:
+        booking_meta = (
+            booking_model.booking_metadata
+            if isinstance(booking_model.booking_metadata, dict)
+            else {}
+        )
+        wallet_invoice_id = booking_meta.get("wallet_invoice_id")
+        if (
+            wallet_invoice_id
+            and str(booking_meta.get("payment_timing") or "").lower()
+                == "pay_on_completion"
+        ):
+            from app.wallet.models.marketplace_invoice import (
+                MarketplaceInvoiceAuthorization,
+            )
+            from app.wallet.services.marketplace_invoice_service import (
+                MarketplaceInvoiceService,
+            )
+
+            wallet_invoice = MarketplaceInvoiceService.get_invoice(
+                wallet_invoice_id
+            )
+            expected_service_reference = str(
+                booking_meta.get("ride_request_public_id")
+                or booking.booking_reference
+            )
+            if (
+                wallet_invoice.service_code == "transport"
+                and wallet_invoice.service_reference == expected_service_reference
+                and int(wallet_invoice.payer_user_id) == int(booking_model.user_id)
+                and str(wallet_invoice.currency).upper()
+                    == str(getattr(booking_model.currency, "value", booking_model.currency)).upper()
+                and wallet_invoice.status not in {"paid", "cash_received", "cancelled"}
+            ):
+                latest_authorization = (
+                    MarketplaceInvoiceAuthorization.query
+                    .filter_by(
+                        invoice_id=wallet_invoice.id,
+                        payer_user_id=int(current_user.id),
+                    )
+                    .order_by(
+                        MarketplaceInvoiceAuthorization.authorized_at.desc()
+                    )
+                    .first()
+                )
+                now = datetime.now(timezone.utc)
+                authorized = bool(
+                    latest_authorization is not None
+                    and latest_authorization.status == "active"
+                    and latest_authorization.expires_at > now
+                    and latest_authorization.max_amount >= wallet_invoice.amount
+                )
+                fare_authorization_context = {
+                    "invoice_id": str(wallet_invoice.id),
+                    "quoted_amount": str(
+                        getattr(wallet_invoice, "quoted_amount", None)
+                        or wallet_invoice.amount
+                    ),
+                    "current_amount": str(wallet_invoice.amount),
+                    "maximum_amount": (
+                        str(latest_authorization.max_amount)
+                        if authorized
+                        else str(wallet_invoice.amount)
+                    ),
+                    "currency": wallet_invoice.currency,
+                    "payment_method": wallet_invoice.payment_method,
+                    "authorized": authorized,
+                    "authorization_status": (
+                        latest_authorization.status
+                        if latest_authorization is not None
+                        else None
+                    ),
+                }
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Could not load Wallet fare authorization state for ride %s",
+            booking_reference,
+        )
+
     return render_template(
         "transport/rides/show.html",
         booking=booking,
@@ -1604,6 +1685,7 @@ def rides_show(booking_reference):
         is_matching=is_matching,
         can_rate_driver=can_rate_driver,
         existing_rating=existing_rating,
+        fare_authorization_context=fare_authorization_context,
         # MATCH-01-owned: terminal reason for the no_match branch (None
         # unless status is no_match; read from the model, never from rider
         # input). Also passed explicitly because cached service dicts may
