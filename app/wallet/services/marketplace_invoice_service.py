@@ -1322,6 +1322,11 @@ class MarketplaceInvoiceService:
                 f"{request_id or 'completion'}:{format(invoice.outstanding_amount, '.2f')}:"
                 f"{invoice.currency}:{invoice.payment_method}"
             )[:255]
+            cls._require_active_fare_authorization(
+                invoice,
+                invoice.outstanding_amount,
+                required_method="transaction_pin",
+            )
             attempt = cls.create_payment_attempt(
                 invoice_id=invoice.id,
                 amount=invoice.outstanding_amount,
@@ -1336,6 +1341,11 @@ class MarketplaceInvoiceService:
                 },
                 commit=True,
             )
+            if attempt.status == "succeeded":
+                raise MarketplaceInvoiceError(
+                    "attempt_invoice_reconciliation_required",
+                    "A prior provider attempt succeeded but its invoice is not marked paid. Reconcile before any new collection.",
+                )
             if attempt.status in {"failed", "cancelled", "expired"}:
                 raise MarketplaceInvoiceError(
                     "payment_attempt_terminal",
