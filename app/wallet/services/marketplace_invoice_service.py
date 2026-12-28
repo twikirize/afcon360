@@ -893,6 +893,11 @@ class MarketplaceInvoiceService:
             payer = User.query.filter_by(id=int(payer_user_id)).with_for_update().first()
             if payer is None:
                 raise MarketplaceInvoiceError("payer_not_found", "The invoice payer could not be verified")
+            if not payer.transaction_pin_hash:
+                raise MarketplaceInvoiceError(
+                    "transaction_pin_not_set",
+                    "Set up a Wallet transaction PIN before authorizing the maximum fare.",
+                )
             if not payer.verify_transaction_pin(transaction_pin, session=db.session):
                 # Persist failed-attempt counters and lockout state. Never store or log the PIN.
                 db.session.commit()
@@ -1268,9 +1273,45 @@ class MarketplaceInvoiceService:
                     "method_not_integrated",
                     f"Wallet has no registered marketplace collection integration for {invoice.payment_method}.",
                 )
+            config = cls._method_config(
+                invoice.payment_method,
+                currency=invoice.currency,
+                amount=invoice.outstanding_amount,
+                settlement_timing=invoice.settlement_timing,
+                service_country_code=invoice.service_country_code,
+            )
+            attempt_key = (
+                f"marketplace-collection:{invoice.id}:"
+                f"{request_id or 'completion'}:{format(invoice.outstanding_amount, '.2f')}:"
+                f"{invoice.currency}:{invoice.payment_method}"
+            )[:255]
+            attempt = cls.create_payment_attempt(
+                invoice_id=invoice.id,
+                amount=invoice.outstanding_amount,
+                currency=invoice.currency,
+                payment_method=invoice.payment_method,
+                provider_name=config.provider_name,
+                idempotency_key=attempt_key,
+                attempt_metadata={
+                    "request_id": request_id,
+                    "service_code": invoice.service_code,
+                    "service_reference": invoice.service_reference,
+                },
+                commit=True,
+            )
+            if attempt.status in {"failed", "cancelled", "expired"}:
+                raise MarketplaceInvoiceError(
+                    "payment_attempt_terminal",
+                    "The previous provider attempt has a final unsuccessful status. Start a new explicitly identified retry after reviewing its result.",
+                )
             try:
                 outcome = adapter.collect_invoice(
                     invoice_id=str(invoice.id),
+                    attempt_id=str(attempt.id),
+                    amount=str(attempt.amount),
+                    currency=attempt.currency,
+                    idempotency_key=attempt.idempotency_key,
+                    provider_reference=attempt.provider_reference,
                     request_id=request_id,
                 )
             except Exception as exc:
@@ -1281,7 +1322,7 @@ class MarketplaceInvoiceService:
                 )
                 raise MarketplaceInvoiceError(
                     "settlement_unavailable",
-                    "Wallet could not complete collection. The invoice remains unpaid or awaiting reconciliation.",
+                    "Wallet could not confirm collection. Check the existing attempt before retrying.",
                 ) from exc
             invoice = cls.get_invoice(invoice.id, for_update=True)
             if invoice.status in _SETTLED_STATES:
@@ -1297,6 +1338,14 @@ class MarketplaceInvoiceService:
                     "provider_reference": invoice.provider_reference,
                     "already_processed": bool((outcome or {}).get("already_processed")),
                 }
+            attempt = MarketplacePaymentAttempt.query.filter_by(
+                id=attempt.id
+            ).first()
+            if attempt is not None and attempt.status in {"failed", "cancelled", "expired"}:
+                raise MarketplaceInvoiceError(
+                    "payment_attempt_terminal",
+                    "The provider attempt ended without collection. A new explicit retry is required.",
+                )
             if not isinstance(outcome, dict) or outcome.get("status") not in {
                 "pending", "requires_action"
             }:
@@ -1309,6 +1358,7 @@ class MarketplaceInvoiceService:
                 "status": outcome["status"],
                 "transaction_id": None,
                 "provider_reference": outcome.get("provider_reference"),
+                "attempt_id": str(attempt.id) if attempt else None,
                 "requires_action": outcome["status"] == "requires_action",
             }
 
@@ -2302,12 +2352,6 @@ class MarketplaceInvoiceService:
                     "method_unavailable",
                     "This Wallet payment integration is not available for this invoice.",
                 )
-        elif method != "wallet":
-            raise MarketplaceInvoiceError(
-                "method_not_integrated",
-                "Wallet has no verified marketplace collection adapter for this method.",
-            )
-
         in_progress_attempt = invoice.payment_attempts.filter(
             MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action"))
         ).first()
