@@ -2220,10 +2220,55 @@ class MarketplaceInvoiceService:
                 "amount_exceeds_outstanding",
                 "Payment amount exceeds remaining balance.",
             )
+        if invoice.payment_method not in {method, "unselected"}:
+            raise MarketplaceInvoiceError(
+                "method_mismatch",
+                "The payment attempt method does not match the selected Wallet invoice method.",
+            )
+        if method == "cash":
+            raise MarketplaceInvoiceError(
+                "cash_receipt_required",
+                "Cash collection is confirmed by the service's authorized receipt workflow, not a digital payment attempt.",
+            )
         if method != "wallet":
+            adapter = MarketplaceCollectionIntegrationRegistry.get(method)
+            if adapter is None:
+                raise MarketplaceInvoiceError(
+                    "method_not_integrated",
+                    "Wallet has no registered marketplace collection adapter for this method.",
+                )
+            config = cls._method_config(
+                method,
+                currency=normalized_currency,
+                amount=normalized_amount,
+                settlement_timing=str(invoice.settlement_timing).lower(),
+                service_country_code=invoice.service_country_code,
+            )
+            try:
+                available = adapter.is_available(
+                    payer_user_id=invoice.payer_user_id,
+                    currency=normalized_currency,
+                    amount=normalized_amount,
+                    settlement_timing=invoice.settlement_timing,
+                    service_country_code=invoice.service_country_code,
+                    payer_country_code=invoice.payer_country_code,
+                    service_code=invoice.service_code,
+                )
+            except Exception as exc:
+                logger.exception("Wallet integration eligibility failed for %s", method)
+                raise MarketplaceInvoiceError(
+                    "method_unavailable",
+                    "Wallet could not verify this payment integration's availability.",
+                ) from exc
+            if available is not True:
+                raise MarketplaceInvoiceError(
+                    "method_unavailable",
+                    "This Wallet payment integration is not available for this invoice.",
+                )
+        elif method != "wallet":
             raise MarketplaceInvoiceError(
                 "method_not_integrated",
-                "This payment method does not yet have a verified marketplace collection path.",
+                "Wallet has no verified marketplace collection adapter for this method.",
             )
 
         in_progress_attempt = invoice.payment_attempts.filter(
@@ -2327,11 +2372,15 @@ class MarketplaceInvoiceService:
 
         invoice = cls.get_invoice(attempt.invoice_id, for_update=True)
         if normalized_status == "succeeded":
-            if str(attempt.payment_method or "").lower() != "wallet":
-                raise MarketplaceInvoiceError(
-                    "provider_collection_not_integrated",
-                    "This payment provider does not yet have a verified marketplace invoice collection integration.",
-                )
+            method = str(attempt.payment_method or "").strip().lower()
+            adapter = None
+            if method != "wallet":
+                adapter = MarketplaceCollectionIntegrationRegistry.get(method)
+                if adapter is None:
+                    raise MarketplaceInvoiceError(
+                        "provider_collection_not_integrated",
+                        "Wallet has no registered and verifiable marketplace integration for this provider.",
+                    )
             try:
                 parsed_txn_id = uuid.UUID(str(transaction_id))
             except (ValueError, TypeError, AttributeError) as exc:
@@ -2351,7 +2400,7 @@ class MarketplaceInvoiceService:
                 raise MarketplaceInvoiceError("currency_mismatch", "Transaction currency does not match attempt currency")
 
             metadata = attempt.attempt_metadata if isinstance(attempt.attempt_metadata, dict) else {}
-            if attempt.payment_method == "wallet":
+            if method == "wallet":
                 from app.wallet.models.ledger import AccountModel
 
                 escrow_id = metadata.get("escrow_account_id")
@@ -2387,6 +2436,61 @@ class MarketplaceInvoiceService:
                         "transaction_invoice_mismatch",
                         "Wallet's canonical transaction does not match this invoice and payment attempt.",
                     )
+            else:
+                # The adapter verifies the provider callback/reference against
+                # its own gateway and this Wallet transaction. Wallet still
+                # checks core ledger facts and invoice/attempt linkage.
+                from app.wallet.models.ledger import AccountModel
+
+                try:
+                    escrow = cls._get_service_escrow_account(
+                        invoice.service_code, invoice.currency
+                    )
+                except MarketplaceInvoiceError:
+                    raise
+                tx_metadata = (
+                    transaction.tx_metadata
+                    if isinstance(transaction.tx_metadata, dict)
+                    else {}
+                )
+                expected_metadata = {
+                    "marketplace_invoice_id": str(invoice.id),
+                    "service_code": invoice.service_code,
+                    "service_reference": invoice.service_reference,
+                    "settlement_timing": invoice.settlement_timing,
+                    "payment_attempt_id": str(attempt.id),
+                    "escrow_account_id": str(escrow.id),
+                    "escrow_service_type": invoice.service_code,
+                }
+                try:
+                    verified = adapter.verify_collection(
+                        invoice=invoice,
+                        attempt=attempt,
+                        transaction=transaction,
+                        provider_reference=provider_reference or attempt.provider_reference,
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "Wallet provider verification failed for attempt %s",
+                        attempt.id,
+                    )
+                    raise MarketplaceInvoiceError(
+                        "provider_verification_unavailable",
+                        "Wallet could not verify the provider collection.",
+                    ) from exc
+                if (
+                    verified is not True
+                    or _status_value(escrow.status) != "active"
+                    or bool(escrow.is_frozen)
+                    or transaction.recipient_user_id is None
+                    or escrow.user_id is None
+                    or int(transaction.recipient_user_id) != int(escrow.user_id)
+                    or any(tx_metadata.get(key) != value for key, value in expected_metadata.items())
+                ):
+                    raise MarketplaceInvoiceError(
+                        "transaction_invoice_mismatch",
+                        "The provider outcome or canonical Wallet transaction does not match this invoice.",
+                    )
 
             allocation = MarketplaceAllocation(
                 transaction_id=parsed_txn_id,
@@ -2412,6 +2516,7 @@ class MarketplaceInvoiceService:
             invoice.payment_method = attempt.payment_method
             cls.update_invoice_status_from_allocations(invoice)
             if invoice.status == "paid":
+                cls._consume_active_fare_authorization(invoice.id)
                 invoice.transaction_id = parsed_txn_id
                 invoice.provider_reference = provider_reference or str(parsed_txn_id)
         else:
