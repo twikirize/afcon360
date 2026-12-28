@@ -1322,11 +1322,13 @@ class MarketplaceInvoiceService:
                 f"{request_id or 'completion'}:{format(invoice.outstanding_amount, '.2f')}:"
                 f"{invoice.currency}:{invoice.payment_method}"
             )[:255]
-            cls._require_active_fare_authorization(
-                invoice,
-                invoice.outstanding_amount,
-                required_method="transaction_pin",
-            )
+            fare_authorization = None
+            if str(invoice.settlement_timing).lower() == "pay_on_completion":
+                fare_authorization = cls._require_active_fare_authorization(
+                    invoice,
+                    invoice.outstanding_amount,
+                    required_method="transaction_pin",
+                )
             attempt = cls.create_payment_attempt(
                 invoice_id=invoice.id,
                 amount=invoice.outstanding_amount,
@@ -1338,6 +1340,12 @@ class MarketplaceInvoiceService:
                     "request_id": request_id,
                     "service_code": invoice.service_code,
                     "service_reference": invoice.service_reference,
+                    "fare_authorization_id": (
+                        str(fare_authorization.id) if fare_authorization else None
+                    ),
+                    "fare_authorized_max_amount": (
+                        str(fare_authorization.max_amount) if fare_authorization else None
+                    ),
                 },
                 commit=True,
             )
@@ -1409,11 +1417,13 @@ class MarketplaceInvoiceService:
                 "requires_action": outcome["status"] == "requires_action",
             }
 
-        cls._require_active_fare_authorization(
-            invoice,
-            invoice.amount,
-            required_method="transaction_pin",
-        )
+        fare_authorization = None
+        if str(invoice.settlement_timing).lower() == "pay_on_completion":
+            fare_authorization = cls._require_active_fare_authorization(
+                invoice,
+                invoice.amount,
+                required_method="transaction_pin",
+            )
         from app.wallet.exceptions import (
             InsufficientBalanceError,
             TransactionPINError,
@@ -1454,6 +1464,12 @@ class MarketplaceInvoiceService:
             "request_id": request_id,
             "escrow_account_id": str(escrow.id),
             "escrow_service_type": "transport",
+            "fare_authorization_id": (
+                str(fare_authorization.id) if fare_authorization else None
+            ),
+            "fare_authorized_max_amount": (
+                str(fare_authorization.max_amount) if fare_authorization else None
+            ),
         }
         try:
             result = wallet_service.transfer(
@@ -1520,6 +1536,10 @@ class MarketplaceInvoiceService:
             or not isinstance(tx_metadata, dict)
             or tx_metadata.get("marketplace_invoice_id") != str(invoice.id)
             or tx_metadata.get("escrow_account_id") != str(escrow.id)
+            or (
+                fare_authorization is not None
+                and tx_metadata.get("fare_authorization_id") != str(fare_authorization.id)
+            )
         ):
             raise MarketplaceInvoiceError(
                 "settlement_unverified",
@@ -2575,6 +2595,24 @@ class MarketplaceInvoiceService:
                 # checks core ledger facts and invoice/attempt linkage.
                 from app.wallet.models.ledger import AccountModel
 
+                fare_authorization = None
+                if str(invoice.settlement_timing).lower() == "pay_on_completion":
+                    fare_authorization = cls._require_active_fare_authorization(
+                        invoice,
+                        attempt.amount,
+                        required_method="transaction_pin",
+                    )
+                    attempt_authorization_id = (
+                        attempt.attempt_metadata.get("fare_authorization_id")
+                        if isinstance(attempt.attempt_metadata, dict)
+                        else None
+                    )
+                    if attempt_authorization_id != str(fare_authorization.id):
+                        raise MarketplaceInvoiceError(
+                            "authorization_attempt_mismatch",
+                            "The provider attempt is not linked to the active rider authorization.",
+                        )
+
                 try:
                     escrow = cls._get_service_escrow_account(
                         invoice.service_code, invoice.currency
@@ -2595,6 +2633,10 @@ class MarketplaceInvoiceService:
                     "escrow_account_id": str(escrow.id),
                     "escrow_service_type": invoice.service_code,
                 }
+                if fare_authorization is not None:
+                    expected_metadata["fare_authorization_id"] = str(
+                        fare_authorization.id
+                    )
                 try:
                     verified = adapter.verify_collection(
                         invoice=invoice,
