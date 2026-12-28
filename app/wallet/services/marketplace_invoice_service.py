@@ -1067,37 +1067,20 @@ class MarketplaceInvoiceService:
                 "An invoice with payment allocations cannot be repriced",
             )
 
-        now = datetime.now(timezone.utc)
-        authorization = MarketplaceInvoiceAuthorization.query.filter_by(
-            invoice_id=invoice.id,
-            payer_user_id=int(payer_user_id),
-            status="active",
-        ).with_for_update().first()
-        if authorization is None:
-            raise MarketplaceInvoiceError(
-                "fare_authorization_required",
-                "The rider must authorize a maximum fare before this invoice can be adjusted",
+        quoted_amount = Decimal(
+            str(getattr(invoice, "quoted_amount", None) or invoice.amount)
+        ).quantize(_MONEY_QUANTUM)
+        authorization = None
+        if normalized_amount > current and normalized_amount > quoted_amount:
+            authorization = cls._require_active_fare_authorization(
+                invoice,
+                normalized_amount,
+                required_method=(
+                    "explicit_consent"
+                    if str(invoice.payment_method).lower() == "cash"
+                    else "transaction_pin"
+                ),
             )
-        if authorization.expires_at <= now:
-            authorization.status = "expired"
-            db.session.add(authorization)
-            if commit:
-                db.session.commit()
-            raise MarketplaceInvoiceError(
-                "fare_authorization_expired",
-                "The fare authorization expired. Ask the rider to confirm the updated maximum",
-            )
-        if str(authorization.currency).upper() != normalized_currency:
-            raise MarketplaceInvoiceError(
-                "authorization_currency_mismatch",
-                "The fare revision does not match the rider's authorization currency",
-            )
-        if normalized_amount > Decimal(str(authorization.max_amount)).quantize(_MONEY_QUANTUM):
-            raise MarketplaceInvoiceError(
-                "authorization_limit_exceeded",
-                "The revised fare exceeds the rider-approved maximum and needs renewed consent",
-            )
-
         latest_number = db.session.query(
             func.max(MarketplaceInvoiceRevision.revision_number)
         ).filter(
@@ -1105,7 +1088,7 @@ class MarketplaceInvoiceService:
         ).scalar() or 0
         revision = MarketplaceInvoiceRevision(
             invoice_id=invoice.id,
-            authorization_id=authorization.id,
+            authorization_id=authorization.id if authorization is not None else None,
             revision_number=int(latest_number) + 1,
             previous_amount=current,
             revised_amount=normalized_amount,
@@ -1143,6 +1126,56 @@ class MarketplaceInvoiceService:
         if commit:
             db.session.commit()
         return revision
+
+    @classmethod
+    def _require_active_fare_authorization(
+        cls,
+        invoice: MarketplaceInvoice,
+        amount: Any,
+        *,
+        required_method: Optional[str] = None,
+    ) -> MarketplaceInvoiceAuthorization:
+        """Require current payer consent before deferred digital collection."""
+        normalized_amount = _money(amount)
+        authorization = MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id,
+            payer_user_id=int(invoice.payer_user_id),
+            status="active",
+        ).with_for_update().first()
+        if authorization is None:
+            raise MarketplaceInvoiceError(
+                "fare_authorization_required",
+                "The rider must authorize a maximum fare in Wallet before deferred collection.",
+            )
+        if authorization.expires_at <= datetime.now(timezone.utc):
+            authorization.status = "expired"
+            db.session.add(authorization)
+            db.session.commit()
+            raise MarketplaceInvoiceError(
+                "fare_authorization_expired",
+                "The rider's fare authorization expired. Ask them to authorize again.",
+            )
+        if str(authorization.currency).upper() != str(invoice.currency).upper():
+            raise MarketplaceInvoiceError(
+                "authorization_currency_mismatch",
+                "The rider's authorization currency does not match the Wallet invoice.",
+            )
+        if normalized_amount > Decimal(str(authorization.max_amount)).quantize(
+            _MONEY_QUANTUM
+        ):
+            raise MarketplaceInvoiceError(
+                "authorization_limit_exceeded",
+                "The invoice amount exceeds the rider-approved maximum.",
+            )
+        if (
+            required_method is not None
+            and authorization.authorization_method != required_method
+        ):
+            raise MarketplaceInvoiceError(
+                "authorization_method_mismatch",
+                "The rider authorization method does not match the selected payment method.",
+            )
+        return authorization
 
     @classmethod
     def _consume_active_fare_authorization(cls, invoice_id: Any) -> None:
@@ -1366,6 +1399,11 @@ class MarketplaceInvoiceService:
                 "requires_action": outcome["status"] == "requires_action",
             }
 
+        cls._require_active_fare_authorization(
+            invoice,
+            invoice.amount,
+            required_method="transaction_pin",
+        )
         from app.wallet.exceptions import (
             InsufficientBalanceError,
             TransactionPINError,
