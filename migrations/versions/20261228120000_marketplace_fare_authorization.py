@@ -98,7 +98,7 @@ def upgrade():
         "wallet_marketplace_invoice_revisions",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("invoice_id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("authorization_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("authorization_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("revision_number", sa.Integer(), nullable=False),
         sa.Column("previous_amount", sa.Numeric(18, 6), nullable=False),
         sa.Column("revised_amount", sa.Numeric(18, 6), nullable=False),
