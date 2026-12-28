@@ -142,11 +142,46 @@ class PaymentService:
 
             invoice_amount = Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
             if invoice_amount != final_price.quantize(Decimal("0.01")):
+                try:
+                    fare_metadata = dict(booking.booking_metadata or {})
+                    MarketplaceInvoiceService.revise_invoice_amount(
+                        invoice_id=invoice.id,
+                        payer_user_id=int(booking.user_id),
+                        amount=final_price,
+                        currency=str(invoice.currency),
+                        reason_code="fare_variance",
+                        idempotency_key=(
+                            "transport-final-fare:%s:%s"
+                            % (booking.booking_reference, format(final_price, ".2f"))
+                        ),
+                        revision_metadata={
+                            "booking_reference": booking.booking_reference,
+                            "booking_id": str(booking.id),
+                            "fare_version": fare_metadata.get("fare_version"),
+                            "fare_components": {
+                                "base_price": str(booking.base_price or 0),
+                                "toll_fees": str(booking.toll_fees or 0),
+                                "parking_fees": str(booking.parking_fees or 0),
+                                "promotion_discount": str(booking.promotion_discount or 0),
+                            },
+                            "source": "transport_trip_completion",
+                        },
+                        commit=False,
+                    )
+                except MarketplaceInvoiceError as exc:
+                    raise ValidationError(
+                        message=exc.message,
+                        field="amount",
+                    ) from exc
+                invoice = MarketplaceInvoiceService.get_invoice(
+                    invoice.id, for_update=True
+                )
+                invoice_amount = Decimal(str(invoice.amount)).quantize(
+                    Decimal("0.01")
+                )
+            if invoice_amount != final_price.quantize(Decimal("0.01")):
                 raise ValidationError(
-                    message=(
-                        "The completed fare no longer matches the confirmed Wallet invoice. "
-                        "A fare adjustment must be confirmed before settlement."
-                    ),
+                    message="Wallet's current fare obligation does not match the completed trip fare.",
                     field="amount",
                 )
 
@@ -453,7 +488,9 @@ class PaymentService:
                 or invoice.service_reference != expected_reference
                 or int(invoice.payer_user_id) != int(booking.user_id)
                 or (expected_amount is not None
-                    and Decimal(str(invoice.amount)).quantize(Decimal("0.01")) != expected_amount)
+                    and Decimal(str(
+                        getattr(invoice, "quoted_amount", None) or invoice.amount
+                    )).quantize(Decimal("0.01")) != expected_amount)
                 or str(invoice.currency or "").upper() != expected_currency
                 or str(invoice.payment_method or "").strip().lower() != expected_method
                 or str(invoice.payment_method or "").strip().lower()
