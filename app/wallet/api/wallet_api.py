@@ -254,6 +254,12 @@ def record_external_cash_receipt():
 def authorize_marketplace_invoice_fare(invoice_id):
     """Record a rider's bounded fare consent; this never reserves or moves funds."""
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({
+            "success": False,
+            "code": "invalid_request",
+            "message": "A JSON object is required.",
+        }), 400
     try:
         try:
             parsed_invoice_id = uuid.UUID(str(invoice_id))
@@ -318,8 +324,14 @@ def authorize_marketplace_invoice_fare(invoice_id):
             "data": {
                 "authorization_id": str(authorization.id),
                 "invoice_id": str(invoice.id),
+                "quoted_amount": str(
+                    getattr(invoice, "quoted_amount", None) or invoice.amount
+                ),
+                "current_invoice_amount": str(invoice.amount),
                 "maximum_amount": str(authorization.max_amount),
                 "currency": authorization.currency,
+                "pricing_policy_version": authorization.pricing_policy_version,
+                "pricing_policy_digest": authorization.pricing_policy_digest,
                 "status": authorization.status,
                 "authorization_method": authorization.authorization_method,
                 "expires_at": authorization.expires_at.isoformat(),
@@ -333,6 +345,7 @@ def authorize_marketplace_invoice_fare(invoice_id):
             "access_denied": 403,
             "not_invoice_payer": 404,
             "transaction_pin_required": 403,
+            "transaction_pin_not_set": 403,
             "transaction_pin_invalid": 403,
             "rider_consent_required": 400,
             "authorization_below_quote": 409,
