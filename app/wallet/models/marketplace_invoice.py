@@ -352,7 +352,11 @@ class MarketplaceInvoice(db.Model):
     )
 
     # quoted_amount remains immutable across authorized fare revisions; amount is the current obligation.
-    quoted_amount = db.Column(Numeric(18, 6), nullable=False)
+    quoted_amount = db.Column(
+        Numeric(18, 6),
+        nullable=False,
+        default=lambda context: context.get_current_parameters().get("amount"),
+    )
     amount = db.Column(Numeric(18, 6), nullable=False)
     currency = db.Column(String(10), nullable=False)
     payment_method = db.Column(String(50), nullable=False)
