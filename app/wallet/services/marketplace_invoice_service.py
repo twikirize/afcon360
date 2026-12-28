@@ -946,6 +946,23 @@ class MarketplaceInvoiceService:
         )
         db.session.add(authorization)
         db.session.flush()
+        from app.wallet.models.audit import AuditLogModel
+        db.session.add(AuditLogModel(
+            actor_id=int(payer_user_id),
+            action="marketplace_fare_authorized",
+            description="Rider authorized a bounded maximum fare for a marketplace invoice.",
+            before_state={"invoice_id": str(invoice.id), "status": invoice.status},
+            after_state={
+                "invoice_id": str(invoice.id),
+                "authorization_id": str(authorization.id),
+                "max_amount": str(maximum),
+                "currency": normalized_currency,
+                "expires_at": authorization.expires_at.isoformat(),
+                "authorization_method": method,
+                "funds_reserved": False,
+            },
+            request_id=key[:100],
+        ))
         if commit:
             db.session.commit()
         return authorization
@@ -1094,6 +1111,26 @@ class MarketplaceInvoiceService:
         db.session.add(revision)
         db.session.add(invoice)
         db.session.flush()
+        from app.wallet.models.audit import AuditLogModel
+        db.session.add(AuditLogModel(
+            actor_id=int(payer_user_id),
+            action="marketplace_fare_revised",
+            description="Wallet applied a fare revision within the rider's active authorization.",
+            before_state={
+                "invoice_id": str(invoice.id),
+                "amount": str(current),
+                "currency": normalized_currency,
+            },
+            after_state={
+                "invoice_id": str(invoice.id),
+                "revision_id": str(revision.id),
+                "amount": str(normalized_amount),
+                "currency": normalized_currency,
+                "reason_code": reason,
+                "authorization_id": str(authorization.id),
+            },
+            request_id=key[:100],
+        ))
         if commit:
             db.session.commit()
         return revision
