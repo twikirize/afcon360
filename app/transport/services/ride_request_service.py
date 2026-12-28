@@ -217,6 +217,22 @@ def serialize_request(ride_request: "RideRequest", cycle: "SearchCycle") -> Dict
         "fare_estimate": {
             "amount": fare.get("amount"),
             "currency": fare.get("currency"),
+            "version": meta.get("fare_version"),
+            "effective_from": meta.get("fare_effective_from"),
+            "distance_km": meta.get("distance_km"),
+            "estimated_duration_minutes": meta.get("estimated_duration_minutes"),
+        },
+        "payment": {
+            "method": ride_request.payment_method,
+            "timing": meta.get("payment_timing", "pay_on_completion"),
+            "wallet_invoice_id": meta.get("wallet_invoice_id"),
+            "requires_fare_authorization": True,
+            "authorization_endpoint": (
+                "/api/wallet/marketplace/invoices/"
+                + str(meta.get("wallet_invoice_id"))
+                + "/authorize-fare"
+                if meta.get("wallet_invoice_id") else None
+            ),
         },
         "payment_method": ride_request.payment_method,
         "created_at": (ride_request.created_at.isoformat()
