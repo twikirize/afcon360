@@ -21,6 +21,8 @@ from app.wallet.models.marketplace_invoice import (
     MarketplaceInvoice,
     MarketplacePaymentAttempt,
     MarketplaceAllocation,
+    MarketplaceInvoiceAuthorization,
+    MarketplaceInvoiceRevision,
 )
 
 logger = logging.getLogger(__name__)
@@ -588,7 +590,7 @@ class MarketplaceInvoiceService:
             invoice.service_code == service_code
             and invoice.service_reference == service_reference
             and int(invoice.payer_user_id) == int(payer_user_id)
-            and Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM) == amount
+            and Decimal(str(getattr(invoice, "quoted_amount", None) or invoice.amount)).quantize(_MONEY_QUANTUM) == amount
             and str(invoice.currency).upper() == currency
             and (
                 payment_method is None
@@ -689,16 +691,6 @@ class MarketplaceInvoiceService:
                     "wallet_account_missing",
                     "A Wallet account in the quoted currency is required for this payment method.",
                 )
-            if (
-                method == "wallet"
-                and timing == "pay_on_completion"
-                and cls._wallet_requires_transaction_pin(payer_user_id)
-            ):
-                raise MarketplaceInvoiceError(
-                    "wallet_pin_authorization_unavailable",
-                    "Wallet requires payer-present PIN authorization for this payment timing.",
-                )
-
         now = datetime.now(timezone.utc)
         invoice_id = uuid.uuid4()
         insert_stmt = pg_insert(MarketplaceInvoice).values(
@@ -707,6 +699,7 @@ class MarketplaceInvoiceService:
             service_code=code,
             service_reference=reference,
             payer_user_id=int(payer_user_id),
+            quoted_amount=normalized_amount,
             amount=normalized_amount,
             currency=normalized_currency,
             payment_method=method or "unselected",
@@ -788,6 +781,297 @@ class MarketplaceInvoiceService:
                 "invoice_context_mismatch",
                 "The settlement details do not match the confirmed Wallet invoice.",
             )
+
+
+    @classmethod
+    def authorize_fare_amount(
+        cls,
+        *,
+        invoice_id: Any,
+        payer_user_id: int,
+        maximum_amount: Any,
+        currency: str,
+        idempotency_key: str,
+        transaction_pin: Optional[str] = None,
+        consent_confirmed: bool = False,
+        pricing_policy_version: Optional[str] = None,
+        pricing_policy_digest: Optional[str] = None,
+        authorization_metadata: Optional[Dict[str, Any]] = None,
+        ttl_seconds: int = 86400,
+        commit: bool = True,
+    ) -> MarketplaceInvoiceAuthorization:
+        """Record rider-approved maximum fare without reserving or moving funds."""
+        invoice = cls.get_invoice(invoice_id, for_update=True)
+        key = str(idempotency_key or "").strip()
+        if not key or len(key) > 255:
+            raise MarketplaceInvoiceError(
+                "invalid_idempotency_key", "Fare authorization idempotency key is invalid"
+            )
+        if int(invoice.payer_user_id) != int(payer_user_id):
+            raise MarketplaceInvoiceError(
+                "access_denied", "Only the invoice payer may authorize its fare"
+            )
+        if invoice.status not in {"pending", "due"}:
+            raise MarketplaceInvoiceError(
+                "invoice_not_authorizable", "This invoice can no longer receive a fare authorization"
+            )
+
+        normalized_currency = _currency(currency)
+        maximum = _money(maximum_amount)
+        if normalized_currency != str(invoice.currency).upper():
+            raise MarketplaceInvoiceError(
+                "currency_mismatch", "Fare authorization currency must match the Wallet invoice"
+            )
+        quoted = Decimal(str(getattr(invoice, "quoted_amount", None) or invoice.amount)).quantize(
+            _MONEY_QUANTUM
+        )
+        current = Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM)
+        if maximum < max(quoted, current):
+            raise MarketplaceInvoiceError(
+                "authorization_below_quote",
+                "The authorized maximum cannot be lower than the confirmed fare",
+            )
+
+        existing = MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id, idempotency_key=key
+        ).first()
+        method = "explicit_consent" if str(invoice.payment_method).lower() == "cash" else "transaction_pin"
+        if existing is not None:
+            if (
+                Decimal(str(existing.max_amount)).quantize(_MONEY_QUANTUM) != maximum
+                or str(existing.currency).upper() != normalized_currency
+                or existing.authorization_method != method
+            ):
+                raise MarketplaceInvoiceError(
+                    "authorization_idempotency_conflict",
+                    "This fare authorization key was already used with different terms",
+                )
+            return existing
+
+        if method == "transaction_pin":
+            if not isinstance(transaction_pin, str) or not transaction_pin.isdigit() or len(transaction_pin) not in (4, 5, 6):
+                raise MarketplaceInvoiceError(
+                    "transaction_pin_required", "Enter your Wallet transaction PIN to authorize this fare"
+                )
+            from app.identity.models.user import User
+
+            payer = User.query.filter_by(id=int(payer_user_id)).with_for_update().first()
+            if payer is None:
+                raise MarketplaceInvoiceError("payer_not_found", "The invoice payer could not be verified")
+            if not payer.verify_transaction_pin(transaction_pin, session=db.session):
+                # Persist failed-attempt counters and lockout state. Never store or log the PIN.
+                db.session.commit()
+                raise MarketplaceInvoiceError(
+                    "transaction_pin_invalid",
+                    "Wallet could not verify the transaction PIN. No fare authorization was created",
+                )
+        elif consent_confirmed is not True:
+            raise MarketplaceInvoiceError(
+                "rider_consent_required",
+                "The rider must explicitly confirm the maximum cash fare",
+            )
+
+        try:
+            ttl = int(ttl_seconds)
+        except (TypeError, ValueError):
+            ttl = 86400
+        ttl = min(max(ttl, 300), 172800)
+        now = datetime.now(timezone.utc)
+
+        active = MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id, status="active"
+        ).with_for_update().first()
+        if active is not None:
+            if active.expires_at <= now:
+                active.status = "expired"
+            else:
+                active.status = "revoked"
+                active.revoked_at = now
+            db.session.add(active)
+
+        digest = str(pricing_policy_digest or "").strip().lower() or None
+        if digest is not None and not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise MarketplaceInvoiceError(
+                "pricing_policy_invalid", "Fare pricing policy digest is invalid"
+            )
+        policy_version = str(pricing_policy_version or "").strip()[:64] or None
+        authorization = MarketplaceInvoiceAuthorization(
+            invoice_id=invoice.id,
+            payer_user_id=int(payer_user_id),
+            max_amount=maximum,
+            currency=normalized_currency,
+            authorization_method=method,
+            status="active",
+            idempotency_key=key,
+            pricing_policy_version=policy_version,
+            pricing_policy_digest=digest,
+            authorization_metadata=dict(authorization_metadata or {}),
+            authorized_at=now,
+            expires_at=now + timedelta(seconds=ttl),
+        )
+        db.session.add(authorization)
+        db.session.flush()
+        if commit:
+            db.session.commit()
+        return authorization
+
+    @classmethod
+    def revise_invoice_amount(
+        cls,
+        *,
+        invoice_id: Any,
+        payer_user_id: int,
+        amount: Any,
+        currency: str,
+        reason_code: str,
+        idempotency_key: str,
+        revision_metadata: Optional[Dict[str, Any]] = None,
+        commit: bool = True,
+    ) -> Optional[MarketplaceInvoiceRevision]:
+        """Apply one authorized fare change, preserving an append-only audit trail."""
+        invoice = cls.get_invoice(invoice_id, for_update=True)
+        normalized_amount = _money(amount)
+        normalized_currency = _currency(currency)
+        key = str(idempotency_key or "").strip()
+        reason = str(reason_code or "").strip().lower()
+        allowed_reasons = {
+            "fare_variance",
+            "destination_change",
+            "additional_stop",
+            "toll",
+            "parking",
+            "promotion",
+            "emergency_reroute",
+            "safety_detour",
+            "fare_correction",
+        }
+        if not key or len(key) > 255:
+            raise MarketplaceInvoiceError(
+                "invalid_idempotency_key", "Fare revision idempotency key is invalid"
+            )
+        if reason not in allowed_reasons:
+            raise MarketplaceInvoiceError(
+                "fare_revision_reason_invalid", "The fare revision reason is not supported"
+            )
+        if int(invoice.payer_user_id) != int(payer_user_id):
+            raise MarketplaceInvoiceError(
+                "access_denied", "The fare revision payer does not match the invoice"
+            )
+        if normalized_currency != str(invoice.currency).upper():
+            raise MarketplaceInvoiceError(
+                "currency_mismatch", "Fare revision currency must match the Wallet invoice"
+            )
+
+        replay = MarketplaceInvoiceRevision.query.filter_by(
+            invoice_id=invoice.id, idempotency_key=key
+        ).first()
+        if replay is not None:
+            if (
+                Decimal(str(replay.revised_amount)).quantize(_MONEY_QUANTUM) != normalized_amount
+                or replay.reason_code != reason
+            ):
+                raise MarketplaceInvoiceError(
+                    "revision_idempotency_conflict",
+                    "This fare revision key was already used with different terms",
+                )
+            return replay
+
+        current = Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM)
+        if current == normalized_amount:
+            return None
+        if invoice.status not in {"pending", "due"}:
+            raise MarketplaceInvoiceError(
+                "invoice_not_revisable", "A settled or cancelled invoice cannot be repriced"
+            )
+        if invoice.transaction_id is not None:
+            raise MarketplaceInvoiceError(
+                "invoice_collection_started", "A Wallet transaction already exists for this invoice"
+            )
+
+        active_attempt = MarketplacePaymentAttempt.query.filter(
+            MarketplacePaymentAttempt.invoice_id == invoice.id,
+            MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action")),
+        ).with_for_update().first()
+        if active_attempt is not None:
+            raise MarketplaceInvoiceError(
+                "payment_attempt_in_progress",
+                "The invoice cannot change while a payment attempt is unresolved",
+            )
+        existing_allocation = MarketplaceAllocation.query.filter_by(
+            invoice_id=invoice.id
+        ).first()
+        if existing_allocation is not None:
+            raise MarketplaceInvoiceError(
+                "invoice_collection_started",
+                "An invoice with payment allocations cannot be repriced",
+            )
+
+        now = datetime.now(timezone.utc)
+        authorization = MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id,
+            payer_user_id=int(payer_user_id),
+            status="active",
+        ).with_for_update().first()
+        if authorization is None:
+            raise MarketplaceInvoiceError(
+                "fare_authorization_required",
+                "The rider must authorize a maximum fare before this invoice can be adjusted",
+            )
+        if authorization.expires_at <= now:
+            authorization.status = "expired"
+            db.session.add(authorization)
+            if commit:
+                db.session.commit()
+            raise MarketplaceInvoiceError(
+                "fare_authorization_expired",
+                "The fare authorization expired. Ask the rider to confirm the updated maximum",
+            )
+        if str(authorization.currency).upper() != normalized_currency:
+            raise MarketplaceInvoiceError(
+                "authorization_currency_mismatch",
+                "The fare revision does not match the rider's authorization currency",
+            )
+        if normalized_amount > Decimal(str(authorization.max_amount)).quantize(_MONEY_QUANTUM):
+            raise MarketplaceInvoiceError(
+                "authorization_limit_exceeded",
+                "The revised fare exceeds the rider-approved maximum and needs renewed consent",
+            )
+
+        latest_number = db.session.query(
+            func.max(MarketplaceInvoiceRevision.revision_number)
+        ).filter(
+            MarketplaceInvoiceRevision.invoice_id == invoice.id
+        ).scalar() or 0
+        revision = MarketplaceInvoiceRevision(
+            invoice_id=invoice.id,
+            authorization_id=authorization.id,
+            revision_number=int(latest_number) + 1,
+            previous_amount=current,
+            revised_amount=normalized_amount,
+            currency=normalized_currency,
+            reason_code=reason,
+            idempotency_key=key,
+            revision_metadata=dict(revision_metadata or {}),
+            created_at=now,
+        )
+        invoice.amount = normalized_amount
+        invoice.updated_at = now
+        db.session.add(revision)
+        db.session.add(invoice)
+        db.session.flush()
+        if commit:
+            db.session.commit()
+        return revision
+
+    @classmethod
+    def _consume_active_fare_authorization(cls, invoice_id: Any) -> None:
+        authorization = MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice_id, status="active"
+        ).with_for_update().first()
+        if authorization is not None:
+            authorization.status = "consumed"
+            authorization.consumed_at = datetime.now(timezone.utc)
+            db.session.add(authorization)
 
     @classmethod
     def mark_due_after_completion(
