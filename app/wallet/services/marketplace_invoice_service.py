@@ -301,30 +301,36 @@ class MarketplaceInvoiceService:
                         cls._get_service_escrow_account(service, normalized_currency)
                     except MarketplaceInvoiceError:
                         continue
-                requires_transaction_pin = method_id == "wallet" and timing in {
-                    "pay_now", "deposit", "pay_on_arrival"
-                }
+                requires_fare_authorization = timing == "pay_on_completion"
+                requires_transaction_pin = (
+                    method_id == "wallet"
+                    and timing in {"pay_now", "deposit", "pay_on_arrival"}
+                ) or (
+                    requires_fare_authorization and method_id != "cash"
+                )
                 transaction_pin_configured = (
                     cls._wallet_requires_transaction_pin(payer_user_id)
-                    if method_id == "wallet"
+                    if method_id != "cash"
                     else None
-                )
-                requires_fare_authorization = (
-                    method_id == "wallet" and timing == "pay_on_completion"
                 )
                 category = (
                     "offline" if method_id == "cash"
                     else "digital" if method_id == "wallet"
                     else str(config.method_type or "digital").strip().lower()
                 )
-                if method_id == "wallet" and requires_fare_authorization:
+                if method_id == "cash" and requires_fare_authorization:
+                    description = (
+                        "Explicitly confirm the maximum cash fare with the rider. "
+                        "The driver cannot raise it above that amount without renewed consent."
+                    )
+                elif requires_fare_authorization:
                     description = (
                         "Authorize a visible maximum fare with your Wallet transaction PIN. "
-                        "No funds are reserved or collected now; a fare above the maximum "
-                        "requires renewed consent."
+                        "The payment is collected only after the trip; no funds are reserved now. "
+                        "A fare above the maximum requires renewed consent."
                         if transaction_pin_configured
                         else "Set a Wallet transaction PIN, then authorize a visible maximum fare. "
-                             "No funds are reserved or collected now."
+                             "The payment is collected only after the trip; no funds are reserved now."
                     )
                 elif method_id == "wallet":
                     description = (
@@ -337,7 +343,7 @@ class MarketplaceInvoiceService:
                     )
                     description += " No automatic currency conversion is performed."
                 elif method_id == "cash":
-                    description = f"Pay the driver in cash after the trip in {normalized_currency}."
+                    description = f"Pay the driver in cash in {normalized_currency}."
                 else:
                     description = str(
                         getattr(config, "description", None)
