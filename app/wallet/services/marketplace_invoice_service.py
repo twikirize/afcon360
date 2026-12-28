@@ -723,6 +723,37 @@ class MarketplaceInvoiceService:
                 settlement_timing=timing,
                 service_country_code=service_country,
             )
+            if method not in {"wallet", "cash"}:
+                adapter = MarketplaceCollectionIntegrationRegistry.get(method)
+                if adapter is None:
+                    raise MarketplaceInvoiceError(
+                        "method_not_integrated",
+                        "Wallet has no registered marketplace collection integration for this method.",
+                    )
+                try:
+                    available = adapter.is_available(
+                        payer_user_id=int(payer_user_id),
+                        currency=normalized_currency,
+                        amount=normalized_amount,
+                        settlement_timing=timing,
+                        service_country_code=service_country,
+                        payer_country_code=payer_country,
+                        service_code=code,
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "Wallet integration eligibility failed during invoice creation for %s",
+                        method,
+                    )
+                    raise MarketplaceInvoiceError(
+                        "method_unavailable",
+                        "Wallet could not verify this payment method for the invoice.",
+                    ) from exc
+                if available is not True:
+                    raise MarketplaceInvoiceError(
+                        "method_unavailable",
+                        "This Wallet integration is not available for the invoice context.",
+                    )
             if method == "wallet" and not cls._wallet_account_available(
                 payer_user_id, normalized_currency
             ):
