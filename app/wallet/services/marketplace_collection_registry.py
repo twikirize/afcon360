@@ -3,10 +3,16 @@
 Adapters are registered by Wallet integration modules, not marketplace
 service modules. An adapter must expose:
   * is_available(**invoice_context) -> bool
-  * collect_invoice(invoice_id=..., request_id=...) -> mapping
+  * collect_invoice(invoice_id=..., attempt_id=..., idempotency_key=..., ...) -> mapping
+  * verify_collection(invoice=..., attempt=..., transaction=..., ...) -> bool
 
 The adapter must create/verify the canonical Wallet transaction and finalize
 the invoice through MarketplaceInvoiceService.complete_payment_attempt().
+The registry is process-local. Every web/API/worker process that performs
+marketplace discovery or collection must register the same adapter during app
+startup. Do not register adapters from Transport, Accommodation, Events or
+Tourism code, and do not register a method until its provider callback,
+idempotency and reconciliation path is tested.
 """
 from threading import RLock
 from typing import Any, Dict, Optional
