@@ -1195,6 +1195,28 @@ class MarketplaceInvoiceService:
         return authorization
 
     @classmethod
+    def require_fare_authorization(
+        cls,
+        *,
+        invoice_id: Any,
+        payer_user_id: int,
+        amount: Any,
+        required_method: str,
+    ) -> MarketplaceInvoiceAuthorization:
+        """Public cross-module guard for trip start and deferred collection."""
+        invoice = cls.get_invoice(invoice_id, for_update=True)
+        if int(invoice.payer_user_id) != int(payer_user_id):
+            raise MarketplaceInvoiceError(
+                "access_denied",
+                "The requested fare authorization does not belong to this rider.",
+            )
+        return cls._require_active_fare_authorization(
+            invoice,
+            amount,
+            required_method=required_method,
+        )
+
+    @classmethod
     def _authorization_for_attempt(
         cls,
         invoice: MarketplaceInvoice,
