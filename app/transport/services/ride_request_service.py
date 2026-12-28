@@ -552,6 +552,14 @@ class RideRequestService:
                     metadata={
                         "ride_request_public_id": ride_request.public_id,
                         "fare_version": estimate.get("version"),
+                        "fare_effective_from": estimate.get("effective_from"),
+                        "fare_estimate": {
+                            "amount": str(accepted_fare_amount),
+                            "currency": currency_code,
+                            "inputs": estimate.get("inputs") or {},
+                            "breakdown": estimate.get("breakdown") or {},
+                        },
+                        "fare_policy_digest": trip_hash,
                         "trip_hash": trip_hash,
                     },
                     commit=False,
