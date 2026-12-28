@@ -4059,6 +4059,71 @@ def mobile_wallet_marketplace_invoice_methods(invoice_id):
 
 
 
+
+@mobile_api_bp.get(
+    "/wallet/marketplace/invoices/<string:invoice_id>/fare-authorization"
+)
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_fare_authorization(invoice_id):
+    """Return the native payer's bounded fare consent state."""
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError
+
+    user = _native_wallet_user()
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        authorization = (
+            MarketplaceInvoiceAuthorization.query
+            .filter_by(invoice_id=invoice.id, payer_user_id=int(user.id))
+            .order_by(MarketplaceInvoiceAuthorization.authorized_at.desc())
+            .first()
+        )
+        now = datetime.now(timezone.utc)
+        active = bool(
+            authorization is not None
+            and authorization.status == "active"
+            and authorization.expires_at > now
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "invoice_id": str(invoice.id),
+                "quoted_amount": str(
+                    getattr(invoice, "quoted_amount", None) or invoice.amount
+                ),
+                "current_invoice_amount": str(invoice.amount),
+                "currency": invoice.currency,
+                "authorized": active,
+                "authorization": ({
+                    "authorization_id": str(authorization.id),
+                    "maximum_amount": str(authorization.max_amount),
+                    "status": (
+                        "expired" if authorization.status == "active"
+                        and authorization.expires_at <= now
+                        else authorization.status
+                    ),
+                    "authorization_method": authorization.authorization_method,
+                    "expires_at": authorization.expires_at.isoformat(),
+                } if authorization else None),
+                "funds_reserved": False,
+                "payment_collected": invoice.status == "paid",
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        return _error(exc.code, exc.message, 404 if exc.code == "invoice_not_found" else 409)
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Native marketplace fare authorization lookup failed for user %s",
+            user.public_id,
+        )
+        return _error(
+            "fare_authorization_unavailable",
+            "Wallet could not retrieve the fare authorization.",
+            503,
+        )
+
+
 @mobile_api_bp.post(
     "/wallet/marketplace/invoices/<string:invoice_id>/authorize-fare"
 )
