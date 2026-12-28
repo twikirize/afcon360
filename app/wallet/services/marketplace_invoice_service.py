@@ -1524,12 +1524,54 @@ class MarketplaceInvoiceService:
                     "settlement_unverified",
                     "Wallet integration did not return a verified marketplace outcome.",
                 )
+            if attempt is None:
+                raise MarketplaceInvoiceError(
+                    "attempt_not_found",
+                    "Wallet could not reload the original collection attempt.",
+                )
+            provider_reference = outcome.get("provider_reference")
+            if provider_reference is not None:
+                provider_reference = str(provider_reference).strip()
+                if not provider_reference or len(provider_reference) > 255:
+                    raise MarketplaceInvoiceError(
+                        "provider_reference_invalid",
+                        "Wallet integration returned an invalid provider reference.",
+                    )
+                if (
+                    attempt.provider_reference
+                    and attempt.provider_reference != provider_reference
+                ):
+                    raise MarketplaceInvoiceError(
+                        "provider_reference_conflict",
+                        "The existing payment attempt has a different provider reference; reconcile it before continuing.",
+                    )
+                attempt.provider_reference = provider_reference
+            attempt.status = outcome["status"]
+            attempt.updated_at = datetime.now(timezone.utc)
+            safe_action = outcome.get("action")
+            if isinstance(safe_action, dict):
+                # Only retain fields intended for client continuation. Never
+                # persist raw provider payloads, credentials or callback data.
+                attempt_metadata = (
+                    dict(attempt.attempt_metadata)
+                    if isinstance(attempt.attempt_metadata, dict)
+                    else {}
+                )
+                action_payload = {}
+                for key in ("type", "url", "reference", "expires_at", "message"):
+                    value = safe_action.get(key)
+                    if isinstance(value, (str, int, float, bool)) or value is None:
+                        action_payload[key] = value
+                attempt_metadata["client_action"] = action_payload
+                attempt.attempt_metadata = attempt_metadata
+            db.session.add(attempt)
+            db.session.commit()
             return {
                 "invoice_id": str(invoice.id),
                 "status": outcome["status"],
                 "transaction_id": None,
-                "provider_reference": outcome.get("provider_reference"),
-                "attempt_id": str(attempt.id) if attempt else None,
+                "provider_reference": attempt.provider_reference,
+                "attempt_id": str(attempt.id),
                 "requires_action": outcome["status"] == "requires_action",
             }
 
