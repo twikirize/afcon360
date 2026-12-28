@@ -226,13 +226,33 @@ def serialize_request(ride_request: "RideRequest", cycle: "SearchCycle") -> Dict
             "method": ride_request.payment_method,
             "timing": meta.get("payment_timing", "pay_on_completion"),
             "wallet_invoice_id": meta.get("wallet_invoice_id"),
-            "requires_fare_authorization": True,
-            "authorization_endpoint": (
-                "/api/wallet/marketplace/invoices/"
-                + str(meta.get("wallet_invoice_id"))
-                + "/authorize-fare"
-                if meta.get("wallet_invoice_id") else None
+            "requires_fare_authorization": bool(
+                meta.get("wallet_invoice_id")
+                and str(meta.get("payment_timing", "pay_on_completion")).lower()
+                    == "pay_on_completion"
             ),
+            "authorization_endpoints": ({
+                "web": (
+                    "/api/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/authorize-fare"
+                ),
+                "web_status": (
+                    "/api/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/fare-authorization"
+                ),
+                "native_user": (
+                    "/api/mobile/v1/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/authorize-fare"
+                ),
+                "native_user_status": (
+                    "/api/mobile/v1/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/fare-authorization"
+                ),
+            } if meta.get("wallet_invoice_id") else None),
         },
         "payment_method": ride_request.payment_method,
         "created_at": (ride_request.created_at.isoformat()
