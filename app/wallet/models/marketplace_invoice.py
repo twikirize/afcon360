@@ -213,7 +213,7 @@ class MarketplaceInvoiceRevision(db.Model):
             name="fk_marketplace_revision_authorization",
             ondelete="RESTRICT",
         ),
-        nullable=False,
+        nullable=True,
     )
     revision_number = db.Column(db.Integer, nullable=False)
     previous_amount = db.Column(Numeric(18, 6), nullable=False)
