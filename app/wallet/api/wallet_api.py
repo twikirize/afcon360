@@ -243,6 +243,123 @@ def record_external_cash_receipt():
 
 
 
+
+@wallet_api_bp.route(
+    '/marketplace/invoices/<invoice_id>/authorize-fare',
+    methods=['POST'],
+)
+@login_required
+@require_not_frozen
+@limiter.limit("5 per minute")
+def authorize_marketplace_invoice_fare(invoice_id):
+    """Record a rider's bounded fare consent; this never reserves or moves funds."""
+    data = request.get_json(silent=True) or {}
+    try:
+        try:
+            parsed_invoice_id = uuid.UUID(str(invoice_id))
+        except (ValueError, TypeError, AttributeError):
+            return jsonify({
+                "success": False,
+                "code": "invalid_invoice_id",
+                "message": "Wallet invoice reference is invalid.",
+            }), 400
+
+        idempotency_key = str(
+            request.headers.get("Idempotency-Key")
+            or data.get("idempotency_key")
+            or ""
+        ).strip()
+        if not idempotency_key:
+            return jsonify({
+                "success": False,
+                "code": "idempotency_key_required",
+                "message": "A fare authorization idempotency key is required.",
+            }), 400
+
+        invoice = MarketplaceInvoiceService.get_invoice(parsed_invoice_id)
+        if int(invoice.payer_user_id) != int(current_user.id):
+            return jsonify({
+                "success": False,
+                "code": "not_invoice_payer",
+                "message": "Only the rider who owns this invoice can authorize its fare.",
+            }), 404
+
+        metadata = (
+            invoice.invoice_metadata
+            if isinstance(invoice.invoice_metadata, dict)
+            else {}
+        )
+        authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=int(current_user.id),
+            maximum_amount=data.get("maximum_amount"),
+            currency=data.get("currency") or invoice.currency,
+            idempotency_key=idempotency_key,
+            transaction_pin=data.get("transaction_pin"),
+            consent_confirmed=data.get("consent_confirmed") is True,
+            pricing_policy_version=(
+                str(metadata.get("fare_version") or "").strip() or None
+            ),
+            pricing_policy_digest=(
+                str(metadata.get("fare_policy_digest") or "").strip() or None
+            ),
+            authorization_metadata={
+                "service_code": invoice.service_code,
+                "service_reference": invoice.service_reference,
+                "quoted_amount": str(
+                    getattr(invoice, "quoted_amount", None) or invoice.amount
+                ),
+                "settlement_timing": invoice.settlement_timing,
+            },
+            ttl_seconds=data.get("ttl_seconds", 86400),
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "authorization_id": str(authorization.id),
+                "invoice_id": str(invoice.id),
+                "maximum_amount": str(authorization.max_amount),
+                "currency": authorization.currency,
+                "status": authorization.status,
+                "authorization_method": authorization.authorization_method,
+                "expires_at": authorization.expires_at.isoformat(),
+                "funds_reserved": False,
+                "payment_collected": False,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        db.session.rollback()
+        status_by_code = {
+            "access_denied": 403,
+            "not_invoice_payer": 404,
+            "transaction_pin_required": 403,
+            "transaction_pin_invalid": 403,
+            "rider_consent_required": 400,
+            "authorization_below_quote": 409,
+            "authorization_idempotency_conflict": 409,
+            "invoice_not_authorizable": 409,
+            "currency_mismatch": 400,
+            "invalid_amount": 400,
+            "invalid_idempotency_key": 400,
+        }
+        return jsonify({
+            "success": False,
+            "code": exc.code,
+            "message": exc.message,
+        }), status_by_code.get(exc.code, 400)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "Marketplace invoice fare authorization failed for invoice %s",
+            invoice_id,
+        )
+        return jsonify({
+            "success": False,
+            "code": "fare_authorization_unavailable",
+            "message": "Wallet could not record this fare authorization. No payment was collected.",
+        }), 503
+
+
 # MARKETPLACE INVOICE CERTIFICATE ENDPOINTS
 # ============================================================================
 
