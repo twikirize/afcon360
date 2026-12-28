@@ -60,6 +60,8 @@ class MarketplacePaymentAttempt(db.Model):
         nullable=False,
     )
     attempt_number = db.Column(db.Integer, nullable=False, default=1)
+    # quoted_amount remains immutable across authorized fare revisions; amount is the current obligation.
+    quoted_amount = db.Column(Numeric(18, 6), nullable=False)
     amount = db.Column(Numeric(18, 6), nullable=False)
     currency = db.Column(String(10), nullable=False)
     payment_method = db.Column(String(50), nullable=False)
@@ -93,6 +95,152 @@ class MarketplacePaymentAttempt(db.Model):
         return (
             f"<MarketplacePaymentAttempt {self.id} invoice={self.invoice_id}"
             f" #{self.attempt_number} {self.amount} {self.currency} {self.status}>"
+        )
+
+
+class MarketplaceInvoiceAuthorization(db.Model):
+    """Rider consent for a bounded, invoice-scoped fare amount.
+
+    This is not a funds reservation or a payment. It records the maximum
+    amount the payer explicitly authorized and the Wallet authorization
+    mechanism used. Raw PINs and PIN hashes are never stored here.
+    """
+    __tablename__ = "wallet_marketplace_invoice_authorizations"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_wallet_marketplace_invoice_authorizations"),
+        CheckConstraint("max_amount > 0", name="ck_marketplace_authorization_max_positive"),
+        CheckConstraint(
+            "status IN ('active', 'revoked', 'consumed', 'expired')",
+            name="ck_marketplace_authorization_status_valid",
+        ),
+        CheckConstraint(
+            "authorization_method IN ('transaction_pin', 'explicit_consent')",
+            name="ck_marketplace_authorization_method_valid",
+        ),
+        UniqueConstraint(
+            "invoice_id", "idempotency_key",
+            name="uq_marketplace_authorization_invoice_idempotency",
+        ),
+        Index("ix_marketplace_authorization_payer_status", "payer_user_id", "status"),
+        Index("ix_marketplace_authorization_expiry", "status", "expires_at"),
+        Index(
+            "uq_marketplace_authorization_active_invoice",
+            "invoice_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
+    )
+
+    id = db.Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    invoice_id = db.Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "wallet_marketplace_invoices.id",
+            name="fk_marketplace_authorization_invoice",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    payer_user_id = db.Column(
+        BigInteger,
+        ForeignKey(
+            "users.id",
+            name="fk_marketplace_authorization_payer",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    max_amount = db.Column(Numeric(18, 6), nullable=False)
+    currency = db.Column(String(10), nullable=False)
+    authorization_method = db.Column(String(24), nullable=False)
+    status = db.Column(String(16), nullable=False, default="active", server_default="active")
+    idempotency_key = db.Column(String(255), nullable=False)
+    pricing_policy_version = db.Column(String(64), nullable=True)
+    pricing_policy_digest = db.Column(String(64), nullable=True)
+    authorization_metadata = db.Column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    authorized_at = db.Column(
+        DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc), server_default=text("now()"),
+    )
+    expires_at = db.Column(DateTime(timezone=True), nullable=False)
+    revoked_at = db.Column(DateTime(timezone=True), nullable=True)
+    consumed_at = db.Column(DateTime(timezone=True), nullable=True)
+
+    invoice = db.relationship(
+        "MarketplaceInvoice",
+        backref=db.backref("fare_authorizations", lazy="dynamic"),
+    )
+
+    def __repr__(self):
+        return (
+            f"<MarketplaceInvoiceAuthorization {self.id} invoice={self.invoice_id} "
+            f"max={self.max_amount} {self.currency} {self.status}>"
+        )
+
+
+class MarketplaceInvoiceRevision(db.Model):
+    """Append-only audit record for an authorized invoice amount revision."""
+    __tablename__ = "wallet_marketplace_invoice_revisions"
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pk_wallet_marketplace_invoice_revisions"),
+        CheckConstraint("previous_amount >= 0", name="ck_marketplace_revision_previous_nonnegative"),
+        CheckConstraint("revised_amount > 0", name="ck_marketplace_revision_amount_positive"),
+        UniqueConstraint(
+            "invoice_id", "revision_number",
+            name="uq_marketplace_revision_invoice_number",
+        ),
+        UniqueConstraint(
+            "invoice_id", "idempotency_key",
+            name="uq_marketplace_revision_invoice_idempotency",
+        ),
+        Index("ix_marketplace_revision_invoice_created", "invoice_id", "created_at"),
+    )
+
+    id = db.Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    invoice_id = db.Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "wallet_marketplace_invoices.id",
+            name="fk_marketplace_revision_invoice",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    authorization_id = db.Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "wallet_marketplace_invoice_authorizations.id",
+            name="fk_marketplace_revision_authorization",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
+    )
+    revision_number = db.Column(db.Integer, nullable=False)
+    previous_amount = db.Column(Numeric(18, 6), nullable=False)
+    revised_amount = db.Column(Numeric(18, 6), nullable=False)
+    currency = db.Column(String(10), nullable=False)
+    reason_code = db.Column(String(50), nullable=False)
+    idempotency_key = db.Column(String(255), nullable=False)
+    revision_metadata = db.Column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    created_at = db.Column(
+        DateTime(timezone=True), nullable=False,
+        default=lambda: datetime.now(timezone.utc), server_default=text("now()"),
+    )
+
+    invoice = db.relationship(
+        "MarketplaceInvoice",
+        backref=db.backref("amount_revisions", lazy="dynamic"),
+    )
+    authorization = db.relationship("MarketplaceInvoiceAuthorization")
+
+    def __repr__(self):
+        return (
+            f"<MarketplaceInvoiceRevision {self.id} invoice={self.invoice_id} "
+            f"#{self.revision_number} {self.previous_amount}->{self.revised_amount}>"
         )
 
 
