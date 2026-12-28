@@ -17,6 +17,9 @@ from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.extensions import db
+from app.wallet.services.marketplace_collection_registry import (
+    MarketplaceCollectionIntegrationRegistry,
+)
 from app.wallet.models.marketplace_invoice import (
     MarketplaceInvoice,
     MarketplacePaymentAttempt,
@@ -242,10 +245,29 @@ class MarketplaceInvoiceService:
             available = []
             for config in configs:
                 method_id = str(config.method_id or "").strip().lower()
-                if method_id not in {"wallet", "cash"}:
-                    # Provider integrations must be implemented and verified
-                    # before a configuration flag can expose them to checkout.
+                adapter = MarketplaceCollectionIntegrationRegistry.get(method_id)
+                if method_id not in {"wallet", "cash"} and adapter is None:
+                    # A flag alone is not an integration. Wallet must register
+                    # a tested collection adapter before a provider is discoverable.
                     continue
+                if adapter is not None:
+                    try:
+                        if not adapter.is_available(
+                            payer_user_id=payer_user_id,
+                            currency=normalized_currency,
+                            amount=quote_amount,
+                            settlement_timing=timing,
+                            service_country_code=service_country_code,
+                            payer_country_code=payer_country_code,
+                            service_code=service,
+                        ):
+                            continue
+                    except Exception:
+                        logger.exception(
+                            "Marketplace integration eligibility failed for %s",
+                            method_id,
+                        )
+                        continue
                 if not config.marketplace_collection_implemented:
                     continue
                 if method_id == "cash" and service != "transport":
@@ -287,34 +309,40 @@ class MarketplaceInvoiceService:
                     if method_id == "wallet"
                     else None
                 )
-                if (
-                    method_id == "wallet"
-                    and timing == "pay_on_completion"
-                    and transaction_pin_configured
-                ):
-                    # Deferred Transport collection has no payer-present PIN
-                    # step. Do not offer a path that would bypass the PIN.
-                    continue
-
-                category = {
-                    "cash": "offline",
-                    "wallet": "digital",
-                }.get(method_id, "digital")
-                description = (
-                    (
+                requires_fare_authorization = (
+                    method_id == "wallet" and timing == "pay_on_completion"
+                )
+                category = (
+                    "offline" if method_id == "cash"
+                    else "digital" if method_id == "wallet"
+                    else str(config.method_type or "digital").strip().lower()
+                )
+                if method_id == "wallet" and requires_fare_authorization:
+                    description = (
+                        "Authorize a visible maximum fare with your Wallet transaction PIN. "
+                        "No funds are reserved or collected now; a fare above the maximum "
+                        "requires renewed consent."
+                        if transaction_pin_configured
+                        else "Set a Wallet transaction PIN, then authorize a visible maximum fare. "
+                             "No funds are reserved or collected now."
+                    )
+                elif method_id == "wallet":
+                    description = (
                         (
                             "Set up your Wallet transaction PIN before continuing. "
                             if not transaction_pin_configured
                             else "Wallet will request your transaction PIN. "
                         )
-                        + f"Pay now from your {normalized_currency} Wallet balance."
-                        if requires_transaction_pin
-                        else f"Pay from your {normalized_currency} Wallet balance after service completion."
+                        + f"Pay from your {normalized_currency} Wallet balance."
                     )
-                    + " No automatic currency conversion is performed."
-                    if method_id == "wallet"
-                    else f"Pay the provider directly in {normalized_currency}."
-                )
+                    description += " No automatic currency conversion is performed."
+                elif method_id == "cash":
+                    description = f"Pay the driver in cash after the trip in {normalized_currency}."
+                else:
+                    description = str(
+                        getattr(config, "description", None)
+                        or f"Pay through Wallet's registered {config.provider_name} integration in {normalized_currency}."
+                    )
                 available.append({
                     "code": method_id,
                     "label": config.display_name,
@@ -322,8 +350,11 @@ class MarketplaceInvoiceService:
                     "category": category,
                     "gateway": config.provider_name if config.provider_name != "afcon360" else None,
                     "description": description,
-                    "requires_transaction_pin": requires_transaction_pin,
+                    "requires_transaction_pin": (
+                        requires_transaction_pin or requires_fare_authorization
+                    ),
                     "transaction_pin_configured": transaction_pin_configured,
+                    "requires_fare_authorization": requires_fare_authorization,
                     "metadata": {
                         "currency": normalized_currency,
                         "settlement_timing": timing,
@@ -665,10 +696,14 @@ class MarketplaceInvoiceService:
                 )
             return existing
 
-        if method is not None and method not in {"wallet", "cash"}:
+        if (
+            method is not None
+            and method not in {"wallet", "cash"}
+            and not MarketplaceCollectionIntegrationRegistry.is_registered(method)
+        ):
             raise MarketplaceInvoiceError(
-                "method_unavailable",
-                "This payment method does not yet have a verified marketplace collection integration.",
+                "method_not_integrated",
+                "Wallet has no registered marketplace collection integration for this method.",
             )
         if method == "cash" and code != "transport":
             raise MarketplaceInvoiceError(
@@ -1083,17 +1118,51 @@ class MarketplaceInvoiceService:
         service_reference: str,
         amount: Any,
         currency: str,
+        fare_revision_reason: str = "fare_variance",
+        fare_revision_idempotency_key: Optional[str] = None,
+        revision_metadata: Optional[Dict[str, Any]] = None,
         commit: bool = True,
     ) -> MarketplaceInvoice:
-        """Record the service-completion fact. This does not mean it was paid."""
+        """Record completion, applying only a rider-authorized fare revision."""
         invoice = cls.get_invoice(invoice_id, for_update=True)
+        normalized_amount = _money(amount)
+        normalized_currency = _currency(currency)
+        if (
+            invoice.service_code != str(service_code or "").strip().lower()
+            or invoice.service_reference != str(service_reference or "").strip()
+            or int(invoice.payer_user_id) != int(payer_user_id)
+            or str(invoice.currency).upper() != normalized_currency
+        ):
+            raise MarketplaceInvoiceError(
+                "invoice_context_mismatch",
+                "The settlement details do not match the confirmed Wallet invoice.",
+            )
+        current_amount = Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM)
+        if current_amount != normalized_amount:
+            reason = str(fare_revision_reason or "fare_variance").strip().lower()
+            revision_key = str(fare_revision_idempotency_key or "").strip()
+            if not revision_key:
+                revision_key = (
+                    f"fare-completion:{invoice.id}:{reason}:{format(normalized_amount, '.2f')}"
+                )
+            cls.revise_invoice_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer_user_id,
+                amount=normalized_amount,
+                currency=normalized_currency,
+                reason_code=reason,
+                idempotency_key=revision_key,
+                revision_metadata=revision_metadata,
+                commit=False,
+            )
+            invoice = cls.get_invoice(invoice.id, for_update=True)
         cls._validate_context(
             invoice,
             service_code=service_code,
             service_reference=service_reference,
             payer_user_id=payer_user_id,
-            amount=amount,
-            currency=currency,
+            amount=normalized_amount,
+            currency=normalized_currency,
         )
         if invoice.status == "pending":
             invoice.status = "due"
@@ -1121,11 +1190,11 @@ class MarketplaceInvoiceService:
         currency: str,
         request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Settle a completed service through Wallet, idempotently.
+        """Settle a completed service through its Wallet-owned method adapter.
 
-        At present this executes the Wallet-balance collection path only. Other
-        digital methods remain unavailable until Wallet has a real provider
-        initiation, verification, and callback lifecycle for marketplace invoices.
+        External adapters must verify provider outcomes and finalize through
+        Wallet's canonical payment-attempt/transaction/allocation path. A
+        configuration flag without a registered adapter is never sufficient.
         """
         invoice = cls.mark_due_after_completion(
             invoice_id=invoice_id,
@@ -1134,6 +1203,12 @@ class MarketplaceInvoiceService:
             service_reference=service_reference,
             amount=amount,
             currency=currency,
+            fare_revision_reason="fare_variance",
+            fare_revision_idempotency_key=(
+                f"fare-completion:{invoice_id}:{request_id or 'completion'}:"
+                f"{format(_money(amount), '.2f')}"
+            ),
+            revision_metadata={"request_id": request_id} if request_id else {},
         )
         if invoice.status in _SETTLED_STATES:
             return {
@@ -1149,18 +1224,56 @@ class MarketplaceInvoiceService:
                 "transaction_id": None,
                 "requires_cash_receipt_confirmation": True,
             }
-        # For other methods (wallet, mobile_money_*, flutterwave, etc.),
-        # settlement implementation must exist. The config flag
-        # marketplace_collection_implemented guarantees the method was
-        # vetted, but the actual settlement logic lives here per method.
-        if invoice.payment_method == "wallet":
-            # existing wallet settlement logic continues below
-            pass
-        else:
-            raise MarketplaceInvoiceError(
-                "method_not_integrated",
-                f"Marketplace settlement for {invoice.payment_method} is not yet implemented.",
-            )
+        if invoice.payment_method != "wallet":
+            adapter = MarketplaceCollectionIntegrationRegistry.get(invoice.payment_method)
+            if adapter is None:
+                raise MarketplaceInvoiceError(
+                    "method_not_integrated",
+                    f"Wallet has no registered marketplace collection integration for {invoice.payment_method}.",
+                )
+            try:
+                outcome = adapter.collect_invoice(
+                    invoice_id=str(invoice.id),
+                    request_id=request_id,
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Wallet marketplace adapter failed for invoice %s (%s)",
+                    invoice.id,
+                    invoice.payment_method,
+                )
+                raise MarketplaceInvoiceError(
+                    "settlement_unavailable",
+                    "Wallet could not complete collection. The invoice remains unpaid or awaiting reconciliation.",
+                ) from exc
+            invoice = cls.get_invoice(invoice.id, for_update=True)
+            if invoice.status in _SETTLED_STATES:
+                if invoice.status != "paid" or invoice.transaction_id is None:
+                    raise MarketplaceInvoiceError(
+                        "settlement_unverified",
+                        "Wallet integration returned a settled state without a canonical transaction.",
+                    )
+                return {
+                    "invoice_id": str(invoice.id),
+                    "status": "paid",
+                    "transaction_id": str(invoice.transaction_id),
+                    "provider_reference": invoice.provider_reference,
+                    "already_processed": bool((outcome or {}).get("already_processed")),
+                }
+            if not isinstance(outcome, dict) or outcome.get("status") not in {
+                "pending", "requires_action"
+            }:
+                raise MarketplaceInvoiceError(
+                    "settlement_unverified",
+                    "Wallet integration did not return a verified marketplace outcome.",
+                )
+            return {
+                "invoice_id": str(invoice.id),
+                "status": outcome["status"],
+                "transaction_id": None,
+                "provider_reference": outcome.get("provider_reference"),
+                "requires_action": outcome["status"] == "requires_action",
+            }
 
         from app.wallet.exceptions import (
             InsufficientBalanceError,
@@ -1296,6 +1409,7 @@ class MarketplaceInvoiceService:
                 "The Wallet invoice changed state during settlement; reconcile before retrying.",
             )
         invoice.status = "paid"
+        cls._consume_active_fare_authorization(invoice.id)
         invoice.transaction_id = transaction_id
         invoice.provider_reference = str(transaction_id)
         invoice.paid_at = datetime.now(timezone.utc)
@@ -1365,6 +1479,7 @@ class MarketplaceInvoiceService:
 
         now = datetime.now(timezone.utc)
         invoice.status = "cash_received"
+        cls._consume_active_fare_authorization(invoice.id)
         invoice.cash_received_at = now
         invoice.cash_received_by_user_id = int(driver_user_id)
         invoice.receipt_metadata = {
