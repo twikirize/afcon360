@@ -60,8 +60,6 @@ class MarketplacePaymentAttempt(db.Model):
         nullable=False,
     )
     attempt_number = db.Column(db.Integer, nullable=False, default=1)
-    # quoted_amount remains immutable across authorized fare revisions; amount is the current obligation.
-    quoted_amount = db.Column(Numeric(18, 6), nullable=False)
     amount = db.Column(Numeric(18, 6), nullable=False)
     currency = db.Column(String(10), nullable=False)
     payment_method = db.Column(String(50), nullable=False)
@@ -311,7 +309,7 @@ class MarketplaceAllocation(db.Model):
 
 
 class MarketplaceInvoice(db.Model):
-    """One immutable-price payment obligation for a marketplace service."""
+    """One Wallet-owned obligation with an immutable quote and audited revisions."""
 
     __tablename__ = "wallet_marketplace_invoices"
     __table_args__ = (
@@ -353,6 +351,8 @@ class MarketplaceInvoice(db.Model):
         BigInteger, ForeignKey("users.id", name="fk_wallet_marketplace_invoice_payer", ondelete="RESTRICT"), nullable=False,
     )
 
+    # quoted_amount remains immutable across authorized fare revisions; amount is the current obligation.
+    quoted_amount = db.Column(Numeric(18, 6), nullable=False)
     amount = db.Column(Numeric(18, 6), nullable=False)
     currency = db.Column(String(10), nullable=False)
     payment_method = db.Column(String(50), nullable=False)
