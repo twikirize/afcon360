@@ -25,6 +25,10 @@ class MarketplaceCollectionIntegrationRegistry:
             raise TypeError("Marketplace collection adapter must implement is_available")
         if not callable(getattr(adapter, "collect_invoice", None)):
             raise TypeError("Marketplace collection adapter must implement collect_invoice")
+        if not callable(getattr(adapter, "verify_collection", None)):
+            raise TypeError(
+                "Marketplace collection adapter must implement verify_collection"
+            )
         with cls._lock:
             if key in cls._integrations and not replace:
                 raise ValueError(f"Marketplace collection integration already registered: {key}")
