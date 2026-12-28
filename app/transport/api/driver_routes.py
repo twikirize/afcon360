@@ -1105,6 +1105,69 @@ def _execute_driver_trip_action(booking, profile, action, actor):
     now = datetime.now(timezone.utc)
     booking_id = booking.id
 
+    # Deferred marketplace rides may not start until the payer has explicitly
+    # approved a bounded fare through Wallet. Assignment and driver arrival
+    # remain possible; no trip-time charge can be authorized by the driver.
+    if action == "start":
+        booking_meta = (
+            booking.booking_metadata
+            if isinstance(booking.booking_metadata, dict)
+            else {}
+        )
+        invoice_id = booking_meta.get("wallet_invoice_id")
+        if invoice_id and str(booking_meta.get("payment_timing") or "").lower() == "pay_on_completion":
+            try:
+                from app.wallet.services.marketplace_invoice_service import (
+                    MarketplaceInvoiceError,
+                    MarketplaceInvoiceService,
+                )
+
+                invoice = MarketplaceInvoiceService.get_invoice(invoice_id)
+                expected_reference = str(
+                    booking_meta.get("ride_request_public_id")
+                    or booking.booking_reference
+                )
+                if (
+                    invoice.service_code != "transport"
+                    or invoice.service_reference != expected_reference
+                    or int(invoice.payer_user_id) != int(booking.user_id)
+                    or str(invoice.currency).upper()
+                        != str(getattr(booking.currency, "value", booking.currency)).upper()
+                ):
+                    raise MarketplaceInvoiceError(
+                        "invoice_context_mismatch",
+                        "Wallet invoice does not match this rider and booking.",
+                    )
+                required_method = (
+                    "explicit_consent"
+                    if str(invoice.payment_method).lower() == "cash"
+                    else "transaction_pin"
+                )
+                MarketplaceInvoiceService.require_fare_authorization(
+                    invoice_id=invoice.id,
+                    payer_user_id=int(booking.user_id),
+                    amount=invoice.amount,
+                    required_method=required_method,
+                )
+            except MarketplaceInvoiceError as exc:
+                db.session.rollback()
+                return {
+                    "success": False,
+                    "error": exc.message,
+                    "code": exc.code,
+                }, 409
+            except Exception:
+                db.session.rollback()
+                logger.exception(
+                    "Deferred fare authorization could not be verified for booking %s",
+                    booking.booking_reference,
+                )
+                return {
+                    "success": False,
+                    "error": "Wallet could not verify the rider's fare authorization.",
+                    "code": "fare_authorization_unavailable",
+                }, 503
+
     # Helper to capture actual start lifecycle event
     def _capture_actual_start(booking, profile, transition_at):
         """Capture ACTUAL_START lifecycle event referencing closest GEO observation."""
