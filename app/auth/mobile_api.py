@@ -4083,6 +4083,7 @@ def mobile_wallet_marketplace_invoice_fare_authorization(invoice_id):
             authorization is not None
             and authorization.status == "active"
             and authorization.expires_at > now
+            and authorization.max_amount >= invoice.amount
         )
         return jsonify({
             "success": True,
