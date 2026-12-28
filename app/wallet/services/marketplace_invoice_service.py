@@ -252,7 +252,7 @@ class MarketplaceInvoiceService:
                     continue
                 if adapter is not None:
                     try:
-                        if not adapter.is_available(
+                        if adapter.is_available(
                             payer_user_id=payer_user_id,
                             currency=normalized_currency,
                             amount=quote_amount,
@@ -260,7 +260,7 @@ class MarketplaceInvoiceService:
                             service_country_code=service_country_code,
                             payer_country_code=payer_country_code,
                             service_code=service,
-                        ):
+                        ) is not True:
                             continue
                     except Exception:
                         logger.exception(
