@@ -1660,7 +1660,9 @@ class MarketplaceInvoiceService:
         # Collection must have a real destination inside Wallet's ledger.
         # A debit-only withdraw is not marketplace settlement: that would make
         # the invoice appear paid without holding the fare for later payout.
-        escrow = cls._get_transport_escrow_account(invoice.currency)
+        escrow = cls._get_service_escrow_account(
+            invoice.service_code, invoice.currency
+        )
         transfer_metadata = {
             "marketplace_invoice_id": str(invoice.id),
             "service_code": invoice.service_code,
@@ -1668,7 +1670,7 @@ class MarketplaceInvoiceService:
             "settlement_timing": invoice.settlement_timing,
             "request_id": request_id,
             "escrow_account_id": str(escrow.id),
-            "escrow_service_type": "transport",
+            "escrow_service_type": invoice.service_code,
             "fare_authorization_id": (
                 str(fare_authorization.id) if fare_authorization else None
             ),
@@ -1684,14 +1686,13 @@ class MarketplaceInvoiceService:
                     amount=Decimal(str(invoice.amount)),
                     currency=invoice.currency,
                     client_request_id=wallet_key,
-                    note=f"Transport marketplace invoice {invoice.service_reference}",
+                    note=f"{invoice.service_code.title()} marketplace invoice {invoice.service_reference}",
                     metadata=transfer_metadata,
                     system_initiated=True,
                 )
         except TransactionPINError as exc:
-            # Never bypass Wallet's transaction-PIN controls for a deferred
-            # marketplace transfer. A future rider pre-authorization step must
-            # provide the explicit Wallet authorization before this can settle.
+            # The rider's Wallet authorization is checked before the transfer.
+            # A PIN error here is still fail-closed: no payment is confirmed.
             raise MarketplaceInvoiceError(
                 "transaction_pin_required",
                 "Wallet requires transaction PIN authorization. This invoice remains due; no payment was confirmed.",
