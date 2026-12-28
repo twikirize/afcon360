@@ -1089,7 +1089,9 @@ class MarketplaceInvoiceService:
                     if str(invoice.payment_method).lower() == "cash"
                     else "transaction_pin"
                 ),
+                commit_expiry=commit,
             )
+        now = datetime.now(timezone.utc)
         latest_number = db.session.query(
             func.max(MarketplaceInvoiceRevision.revision_number)
         ).filter(
@@ -1128,7 +1130,9 @@ class MarketplaceInvoiceService:
                 "amount": str(normalized_amount),
                 "currency": normalized_currency,
                 "reason_code": reason,
-                "authorization_id": str(authorization.id),
+                "authorization_id": (
+                    str(authorization.id) if authorization is not None else None
+                ),
             },
             request_id=key[:100],
         ))
@@ -1143,6 +1147,7 @@ class MarketplaceInvoiceService:
         amount: Any,
         *,
         required_method: Optional[str] = None,
+        commit_expiry: bool = True,
     ) -> MarketplaceInvoiceAuthorization:
         """Require current payer consent before deferred digital collection."""
         normalized_amount = _money(amount)
@@ -1159,7 +1164,10 @@ class MarketplaceInvoiceService:
         if authorization.expires_at <= datetime.now(timezone.utc):
             authorization.status = "expired"
             db.session.add(authorization)
-            db.session.commit()
+            if commit_expiry:
+                db.session.commit()
+            else:
+                db.session.flush()
             raise MarketplaceInvoiceError(
                 "fare_authorization_expired",
                 "The rider's fare authorization expired. Ask them to authorize again.",
@@ -1394,8 +1402,8 @@ class MarketplaceInvoiceService:
             )
             attempt_key = (
                 f"marketplace-collection:{invoice.id}:"
-                f"{request_id or 'completion'}:{format(invoice.outstanding_amount, '.2f')}:"
-                f"{invoice.currency}:{invoice.payment_method}"
+                f"{format(invoice.outstanding_amount, '.2f')}:"
+                f"{invoice.currency}:{invoice.payment_method}:completion-v1"
             )[:255]
             existing_attempt = MarketplacePaymentAttempt.query.filter_by(
                 invoice_id=invoice.id,
@@ -1556,7 +1564,10 @@ class MarketplaceInvoiceService:
                     "authorization_attempt_mismatch",
                     "The existing Wallet transfer is not backed by a valid rider authorization.",
                 )
-            result = {"transaction_id": str(existing_transaction.id)}
+            result = {
+                "status": "success",
+                "transaction_id": str(existing_transaction.id),
+            }
         else:
             if str(invoice.settlement_timing).lower() == "pay_on_completion":
                 fare_authorization = cls._require_active_fare_authorization(
