@@ -4058,6 +4058,121 @@ def mobile_wallet_marketplace_invoice_methods(invoice_id):
         return _error("marketplace_methods_unavailable", "Wallet could not retrieve available payment methods.", 503)
 
 
+
+@mobile_api_bp.post(
+    "/wallet/marketplace/invoices/<string:invoice_id>/authorize-fare"
+)
+@limiter.limit("5 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_authorize_fare(invoice_id):
+    """Record payer consent for a bounded deferred fare through Wallet."""
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = _native_wallet_user()
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return _error("invalid_request", "A JSON object is required.", 400)
+
+    idempotency_key = str(
+        request.headers.get("Idempotency-Key")
+        or request.headers.get("X-Idempotency-Key")
+        or data.get("idempotency_key")
+        or ""
+    ).strip()
+    if len(idempotency_key) < 8 or len(idempotency_key) > 128:
+        return _error(
+            "idempotency_key_required",
+            "A unique fare authorization request key is required.",
+            400,
+        )
+
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        metadata = (
+            invoice.invoice_metadata
+            if isinstance(invoice.invoice_metadata, dict)
+            else {}
+        )
+        authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=int(user.id),
+            maximum_amount=data.get("maximum_amount"),
+            currency=data.get("currency") or invoice.currency,
+            idempotency_key=idempotency_key,
+            transaction_pin=data.get("transaction_pin") or data.get("pin"),
+            consent_confirmed=data.get("consent_confirmed") is True,
+            pricing_policy_version=(
+                str(metadata.get("fare_version") or "").strip() or None
+            ),
+            pricing_policy_digest=(
+                str(metadata.get("fare_policy_digest") or "").strip() or None
+            ),
+            authorization_metadata={
+                "service_code": invoice.service_code,
+                "service_reference": invoice.service_reference,
+                "quoted_amount": str(
+                    getattr(invoice, "quoted_amount", None) or invoice.amount
+                ),
+                "settlement_timing": invoice.settlement_timing,
+                "client": "native_user",
+            },
+            ttl_seconds=data.get("ttl_seconds", 86400),
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "authorization_id": str(authorization.id),
+                "invoice_id": str(invoice.id),
+                "quoted_amount": str(
+                    getattr(invoice, "quoted_amount", None) or invoice.amount
+                ),
+                "current_invoice_amount": str(invoice.amount),
+                "maximum_amount": str(authorization.max_amount),
+                "currency": authorization.currency,
+                "status": authorization.status,
+                "authorization_method": authorization.authorization_method,
+                "expires_at": authorization.expires_at.isoformat(),
+                "funds_reserved": False,
+                "payment_collected": False,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        status_by_code = {
+            "invoice_not_found": 404,
+            "access_denied": 404,
+            "invalid_idempotency_key": 400,
+            "invalid_amount": 400,
+            "currency_mismatch": 400,
+            "transaction_pin_required": 403,
+            "transaction_pin_not_set": 403,
+            "transaction_pin_invalid": 403,
+            "rider_consent_required": 400,
+            "authorization_below_quote": 409,
+            "authorization_idempotency_conflict": 409,
+            "invoice_not_authorizable": 409,
+            "payment_attempt_in_progress": 409,
+        }
+        return _error(
+            exc.code,
+            exc.message,
+            status_by_code.get(exc.code, 409),
+        )
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Native marketplace fare authorization failed for user %s",
+            user.public_id,
+        )
+        return _error(
+            "fare_authorization_unavailable",
+            "Wallet could not record the fare authorization. No payment was collected.",
+            503,
+        )
+
+
 @mobile_api_bp.post("/wallet/marketplace/invoices/<string:invoice_id>/pay")
 @limiter.limit("6 per minute", key_func=get_remote_address)
 @_bearer_required("user")
