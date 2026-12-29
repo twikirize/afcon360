@@ -96,14 +96,24 @@ const checks = [
   [
     journey.includes('save_screen("02-workspace-home-no-ride")') &&
       journey.includes('save_screen("02c-workspace-home-next-ride")') &&
-      /wait_for_text\(\s*"Your next ride"/.test(journey) &&
+      journey.includes('"NEXT UP"') &&
+      journey.includes('"No plans yet"') &&
+      journey.includes('"Plan a trip"') &&
+      journey.includes('"Your Activity"') &&
+      journey.includes('"See all"') &&
+      /wait_for_text\\(\\s*"Your next ride"/.test(journey) &&
+      journey.includes('"Pamoja Workspace"') &&
+      journey.includes('"Become a Partner"') &&
+      journey.includes('tap_text_scrolling(\\n        "Rides"') &&
+      !journey.includes('"View all trips"') &&
+      !journey.includes('            "Trips",') &&
       journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")') &&
       journey.includes('save_screen("02d-workspace-wide-next-ride")') &&
       journey.includes('run_adb("shell", "wm", "size", "reset")') &&
       journey.includes('("Public Profile", "public-profile")') &&
       journey.includes('("Edit Profile", "edit-profile")') &&
       journey.includes('("Become a Partner", "become-a-partner")'),
-    "The Android emulator journey must capture both ride states, every module tab including long labels, and wide-layout composition."
+    "The Android emulator journey must verify current Next Up and Activity states, navigate to Rides through the workspace drawer, capture both ride states, exercise every module tab including long labels, and verify wide-layout composition."
   ],
   [
     (() => {
