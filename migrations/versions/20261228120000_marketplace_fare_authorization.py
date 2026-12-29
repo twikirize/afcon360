@@ -130,6 +130,12 @@ def upgrade():
         sa.Column("reason_code", sa.String(length=50), nullable=False),
         sa.Column("idempotency_key", sa.String(length=255), nullable=False),
         sa.Column(
+            "db_transaction_id",
+            sa.BigInteger(),
+            server_default=sa.text("txid_current()"),
+            nullable=False,
+        ),
+        sa.Column(
             "revision_metadata",
             postgresql.JSONB(astext_type=sa.Text()),
             server_default=sa.text("'{}'::jsonb"),
@@ -178,6 +184,12 @@ def upgrade():
                       AND revision.previous_amount = OLD.amount
                       AND revision.revised_amount = NEW.amount
                       AND upper(revision.currency) = upper(NEW.currency)
+                      AND revision.db_transaction_id = txid_current()
+                      AND revision.revision_number = (
+                          SELECT MAX(latest.revision_number)
+                          FROM wallet_marketplace_invoice_revisions latest
+                          WHERE latest.invoice_id = OLD.id
+                      )
                ) THEN
                 RAISE EXCEPTION
                     'wallet marketplace invoice amount changes require a matching fare revision'
