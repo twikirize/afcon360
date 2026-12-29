@@ -125,23 +125,26 @@ def _dispatch_email(aggregator, notification, test: bool) -> Dict[str, Any]:
 # ----------------------------------------------------------------------
 
 def _dispatch_push(aggregator, notification, test: bool) -> Dict[str, Any]:
-    creds = _decrypt(aggregator.credentials)
-    server_key = creds.get('server_key') or creds.get('api_key')
+    """Use FCM HTTP v1 with a server-side service account and registered devices."""
+    from app.notifications.fcm import fcm_configuration_available, send_user_push_notification
 
     if test:
-        if not server_key:
-            return {'ok': False, 'detail': 'Missing FCM server key'}
-        return {'ok': True, 'detail': 'FCM config valid', 'response_code': 200}
+        if not fcm_configuration_available():
+            return {"ok": False, "detail": "fcm_http_v1_service_account_not_configured"}
+        return {"ok": True, "detail": "fcm_http_v1_configuration_available", "response_code": 200}
 
-    if not notification:
-        return {'ok': False, 'detail': 'No notification to send'}
+    if notification is None:
+        return {"ok": False, "detail": "notification_required"}
+    if not notification.user_id:
+        return {"ok": False, "detail": "fcm_user_recipient_required"}
 
-    # FCM requires a device token; for now we log intent and return ok if configured.
-    # Device token registration is wired via user profile push tokens (future).
-    if not server_key:
-        return {'ok': False, 'detail': 'FCM not configured'}
-    logger.info("FCM push queued for notification %s", getattr(notification, 'id', 'n/a'))
-    return {'ok': True, 'external_id': notification.external_id, 'response_code': 200}
+    result = send_user_push_notification(notification, int(notification.user_id))
+    return {
+        "ok": bool(result.get("success")),
+        "external_id": result.get("external_id"),
+        "response_code": result.get("response_code"),
+        "detail": result.get("provider_status") or result.get("error_code") or "fcm_delivery_failed",
+    }
 
 
 # ----------------------------------------------------------------------
