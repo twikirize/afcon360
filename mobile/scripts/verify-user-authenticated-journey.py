@@ -1880,6 +1880,74 @@ def main() -> None:
         save_screen("02-workspace-home-no-ride")
         mark_stage("workspace_home_no_ride")
 
+        # Exercise the shared notification inbox with seeded disposable User rows:
+        # bell badge, module filtering, opening/marking one read, and mark-all-read.
+        tap_text("Open notifications", timeout=20)
+        inbox_text = wait_for_text(
+            "Notifications",
+            "Native E2E Transport update",
+            "Native E2E Events update",
+            timeout=35,
+            label="authenticated shared notification inbox",
+        )
+        save_screen("02a-workspace-notifications")
+        tap_text("Transport")
+        transport_text = wait_for_text(
+            "Notifications",
+            "Native E2E Transport update",
+            timeout=20,
+            label="Transport-only notification filter",
+        )
+        if "Native E2E Events update" in transport_text:
+            raise AssertionError("The Transport notification filter leaked an Events notification.")
+        tap_text("Everywhere")
+        wait_for_text(
+            "Native E2E Transport update",
+            "Native E2E Events update",
+            timeout=20,
+            label="all-module notification inbox",
+        )
+        tap_text("Native E2E Transport update")
+        wait_for_text(
+            "Native E2E Transport update",
+            "Your Pamoja ride update is ready to review.",
+            timeout=15,
+            label="notification detail after opening an unread item",
+        )
+        tap_text("Close notification")
+        tap_text("Unread · 1")
+        unread_text = wait_for_text(
+            "Notifications",
+            "Unread · 1",
+            "Native E2E Events update",
+            timeout=20,
+            label="single notification marked read",
+        )
+        if "Native E2E Transport update" in unread_text:
+            raise AssertionError("The already-read Transport notification remained in the Unread filter.")
+        tap_text("Mark all read")
+        wait_for_text(
+            "You’re all caught up",
+            timeout=20,
+            label="all notifications marked read",
+        )
+        save_screen("02b-notifications-all-read")
+        tap_text("All")
+        wait_for_text(
+            "Native E2E Transport update",
+            "Native E2E Events update",
+            timeout=20,
+            label="read notifications remain available in All",
+        )
+        tap_text("Back")
+        wait_for_text(
+            "NEXT UP",
+            "No plans yet",
+            "Your Activity",
+            timeout=20,
+            label="workspace Home after notification journey",
+        )
+
         # Preserve and verify the existing route back to the regular app.
         tap_text("Open workspace navigation")
         wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
