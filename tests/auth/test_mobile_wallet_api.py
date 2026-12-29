@@ -638,7 +638,7 @@ def test_native_deposit_fails_fast_without_shared_redis_before_provider_call(
 
 
 def test_native_wallet_transaction_receipt_is_scoped_to_sender_or_recipient(
-    client, monkeypatch
+    app, client, monkeypatch
 ):
     from datetime import datetime, timezone
     from uuid import UUID
@@ -678,7 +678,8 @@ def test_native_wallet_transaction_receipt_is_scoped_to_sender_or_recipient(
             return self.result
 
     query = Query(row)
-    monkeypatch.setattr(TransactionModel, "query", query)
+    with app.app_context():
+        monkeypatch.setattr(TransactionModel, "query", query)
     response = client.get(
         f"/api/mobile/v1/wallet/transactions/{transaction_id}",
         headers={"Authorization": "Bearer native-test-token"},
@@ -702,7 +703,7 @@ def test_native_wallet_transaction_receipt_is_scoped_to_sender_or_recipient(
 
 
 def test_native_wallet_transaction_receipt_hides_transactions_not_owned_by_user(
-    client, monkeypatch
+    app, client, monkeypatch
 ):
     from app.wallet.models.transaction import TransactionModel
 
@@ -717,7 +718,8 @@ def test_native_wallet_transaction_receipt_hides_transactions_not_owned_by_user(
         def first(self):
             return None
 
-    monkeypatch.setattr(TransactionModel, "query", Query())
+    with app.app_context():
+        monkeypatch.setattr(TransactionModel, "query", Query())
     response = client.get(
         "/api/mobile/v1/wallet/transactions/f1136d5f-a95b-4e3f-a38c-27e74b8c2701",
         headers={"Authorization": "Bearer native-test-token"},
