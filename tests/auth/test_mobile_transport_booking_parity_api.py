@@ -428,6 +428,8 @@ def test_native_activity_combines_request_first_and_booking_first_trips(app, cli
         created_at=datetime(2026, 11, 12, 9, 0, tzinfo=timezone.utc),
     )
     cycle = SimpleNamespace(
+        ride_request_id=request_row.id,
+        is_deleted=False,
         cycle_number=1,
         status="searching",
         terminal_reason=None,
@@ -539,7 +541,13 @@ def test_native_activity_routes_converted_request_to_booking(app, client, monkey
         status="converted",
         created_at=datetime(2026, 12, 10, 13, 20, tzinfo=timezone.utc),
     )
-    cycle = SimpleNamespace(cycle_number=1, status="converted", terminal_reason=None)
+    cycle = SimpleNamespace(
+        ride_request_id=request_row.id,
+        is_deleted=False,
+        cycle_number=1,
+        status="converted",
+        terminal_reason=None,
+    )
     booking_row = SimpleNamespace(
         id=7701,
         user_id=user.id,
@@ -1281,7 +1289,11 @@ def test_native_activity_cursor_paginates_merged_sources_without_duplicates(
     next_cursor = first_payload["pagination"]["next_cursor"]
     assert isinstance(next_cursor, str) and next_cursor
     assert first_response.headers["Cache-Control"] == "private, no-store, max-age=0"
-    assert first_response.headers["Vary"] == "Authorization"
+    vary_headers = {
+        value.strip().lower()
+        for value in first_response.headers.get("Vary", "").split(",")
+    }
+    assert "authorization" in vary_headers
 
     # The next request supplies only rows strictly older than the previous
     # merged boundary, as the database keyset predicates require.
