@@ -1027,3 +1027,100 @@ def test_external_marketplace_discovery_requires_adapter_eligibility_for_exact_c
     finally:
         MarketplaceCollectionIntegrationRegistry.unregister(method_id)
 
+
+def test_fare_authorization_renewal_revokes_prior_active_consent(
+    app, db_session, test_user
+):
+    from datetime import datetime, timezone
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    with app.app_context():
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        first = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="130.00",
+            currency="UGX",
+            idempotency_key="fare-auth-renew-first-" + uuid.uuid4().hex,
+            transaction_pin="4826",
+        )
+        second = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="150.00",
+            currency="UGX",
+            idempotency_key="fare-auth-renew-second-" + uuid.uuid4().hex,
+            transaction_pin="4826",
+        )
+
+        db.session.refresh(first)
+        assert first.status == "revoked"
+        assert first.revoked_at is not None
+        assert second.status == "active"
+        assert second.max_amount == Decimal("150.00")
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id, status="active"
+        ).count() == 1
+        assert MarketplaceInvoiceService.require_fare_authorization(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            amount="150.00",
+            required_method="transaction_pin",
+        ).id == second.id
+
+
+def test_expired_fare_authorization_is_persisted_and_cannot_unlock_trip_start(
+    app, db_session, test_user
+):
+    from datetime import datetime, timedelta, timezone
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-expiry-" + uuid.uuid4().hex,
+            transaction_pin="4826",
+        )
+        authorization.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.require_fare_authorization(
+                invoice_id=invoice.id,
+                payer_user_id=payer.id,
+                amount="100.00",
+                required_method="transaction_pin",
+            )
+        assert exc.value.code == "fare_authorization_expired"
+
+        db.session.refresh(authorization)
+        assert authorization.status == "expired"
+        assert authorization.consumed_at is None
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id, status="active"
+        ).count() == 0
+        persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert persisted.status == "pending"
+        assert persisted.transaction_id is None
+
