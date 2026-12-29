@@ -854,13 +854,9 @@ def mobile_dashboard_feed():
 
     page = rows[:limit]
     has_more = len(rows) > limit
-    cursor_row = None
-    if len(matched) > limit and page:
-        cursor_row = page[-1]
-    elif source_more and rows:
-        cursor_row = rows[-1]
+    cursor_row = page[-1] if has_more and page else None
 
-    next_cursor = _make_cursor(cursor_row, user.id) if has_more and cursor_row else None
+    next_cursor = _make_cursor(cursor_row, user.id) if cursor_row else None
     if has_more and next_cursor is None:
         return _error("feed_unavailable", "The Dashboard cursor could not be prepared.", 503)
 
