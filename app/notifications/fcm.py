@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -296,7 +297,7 @@ def send_user_push_notification(notification, user_id: int) -> dict[str, Any]:
             delivery.mark_accepted(provider_message_id=message_id, provider="fcm")
             accepted_count += 1
             first_message_id = first_message_id or message_id
-            device.last_seen_at = device.last_registered_at
+            device.last_seen_at = datetime.now(timezone.utc)
             continue
 
         error_code = str(outcome.get("error_code") or "fcm_delivery_failed")[:120]
