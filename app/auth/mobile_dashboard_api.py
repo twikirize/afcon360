@@ -414,17 +414,99 @@ def _row_sort_key(row):
     )
 
 
-def _collect_source_rows(user, cursor, batch_size=120, include_wallet=True):
-    """Fetch a bounded keyset window from each domain and merge it."""
+def _scan_domain_query(
+    base_query,
+    *,
+    source,
+    created_column,
+    reference_column,
+    cursor,
+    item_builder,
+    scope,
+    limit,
+    scan_size=100,
+):
+    """Scan one domain until it has limit+1 matching rows or is exhausted.
+
+    Each chunk advances with that domain's own keyset boundary. This is
+    essential for filtered scopes: cancelled/past rows from one domain cannot
+    cause an older active row from another domain to be skipped.
+    """
+    matches = []
+    scan_cursor = cursor
+    exhausted = False
+
+    while len(matches) < limit + 1:
+        query = _after_cursor(
+            base_query,
+            created_column,
+            reference_column,
+            source,
+            scan_cursor,
+        )
+        batch = (
+            query
+            .order_by(created_column.desc(), reference_column.collate("C").desc())
+            .limit(scan_size + 1)
+            .all()
+        )
+        has_next_chunk = len(batch) > scan_size
+        rows = batch[:scan_size]
+        if not rows:
+            exhausted = True
+            break
+
+        for model in rows:
+            item = item_builder(model)
+            if item is None:
+                continue
+            if scope == "all" or item.get("phase") == scope:
+                ref = str(item["reference"])
+                matches.append({
+                    "source": source,
+                    "ref": ref,
+                    "created_at": model.created_at,
+                    "item": item,
+                })
+                if len(matches) >= limit + 1:
+                    break
+
+        last_model = rows[-1]
+        scan_cursor = {
+            "source": source,
+            "created_at": _normal_datetime(last_model.created_at),
+            "ref": str(getattr(last_model, "public_id", None)
+                       or getattr(last_model, "booking_reference", None)
+                       or getattr(last_model, "registration_ref", None)
+                       or last_model.id),
+        }
+
+        if len(matches) >= limit + 1:
+            break
+        if not has_next_chunk:
+            exhausted = True
+            break
+
+    # If a source yielded limit+1 rows, its next unscanned row cannot precede
+    # all limit+1 rows already found for that source, so it cannot affect the
+    # global top limit. If exhausted, every eligible row from that source was
+    # considered.
+    return matches, (not exhausted and len(matches) >= limit + 1)
+
+
+def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=True):
+    """Fetch a correct merged page by scanning each domain with its own keyset."""
     from app.transport.models import Booking, RideRequest, SearchCycle
     from app.accommodation.models.booking import AccommodationBooking
     from app.events.models import EventRegistration
     from app.wallet.models.transaction import TransactionModel
 
     collected = []
-    source_more = {}
+    has_more_by_source = {}
 
-    request_query = (
+    # Request-first rides: converted requests are represented by their
+    # canonical Booking below. Bulk-load SearchCycles per chunk.
+    request_base = (
         RideRequest.query
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(RideRequest.status != "converted")
@@ -434,85 +516,106 @@ def _collect_source_rows(user, cursor, batch_size=120, include_wallet=True):
             SearchCycle.is_deleted.is_(False),
         ))
     )
-    request_query = _after_cursor(
-        request_query, RideRequest.created_at, RideRequest.public_id,
-        "transport_request", cursor,
-    )
-    request_rows = (
-        request_query
-        .order_by(
-            RideRequest.created_at.desc(),
-            RideRequest.public_id.collate("C").desc(),
-        )
-        .limit(batch_size + 1)
-        .all()
-    )
-    source_more["transport_request"] = len(request_rows) > batch_size
-    request_rows = request_rows[:batch_size]
 
-    cycles_by_request = {}
-    if request_rows:
-        cycle_rows = (
-            SearchCycle.query
-            .filter(
-                SearchCycle.ride_request_id.in_([row.id for row in request_rows]),
-                SearchCycle.is_deleted.is_(False),
+    def scan_requests():
+        matches = []
+        scan_cursor = cursor
+        exhausted = False
+        while len(matches) < limit + 1:
+            query = _after_cursor(
+                request_base,
+                RideRequest.created_at,
+                RideRequest.public_id,
+                "transport_request",
+                scan_cursor,
             )
-            .order_by(
-                SearchCycle.ride_request_id.asc(),
-                SearchCycle.cycle_number.desc(),
+            batch = (
+                query
+                .order_by(
+                    RideRequest.created_at.desc(),
+                    RideRequest.public_id.collate("C").desc(),
+                )
+                .limit(101)
+                .all()
             )
-            .all()
-        )
-        for cycle in cycle_rows:
-            cycles_by_request.setdefault(cycle.ride_request_id, cycle)
-    for ride_request in request_rows:
-        cycle = cycles_by_request.get(ride_request.id)
-        if cycle is None:
-            continue
-        item = _transport_request_item(ride_request, cycle)
-        ref = str(ride_request.public_id)
-        collected.append({
-            "source": "transport_request",
-            "ref": ref,
-            "created_at": ride_request.created_at,
-            "item": item,
-        })
+            has_next_chunk = len(batch) > 100
+            request_rows = batch[:100]
+            if not request_rows:
+                exhausted = True
+                break
 
-    booking_query = (
+            cycles_by_request = {}
+            cycle_rows = (
+                SearchCycle.query
+                .filter(
+                    SearchCycle.ride_request_id.in_([row.id for row in request_rows]),
+                    SearchCycle.is_deleted.is_(False),
+                )
+                .order_by(
+                    SearchCycle.ride_request_id.asc(),
+                    SearchCycle.cycle_number.desc(),
+                )
+                .all()
+            )
+            for cycle in cycle_rows:
+                cycles_by_request.setdefault(cycle.ride_request_id, cycle)
+
+            for ride_request in request_rows:
+                cycle = cycles_by_request.get(ride_request.id)
+                if cycle is None:
+                    continue
+                item = _transport_request_item(ride_request, cycle)
+                if scope == "all" or item.get("phase") == scope:
+                    matches.append({
+                        "source": "transport_request",
+                        "ref": str(ride_request.public_id),
+                        "created_at": ride_request.created_at,
+                        "item": item,
+                    })
+                    if len(matches) >= limit + 1:
+                        break
+
+            last = request_rows[-1]
+            scan_cursor = {
+                "source": "transport_request",
+                "created_at": _normal_datetime(last.created_at),
+                "ref": str(last.public_id),
+            }
+            if len(matches) >= limit + 1:
+                break
+            if not has_next_chunk:
+                exhausted = True
+                break
+        return matches, (not exhausted and len(matches) >= limit + 1)
+
+    rows, more = scan_requests()
+    collected.extend(rows)
+    has_more_by_source["transport_request"] = more
+
+    booking_base = (
         Booking.query
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(Booking.created_at.is_not(None))
-    )
-    booking_query = _after_cursor(
-        booking_query, Booking.created_at, Booking.booking_reference,
-        "transport_booking", cursor,
-    )
-    bookings = (
-        booking_query
         .options(
             joinedload(Booking.driver),
             joinedload(Booking.vehicle),
             joinedload(Booking.rating),
         )
-        .order_by(
-            Booking.created_at.desc(),
-            Booking.booking_reference.collate("C").desc(),
-        )
-        .limit(batch_size + 1)
-        .all()
     )
-    source_more["transport_booking"] = len(bookings) > batch_size
-    for booking in bookings[:batch_size]:
-        ref = str(booking.booking_reference)
-        collected.append({
-            "source": "transport_booking",
-            "ref": ref,
-            "created_at": booking.created_at,
-            "item": _transport_booking_item(booking),
-        })
+    rows, more = _scan_domain_query(
+        booking_base,
+        source="transport_booking",
+        created_column=Booking.created_at,
+        reference_column=Booking.booking_reference,
+        cursor=cursor,
+        item_builder=_transport_booking_item,
+        scope=scope,
+        limit=limit,
+    )
+    collected.extend(rows)
+    has_more_by_source["transport_booking"] = more
 
-    accommodation_query = (
+    accommodation_base = (
         AccommodationBooking.query
         .filter(or_(
             AccommodationBooking.guest_user_id == int(user.id),
@@ -524,35 +627,22 @@ def _collect_source_rows(user, cursor, batch_size=120, include_wallet=True):
             AccommodationBooking.is_deleted.is_(False),
             AccommodationBooking.created_at.is_not(None),
         )
-    )
-    accommodation_query = _after_cursor(
-        accommodation_query,
-        AccommodationBooking.created_at,
-        AccommodationBooking.booking_reference,
-        "accommodation",
-        cursor,
-    )
-    accommodation_rows = (
-        accommodation_query
         .options(joinedload(AccommodationBooking.accommodation_property))
-        .order_by(
-            AccommodationBooking.created_at.desc(),
-            AccommodationBooking.booking_reference.collate("C").desc(),
-        )
-        .limit(batch_size + 1)
-        .all()
     )
-    source_more["accommodation"] = len(accommodation_rows) > batch_size
-    for booking in accommodation_rows[:batch_size]:
-        ref = str(booking.booking_reference)
-        collected.append({
-            "source": "accommodation",
-            "ref": ref,
-            "created_at": booking.created_at,
-            "item": _accommodation_item(booking),
-        })
+    rows, more = _scan_domain_query(
+        accommodation_base,
+        source="accommodation",
+        created_column=AccommodationBooking.created_at,
+        reference_column=AccommodationBooking.booking_reference,
+        cursor=cursor,
+        item_builder=_accommodation_item,
+        scope=scope,
+        limit=limit,
+    )
+    collected.extend(rows)
+    has_more_by_source["accommodation"] = more
 
-    event_query = (
+    event_base = (
         EventRegistration.query
         .filter(or_(
             EventRegistration.user_id == int(user.id),
@@ -563,74 +653,163 @@ def _collect_source_rows(user, cursor, batch_size=120, include_wallet=True):
             EventRegistration.is_deleted.is_(False),
             EventRegistration.created_at.is_not(None),
         )
-    )
-    event_query = _after_cursor(
-        event_query,
-        EventRegistration.created_at,
-        EventRegistration.registration_ref,
-        "event",
-        cursor,
-    )
-    event_rows = (
-        event_query
         .options(joinedload(EventRegistration.event))
-        .order_by(
-            EventRegistration.created_at.desc(),
-            EventRegistration.registration_ref.collate("C").desc(),
-        )
-        .limit(batch_size + 1)
-        .all()
     )
-    source_more["event"] = len(event_rows) > batch_size
-    for registration in event_rows[:batch_size]:
-        item = _event_item(registration)
-        if item is None:
-            continue
-        ref = str(registration.registration_ref)
-        collected.append({
-            "source": "event",
-            "ref": ref,
-            "created_at": registration.created_at,
-            "item": item,
-        })
+    rows, more = _scan_domain_query(
+        event_base,
+        source="event",
+        created_column=EventRegistration.created_at,
+        reference_column=EventRegistration.registration_ref,
+        cursor=cursor,
+        item_builder=_event_item,
+        scope=scope,
+        limit=limit,
+    )
+    collected.extend(rows)
+    has_more_by_source["event"] = more
 
     if include_wallet:
         wallet_reference = cast(TransactionModel.id, String)
-        wallet_query = TransactionModel.query.filter(or_(
+        wallet_base = TransactionModel.query.filter(or_(
             TransactionModel.user_id == int(user.id),
             TransactionModel.recipient_user_id == int(user.id),
         )).filter(TransactionModel.created_at.is_not(None))
-        wallet_query = _after_cursor(
-            wallet_query,
-            TransactionModel.created_at,
-            wallet_reference,
-            "wallet",
-            cursor,
+        rows, more = _scan_domain_query(
+            wallet_base,
+            source="wallet",
+            created_column=TransactionModel.created_at,
+            reference_column=wallet_reference,
+            cursor=cursor,
+            item_builder=lambda row: _wallet_item(row, int(user.id)),
+            scope=scope,
+            limit=limit,
         )
-        wallet_rows = (
-            wallet_query
-            .order_by(
-                TransactionModel.created_at.desc(),
-                wallet_reference.collate("C").desc(),
-            )
-            .limit(batch_size + 1)
-            .all()
-        )
-        source_more["wallet"] = len(wallet_rows) > batch_size
-        for transaction in wallet_rows[:batch_size]:
-            ref = str(transaction.id)
-            collected.append({
-                "source": "wallet",
-                "ref": ref,
-                "created_at": transaction.created_at,
-                "item": _wallet_item(transaction, int(user.id)),
-            })
+        collected.extend(rows)
+        has_more_by_source["wallet"] = more
     else:
-        source_more["wallet"] = False
+        has_more_by_source["wallet"] = False
 
     collected.sort(key=_row_sort_key, reverse=True)
-    return collected, any(source_more.values())
+    # Every source was scanned until it was exhausted or returned at least
+    # limit+1 matching rows. Therefore the first global page is complete.
+    return collected, any(has_more_by_source.values())
 
+
+def _collect_next_up_rows(user):
+    """Query active/future commitments directly, not a recent activity slice."""
+    from app.transport.models import Booking, RideRequest, SearchCycle
+    from app.accommodation.models.booking import AccommodationBooking
+    from app.events.models import EventRegistration
+
+    rows = []
+
+    request_rows = (
+        RideRequest.query
+        .filter_by(user_id=int(user.id), is_deleted=False)
+        .filter(RideRequest.status.in_(("searching", "converting")))
+        .order_by(RideRequest.created_at.desc())
+        .all()
+    )
+    if request_rows:
+        cycles = (
+            SearchCycle.query
+            .filter(
+                SearchCycle.ride_request_id.in_([row.id for row in request_rows]),
+                SearchCycle.is_deleted.is_(False),
+            )
+            .order_by(
+                SearchCycle.ride_request_id.asc(),
+                SearchCycle.cycle_number.desc(),
+            )
+            .all()
+        )
+        cycle_by_request = {}
+        for cycle in cycles:
+            cycle_by_request.setdefault(cycle.ride_request_id, cycle)
+        for ride_request in request_rows:
+            cycle = cycle_by_request.get(ride_request.id)
+            if cycle is None:
+                continue
+            item = _transport_request_item(ride_request, cycle)
+            rows.append({
+                "source": "transport_request",
+                "ref": str(ride_request.public_id),
+                "created_at": ride_request.created_at,
+                "item": item,
+            })
+
+    booking_rows = (
+        Booking.query
+        .filter_by(user_id=int(user.id), is_deleted=False)
+        .filter(Booking.status.in_((
+            "driver_en_route", "in_progress", "confirmed", "assigned",
+        )))
+        .order_by(Booking.created_at.desc())
+        .options(
+            joinedload(Booking.driver),
+            joinedload(Booking.vehicle),
+            joinedload(Booking.rating),
+        )
+        .all()
+    )
+    for booking in booking_rows:
+        rows.append({
+            "source": "transport_booking",
+            "ref": str(booking.booking_reference),
+            "created_at": booking.created_at,
+            "item": _transport_booking_item(booking),
+        })
+
+    accommodation_rows = (
+        AccommodationBooking.query
+        .filter(or_(
+            AccommodationBooking.guest_user_id == int(user.id),
+            AccommodationBooking.primary_guest_id == int(user.id),
+            AccommodationBooking.booked_by_user_id == int(user.id),
+            AccommodationBooking.booking_owner_id == int(user.id),
+        ))
+        .filter(
+            AccommodationBooking.is_deleted.is_(False),
+            AccommodationBooking.status.in_(("confirmed", "checked_in")),
+        )
+        .options(joinedload(AccommodationBooking.accommodation_property))
+        .all()
+    )
+    for booking in accommodation_rows:
+        rows.append({
+            "source": "accommodation",
+            "ref": str(booking.booking_reference),
+            "created_at": booking.created_at,
+            "item": _accommodation_item(booking),
+        })
+
+    event_rows = (
+        EventRegistration.query
+        .filter(or_(
+            EventRegistration.user_id == int(user.id),
+            EventRegistration.booked_by_user_id == int(user.id),
+            EventRegistration.attendee_user_id == int(user.id),
+        ))
+        .filter(
+            EventRegistration.is_deleted.is_(False),
+            EventRegistration.status == "confirmed",
+            EventRegistration.payment_status.in_(("free", "paid")),
+        )
+        .options(joinedload(EventRegistration.event))
+        .all()
+    )
+    for registration in event_rows:
+        item = _event_item(registration)
+        if item is not None:
+            rows.append({
+                "source": "event",
+                "ref": str(registration.registration_ref),
+                "created_at": registration.created_at,
+                "item": item,
+            })
+
+    rows.sort(key=_row_sort_key, reverse=True)
+    return rows
 
 def _safe_feed_limit():
     try:
@@ -660,23 +839,21 @@ def mobile_dashboard_feed():
     except ValueError:
         return _error("pagination_cursor_invalid", "The Dashboard cursor is invalid or expired.", 400)
 
-    batch_size = min(max(limit * 10, 120), 500)
     try:
         rows, source_more = _collect_source_rows(
-            user, cursor, batch_size=batch_size, include_wallet=True
+            user,
+            cursor,
+            limit=limit,
+            scope=scope,
+            include_wallet=True,
         )
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Native Dashboard feed aggregation failed")
         return _error("feed_unavailable", "Your activity could not be loaded.", 503)
 
-    matched = [
-        row for row in rows
-        if scope == "all" or row["item"].get("phase") == scope
-    ]
-    page = matched[:limit]
-
-    has_more = len(matched) > limit or source_more
+    page = rows[:limit]
+    has_more = len(rows) > limit
     cursor_row = None
     if len(matched) > limit and page:
         cursor_row = page[-1]
@@ -730,11 +907,17 @@ def _eligible_for_next_up(row):
 
     status = str(item.get("status") or "").lower()
     if item.get("domain") == "transport":
-        if status in {"pickup_arrived", "completed", "cancelled", "no_show", "no_match"}:
+        if status in {"pickup_arrived", "completed", "cancelled", "no_show", "no_match", "pending_payment"}:
             return False
+        if status in {"confirmed", "assigned"}:
+            schedule = item.get("schedule_at")
+            try:
+                pickup_at = _normal_datetime(datetime.fromisoformat(str(schedule)))
+            except (TypeError, ValueError):
+                pickup_at = None
+            return bool(pickup_at and pickup_at >= datetime.now(timezone.utc))
         return status in {
-            "searching", "converting", "confirmed", "assigned",
-            "driver_en_route", "in_progress",
+            "searching", "converting", "driver_en_route", "in_progress",
         }
     if item.get("domain") == "accommodation":
         if status in {"cancelled", "checked_out", "closed", "no_show", "expired", "refunded"}:
@@ -755,9 +938,7 @@ def mobile_dashboard_next_up():
     """Return the user's current or nearest future commitment; never a Wallet row."""
     user = _owner()
     try:
-        rows, _source_more = _collect_source_rows(
-            user, cursor=None, batch_size=250, include_wallet=False
-        )
+        rows = _collect_next_up_rows(user)
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Native Dashboard Next Up aggregation failed")
