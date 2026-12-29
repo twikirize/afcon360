@@ -221,6 +221,11 @@ class MarketplaceInvoiceRevision(db.Model):
     currency = db.Column(String(10), nullable=False)
     reason_code = db.Column(String(50), nullable=False)
     idempotency_key = db.Column(String(255), nullable=False)
+    # PostgreSQL transaction id proves a revision row was inserted in the
+    # same database transaction as the invoice amount change.
+    db_transaction_id = db.Column(
+        db.BigInteger, nullable=False, server_default=text("txid_current()")
+    )
     revision_metadata = db.Column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
