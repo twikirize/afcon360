@@ -171,6 +171,14 @@ def test_cash_invoice_stays_unpaid_until_wallet_records_driver_receipt(app, test
         payer_id = db.session.merge(test_user).id
         _configure_wallet_methods()
         invoice = _create_invoice(payer_id, method="cash", amount="25.00")
+        fare_authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer_id,
+            maximum_amount="25.00",
+            currency="USD",
+            idempotency_key="test-cash-fare-auth:" + str(invoice.id),
+            consent_confirmed=True,
+        )
         due = MarketplaceInvoiceService.settle_after_completion(
             invoice_id=invoice.id,
             payer_user_id=payer_id,
@@ -201,6 +209,12 @@ def test_cash_invoice_stays_unpaid_until_wallet_records_driver_receipt(app, test
         assert invoice.status == "cash_received"
         assert invoice.transaction_id is None
         assert invoice.receipt_metadata["collection_channel"] == "direct_cash_to_driver"
+        from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+        consumed_authorization = db.session.get(
+            MarketplaceInvoiceAuthorization, fare_authorization.id
+        )
+        assert consumed_authorization.status == "consumed"
+        assert consumed_authorization.consumed_at is not None
 
         replay = MarketplaceInvoiceService.confirm_cash_receipt(
             invoice_id=invoice.id,
@@ -936,3 +950,32 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
             )
         assert denied.value.code == "access_denied"
 
+
+
+
+def test_wallet_cash_receipt_rejects_missing_rider_fare_authorization(app, test_user):
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        invoice = _create_invoice(payer_id, method="cash", amount="25.00")
+        invoice.status = "due"
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as raised:
+            MarketplaceInvoiceService.confirm_cash_receipt(
+                invoice_id=invoice.id,
+                payer_user_id=payer_id,
+                service_code="transport",
+                service_reference=invoice.service_reference,
+                amount="25.00",
+                currency="USD",
+                driver_user_id=payer_id,
+                driver_profile_id=987656,
+                driver_code="TEST-DRIVER-NO-CONSENT",
+            )
+
+        assert raised.value.code == "fare_authorization_required"
+        invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert invoice.status == "due"
+        assert invoice.cash_received_at is None
+        assert invoice.transaction_id is None
