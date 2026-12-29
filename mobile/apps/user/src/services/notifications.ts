@@ -41,8 +41,8 @@ type ApiEnvelope<T> = {
   data?: T;
 };
 
-async function unwrap<T>(path: string, method: "GET" | "POST" = "GET"): Promise<T> {
-  const response = await authClient.request<ApiEnvelope<T>>(path, { method });
+async function unwrap<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<T> {
+  const response = await authClient.request<ApiEnvelope<T>>(path, { method, body });
   if (!response.success || response.data === undefined) {
     throw new Error(response.message ?? "AFCON360 could not load your notifications.");
   }
@@ -50,6 +50,21 @@ async function unwrap<T>(path: string, method: "GET" | "POST" = "GET"): Promise<
 }
 
 export const notificationClient = {
+  registerDevice(input: {
+    token: string;
+    device_id: string;
+    platform: "android";
+    provider: "fcm";
+    device_name: string;
+    app_version?: string;
+  }): Promise<{ registered: boolean; platform: "android"; provider: "fcm" }> {
+    return unwrap<{ registered: boolean; platform: "android"; provider: "fcm" }>(
+      "/api/mobile/v1/notifications/devices/register",
+      "POST",
+      input
+    );
+  },
+
   list(input: {
     limit?: number;
     offset?: number;
