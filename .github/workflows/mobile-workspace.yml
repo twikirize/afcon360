@@ -1588,16 +1588,16 @@ jobs:
       - name: Check out User app and backend verification source
         uses: actions/checkout@v7
 
-      - name: Check out PR merge revision for the compatibility API
+      - name: Check out canonical backend main for Android compatibility journeys
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: main
           path: backend-under-test
 
-      - name: Record matching PR merge revision
+      - name: Record canonical backend revision under test
         working-directory: backend-under-test
         run: |
-          echo "Backend test source: $(git rev-parse HEAD)"
+          echo "Canonical backend source: $(git rev-parse HEAD)"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Download the exact APK staged by the primary User journey
@@ -1632,7 +1632,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r backend-under-test/requirements.txt
 
-      - name: Build a fresh isolated PostgreSQL schema from PR merge revision
+      - name: Build a fresh isolated PostgreSQL schema from canonical backend main
         working-directory: backend-under-test
         run: python -m flask --app 'app:create_app()' db upgrade
 
