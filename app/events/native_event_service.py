@@ -687,6 +687,7 @@ class NativeEventService:
             EventRegistration.booked_by_user_id == int(user.id),
             EventRegistration.attendee_user_id == int(user.id),
         ))
+        total = q.count()
         rows = q.order_by(EventRegistration.created_at.desc()).offset(offset).limit(limit + 1).all()
         has_more = len(rows) > limit
         rows = rows[:limit]
@@ -694,6 +695,7 @@ class NativeEventService:
             "items": [cls._serialize_registration(item, int(user.id)) for item in rows],
             "limit": limit,
             "offset": offset,
+            "total": int(total),
             "has_more": has_more,
         }
 
