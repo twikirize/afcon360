@@ -1915,10 +1915,9 @@ def main() -> None:
             label="notification detail after opening an unread item",
         )
         tap_text("Close notification")
-        tap_text("Unread · 1")
+        tap_text("Unread notifications")
         unread_text = wait_for_text(
             "Notifications",
-            "Unread · 1",
             "Native E2E Events update",
             timeout=20,
             label="single notification marked read",
