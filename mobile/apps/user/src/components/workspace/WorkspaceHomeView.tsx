@@ -255,6 +255,7 @@ export function WorkspaceHomeView() {
   const [refreshing, setRefreshing] = useState(false);
   const [headerQuery, setHeaderQuery] = useState("");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
+  const [showAllActivity, setShowAllActivity] = useState(false);
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [stayItems, setStayItems] = useState<AccommodationBooking[]>([]);
@@ -1050,7 +1051,7 @@ export function WorkspaceHomeView() {
           : activityFilter === "tourism"
             ? []
             : unifiedPlans.filter((plan) => plan.domain === activityFilter);
-        const snippets = filteredPlans.slice(0, 5);
+        const snippets = showAllActivity ? filteredPlans : filteredPlans.slice(0, 5);
         const lead = snippets[0] ?? null;
         const selectedMeta = activityFilter === "all" ? null : DOMAIN_META[activityFilter];
         return (
@@ -1059,21 +1060,28 @@ export function WorkspaceHomeView() {
               <Text style={[styles.sectionTitle, fontsLoaded ? styles.dmSans : undefined]}>
                 Your Activity
               </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="See all activity"
-                onPress={() => router.push("/(tabs)/activity" as never)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                style={styles.activitySeeAll}
-              >
-                <Text
-                  style={[styles.activitySeeAllText, fontsLoaded ? styles.dmSans : undefined]}
-                  maxFontSizeMultiplier={1.2}
+              {filteredPlans.length > 5 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={showAllActivity ? "Show fewer activity items" : "See all activity"}
+                  accessibilityState={{ expanded: showAllActivity }}
+                  onPress={() => setShowAllActivity((current) => !current)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  style={styles.activitySeeAll}
                 >
-                  See all
-                </Text>
-                <Ionicons name="chevron-forward" size={14} color="#0E5B36" />
-              </Pressable>
+                  <Text
+                    style={[styles.activitySeeAllText, fontsLoaded ? styles.dmSans : undefined]}
+                    maxFontSizeMultiplier={1.2}
+                  >
+                    {showAllActivity ? "Show less" : "See all"}
+                  </Text>
+                  <Ionicons
+                    name={showAllActivity ? "chevron-up" : "chevron-forward"}
+                    size={14}
+                    color="#0E5B36"
+                  />
+                </Pressable>
+              ) : null}
             </View>
 
             <View style={styles.activityFilterRow} accessibilityRole="tablist">
@@ -1084,7 +1092,10 @@ export function WorkspaceHomeView() {
                     key={tab.key}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    onPress={() => setActivityFilter(tab.key)}
+                    onPress={() => {
+                      setActivityFilter(tab.key);
+                      setShowAllActivity(false);
+                    }}
                     style={[styles.activityFilterTab, active ? styles.activityFilterTabActive : null]}
                   >
                     <Text
