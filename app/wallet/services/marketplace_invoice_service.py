@@ -1140,9 +1140,13 @@ class MarketplaceInvoiceService:
             revision_metadata=dict(revision_metadata or {}),
             created_at=now,
         )
+        # Insert the append-only audit row first. The database trigger on
+        # invoice.amount then requires this exact previous/revised pair in
+        # the same transaction before accepting the obligation change.
+        db.session.add(revision)
+        db.session.flush()
         invoice.amount = normalized_amount
         invoice.updated_at = now
-        db.session.add(revision)
         db.session.add(invoice)
         db.session.flush()
         from app.wallet.models.audit import AuditLogModel
