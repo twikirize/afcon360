@@ -1247,6 +1247,7 @@ def test_fare_authorization_idempotency_key_cannot_be_reused_with_changed_terms(
 ):
     from app.extensions import db
     from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
     from app.wallet.services.marketplace_invoice_service import (
         MarketplaceInvoiceError,
         MarketplaceInvoiceService,
