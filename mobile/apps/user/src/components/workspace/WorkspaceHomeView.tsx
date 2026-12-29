@@ -39,6 +39,7 @@ import { homeDesign, radii, spacing } from "../../theme/tokens";
 import { AdventureFeed, HomeSectionHeader, WalletCard } from "../home";
 import { formatTripAmount, formatTripDateTime } from "../ride/utils";
 import { WorkspaceDrawerContext } from "./UserWorkspaceShell";
+import { WorkspaceLandscapeIllustration } from "./WorkspaceLandscapeIllustration";
 import { useWorkspaceTypography } from "./WorkspaceTypography";
 
 const INK = "#0F2A1D";
@@ -734,8 +735,16 @@ export function WorkspaceHomeView() {
           </Text>
         </View>
 
-        {/* Single translucent "Next up" card inside the same green block */}
-        <View style={styles.nextUpCard}>
+        {/* Scenic next-up card: retain the target's regional landscape artwork. */}
+        <View style={styles.nextUpScene}>
+          <WorkspaceLandscapeIllustration />
+          <LinearGradient
+            colors={["rgba(4, 28, 18, 0.22)", "rgba(4, 28, 18, 0.78)"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.nextUpCard}>
           {initialLoading ? (
             <View
               accessible
@@ -933,6 +942,7 @@ export function WorkspaceHomeView() {
               </Pressable>
             </>
           )}
+          </View>
         </View>
       </LinearGradient>
 
@@ -1452,10 +1462,16 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginTop: 4,
   },
+  nextUpScene: {
+    minHeight: 220,
+    borderRadius: 20,
+    overflow: "hidden",
+    backgroundColor: "#174C55",
+  },
   nextUpCard: {
     borderRadius: 20,
     padding: 16,
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
+    backgroundColor: "rgba(4, 28, 18, 0.42)",
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.16)",
   },
