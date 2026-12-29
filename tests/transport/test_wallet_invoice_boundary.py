@@ -51,6 +51,64 @@ def _create_invoice(payer_id, *, method="cash", amount="25.00", reference=None):
     )
 
 
+def test_fare_authorization_blocks_new_consent_before_pin_when_attempt_is_unresolved(
+    app, test_user, monkeypatch
+):
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceInvoiceAuthorization,
+        MarketplacePaymentAttempt,
+    )
+
+    with app.app_context():
+        payer = db.session.merge(test_user)
+        payer_id = payer.id
+        payer.set_transaction_pin("4826", session=db.session)
+        db.session.commit()
+        _configure_wallet_methods()
+        invoice = _create_invoice(payer_id, method="wallet", amount="25.00")
+
+        class InProgressAttemptQuery:
+            def filter(self, *_args):
+                return self
+
+            def with_for_update(self):
+                return self
+
+            def first(self):
+                return SimpleNamespace(status="pending")
+
+        monkeypatch.setattr(
+            MarketplacePaymentAttempt,
+            "query",
+            InProgressAttemptQuery(),
+            raising=False,
+        )
+        monkeypatch.setattr(
+            User,
+            "verify_transaction_pin",
+            lambda *_args, **_kwargs: pytest.fail(
+                "An unresolved collection must be rejected before PIN verification"
+            ),
+        )
+
+        with pytest.raises(MarketplaceInvoiceError) as raised:
+            MarketplaceInvoiceService.authorize_fare_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer_id,
+                maximum_amount="30.00",
+                currency="USD",
+                idempotency_key="blocked-fare-auth:" + str(invoice.id),
+                transaction_pin="4826",
+            )
+
+        assert raised.value.code == "payment_attempt_in_progress"
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 0
+        db.session.rollback()
+
+
 def test_invoice_is_idempotent_and_creation_does_not_move_money(app, test_user):
     from app.wallet.models.transaction import TransactionModel
 
