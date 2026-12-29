@@ -15,6 +15,7 @@ const shell = read("src/components/workspace/UserWorkspaceShell.tsx");
 const home = read("src/components/workspace/WorkspaceHomeView.tsx");
 const wallet = read("src/components/home/WalletCard.tsx");
 const feed = read("src/components/home/AdventureFeed.tsx");
+const notificationScreen = read("app/(service)/notifications.tsx");
 const headerConfig = read("src/components/workspace/workspaceHeaderConfig.ts");
 const journey = fs.readFileSync(
   path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
@@ -161,7 +162,8 @@ const checks = [
       journey.includes('label="authenticated shared notification inbox"') &&
       journey.includes('label="Transport-only notification filter"') &&
       journey.includes('tap_text("Close notification")') &&
-      journey.includes('tap_text("Unread · 1")') &&
+      journey.includes('tap_text("Unread notifications")') &&
+      notificationScreen.includes('accessibilityLabel="Unread notifications"') &&
       journey.includes('label="single notification marked read"') &&
       journey.includes('tap_text("Mark all read")') &&
       journey.includes('label="all notifications marked read"') &&
