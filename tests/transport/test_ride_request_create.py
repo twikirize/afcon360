@@ -327,6 +327,37 @@ class TestRequestCreate:
         assert second.get_json()["replayed"] is True
         assert second.get_json()["data"]["request_id"] == first["data"]["request_id"]
         assert second.get_json()["data"]["cycle"] == first["data"]["cycle"]
+
+        # The same logical ride must retain one Wallet invoice through an
+        # idempotent request replay. Creating the request/invoice is an
+        # obligation only: no collection attempt or ledger transaction exists.
+        first_payment = first["data"]["payment"]
+        replay_payment = second.get_json()["data"]["payment"]
+        invoice_id = first_payment["wallet_invoice_id"]
+        assert replay_payment["wallet_invoice_id"] == invoice_id
+        from app.wallet.models.marketplace_invoice import (
+            MarketplaceInvoice,
+            MarketplacePaymentAttempt,
+        )
+        from app.wallet.models.transaction import TransactionModel
+        with app.app_context():
+            invoices = MarketplaceInvoice.query.filter_by(
+                service_code="transport",
+                service_reference=first["data"]["request_id"],
+            ).all()
+            assert len(invoices) == 1
+            invoice = invoices[0]
+            assert str(invoice.id) == invoice_id
+            assert invoice.payer_user_id == rider_id
+            assert invoice.status == "pending"
+            assert invoice.transaction_id is None
+            assert MarketplacePaymentAttempt.query.filter_by(
+                invoice_id=invoice.id
+            ).count() == 0
+            assert TransactionModel.query.filter_by(
+                client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+            ).one_or_none() is None
+
         requests, cycles, bookings = _counts(app, rider_id)
         assert (requests, cycles, bookings) == (1, 1, 0)
 
