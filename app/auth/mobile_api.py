@@ -1102,7 +1102,7 @@ def mobile_user_activity():
     #   created_at DESC, source rank DESC (booking after request), public ref DESC.
     # Use PostgreSQL's C collation for the reference tie-breaker so database
     # keyset predicates and Python's ASCII/Unicode code-point comparison agree.
-    source_rank = {"request": 0, "booking": 1}
+    source_rank = {"request": 1, "booking": 0}
     cursor_rank = source_rank[cursor["source"]] if cursor else None
 
     def _after_cursor(query, created_at_column, reference_column, source):
@@ -1110,9 +1110,9 @@ def mobile_user_activity():
             return query
         rank = source_rank[source]
         if rank < cursor_rank:
-            return query.filter(created_at_column < cursor["created_at"])
-        if rank > cursor_rank:
             return query.filter(created_at_column <= cursor["created_at"])
+        if rank > cursor_rank:
+            return query.filter(created_at_column < cursor["created_at"])
         return query.filter(
             or_(
                 created_at_column < cursor["created_at"],
