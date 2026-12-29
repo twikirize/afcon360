@@ -173,6 +173,7 @@ def upgrade():
             RAISE EXCEPTION
                 'wallet marketplace invoice revisions are append-only'
                 USING ERRCODE = 'check_violation';
+            RETURN NULL;
         END;
         $function$;
     """)
