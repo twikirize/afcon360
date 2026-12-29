@@ -789,7 +789,9 @@ export function WorkspaceHomeView() {
                 ]}
                 maxFontSizeMultiplier={1.25}
               >
-                {nextUpPlan.title}
+                {nextUpPlan.domain === "rides"
+                  ? nextUpPlan.lifecycle === "ongoing" ? "Your active ride" : "Your next ride"
+                  : nextUpPlan.title}
               </Text>
               {nextUpPlan.pickupLabel || nextUpPlan.dropoffLabel ? (
                 <View style={styles.routeRow}>
@@ -876,7 +878,7 @@ export function WorkspaceHomeView() {
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="View details"
+                accessibilityLabel={nextUpPlan.domain === "rides" ? "View ride" : "View details"}
                 onPress={nextUpPlan.onOpen}
                 style={[styles.goldButton, styles.nextUpCta]}
               >
@@ -887,7 +889,7 @@ export function WorkspaceHomeView() {
                   ]}
                   maxFontSizeMultiplier={1.2}
                 >
-                  View details
+                  {nextUpPlan.domain === "rides" ? "View ride" : "View details"}
                 </Text>
                 <Ionicons name="arrow-forward" size={15} color="#0F2B20" />
               </Pressable>
@@ -925,7 +927,7 @@ export function WorkspaceHomeView() {
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Explore Pamoja"
+                accessibilityLabel="Plan a trip"
                 onPress={openExplore}
                 style={[styles.goldButton, styles.emptyNextUpButton]}
               >
@@ -936,7 +938,7 @@ export function WorkspaceHomeView() {
                   ]}
                   maxFontSizeMultiplier={1.2}
                 >
-                  Explore Pamoja
+                  Plan a trip
                 </Text>
                 <Ionicons name="arrow-forward" size={15} color="#0F2B20" />
               </Pressable>
