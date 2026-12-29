@@ -787,3 +787,79 @@ def test_fare_revision_cannot_exceed_authorized_ceiling_but_allows_downward_corr
         assert invoice.quoted_amount == Decimal("100.00")
         assert invoice.amount == Decimal("120.00")
 
+def test_marketplace_invoice_original_quoted_amount_is_database_immutable(
+    app, db_session, test_user
+):
+    from sqlalchemy.exc import IntegrityError
+    from app.extensions import db
+
+    with app.app_context():
+        invoice = _new_fare_authorization_invoice(test_user.id, "wallet")
+        db.session.commit()
+        invoice_id = invoice.id
+
+        invoice.quoted_amount = Decimal("101.00")
+        with pytest.raises(IntegrityError):
+            db.session.flush()
+        db.session.rollback()
+
+        persisted = db.session.get(MarketplaceInvoice, invoice_id)
+        assert persisted.quoted_amount == Decimal("100.00")
+        assert persisted.amount == Decimal("100.00")
+
+
+def test_marketplace_invoice_fare_revisions_are_database_append_only(
+    app, db_session, test_user
+):
+    from sqlalchemy.exc import IntegrityError
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceInvoiceRevision,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    with app.app_context():
+        payer = db.session.get(User, int(test_user.id))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-append-only-auth",
+            transaction_pin="4826",
+        )
+        revision = MarketplaceInvoiceService.revise_invoice_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            amount="130.00",
+            currency="UGX",
+            reason_code="fare_variance",
+            idempotency_key="fare-auth-append-only-revision",
+        )
+        revision_id = revision.id
+
+        stored = db.session.get(MarketplaceInvoiceRevision, revision_id)
+        stored.revision_metadata = {"tampered": True}
+        with pytest.raises(IntegrityError):
+            db.session.flush()
+        db.session.rollback()
+
+        stored = db.session.get(MarketplaceInvoiceRevision, revision_id)
+        assert stored is not None
+        assert stored.revision_metadata == {}
+        assert stored.revised_amount == Decimal("130.00")
+
+        db.session.delete(stored)
+        with pytest.raises(IntegrityError):
+            db.session.flush()
+        db.session.rollback()
+
+        assert MarketplaceInvoiceRevision.query.filter_by(
+            id=revision_id
+        ).count() == 1
+
