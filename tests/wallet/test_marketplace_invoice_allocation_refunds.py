@@ -807,6 +807,17 @@ def test_marketplace_invoice_original_quoted_amount_is_database_immutable(
         assert persisted.quoted_amount == Decimal("100.00")
         assert persisted.amount == Decimal("100.00")
 
+        # The current obligation is also guarded: callers cannot update it
+        # directly without first appending the matching fare revision.
+        persisted.amount = Decimal("101.00")
+        with pytest.raises(IntegrityError):
+            db.session.flush()
+        db.session.rollback()
+
+        persisted = db.session.get(MarketplaceInvoice, invoice_id)
+        assert persisted.quoted_amount == Decimal("100.00")
+        assert persisted.amount == Decimal("100.00")
+
 
 def test_marketplace_invoice_fare_revisions_are_database_append_only(
     app, db_session, test_user
