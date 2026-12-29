@@ -925,7 +925,18 @@ class MarketplaceInvoiceService:
                 )
             from app.identity.models.user import User
 
-            payer = User.query.filter_by(id=int(payer_user_id)).with_for_update().first()
+            # User has joined-eager relationships to optional organisation,
+            # role and verification rows. Lock only the payer row; otherwise
+            # PostgreSQL rejects FOR UPDATE against the nullable side of
+            # those outer joins.
+            from sqlalchemy.orm import lazyload
+
+            payer = (
+                User.query.options(lazyload("*"))
+                .filter_by(id=int(payer_user_id))
+                .with_for_update(of=User)
+                .first()
+            )
             if payer is None:
                 raise MarketplaceInvoiceError("payer_not_found", "The invoice payer could not be verified")
             if not payer.transaction_pin_hash:
