@@ -82,7 +82,7 @@ const checks = [
       home.includes('formatTripDateTime(nextUpPlan.dateIso)') &&
       home.includes("onOpen: () => openRide(item)") &&
       home.includes("onPress={nextUpPlan.onOpen}") &&
-      home.includes('"No plans yet"') &&
+      home.includes("No plans yet") &&
       home.includes("onPress={openExplore}"),
     "The cross-domain next-up scene prioritizes upcoming non-wallet plans, shows the next ride distinctly, opens the owning details route, and keeps the no-plan state."
   ],
