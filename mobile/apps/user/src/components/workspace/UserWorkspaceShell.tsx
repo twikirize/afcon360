@@ -15,6 +15,14 @@ import { WorkspaceHeaderBand } from "./WorkspaceHeaderBand";
 import { WorkspaceTypographyProvider } from "./WorkspaceTypography";
 import { PamojaTabBar } from "../home/PamojaTabBar";
 
+export const WorkspaceDrawerContext = React.createContext<{
+  openDrawer: () => void;
+  showMenu: boolean;
+}>({
+  openDrawer: () => {},
+  showMenu: false,
+});
+
 type WorkspaceItem = {
   label: string;
   href: string;
@@ -201,11 +209,19 @@ export function UserWorkspaceShell() {
   const displayName = (user?.display_name?.trim() || user?.username || "").trim();
   const avatarInitial = (displayName || "P").charAt(0).toUpperCase() || "P";
   const wideLayout = width >= 820;
+  const drawerContextValue = useMemo(
+    () => ({
+      openDrawer: () => setDrawerOpen(true),
+      showMenu: !wideLayout,
+    }),
+    [wideLayout]
+  );
 
   const activeLabel = useMemo(() => {
     const allItems = [...SERVICE_ITEMS, PARTNER_ITEM, ...ACCOUNT_ITEMS];
     return allItems.find((item) => routeMatches(pathname, item.href))?.label ?? "Home";
   }, [pathname]);
+  const isWorkspaceHome = activeLabel === "Home";
 
   const navigate = (href: string) => {
     setDrawerOpen(false);
@@ -230,6 +246,7 @@ export function UserWorkspaceShell() {
 
   return (
     <WorkspaceTypographyProvider>
+      <WorkspaceDrawerContext.Provider value={drawerContextValue}>
       <View style={[styles.shell, !wideLayout ? styles.mobileShell : null]}>
       {wideLayout ? (
         <SafeAreaView style={styles.desktopSidebar} edges={["top", "left", "bottom"]}>
@@ -243,7 +260,7 @@ export function UserWorkspaceShell() {
             onSignOut={() => void handleSignOut()}
           />
         </SafeAreaView>
-      ) : (
+      ) : !isWorkspaceHome ? (
         <WorkspaceHeaderBand
           topInset={insets.top}
           title={activeLabel === "Home" ? "Pamoja" : activeLabel}
@@ -254,10 +271,10 @@ export function UserWorkspaceShell() {
           onOpenNotifications={() => router.push("/(service)/notifications" as never)}
           onOpenAccount={() => navigate("/(workspace)/account")}
         />
-      )}
+      ) : null}
 
       <View style={styles.contentPane}>
-        {wideLayout ? (
+        {wideLayout && !isWorkspaceHome ? (
           <WorkspaceHeaderBand
             topInset={insets.top}
             title={activeLabel === "Home" ? "Pamoja" : activeLabel}
@@ -302,6 +319,7 @@ export function UserWorkspaceShell() {
         </View>
       ) : null}
       </View>
+      </WorkspaceDrawerContext.Provider>
     </WorkspaceTypographyProvider>
   );
 }
