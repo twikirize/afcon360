@@ -56,10 +56,6 @@ export async function getNativeDeviceId(): Promise<string> {
   return store.getDeviceId();
 }
 
-export async function getRegisteredPushToken(): Promise<string | null> {
-  return SecureStore.getItemAsync(PUSH_TOKEN_KEY);
-}
-
 export async function storeRegisteredPushToken(token: string): Promise<void> {
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
 }
