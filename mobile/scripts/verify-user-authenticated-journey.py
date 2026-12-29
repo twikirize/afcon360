@@ -1874,7 +1874,6 @@ def main() -> None:
             "No plans yet",
             "Plan a trip",
             "Your Activity",
-            "See all",
             timeout=45,
             label="workspace Home without an upcoming ride",
         )
@@ -2049,7 +2048,6 @@ def main() -> None:
         "NEXT UP",
         "No plans yet",
         "Your Activity",
-        "See all",
         timeout=35,
         label="primary Dashboard workspace",
     )
