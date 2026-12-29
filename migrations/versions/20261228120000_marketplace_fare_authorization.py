@@ -162,6 +162,38 @@ def upgrade():
         ["invoice_id", "created_at"],
     )
 
+    # Every current-amount change must have a matching fare-revision
+    # record inserted in the same transaction before the invoice is updated.
+    op.execute("""
+        CREATE FUNCTION wallet_require_marketplace_invoice_amount_revision()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $function$
+        BEGIN
+            IF NEW.amount IS DISTINCT FROM OLD.amount
+               AND NOT EXISTS (
+                    SELECT 1
+                    FROM wallet_marketplace_invoice_revisions revision
+                    WHERE revision.invoice_id = OLD.id
+                      AND revision.previous_amount = OLD.amount
+                      AND revision.revised_amount = NEW.amount
+                      AND upper(revision.currency) = upper(NEW.currency)
+               ) THEN
+                RAISE EXCEPTION
+                    'wallet marketplace invoice amount changes require a matching fare revision'
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $function$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_wallet_marketplace_amount_requires_revision
+        BEFORE UPDATE OF amount ON wallet_marketplace_invoices
+        FOR EACH ROW
+        EXECUTE FUNCTION wallet_require_marketplace_invoice_amount_revision();
+    """)
+
     # Fare revisions are an audit ledger. Prevent application-level UPDATE,
     # DELETE and TRUNCATE, not merely mutation by service convention.
     op.execute("""
@@ -213,6 +245,13 @@ def downgrade():
     )
     op.execute(
         "DROP FUNCTION IF EXISTS wallet_reject_marketplace_invoice_revision_mutation()"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_wallet_marketplace_amount_requires_revision "
+        "ON wallet_marketplace_invoices"
+    )
+    op.execute(
+        "DROP FUNCTION IF EXISTS wallet_require_marketplace_invoice_amount_revision()"
     )
     op.execute(
         "DROP TRIGGER IF EXISTS trg_wallet_marketplace_quoted_amount_immutable "
