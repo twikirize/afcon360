@@ -166,7 +166,9 @@ const checks = [
     "The disposable backend fixture seeds cross-module inbox records and pre-build tests verify list, module/unread filters, single read, mark-all-read, and the empty unread result."
   ],
   [
-    journey.includes('tap_text("Open notifications"') &&
+    journey.includes('bell_match = re.search(r"Notifications,\\s+(\\d+)\\s+unread"') &&
+      journey.includes("int(bell_match.group(1)) < 2") &&
+      journey.includes("tap_text(bell_match.group(0), timeout=20)") &&
       journey.includes('label="authenticated shared notification inbox"') &&
       journey.includes('label="Transport-only notification filter"') &&
       journey.includes('tap_text("Close notification")') &&
