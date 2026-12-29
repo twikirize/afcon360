@@ -136,7 +136,7 @@ def test_native_event_ticket_history_is_scoped_to_bearer_user(client, monkeypatc
     def fake_list(owner, **kwargs):
         captured["owner"] = owner
         captured.update(kwargs)
-        return {"items": [{"registration_reference": "ER-EVENT-906"}], "limit": 5, "offset": 10}
+        return {"items": [{"registration_reference": "ER-EVENT-906"}], "limit": 5, "offset": 10, "total": 16, "has_more": True}
 
     monkeypatch.setattr(NativeEventService, "list_registrations", fake_list)
     response = client.get(
@@ -149,6 +149,8 @@ def test_native_event_ticket_history_is_scoped_to_bearer_user(client, monkeypatc
     assert captured["owner"] is user
     assert captured["limit"] == 5
     assert captured["offset"] == 10
+    assert response.get_json()["data"]["total"] == 16
+    assert response.get_json()["data"]["has_more"] is True
     assert "no-store" in response.headers["Cache-Control"]
     assert "authorization" in {
         value.strip().lower()
@@ -1829,3 +1831,62 @@ def test_native_paid_ticket_confirmation_consumes_events_verified_wallet_outcome
         "reference": "EVP-NATIVE-927",
         "invoice_id": "wallet-invoice-927",
     }
+
+
+
+def test_native_event_registration_history_service_returns_owner_scoped_total(monkeypatch):
+    from app.events.models import EventRegistration
+    from app.events.native_event_service import NativeEventService
+
+    user = SimpleNamespace(id=919, public_id="native-event-user-919")
+    rows = [
+        SimpleNamespace(
+            registration_ref="ER-EVENT-919-A",
+            event_id=1,
+            created_at=None,
+        ),
+    ]
+
+    class Query:
+        def __init__(self):
+            self.criteria = []
+            self.offset_value = None
+            self.limit_value = None
+
+        def filter(self, *criteria):
+            self.criteria.extend(criteria)
+            return self
+
+        def count(self):
+            return 7
+
+        def order_by(self, *criteria):
+            return self
+
+        def offset(self, value):
+            self.offset_value = value
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        def all(self):
+            return rows
+
+    query = Query()
+    monkeypatch.setattr(EventRegistration, "query", query)
+    monkeypatch.setattr(
+        NativeEventService,
+        "_serialize_registration",
+        classmethod(lambda cls, row, owner_id: {"registration_reference": row.registration_ref}),
+    )
+
+    result = NativeEventService.list_registrations(user, limit=2, offset=4)
+
+    assert result["total"] == 7
+    assert result["limit"] == 2
+    assert result["offset"] == 4
+    assert result["has_more"] is True
+    assert result["items"] == [{"registration_reference": "ER-EVENT-919-A"}]
+    assert len(query.criteria) == 1
