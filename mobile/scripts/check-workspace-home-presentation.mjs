@@ -83,8 +83,13 @@ const checks = [
       home.includes("onOpen: () => openRide(item)") &&
       home.includes("onPress={nextUpPlan.onOpen}") &&
       home.includes("No plans yet") &&
-      home.includes("onPress={openExplore}"),
-    "The cross-domain next-up scene prioritizes upcoming non-wallet plans, shows the next ride distinctly, opens the owning details route, and keeps the no-plan state."
+      home.includes("onPress={openExplore}") &&
+      home.includes("const snippets = showAllActivity ? filteredPlans : filteredPlans.slice(0, 5);") &&
+      home.includes("filteredPlans.length > 5 ?") &&
+      home.includes("setShowAllActivity((current) => !current)") &&
+      home.includes('showAllActivity ? "Show less" : "See all"') &&
+      !home.includes('router.push("/(tabs)/activity"'),
+    "The cross-domain Next Up scene prioritizes upcoming non-wallet plans; the Activity list can expand all loaded items in place, hides the expand action when five or fewer items exist, and keeps the no-plan state."
   ],
   [
     shell.includes('{ label: "Public Profile"') &&
@@ -100,7 +105,6 @@ const checks = [
       journey.includes('"No plans yet"') &&
       journey.includes('"Plan a trip"') &&
       journey.includes('"Your Activity"') &&
-      journey.includes('"See all"') &&
       /wait_for_text\(\s*"Your next ride"/.test(journey) &&
       journey.includes('"Pamoja Workspace"') &&
       journey.includes('"Become a Partner"') &&
