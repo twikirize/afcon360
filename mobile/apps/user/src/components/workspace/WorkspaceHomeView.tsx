@@ -1361,7 +1361,6 @@ export function WorkspaceHomeView() {
       <View style={styles.sectionBlock}>
         <HomeSectionHeader
           title="Explore & Discover"
-          subtitle="Trending Adventures"
           actionLabel="Explore all"
           onActionPress={openExplore}
           titleFontFamily={fontsLoaded ? "DMSans" : undefined}
