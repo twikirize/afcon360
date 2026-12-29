@@ -1880,9 +1880,28 @@ def main() -> None:
         save_screen("02-workspace-home-no-ride")
         mark_stage("workspace_home_no_ride")
 
+        # Wait for the authenticated bell's live unread count. Its accessible
+        # label intentionally changes from "Open notifications" to
+        # "Notifications, N unread" when the badge is populated.
+        bell_text = ""
+        bell_match = None
+        bell_deadline = time.monotonic() + 20
+        while time.monotonic() < bell_deadline:
+            bell_text = visible_text()
+            bell_match = re.search(r"Notifications,\s+(\d+)\s+unread", bell_text)
+            if bell_match:
+                break
+            time.sleep(0.5)
+        if bell_match is None or int(bell_match.group(1)) < 2:
+            raise AssertionError(
+                "The authenticated Home bell must expose at least the two seeded "
+                f"unread notifications. Visible hierarchy: {bell_text[:4000]}"
+            )
+        # Open the exact accessible bell label after confirming its unread count.
+        tap_text(bell_match.group(0), timeout=20)
+
         # Exercise the shared notification inbox with seeded disposable User rows:
-        # bell badge, module filtering, opening/marking one read, and mark-all-read.
-        tap_text("Open notifications", timeout=20)
+        # module filtering, opening/marking one read, and mark-all-read.
         inbox_text = wait_for_text(
             "Notifications",
             "Native E2E Transport update",
