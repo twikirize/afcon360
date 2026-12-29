@@ -654,6 +654,9 @@ class NotificationService:
                                 'success': True,
                                 'external_id': result.get('external_id'),
                                 'response_code': result.get('response_code'),
+                                'provider_status': result.get('provider_status'),
+                                'accepted_count': result.get('accepted_count'),
+                                'failed_count': result.get('failed_count'),
                             })
                             cls._log_delivery(notification.id, try_channel, 'success', result)
                             successful_channels.add(try_channel)
@@ -700,7 +703,21 @@ class NotificationService:
                 notification.status = NotificationStatus.READ
                 notification.last_attempt_at = datetime.now(timezone.utc)
             elif all_success:
-                notification.mark_delivered()
+                successful_results = [result for result in results if result.get("success")]
+                push_accepted_only = (
+                    bool(successful_results)
+                    and all(
+                        result.get("channel") == NotificationChannel.PUSH.value
+                        and result.get("provider_status") == "accepted"
+                        for result in successful_results
+                    )
+                    and not any(result.get("channel") == NotificationChannel.IN_APP.value for result in results)
+                )
+                if push_accepted_only:
+                    # FCM accepted the message; handset delivery/display is not proven.
+                    notification.mark_sent()
+                else:
+                    notification.mark_delivered()
             elif NotificationChannel.IN_APP in channels:
                 notification.mark_sent()
             else:
@@ -1294,13 +1311,17 @@ class NotificationService:
 
     @staticmethod
     def _send_push(notification: Notification):
-        """Send push notification via FCM."""
-        user = db.session.get(User, notification.user_id) if notification.user_id else None
-        if not user:
-            logger.warning(f"No user found for push notification {notification.id}")
+        """Send push notification via the shared FCM HTTP v1 path."""
+        if not notification.user_id:
+            logger.warning("No User recipient for push notification %s", notification.id)
+            notification.mark_failed("fcm_user_recipient_required")
             return
-        logger.info(f"Push to user_id={notification.user_id}: {notification.subject}")
-        notification.mark_sent()
+        from app.notifications.channel_handlers.push import PushHandler
+        result = PushHandler().deliver(notification, {"user_id": notification.user_id})
+        if result.get("success"):
+            notification.mark_sent()
+        else:
+            notification.mark_failed(str(result.get("error_code") or "fcm_delivery_failed"))
 
 
 # ============================================================================
