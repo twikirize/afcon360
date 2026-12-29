@@ -256,6 +256,8 @@ def test_native_fare_authorization_post_is_payer_scoped_and_uses_wallet_service(
 def test_native_fare_authorization_endpoints_hide_invoices_from_other_payers(
     client, monkeypatch
 ):
+    import pytest
+
     from app.auth import mobile_api
     from app.wallet.services.marketplace_invoice_service import (
         MarketplaceInvoiceError,
