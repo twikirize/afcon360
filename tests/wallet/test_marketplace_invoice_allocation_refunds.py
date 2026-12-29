@@ -1467,3 +1467,64 @@ def test_external_pending_attempt_does_not_require_terminal_verification(
     assert calls == []
     assert invoice.status == "due"
 
+
+def test_fare_authorization_cannot_be_replaced_while_payment_attempt_is_unresolved(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceInvoiceAuthorization,
+        MarketplacePaymentAttempt,
+    )
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+        active = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-unresolved-original-" + uuid.uuid4().hex,
+            transaction_pin="4826",
+        )
+        attempt = MarketplacePaymentAttempt(
+            invoice_id=invoice.id,
+            attempt_number=1,
+            amount=Decimal("100.00"),
+            currency="UGX",
+            payment_method="wallet",
+            status="pending",
+            idempotency_key="fare-auth-unresolved-attempt-" + uuid.uuid4().hex,
+            attempt_metadata={},
+        )
+        db.session.add(attempt)
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.authorize_fare_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer.id,
+                maximum_amount="160.00",
+                currency="UGX",
+                idempotency_key="fare-auth-unresolved-replacement-" + uuid.uuid4().hex,
+                transaction_pin="4826",
+            )
+        assert exc.value.code == "payment_attempt_in_progress"
+
+        db.session.refresh(active)
+        assert active.status == "active"
+        assert active.max_amount == Decimal("140.00")
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id, status="active"
+        ).count() == 1
+        persisted_attempt = db.session.get(MarketplacePaymentAttempt, attempt.id)
+        assert persisted_attempt.status == "pending"
+
