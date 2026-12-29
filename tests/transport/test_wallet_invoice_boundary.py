@@ -1057,6 +1057,90 @@ def test_wallet_cash_receipt_rejects_missing_rider_fare_authorization(app, test_
         assert invoice.transaction_id is None
 
 
+def test_authorized_wallet_ride_can_start_without_collecting_funds(app):
+    from tests.test_geo_rider_tracking import (
+        _seed_booking,
+        _seed_driver,
+        _seed_owner,
+    )
+    from app.identity.models.user import User
+    from app.transport.models import Booking, BookingStatus, Currency, DriverProfile
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceInvoiceAuthorization,
+        MarketplacePaymentAttempt,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.transport.api.driver_routes import _execute_driver_trip_action
+
+    rider_id = _seed_owner(app, "fare_auth_start_allowed")
+    driver_profile_id, _driver_code = _seed_driver(app, prefix="FARESTART")
+    _booking_id, booking_reference = _seed_booking(
+        app, rider_id, BookingStatus.ASSIGNED, driver_profile_id
+    )
+
+    with app.app_context():
+        _configure_wallet_methods()
+        booking = Booking.query.filter_by(
+            booking_reference=booking_reference,
+            is_deleted=False,
+        ).one()
+        booking.status = BookingStatus.PICKUP_ARRIVED
+        booking.payment_method = "wallet"
+        booking.currency = Currency.USD
+        invoice = _create_invoice(
+            rider_id,
+            method="wallet",
+            amount="25.00",
+            reference=booking_reference,
+        )
+        booking.booking_metadata = {
+            "wallet_invoice_id": str(invoice.id),
+            "payment_timing": "pay_on_completion",
+        }
+        payer = db.session.get(User, rider_id)
+        payer.set_transaction_pin("4826", session=db.session)
+        db.session.commit()
+
+        authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=rider_id,
+            maximum_amount="30.00",
+            currency="USD",
+            idempotency_key="authorized-start:" + str(invoice.id),
+            transaction_pin="4826",
+        )
+        profile = db.session.get(DriverProfile, driver_profile_id)
+
+        result, status = _execute_driver_trip_action(
+            booking,
+            profile=profile,
+            action="start",
+            actor=None,
+        )
+
+        assert status == 200, result
+        assert result["success"] is True
+        assert result["data"]["status"] == BookingStatus.IN_PROGRESS.value
+
+        db.session.expire_all()
+        persisted_booking = db.session.get(Booking, _booking_id)
+        persisted_invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
+        persisted_authorization = db.session.get(
+            MarketplaceInvoiceAuthorization, authorization.id
+        )
+        assert persisted_booking.status == BookingStatus.IN_PROGRESS.value
+        assert persisted_invoice.status == "pending"
+        assert persisted_invoice.transaction_id is None
+        assert persisted_authorization.status == "active"
+        assert persisted_authorization.consumed_at is None
+        assert MarketplacePaymentAttempt.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 0
+        assert TransactionModel.query.filter_by(
+            client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+        ).one_or_none() is None
+
+
 def test_driver_start_is_rejected_until_wallet_has_bounded_fare_authorization(
     app, test_user
 ):
