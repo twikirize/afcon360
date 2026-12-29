@@ -1366,10 +1366,7 @@ export function WorkspaceHomeView() {
           actionFontFamily={fontsLoaded ? "DMSans" : undefined}
           style={styles.sectionHeader}
         />
-        <AdventureFeed
-          variant="rail"
-          fontFamily={fontsLoaded ? "DMSans" : undefined}
-        />
+        <AdventureFeed fontFamily={fontsLoaded ? "DMSans" : undefined} />
       </View>
     </ScrollView>
   );
