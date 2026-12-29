@@ -1042,3 +1042,55 @@ def test_driver_start_is_rejected_until_wallet_has_bounded_fare_authorization(
         assert persisted.status == "pending"
         assert persisted.transaction_id is None
 
+
+def test_assigned_rider_page_refreshes_current_wallet_fare_authorization(
+    app, client
+):
+    from tests.test_geo_rider_tracking import (
+        _rider_client,
+        _seed_booking,
+        _seed_driver,
+        _seed_owner,
+    )
+    from app.extensions import db
+    from app.transport.models import Booking, BookingStatus
+
+    rider_id = _seed_owner(app, "fare_auth_assigned_page")
+    driver_profile_id, _driver_code = _seed_driver(app, prefix="FAREPAGE")
+    _booking_id, booking_reference = _seed_booking(
+        app, rider_id, BookingStatus.ASSIGNED, driver_profile_id
+    )
+
+    with app.app_context():
+        _configure_wallet_methods()
+        invoice = _create_invoice(
+            rider_id,
+            method="wallet",
+            amount="10.00",
+            reference=booking_reference,
+        )
+        booking = Booking.query.filter_by(
+            booking_reference=booking_reference,
+            is_deleted=False,
+        ).one()
+        booking.payment_method = "wallet"
+        booking.booking_metadata = {
+            "wallet_invoice_id": str(invoice.id),
+            "payment_timing": "pay_on_completion",
+        }
+        db.session.commit()
+
+    _rider_client(app, client, rider_id)
+    response = client.get(f"/transport/rides/{booking_reference}")
+    assert response.status_code == 200, response.get_data(as_text=True)
+    html = response.get_data(as_text=True)
+
+    assert 'id="bookingFareAuthorization"' in html
+    assert f"/api/wallet/marketplace/invoices/{invoice.id}/fare-authorization" in html
+    assert f"/api/wallet/marketplace/invoices/{invoice.id}/authorize-fare" in html
+    # Prove the assigned page re-reads Wallet's authoritative state, rather
+    # than relying on the state captured when the HTML was rendered.
+    assert "fetch(panel.getAttribute('data-status-url')" in html
+    assert "data.authorized === true" in html
+    assert "Your previous Wallet fare authorization has expired" in html
+
