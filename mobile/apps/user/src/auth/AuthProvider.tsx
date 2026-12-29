@@ -1,7 +1,7 @@
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 import { MobileAuthError, MobileIdentity } from "@afcon360/mobile-core";
-import { authClient, changeApiServerBaseUrl, getSelectedApiBaseUrl } from "../services/api";
+import { authClient, changeApiServerBaseUrl, clearRegisteredPushToken, getSelectedApiBaseUrl } from "../services/api";
 import { clearAllOfflineData, clearOfflineAccount, readOfflineIdentity, saveOfflineIdentity } from "../offline/storage";
 
 type ApiServerChangeResult = {
@@ -226,6 +226,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const accountId = user?.public_id;
       setRestoreError(null);
       try { await authClient.logout(); } finally {
+        await clearRegisteredPushToken().catch(() => undefined);
         if (accountId) {
           try {
             await clearOfflineAccount(accountId, await getSelectedApiBaseUrl());
@@ -248,6 +249,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async deleteAccount(password, confirmation, mfaCode) {
       setRestoreError(null);
       await authClient.deleteAccount(password, confirmation, mfaCode);
+      await clearRegisteredPushToken().catch(() => undefined);
       await clearAllOfflineData().catch(() => undefined);
       authClient.setOfflineReadOnly(false);
       setUser(null);
