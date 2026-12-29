@@ -634,3 +634,107 @@ def test_native_deposit_fails_fast_without_shared_redis_before_provider_call(
 
     assert response.status_code == 503
     assert response.get_json()["code"] == "deposit_service_unavailable"
+
+
+
+def test_native_wallet_transaction_receipt_is_scoped_to_sender_or_recipient(
+    client, monkeypatch
+):
+    from datetime import datetime, timezone
+    from uuid import UUID
+    from app.wallet.models.transaction import TransactionModel
+
+    user = SimpleNamespace(id=751, public_id="native-wallet-user-751")
+    _authenticated_mobile_user(monkeypatch, user)
+    transaction_id = UUID("f1136d5f-a95b-4e3f-a38c-27e74b8c2701")
+    row = SimpleNamespace(
+        id=transaction_id,
+        user_id=750,
+        recipient_user_id=user.id,
+        tx_type="transfer",
+        status="completed",
+        amount="12500.000000",
+        currency="UGX",
+        payment_method="wallet",
+        payment_provider=None,
+        fee_amount=None,
+        fee_currency=None,
+        created_at=datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc),
+        completed_at=datetime(2026, 12, 29, 10, 1, tzinfo=timezone.utc),
+        failed_at=None,
+        tx_metadata={"description": "Transfer received", "provider_payload": {"secret": "never return"}},
+    )
+
+    class Query:
+        def __init__(self, result):
+            self.result = result
+            self.criteria = None
+
+        def filter(self, *criteria):
+            self.criteria = criteria
+            return self
+
+        def first(self):
+            return self.result
+
+    query = Query(row)
+    monkeypatch.setattr(TransactionModel, "query", query)
+    response = client.get(
+        f"/api/mobile/v1/wallet/transactions/{transaction_id}",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()["data"]
+    assert data["reference"] == str(transaction_id)
+    assert data["direction"] == "received"
+    assert data["description"] == "Transfer received"
+    assert data["amount"] == "12500.000000"
+    assert data["currency"] == "UGX"
+    assert data["status"] == "completed"
+    assert "provider_payload" not in data
+    assert len(query.criteria) == 2
+    assert "no-store" in response.headers["Cache-Control"]
+    assert "authorization" in {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
+
+
+def test_native_wallet_transaction_receipt_hides_transactions_not_owned_by_user(
+    client, monkeypatch
+):
+    from app.wallet.models.transaction import TransactionModel
+
+    user = SimpleNamespace(id=752, public_id="native-wallet-user-752")
+    _authenticated_mobile_user(monkeypatch, user)
+
+    class Query:
+        def filter(self, *criteria):
+            self.criteria = criteria
+            return self
+
+        def first(self):
+            return None
+
+    monkeypatch.setattr(TransactionModel, "query", Query())
+    response = client.get(
+        "/api/mobile/v1/wallet/transactions/f1136d5f-a95b-4e3f-a38c-27e74b8c2701",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 404
+    assert response.get_json()["code"] == "transaction_not_found"
+
+
+def test_native_wallet_transaction_receipt_rejects_non_uuid_reference(client, monkeypatch):
+    user = SimpleNamespace(id=753, public_id="native-wallet-user-753")
+    _authenticated_mobile_user(monkeypatch, user)
+
+    response = client.get(
+        "/api/mobile/v1/wallet/transactions/not-a-uuid",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 404
+    assert response.get_json()["code"] == "transaction_not_found"
