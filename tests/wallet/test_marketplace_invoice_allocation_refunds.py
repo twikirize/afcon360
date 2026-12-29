@@ -562,6 +562,14 @@ def test_cancel_unpaid_marketplace_invoice_refuses_succeeded_unreconciled_attemp
     assert query_calls["count"] == 2
 
 
+def _fare_authorization_user_id(user):
+    """Read the persistent identity even when a shared fixture is detached."""
+    from sqlalchemy import inspect as sa_inspect
+
+    identity = sa_inspect(user).identity
+    return int(identity[0]) if identity else int(user.id)
+
+
 def _new_fare_authorization_invoice(user_id, payment_method):
     from app.extensions import db
 
@@ -597,7 +605,7 @@ def test_fare_authorization_verifies_real_transaction_pin_and_is_idempotent(
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
     with app.app_context():
-        payer = db.session.get(User, int(test_user.id))
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
         payer.set_transaction_pin("4826", session=db.session)
         invoice = _new_fare_authorization_invoice(payer.id, "wallet")
         db.session.commit()
@@ -653,7 +661,7 @@ def test_invalid_fare_authorization_pin_persists_lockout_counter_without_consent
     )
 
     with app.app_context():
-        payer = db.session.get(User, int(test_user.id))
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
         payer.set_transaction_pin("4826", session=db.session)
         invoice = _new_fare_authorization_invoice(payer.id, "wallet")
         db.session.commit()
@@ -687,13 +695,13 @@ def test_cash_fare_authorization_requires_explicit_consent_and_no_pin(
     )
 
     with app.app_context():
-        invoice = _new_fare_authorization_invoice(test_user.id, "cash")
+        invoice = _new_fare_authorization_invoice(_fare_authorization_user_id(test_user), "cash")
         db.session.commit()
 
         with pytest.raises(MarketplaceInvoiceError) as exc:
             MarketplaceInvoiceService.authorize_fare_amount(
                 invoice_id=invoice.id,
-                payer_user_id=test_user.id,
+                payer_user_id=_fare_authorization_user_id(test_user),
                 maximum_amount="120.00",
                 currency="UGX",
                 idempotency_key="fare-auth-cash-no-consent-001",
@@ -703,7 +711,7 @@ def test_cash_fare_authorization_requires_explicit_consent_and_no_pin(
 
         auth = MarketplaceInvoiceService.authorize_fare_amount(
             invoice_id=invoice.id,
-            payer_user_id=test_user.id,
+            payer_user_id=_fare_authorization_user_id(test_user),
             maximum_amount="120.00",
             currency="UGX",
             idempotency_key="fare-auth-cash-consented-001",
@@ -731,7 +739,7 @@ def test_fare_revision_cannot_exceed_authorized_ceiling_but_allows_downward_corr
     )
 
     with app.app_context():
-        payer = db.session.get(User, int(test_user.id))
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
         payer.set_transaction_pin("4826", session=db.session)
         invoice = _new_fare_authorization_invoice(payer.id, "wallet")
         db.session.commit()
@@ -794,7 +802,7 @@ def test_marketplace_invoice_original_quoted_amount_is_database_immutable(
     from app.extensions import db
 
     with app.app_context():
-        invoice = _new_fare_authorization_invoice(test_user.id, "wallet")
+        invoice = _new_fare_authorization_invoice(_fare_authorization_user_id(test_user), "wallet")
         db.session.commit()
         invoice_id = invoice.id
 
@@ -831,7 +839,7 @@ def test_marketplace_invoice_fare_revisions_are_database_append_only(
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
     with app.app_context():
-        payer = db.session.get(User, int(test_user.id))
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
         payer.set_transaction_pin("4826", session=db.session)
         invoice = _new_fare_authorization_invoice(payer.id, "wallet")
         db.session.commit()
