@@ -1913,6 +1913,9 @@ def create_app(config_object=None) -> Flask:
     # 2. Register API Blueprints
     from app.media.routes import media_bp
     from app.auth.mobile_api import mobile_api_bp
+    # Register the cross-domain native Dashboard endpoints on the same
+    # bearer-only mobile blueprint; domain APIs remain their source of truth.
+    from app.auth import mobile_dashboard_api  # noqa: F401
     api_blueprints = [wallet_api_bp, fx_api_bp, webhooks_bp, admin_api_bp, media_bp, mobile_api_bp]
     for bp in api_blueprints:
         app.register_blueprint(bp)
