@@ -135,6 +135,40 @@ const checks = [
     "The full workspace visual audit runs once on the primary API 36 emulator, not on every Android compatibility emulator."
   ],
   [
+    (() => {
+      const start = workflow.indexOf("  user-authenticated-journey:");
+      const end = workflow.indexOf("  user-android-version-compatibility:", start);
+      const job = start >= 0 && end > start ? workflow.slice(start, end) : "";
+      return job.includes("ref: main") &&
+        job.includes("path: backend-under-test") &&
+        !job.includes("ref: ${{ github.sha }}");
+    })(),
+    "The authenticated Android journey checks out canonical backend main, not the older Native User PR merge snapshot."
+  ],
+  [
+    backendFixture.includes("Native E2E Transport update") &&
+      backendFixture.includes("Native E2E Events update") &&
+      backendFixture.includes("/api/mobile/v1/notifications?limit=30&offset=0") &&
+      backendFixture.includes("module=transport&unread_only=true") &&
+      backendFixture.includes("/api/mobile/v1/notifications/read-all") &&
+      backendFixture.includes("User notification mark-one-read") &&
+      backendFixture.includes("User notification mark-all-read") &&
+      backendFixture.includes("User notification unread inbox is empty after mark-all-read"),
+    "The disposable backend fixture seeds cross-module inbox records and pre-build tests verify list, module/unread filters, single read, mark-all-read, and the empty unread result."
+  ],
+  [
+    journey.includes('tap_text("Open notifications"') &&
+      journey.includes('label="authenticated shared notification inbox"') &&
+      journey.includes('label="Transport-only notification filter"') &&
+      journey.includes('tap_text("Close notification")') &&
+      journey.includes('tap_text("Unread · 1")') &&
+      journey.includes('label="single notification marked read"') &&
+      journey.includes('tap_text("Mark all read")') &&
+      journey.includes('label="all notifications marked read"') &&
+      journey.includes('label="read notifications remain available in All"'),
+    "The primary authenticated Android journey opens the notification bell, verifies module filtering and single-read state, marks all read, and confirms read history remains visible."
+  ],
+  [
     backendFixture.includes('database_name != "afcon360_mobile_e2e_test"') &&
       backendFixture.includes('pickup_mode="scheduled"') &&
       backendFixture.includes('status=BookingStatus.CONFIRMED.value') &&
