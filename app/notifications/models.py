@@ -554,6 +554,60 @@ class NotificationDelivery(BaseModel):
         return DeliveryStatus(value).value
 
 
+class NotificationPushDevice(BaseModel):
+    """
+    Encrypted native-device registration for the User app's Android FCM channel.
+
+    Raw FCM registration tokens are never returned by an API or stored in
+    plaintext. token_hash is the stable lookup/deduplication key; token_encrypted
+    is decrypted only in the server-side FCM sender.
+    """
+
+    __tablename__ = "notification_push_devices"
+    __table_args__ = (
+        Index("uq_notification_push_devices_token_hash", "token_hash", unique=True),
+        Index(
+            "idx_notification_push_devices_user_provider_active",
+            "user_id",
+            "provider",
+            "is_active",
+        ),
+        Index(
+            "idx_notification_push_devices_installation",
+            "user_id",
+            "device_id",
+            "is_active",
+        ),
+        CheckConstraint("platform IN ('android')", name="ck_notification_push_devices_platform"),
+        CheckConstraint("provider IN ('fcm')", name="ck_notification_push_devices_provider"),
+    )
+
+    user_id = Column(
+        BigInteger,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # Opaque SecureStore installation ID, matching the native mobile auth session.
+    device_id = Column(String(128), nullable=False)
+    platform = Column(String(16), nullable=False, default="android", server_default="android")
+    provider = Column(String(16), nullable=False, default="fcm", server_default="fcm")
+    token_hash = Column(String(64), nullable=False)
+    token_encrypted = Column(Text, nullable=False)
+    device_name = Column(String(100), nullable=True)
+    app_version = Column(String(32), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true", index=True)
+    last_registered_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    last_seen_at = Column(DateTime(timezone=True), nullable=True)
+    disabled_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id], lazy="noload")
+
+    def deactivate(self):
+        self.is_active = False
+        self.disabled_at = datetime.now(timezone.utc)
+
+
 class CommunicationSettings(BaseModel):
     """
     Per-channel communication provider settings (SMTP, SendGrid, Twilio, FCM, etc.).
