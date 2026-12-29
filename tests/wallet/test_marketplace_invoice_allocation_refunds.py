@@ -1177,3 +1177,109 @@ def test_invoice_amount_guard_cannot_reuse_a_historical_matching_revision(
         persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
         assert persisted.amount == Decimal("100.00")
 
+
+def test_fare_authorization_rejects_currency_mismatch_without_creating_consent(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer_id = _fare_authorization_user_id(test_user)
+        invoice = _new_fare_authorization_invoice(payer_id, "wallet")
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.authorize_fare_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer_id,
+                maximum_amount="140.00",
+                currency="USD",
+                idempotency_key="fare-auth-currency-mismatch-" + uuid.uuid4().hex,
+                transaction_pin="4826",
+            )
+        assert exc.value.code == "currency_mismatch"
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 0
+
+
+def test_fare_authorization_gate_rejects_wrong_selected_payment_method(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+        MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-method-match-" + uuid.uuid4().hex,
+            transaction_pin="4826",
+        )
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.require_fare_authorization(
+                invoice_id=invoice.id,
+                payer_user_id=payer.id,
+                amount="100.00",
+                required_method="explicit_consent",
+            )
+        assert exc.value.code == "authorization_method_mismatch"
+
+
+def test_fare_authorization_idempotency_key_cannot_be_reused_with_changed_terms(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+        key = "fare-auth-changed-terms-" + uuid.uuid4().hex
+
+        original = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key=key,
+            transaction_pin="4826",
+        )
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.authorize_fare_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer.id,
+                maximum_amount="145.00",
+                currency="UGX",
+                idempotency_key=key,
+            )
+        assert exc.value.code == "authorization_idempotency_conflict"
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+        persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert persisted.amount == Decimal("100.00")
+        assert original.status == "active"
+
