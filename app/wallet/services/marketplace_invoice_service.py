@@ -1874,6 +1874,15 @@ class MarketplaceInvoiceService:
                 "Cash can be confirmed only after Wallet records the completed trip as due.",
             )
 
+        # Keep the authorization invariant inside Wallet itself. The driver
+        # start gate is an earlier UX/safety control, not a substitute for
+        # re-validating rider consent at the final cash-receipt boundary.
+        cls._require_active_fare_authorization(
+            invoice,
+            invoice.amount,
+            required_method="explicit_consent",
+        )
+
         now = datetime.now(timezone.utc)
         invoice.status = "cash_received"
         cls._consume_active_fare_authorization(invoice.id)
