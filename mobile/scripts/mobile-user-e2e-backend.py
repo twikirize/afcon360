@@ -898,6 +898,9 @@ def prebuild_checks(app) -> None:
     inbox_modules = {item.get("module") for item in inbox_items if isinstance(item, dict)}
     unread_by_module = inbox_data.get("unread_by_module")
     unread_by_module = unread_by_module if isinstance(unread_by_module, dict) else {}
+    initial_unread_count = int(inbox_data.get("unread_count") or 0)
+    initial_transport_unread = int(unread_by_module.get("transport") or 0)
+    initial_events_unread = int(unread_by_module.get("events") or 0)
     evidence["api_statuses"]["User notification inbox"] = inbox_response.status_code
     check(
         "User notification inbox and module unread counts",
@@ -951,9 +954,9 @@ def prebuild_checks(app) -> None:
         single_read_counts = single_read_counts if isinstance(single_read_counts, dict) else {}
         single_read_ok = (
             single_read_response.status_code == 200
-            and single_read_data.get("unread_count") == 1
-            and single_read_counts.get("transport", 0) == 0
-            and single_read_counts.get("events", 0) == 1
+            and single_read_data.get("unread_count") == initial_unread_count - 1
+            and single_read_counts.get("transport", 0) == initial_transport_unread - 1
+            and single_read_counts.get("events", 0) == initial_events_unread
         )
         evidence["api_statuses"]["User notification mark-one-read"] = single_read_response.status_code
         check(
@@ -976,7 +979,7 @@ def prebuild_checks(app) -> None:
     check(
         "User notification mark-all-read",
         read_all_response.status_code == 200
-        and read_all_data.get("marked") == 1
+        and read_all_data.get("marked") == initial_unread_count - 1
         and read_all_data.get("unread_count") == 0,
         f"HTTP {read_all_response.status_code}; marked={read_all_data.get('marked')}; unread={read_all_data.get('unread_count')}",
     )
