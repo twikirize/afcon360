@@ -448,12 +448,16 @@
           Current Wallet invoice: <strong>{{ fare_authorization_context.currency }} {{ '%.2f'|format(fare_authorization_context.current_amount|float) }}</strong>.
           You decide the maximum total fare. Wallet does not reserve or collect funds at this step.
         </p>
-        {% if fare_authorization_context.authorized %}
-        <p class="fare-auth-state ok" id="bookingFareAuthorizationStatus">
+        <p class="fare-auth-state{% if fare_authorization_context.authorized %} ok{% endif %}"
+           id="bookingFareAuthorizationStatus" role="status" aria-live="polite">
+          {% if fare_authorization_context.authorized %}
           Your maximum of {{ fare_authorization_context.maximum_amount }} {{ fare_authorization_context.currency }} is authorized. Any fare above it requires renewed consent.
+          {% else %}
+          Wallet authorization must be active before the driver can start this deferred-payment trip.
+          {% endif %}
         </p>
-        {% else %}
-        <form id="bookingFareAuthorizationForm" novalidate>
+        <form id="bookingFareAuthorizationForm" novalidate
+              {% if fare_authorization_context.authorized %}hidden{% endif %}>
           <label for="bookingFareMaximum">Maximum fare you authorize ({{ fare_authorization_context.currency }})</label>
           <input type="number" id="bookingFareMaximum" min="{{ fare_authorization_context.current_amount }}"
                  step="0.01" inputmode="decimal" required value="{{ fare_authorization_context.current_amount }}">
@@ -472,11 +476,7 @@
           <button type="submit" class="btn btn-primary" id="bookingFareSubmit">
             Authorize maximum fare
           </button>
-          <p class="fare-auth-state" id="bookingFareAuthorizationStatus" role="status" aria-live="polite">
-            This approval is required before the driver can start a deferred-payment trip.
-          </p>
         </form>
-        {% endif %}
       </section>
       {% endif %}
     </div>
@@ -1094,9 +1094,55 @@ window.AFCONTrackDriver(
   'use strict';
   var panel = document.getElementById('bookingFareAuthorization');
   var form = document.getElementById('bookingFareAuthorizationForm');
-  if (!panel || !form) return;
+  if (!panel) return;
   var status = document.getElementById('bookingFareAuthorizationStatus');
   var submit = document.getElementById('bookingFareSubmit');
+
+  function showAuthorized(data) {
+    if (form) form.hidden = true;
+    var authorization = data.authorization || {};
+    status.className = 'fare-auth-state ok';
+    status.textContent =
+      'Your maximum of ' +
+      String(authorization.maximum_amount || data.maximum_amount || panel.getAttribute('data-current')) +
+      ' ' + String(data.currency || panel.getAttribute('data-currency') || '') +
+      ' is authorized. Any fare above it requires renewed consent.';
+  }
+
+  function showNeedsAuthorization(data) {
+    if (form) form.hidden = false;
+    var authorization = data.authorization || {};
+    var expired = authorization.status === 'expired';
+    status.className = expired ? 'fare-auth-state error' : 'fare-auth-state';
+    status.textContent = expired
+      ? 'Your previous Wallet fare authorization has expired. Authorize a new maximum before the driver starts.'
+      : 'Wallet has no active fare authorization. Authorize a maximum before the driver starts.';
+  }
+
+  // The assigned-ride page may remain open for a long time. Re-read Wallet
+  // at page load instead of trusting only the server-rendered state.
+  fetch(panel.getAttribute('data-status-url'), {
+    credentials: 'same-origin',
+    headers: {'Accept': 'application/json'}
+  }).then(function (response) {
+    return response.json().then(function (body) {
+      if (!response.ok || !body || !body.success || !body.data) {
+        throw new Error(body && body.message || 'Wallet authorization status is unavailable.');
+      }
+      return body.data;
+    });
+  }).then(function (data) {
+    if (data.authorized === true) showAuthorized(data);
+    else showNeedsAuthorization(data);
+  }).catch(function (error) {
+    if (form) form.hidden = false;
+    status.className = 'fare-auth-state error';
+    status.textContent = error && error.message
+      ? error.message + ' You may retry authorization, but the driver must not start until Wallet confirms it.'
+      : 'Wallet authorization status is unavailable. The driver must not start until Wallet confirms it.';
+  });
+
+  if (!form) return;
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     if (submit && submit.disabled) return;
