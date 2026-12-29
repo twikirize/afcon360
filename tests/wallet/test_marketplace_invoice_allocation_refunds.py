@@ -560,3 +560,230 @@ def test_cancel_unpaid_marketplace_invoice_refuses_succeeded_unreconciled_attemp
     assert exc.value.code == "invoice_funds_already_collected"
     assert invoice.status == "pending"
     assert query_calls["count"] == 2
+
+
+def _new_fare_authorization_invoice(user_id, payment_method):
+    from app.extensions import db
+
+    suffix = uuid.uuid4().hex
+    invoice = MarketplaceInvoice(
+        id=uuid.uuid4(),
+        idempotency_key=f"fare-auth-invoice-{suffix}",
+        service_code="transport",
+        service_reference=f"fare-auth-{suffix}",
+        payer_user_id=int(user_id),
+        quoted_amount=Decimal("100.00"),
+        amount=Decimal("100.00"),
+        currency="UGX",
+        payment_method=payment_method,
+        settlement_timing="pay_on_completion",
+        status="pending",
+        invoice_metadata={},
+    )
+    db.session.add(invoice)
+    db.session.flush()
+    return invoice
+
+
+def test_fare_authorization_verifies_real_transaction_pin_and_is_idempotent(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceInvoiceAuthorization,
+        MarketplacePaymentAttempt,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    with app.app_context():
+        payer = db.session.get(User, int(test_user.id))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        auth = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-pin-valid-001",
+            transaction_pin="4826",
+            authorization_metadata={"source": "fare_authorization_test"},
+        )
+        db.session.refresh(invoice)
+
+        assert auth.authorization_method == "transaction_pin"
+        assert auth.status == "active"
+        assert auth.max_amount == Decimal("140.00")
+        assert auth.currency == "UGX"
+        assert auth.expires_at > auth.authorized_at
+        assert "transaction_pin" not in auth.authorization_metadata
+        assert "4826" not in str(auth.authorization_metadata)
+        # Consent is not a reservation or a collection.
+        assert invoice.status == "pending"
+        assert invoice.transaction_id is None
+        assert MarketplacePaymentAttempt.query.filter_by(invoice_id=invoice.id).count() == 0
+
+        replay = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-pin-valid-001",
+            # A lost HTTP response may be replayed with the same idempotency
+            # key and terms; it must return the original consent, not create
+            # a duplicate or require the PIN to be transmitted again.
+        )
+        assert replay.id == auth.id
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+
+
+def test_invalid_fare_authorization_pin_persists_lockout_counter_without_consent(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer = db.session.get(User, int(test_user.id))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.authorize_fare_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer.id,
+                maximum_amount="120.00",
+                currency="UGX",
+                idempotency_key="fare-auth-pin-invalid-001",
+                transaction_pin="0000",
+            )
+
+        assert exc.value.code == "transaction_pin_invalid"
+        db.session.refresh(payer)
+        assert payer.transaction_pin_failed_attempts == 1
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 0
+
+
+def test_cash_fare_authorization_requires_explicit_consent_and_no_pin(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        invoice = _new_fare_authorization_invoice(test_user.id, "cash")
+        db.session.commit()
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.authorize_fare_amount(
+                invoice_id=invoice.id,
+                payer_user_id=test_user.id,
+                maximum_amount="120.00",
+                currency="UGX",
+                idempotency_key="fare-auth-cash-no-consent-001",
+                consent_confirmed=False,
+            )
+        assert exc.value.code == "rider_consent_required"
+
+        auth = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=test_user.id,
+            maximum_amount="120.00",
+            currency="UGX",
+            idempotency_key="fare-auth-cash-consented-001",
+            consent_confirmed=True,
+        )
+        assert auth.authorization_method == "explicit_consent"
+        assert auth.status == "active"
+        assert auth.max_amount == Decimal("120.00")
+        assert MarketplaceInvoiceAuthorization.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+        assert invoice.status == "pending"
+        assert invoice.transaction_id is None
+
+
+def test_fare_revision_cannot_exceed_authorized_ceiling_but_allows_downward_correction(
+    app, db_session, test_user
+):
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoiceRevision
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    with app.app_context():
+        payer = db.session.get(User, int(test_user.id))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="140.00",
+            currency="UGX",
+            idempotency_key="fare-auth-cap-authorization-001",
+            transaction_pin="4826",
+        )
+        upward = MarketplaceInvoiceService.revise_invoice_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            amount="130.00",
+            currency="UGX",
+            reason_code="fare_variance",
+            idempotency_key="fare-auth-cap-revision-001",
+        )
+        assert upward is not None
+        assert upward.authorization_id is not None
+        db.session.refresh(invoice)
+        assert invoice.amount == Decimal("130.00")
+
+        with pytest.raises(MarketplaceInvoiceError) as exc:
+            MarketplaceInvoiceService.revise_invoice_amount(
+                invoice_id=invoice.id,
+                payer_user_id=payer.id,
+                amount="145.00",
+                currency="UGX",
+                reason_code="fare_variance",
+                idempotency_key="fare-auth-cap-revision-over-limit",
+            )
+        assert exc.value.code == "authorization_limit_exceeded"
+        db.session.refresh(invoice)
+        assert invoice.amount == Decimal("130.00")
+        assert MarketplaceInvoiceRevision.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+
+        downward = MarketplaceInvoiceService.revise_invoice_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            amount="120.00",
+            currency="UGX",
+            reason_code="fare_correction",
+            idempotency_key="fare-auth-cap-revision-downward",
+        )
+        assert downward is not None
+        assert downward.authorization_id is None
+        db.session.refresh(invoice)
+        assert invoice.quoted_amount == Decimal("100.00")
+        assert invoice.amount == Decimal("120.00")
+
