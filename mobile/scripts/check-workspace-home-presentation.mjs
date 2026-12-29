@@ -76,11 +76,20 @@ const checks = [
     "The scene, wallet tile, and Latest list reserve their layout while initial Home data loads."
   ],
   [
-    home.includes("nextRideRoute") &&
-      home.includes('formatTripDateTime(nextRide.pickup_time)') &&
-      home.includes('nextRide ? "View ride" : "Plan a trip"') &&
-      home.includes("onPress={() => nextRide ? openRide(nextRide) : openExplore()}"),
-    "The next-up scene shows the real upcoming ride and opens its ride details, while preserving the no-ride state."
+    home.includes('unifiedPlans.find((plan) => plan.upcoming && plan.domain !== "wallet")') &&
+      home.includes('nextUpPlan.domain === "rides"') &&
+      home.includes('"Your next ride"') &&
+      home.includes('formatTripDateTime(nextUpPlan.dateIso)') &&
+      home.includes("onOpen: () => openRide(item)") &&
+      home.includes("onPress={nextUpPlan.onOpen}") &&
+      home.includes("No plans yet") &&
+      home.includes("onPress={openExplore}") &&
+      home.includes("const snippets = showAllActivity ? filteredPlans : filteredPlans.slice(0, 5);") &&
+      home.includes("filteredPlans.length > 5 ?") &&
+      home.includes("setShowAllActivity((current) => !current)") &&
+      home.includes('showAllActivity ? "Show less" : "See all"') &&
+      !home.includes('router.push("/(tabs)/activity"'),
+    "The cross-domain Next Up scene prioritizes upcoming non-wallet plans; the Activity list can expand all loaded items in place, hides the expand action when five or fewer items exist, and keeps the no-plan state."
   ],
   [
     shell.includes('{ label: "Public Profile"') &&
@@ -92,14 +101,23 @@ const checks = [
   [
     journey.includes('save_screen("02-workspace-home-no-ride")') &&
       journey.includes('save_screen("02c-workspace-home-next-ride")') &&
+      journey.includes('"NEXT UP"') &&
+      journey.includes('"No plans yet"') &&
+      journey.includes('"Plan a trip"') &&
+      journey.includes('"Your Activity"') &&
       /wait_for_text\(\s*"Your next ride"/.test(journey) &&
+      journey.includes('"Pamoja Workspace"') &&
+      journey.includes('"Become a Partner"') &&
+      journey.includes('tap_text_scrolling(\n        "Rides"') &&
+      !journey.includes('"View all trips"') &&
+      !journey.includes('            "Trips",') &&
       journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")') &&
       journey.includes('save_screen("02d-workspace-wide-next-ride")') &&
       journey.includes('run_adb("shell", "wm", "size", "reset")') &&
       journey.includes('("Public Profile", "public-profile")') &&
       journey.includes('("Edit Profile", "edit-profile")') &&
       journey.includes('("Become a Partner", "become-a-partner")'),
-    "The Android emulator journey must capture both ride states, every module tab including long labels, and wide-layout composition."
+    "The Android emulator journey must verify current Next Up and Activity states, navigate to Rides through the workspace drawer, capture both ride states, exercise every module tab including long labels, and verify wide-layout composition."
   ],
   [
     (() => {

@@ -1870,11 +1870,10 @@ def main() -> None:
         # creating the isolated next-ride visual fixture.
         tap_text("Dashboard", last=True, allow_tab_bar=True)
         wait_for_text(
-            "Trips",
-            "Make room for what’s next.",
+            "NEXT UP",
+            "No plans yet",
             "Plan a trip",
-            "Latest rides",
-            "View all trips",
+            "Your Activity",
             timeout=45,
             label="workspace Home without an upcoming ride",
         )
@@ -1977,8 +1976,10 @@ def main() -> None:
                 max_swipes=4,
             )
             wait_for_text(
-                "Trips",
+                "NEXT UP",
                 "Your next ride",
+                "Pamoja E2E Pickup",
+                "Pamoja E2E Destination",
                 timeout=35,
                 label="workspace Home before wide-screen layout check",
             )
@@ -1997,7 +1998,7 @@ def main() -> None:
                 # route, so re-enter the dashboard at the new wide dimensions
                 # before asserting the desktop sidebar/header composition.
                 resized_screen = visible_text()
-                if "Trips" not in resized_screen:
+                if "Your next ride" not in resized_screen:
                     if "Your account." not in resized_screen:
                         tap_text("Account", last=True, allow_tab_bar=True)
                         wait_for_text(
@@ -2008,10 +2009,13 @@ def main() -> None:
                     tap_text("Dashboard", last=True, allow_tab_bar=True)
 
                 wait_for_text(
-                    "Trips",
                     "Your next ride",
+                    "Pamoja E2E Pickup",
+                    "Pamoja E2E Destination",
+                    "Pamoja Workspace",
+                    "Become a Partner",
                     timeout=35,
-                    label="wide-screen workspace header and next-ride scene",
+                    label="wide-screen workspace sidebar and next-ride scene",
                 )
                 save_screen("02d-workspace-wide-next-ride")
                 mark_stage("workspace_wide_layout")
@@ -2040,8 +2044,20 @@ def main() -> None:
 
     mark_stage("dashboard_navigation_started")
     tap_text("Dashboard", last=True, allow_tab_bar=True)
-    wait_for_text("Trips", "Latest rides", "View all trips", timeout=35, label="primary Dashboard workspace")
-    tap_text_scrolling("View all trips")
+    wait_for_text(
+        "NEXT UP",
+        "No plans yet",
+        "Your Activity",
+        timeout=35,
+        label="primary Dashboard workspace",
+    )
+    tap_text("Open workspace navigation")
+    tap_text_scrolling(
+        "Rides",
+        last=True,
+        allow_drawer_navigation=True,
+        max_swipes=4,
+    )
     rides_screen_text = wait_for_text(
         "My Trips",
         "No trips yet",
