@@ -1124,3 +1124,56 @@ def test_expired_fare_authorization_is_persisted_and_cannot_unlock_trip_start(
         assert persisted.status == "pending"
         assert persisted.transaction_id is None
 
+def test_invoice_amount_guard_cannot_reuse_a_historical_matching_revision(
+    app, db_session, test_user
+):
+    from sqlalchemy.exc import IntegrityError
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    with app.app_context():
+        payer = db.session.get(User, _fare_authorization_user_id(test_user))
+        payer.set_transaction_pin("4826", session=db.session)
+        invoice = _new_fare_authorization_invoice(payer.id, "wallet")
+        db.session.commit()
+
+        MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            maximum_amount="150.00",
+            currency="UGX",
+            idempotency_key="fare-auth-historical-replay-auth-" + uuid.uuid4().hex,
+            transaction_pin="4826",
+        )
+        first = MarketplaceInvoiceService.revise_invoice_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            amount="130.00",
+            currency="UGX",
+            reason_code="fare_variance",
+            idempotency_key="fare-auth-historical-replay-up-" + uuid.uuid4().hex,
+        )
+        second = MarketplaceInvoiceService.revise_invoice_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer.id,
+            amount="100.00",
+            currency="UGX",
+            reason_code="fare_correction",
+            idempotency_key="fare-auth-historical-replay-down-" + uuid.uuid4().hex,
+        )
+
+        assert first.db_transaction_id != second.db_transaction_id
+        persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert persisted.amount == Decimal("100.00")
+
+        # The old 100 -> 130 revision exists, but a new transaction cannot
+        # reuse it to make the same unaudited amount change a second time.
+        persisted.amount = Decimal("130.00")
+        with pytest.raises(IntegrityError):
+            db.session.flush()
+        db.session.rollback()
+
+        persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert persisted.amount == Decimal("100.00")
+
