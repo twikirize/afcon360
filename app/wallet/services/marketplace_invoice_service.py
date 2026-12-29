@@ -918,6 +918,20 @@ class MarketplaceInvoiceService:
                 )
             return existing
 
+        # Reject a replacement authorization before asking the rider to
+        # re-enter or process a transaction PIN when a provider collection is
+        # already unresolved. The invoice row lock above serializes this check
+        # with attempt creation, so a second consent cannot race a live charge.
+        unresolved_attempt = MarketplacePaymentAttempt.query.filter(
+            MarketplacePaymentAttempt.invoice_id == invoice.id,
+            MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action")),
+        ).with_for_update().first()
+        if unresolved_attempt is not None:
+            raise MarketplaceInvoiceError(
+                "payment_attempt_in_progress",
+                "The rider cannot replace fare authorization while a payment attempt is unresolved.",
+            )
+
         if method == "transaction_pin":
             if not isinstance(transaction_pin, str) or not transaction_pin.isdigit() or len(transaction_pin) not in (4, 5, 6):
                 raise MarketplaceInvoiceError(
@@ -964,15 +978,6 @@ class MarketplaceInvoiceService:
         ttl = min(max(ttl, 300), 172800)
         now = datetime.now(timezone.utc)
 
-        unresolved_attempt = MarketplacePaymentAttempt.query.filter(
-            MarketplacePaymentAttempt.invoice_id == invoice.id,
-            MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action")),
-        ).with_for_update().first()
-        if unresolved_attempt is not None:
-            raise MarketplaceInvoiceError(
-                "payment_attempt_in_progress",
-                "The rider cannot replace fare authorization while a payment attempt is unresolved.",
-            )
         active = MarketplaceInvoiceAuthorization.query.filter_by(
             invoice_id=invoice.id, status="active"
         ).with_for_update().first()
