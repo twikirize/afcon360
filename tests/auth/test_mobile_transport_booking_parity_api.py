@@ -1321,3 +1321,113 @@ def test_native_activity_rejects_invalid_page_limits(client, monkeypatch, limit)
     )
     assert response.status_code == 400
     assert response.get_json()["code"] == "pagination_invalid"
+
+
+def test_native_activity_cursor_keeps_equal_timestamp_rows_on_next_page(
+    app, client, monkeypatch
+):
+    from datetime import datetime, timezone
+    from app.transport.models import Booking, RideRequest, SearchCycle
+    from app.transport.services import ride_request_service
+
+    user = SimpleNamespace(id=9820)
+    _authenticated_mobile_user(monkeypatch, user)
+    same_time = datetime(2026, 12, 29, 11, 0, tzinfo=timezone.utc)
+    request_row = SimpleNamespace(
+        id=98201,
+        user_id=user.id,
+        is_deleted=False,
+        public_id="REQUEST-9820",
+        status="searching",
+        created_at=same_time,
+    )
+    cycle = SimpleNamespace(
+        ride_request_id=request_row.id,
+        is_deleted=False,
+        cycle_number=1,
+        terminal_reason=None,
+    )
+    booking = SimpleNamespace(
+        user_id=user.id,
+        ride_request_id=None,
+        is_deleted=False,
+        booking_reference="TR261229SAME",
+        status="confirmed",
+        service_type=SimpleNamespace(value="airport_departure"),
+        created_at=same_time,
+        pickup_time=same_time,
+        pickup_address="Kampala City",
+        dropoff_address="Entebbe Airport",
+        final_price=125000,
+        total_amount=125000,
+        base_price=125000,
+        currency=SimpleNamespace(value="UGX"),
+        pickup_mode="scheduled",
+        booking_metadata={"booking_mode": "scheduled"},
+        assigned_driver_id=None,
+        rating=None,
+    )
+
+    class FakeQuery:
+        def __init__(self, rows):
+            self.rows = list(rows)
+            self.limit_value = None
+
+        def filter_by(self, **kwargs):
+            return self
+
+        def filter(self, *criteria):
+            return self
+
+        def options(self, *options):
+            return self
+
+        def order_by(self, *criteria):
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        def all(self):
+            return self.rows[:self.limit_value] if self.limit_value else self.rows
+
+    def install(requests, bookings, cycles):
+        with app.app_context():
+            monkeypatch.setattr(RideRequest, "query", FakeQuery(requests))
+            monkeypatch.setattr(Booking, "query", FakeQuery(bookings))
+            monkeypatch.setattr(SearchCycle, "query", FakeQuery(cycles))
+
+    monkeypatch.setattr(
+        ride_request_service,
+        "serialize_request",
+        lambda row, current_cycle: {
+            "request_id": row.public_id,
+            "status": row.status,
+            "created_at": row.created_at.isoformat(),
+        },
+    )
+
+    install([request_row], [booking], [cycle])
+    first = client.get(
+        "/api/mobile/v1/activity?limit=1",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+    assert first.status_code == 200
+    first_data = first.get_json()["data"]
+    assert first_data["items"][0]["booking_reference"] == "REQUEST-9820"
+    assert first_data["pagination"]["has_more"] is True
+
+    # With equal timestamps, the deterministic feed order puts request rows
+    # before booking-first rows. The booking must remain eligible after the
+    # request cursor rather than being skipped at the timestamp boundary.
+    install([], [booking], [])
+    second = client.get(
+        "/api/mobile/v1/activity?limit=1&cursor="
+        + first_data["pagination"]["next_cursor"],
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+    assert second.status_code == 200
+    second_data = second.get_json()["data"]
+    assert second_data["items"][0]["booking_reference"] == "TR261229SAME"
+    assert second_data["pagination"]["has_more"] is False
