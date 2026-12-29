@@ -76,11 +76,15 @@ const checks = [
     "The scene, wallet tile, and Latest list reserve their layout while initial Home data loads."
   ],
   [
-    home.includes("nextRideRoute") &&
-      home.includes('formatTripDateTime(nextRide.pickup_time)') &&
-      home.includes('nextRide ? "View ride" : "Plan a trip"') &&
-      home.includes("onPress={() => nextRide ? openRide(nextRide) : openExplore()}"),
-    "The next-up scene shows the real upcoming ride and opens its ride details, while preserving the no-ride state."
+    home.includes('unifiedPlans.find((plan) => plan.upcoming && plan.domain !== "wallet")') &&
+      home.includes('nextUpPlan.domain === "rides"') &&
+      home.includes('"Your next ride"') &&
+      home.includes('formatTripDateTime(nextUpPlan.dateIso)') &&
+      home.includes("onOpen: () => openRide(item)") &&
+      home.includes("onPress={nextUpPlan.onOpen}") &&
+      home.includes('"No plans yet"') &&
+      home.includes("onPress={openExplore}"),
+    "The cross-domain next-up scene prioritizes upcoming non-wallet plans, shows the next ride distinctly, opens the owning details route, and keeps the no-plan state."
   ],
   [
     shell.includes('{ label: "Public Profile"') &&
