@@ -2607,6 +2607,14 @@ class MarketplaceInvoiceService:
                 "invoice_already_settled",
                 "This invoice is already settled.",
             )
+        in_progress_attempt = invoice.payment_attempts.filter(
+            MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action"))
+        ).first()
+        if in_progress_attempt is not None:
+            raise MarketplaceInvoiceError(
+                "payment_attempt_in_progress",
+                "A Wallet collection attempt is already in progress. Retry it with the same idempotency key or check its status.",
+            )
         if normalized_currency != invoice.currency:
             raise MarketplaceInvoiceError(
                 "currency_mismatch",
@@ -2662,14 +2670,6 @@ class MarketplaceInvoiceService:
                     "method_unavailable",
                     "This Wallet payment integration is not available for this invoice.",
                 )
-        in_progress_attempt = invoice.payment_attempts.filter(
-            MarketplacePaymentAttempt.status.in_(("created", "pending", "requires_action"))
-        ).first()
-        if in_progress_attempt is not None:
-            raise MarketplaceInvoiceError(
-                "payment_attempt_in_progress",
-                "A Wallet collection attempt is already in progress. Retry it with the same idempotency key or check its status.",
-            )
 
         last_attempt = invoice.payment_attempts.order_by(
             MarketplacePaymentAttempt.attempt_number.desc()

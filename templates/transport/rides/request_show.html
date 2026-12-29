@@ -55,7 +55,7 @@
      data-request-status="{{ request_model.status }}"
      data-cycle-status="{{ cycle_state }}"
      data-payment-method="{{ request_model.payment_method or '' }}"
-     data-fare-authorization-required="{{ 'true' if wallet_invoice_id else 'false' }}">
+     data-fare-authorization-required="{{ 'true' if payment_data.get('requires_fare_authorization') else 'false' }}">
   <section class="request-card">
     <header class="request-head">
       <div>
@@ -130,7 +130,7 @@
       </div>
     </div>
 
-    {% if wallet_invoice_id and payment_data.get('authorization_endpoint') %}
+    {% if wallet_invoice_id and payment_data.get('requires_fare_authorization') and payment_data.get('authorization_endpoints') %}
     <section class="fare-auth" id="fareAuthorizationPanel"
              data-authorized="false"
              data-method="{{ (request_model.payment_method or '')|lower }}"

@@ -219,12 +219,36 @@ class TestRequestCreate:
             assert invoice.payer_user_id == rider_id
             assert invoice.status == "pending"
             assert invoice.transaction_id is None
+            invoice_id = str(invoice.id)
         # Safe serialization: opaque public id and nullable pickup schedule.
         # Instant rides explicitly carry no future pickup schedule.
         assert data["pickup_schedule"] is None
         assert set(data) <= {"request_id", "status", "cycle", "service_type",
                              "vehicle_class", "passenger_count", "pickup_time", "pickup_schedule",
-                             "fare_estimate", "payment_method", "created_at"}
+                             "fare_estimate", "payment", "payment_method", "created_at"}
+
+        # Payment is a deliberately public, rider-safe contract. It exposes
+        # the Wallet invoice and client authorization routes, not payer IDs,
+        # provider references, or internal collection state.
+        payment = data["payment"]
+        assert set(payment) == {
+            "method", "timing", "wallet_invoice_id",
+            "requires_fare_authorization", "authorization_endpoints",
+        }
+        assert payment["method"] == body["payment_method"]
+        assert payment["timing"] == "pay_on_completion"
+        assert payment["wallet_invoice_id"] == invoice_id
+        assert payment["requires_fare_authorization"] is True
+        endpoints = payment["authorization_endpoints"]
+        assert set(endpoints) == {
+            "web", "web_status", "native_user", "native_user_status",
+        }
+        assert endpoints == {
+            "web": f"/api/wallet/marketplace/invoices/{invoice_id}/authorize-fare",
+            "web_status": f"/api/wallet/marketplace/invoices/{invoice_id}/fare-authorization",
+            "native_user": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}/authorize-fare",
+            "native_user_status": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}/fare-authorization",
+        }
         assert set(data["cycle"]) <= {"number", "status", "started_at", "deadline"}
         blob = resp.get_data(as_text=True).lower()
         assert "booking_reference" not in blob
