@@ -1,4 +1,5 @@
 import type { ExpoConfig } from "expo/config";
+import { existsSync } from "node:fs";
 
 const isPreview = process.env.AFCON360_PREVIEW_BUILD === "true";
 const isReleaseBuild = process.env.AFCON360_RELEASE_BUILD === "true";
@@ -14,7 +15,7 @@ const easProjectId =
 const isEasBuild = process.env.EAS_BUILD === "true";
 const isE2EBuild = process.env.AFCON360_E2E_BUILD === "true";
 const androidGoogleServicesFile = process.env.AFCON360_ANDROID_GOOGLE_SERVICES_FILE?.trim();
-if (androidGoogleServicesFile && !require("node:fs").existsSync(androidGoogleServicesFile)) {
+if (androidGoogleServicesFile && !existsSync(androidGoogleServicesFile)) {
   throw new Error("AFCON360_ANDROID_GOOGLE_SERVICES_FILE must point to an existing google-services.json file.");
 }
 const androidFcmEnabled = Boolean(androidGoogleServicesFile);
