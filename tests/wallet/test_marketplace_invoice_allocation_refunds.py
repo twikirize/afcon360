@@ -882,3 +882,148 @@ def test_marketplace_invoice_fare_revisions_are_database_append_only(
             id=revision_id
         ).count() == 1
 
+
+def _fake_external_marketplace_method(method_id):
+    return SimpleNamespace(
+        method_id=method_id,
+        marketplace_collection_implemented=True,
+        allowed_timings=["pay_on_completion"],
+        country_code="UG",
+        min_amount=Decimal("0.00"),
+        max_amount=Decimal("100000.00"),
+        display_name="Test External Mobile Money",
+        provider_name="test-provider",
+        method_type="mobile_money",
+        supports_currency=lambda currency: str(currency).upper() == "UGX",
+    )
+
+
+def test_external_marketplace_method_is_hidden_and_invoice_rejected_without_wallet_adapter(
+    monkeypatch
+):
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.payment_method import PaymentMethodConfig
+    from app.wallet.services.marketplace_collection_registry import (
+        MarketplaceCollectionIntegrationRegistry,
+    )
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    method_id = "test_external_" + uuid.uuid4().hex[:12]
+    config = _fake_external_marketplace_method(method_id)
+
+    class ConfigQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def all(self):
+            return [config]
+
+    class EmptyInvoiceQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def first(self):
+            return None
+
+    monkeypatch.setattr(PaymentMethodConfig, "query", ConfigQuery())
+    monkeypatch.setattr(MarketplaceInvoice, "query", EmptyInvoiceQuery())
+
+    assert not MarketplaceCollectionIntegrationRegistry.is_registered(method_id)
+    available = MarketplaceInvoiceService.list_available_methods(
+        payer_user_id=None,
+        currency="UGX",
+        amount="25000.00",
+        settlement_timing="pay_on_completion",
+        service_country_code="UG",
+        payer_country_code="UG",
+        service_code="transport",
+    )
+    assert all(method["code"] != method_id for method in available)
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.create_invoice(
+            idempotency_key="unregistered-marketplace-" + uuid.uuid4().hex,
+            service_code="transport",
+            service_reference="ride-unregistered-" + uuid.uuid4().hex,
+            payer_user_id=501,
+            amount="25000.00",
+            currency="UGX",
+            payment_method=method_id,
+            settlement_timing="pay_on_completion",
+        )
+    assert exc.value.code == "method_not_integrated"
+
+
+def test_external_marketplace_discovery_requires_adapter_eligibility_for_exact_context(
+    monkeypatch
+):
+    from app.wallet.models.payment_method import PaymentMethodConfig
+    from app.wallet.services.marketplace_collection_registry import (
+        MarketplaceCollectionIntegrationRegistry,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    method_id = "test_external_" + uuid.uuid4().hex[:12]
+    config = _fake_external_marketplace_method(method_id)
+
+    class ConfigQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def all(self):
+            return [config]
+
+    class Adapter:
+        available = False
+
+        def __init__(self):
+            self.contexts = []
+
+        def is_available(self, **context):
+            self.contexts.append(context)
+            return self.available
+
+        def collect_invoice(self, **_kwargs):
+            raise AssertionError("Discovery must never initiate a collection")
+
+        def verify_collection(self, **_kwargs):
+            return False
+
+    adapter = Adapter()
+    monkeypatch.setattr(PaymentMethodConfig, "query", ConfigQuery())
+    MarketplaceCollectionIntegrationRegistry.unregister(method_id)
+    MarketplaceCollectionIntegrationRegistry.register(method_id, adapter)
+    try:
+        context = {
+            "payer_user_id": 777,
+            "currency": "UGX",
+            "amount": Decimal("25000.00"),
+            "settlement_timing": "pay_on_completion",
+            "service_country_code": "UG",
+            "payer_country_code": "KE",
+            "service_code": "transport",
+        }
+        hidden = MarketplaceInvoiceService.list_available_methods(**context)
+        assert all(method["code"] != method_id for method in hidden)
+        assert adapter.contexts[-1] == context
+
+        adapter.available = True
+        visible = MarketplaceInvoiceService.list_available_methods(**context)
+        selected = [method for method in visible if method["code"] == method_id]
+        assert len(selected) == 1
+        assert selected[0]["requires_fare_authorization"] is True
+        assert selected[0]["requires_transaction_pin"] is True
+        assert selected[0]["metadata"] == {
+            "currency": "UGX",
+            "settlement_timing": "pay_on_completion",
+            "service_country_code": "UG",
+            "payer_country_code": "KE",
+        }
+        # Discovery is a read-only capability check, never a charge attempt.
+        assert MarketplaceCollectionIntegrationRegistry.is_registered(method_id)
+    finally:
+        MarketplaceCollectionIntegrationRegistry.unregister(method_id)
+
