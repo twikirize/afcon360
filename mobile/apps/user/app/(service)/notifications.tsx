@@ -136,6 +136,9 @@ export default function NotificationsScreen() {
     refreshUnreadCount,
     markNotificationRead,
     markAllNotificationsRead,
+    pushStatus,
+    pushBusy,
+    enablePushNotifications,
   } = useNotifications();
 
   const [items, setItems] = useState<NativeNotification[]>([]);
@@ -357,6 +360,36 @@ export default function NotificationsScreen() {
         </View>
       </View>
 
+      {pushStatus === "permission-needed" || pushStatus === "denied" || pushStatus === "error" ? (
+        <View style={styles.pushPanel}>
+          <View style={styles.pushPanelIcon}>
+            <MaterialIcons name="notifications-active" size={22} color={colors.brand.green} />
+          </View>
+          <View style={styles.pushPanelCopy}>
+            <Text style={styles.pushPanelTitle}>Phone notifications</Text>
+            <Text style={styles.pushPanelBody}>
+              Get ride, booking and wallet alerts even when Pamoja is closed.
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={pushStatus === "denied" ? "Open phone notification settings" : "Enable phone notifications"}
+            disabled={pushBusy}
+            onPress={() => void enablePushNotifications()}
+            style={[styles.pushPanelButton, pushBusy && styles.disabledButton]}
+          >
+            <Text style={styles.pushPanelButtonText}>
+              {pushBusy ? "Setting up…" : pushStatus === "denied" ? "Settings" : pushStatus === "error" ? "Retry" : "Enable"}
+            </Text>
+          </Pressable>
+        </View>
+      ) : pushStatus === "enabled" ? (
+        <View style={styles.pushEnabled}>
+          <MaterialIcons name="notifications-active" size={17} color={colors.brand.green} />
+          <Text style={styles.pushEnabledText}>Phone notifications are enabled on this device.</Text>
+        </View>
+      ) : null}
+
       <View style={styles.toolbar}>
         <View style={styles.filterGroup}>
           <Pressable
@@ -564,6 +597,15 @@ const styles = StyleSheet.create({
   countPill: { minWidth: 48, alignItems: "center", justifyContent: "center", backgroundColor: "#EAF3EC", borderRadius: 13, paddingHorizontal: 9, paddingVertical: 6 },
   countNumber: { color: colors.brand.green, fontSize: 15, fontWeight: "900", fontVariant: ["tabular-nums"] },
   countCaption: { color: colors.text.muted, fontSize: 8, fontWeight: "900", letterSpacing: 1 },
+  pushPanel: { flexDirection: "row", alignItems: "center", marginHorizontal: spacing.lg, marginBottom: spacing.md, padding: 12, gap: 10, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: colors.border, borderRadius: 16, ...shadows.card },
+  pushPanelIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: "#EAF3EC", alignItems: "center", justifyContent: "center" },
+  pushPanelCopy: { flex: 1, minWidth: 0, gap: 3 },
+  pushPanelTitle: { color: colors.brand.dark, fontSize: 11, fontWeight: "900" },
+  pushPanelBody: { color: colors.text.muted, fontSize: 10, lineHeight: 14 },
+  pushPanelButton: { borderRadius: 10, paddingHorizontal: 11, paddingVertical: 9, backgroundColor: colors.brand.green },
+  pushPanelButtonText: { color: "#FFFFFF", fontSize: 10, fontWeight: "900" },
+  pushEnabled: { flexDirection: "row", alignItems: "center", marginHorizontal: spacing.lg, marginBottom: spacing.md, paddingHorizontal: 12, paddingVertical: 9, gap: 8, backgroundColor: "#EAF3EC", borderRadius: 12 },
+  pushEnabledText: { flex: 1, color: colors.brand.green, fontSize: 10, fontWeight: "800" },
   toolbar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
   filterGroup: { flexDirection: "row", backgroundColor: "#E9EEE9", padding: 3, borderRadius: 12, gap: 2 },
   filterButton: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 9 },
