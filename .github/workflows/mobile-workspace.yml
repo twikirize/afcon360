@@ -822,18 +822,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Check out PR merge revision for the full E2E test API
+      - name: Check out canonical backend main for the authenticated User E2E API
         uses: actions/checkout@v7
         with:
-          # On pull_request, github.sha is the synthetic merge commit also used by the app checkout.
-          # On push/manual runs, it is the exact workflow source revision.
-          ref: ${{ github.sha }}
+          # Native User changes consume the canonical backend API contract. The PR
+          # merge snapshot is based on the Native User feature baseline and can
+          # omit User endpoints that already exist on backend main.
+          ref: main
           path: backend-under-test
 
-      - name: Record matching E2E backend revision
+      - name: Record canonical backend revision under test
         working-directory: backend-under-test
         run: |
-          echo "Backend test source: $(git rev-parse HEAD)"
+          echo "Canonical backend source: $(git rev-parse HEAD)"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Set up Node.js for native fingerprinting and APK reuse
