@@ -2168,6 +2168,172 @@ def _safe_native_notification_link(value) -> str | None:
         return None
     return candidate[:512]
 
+def _deactivate_user_push_devices(user_id: int, device_id: str | None = None) -> int:
+    """Deactivate all or one exact installation's FCM registrations."""
+    from app.notifications.models import NotificationPushDevice
+
+    query = NotificationPushDevice.query.filter_by(
+        user_id=int(user_id),
+        provider="fcm",
+        platform="android",
+        is_active=True,
+        is_deleted=False,
+    )
+    if device_id:
+        query = query.filter_by(device_id=str(device_id))
+    changed = query.update(
+        {"is_active": False, "disabled_at": datetime.now(timezone.utc)},
+        synchronize_session=False,
+    )
+    db.session.commit()
+    return int(changed or 0)
+
+
+@mobile_api_bp.post("/notifications/devices/register")
+@limiter.limit("30 per hour", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_register_notification_device():
+    """Register the authenticated User's Android FCM token, encrypted at rest."""
+    from sqlalchemy.exc import IntegrityError
+    from app.notifications.models import NotificationPushDevice
+    from app.utils.security import encrypt_field
+
+    context = g._afcon360_mobile_auth_context
+    user = context["user"]
+    session_record = context["record"]
+    installation_id = str(session_record.get("device_id") or "").strip()
+    data = request.get_json(silent=True) or {}
+
+    supplied_device_id = str(data.get("device_id") or "").strip()
+    if not installation_id or not supplied_device_id or supplied_device_id != installation_id:
+        return _error(
+            "push_device_session_mismatch",
+            "The push registration must match this authenticated app installation.",
+            403,
+        )
+
+    platform = str(data.get("platform") or "").strip().lower()
+    provider = str(data.get("provider") or "").strip().lower()
+    if platform != "android" or provider != "fcm":
+        return _error(
+            "push_provider_not_supported",
+            "This build supports Android Firebase Cloud Messaging registrations only.",
+            400,
+        )
+
+    token = data.get("token")
+    if (
+        not isinstance(token, str)
+        or token != token.strip()
+        or not 40 <= len(token) <= 4096
+        or any(character.isspace() for character in token)
+    ):
+        return _error("push_token_invalid", "A valid Android FCM registration token is required.", 400)
+
+    device_name = " ".join(str(data.get("device_name") or "Pamoja Android device").split())[:100]
+    app_version = " ".join(str(data.get("app_version") or "").split())[:32] or None
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
+        encrypted_token = encrypt_field(token)
+    except Exception:
+        logger.exception("Could not encrypt a User FCM device token")
+        return _error("push_token_storage_unavailable", "Push registration is temporarily unavailable.", 503)
+    if not encrypted_token or encrypted_token == token:
+        logger.error("FCM token encryption failed closed; refusing plaintext token storage")
+        return _error("push_token_storage_unavailable", "Push registration is temporarily unavailable.", 503)
+
+    now = datetime.now(timezone.utc)
+    try:
+        device = (
+            NotificationPushDevice.query
+            .filter_by(token_hash=token_hash)
+            .with_for_update()
+            .first()
+        )
+        if device is not None and int(device.user_id) != int(user.id) and device.is_active:
+            return _error(
+                "push_token_already_claimed",
+                "This phone registration is still associated with another active account. Sign that account out on this device and retry.",
+                409,
+            )
+
+        # Rotate old tokens for this exact installation, but leave all other
+        # devices belonging to the User untouched.
+        previous = NotificationPushDevice.query.filter_by(
+            user_id=int(user.id),
+            device_id=installation_id,
+            provider="fcm",
+            platform="android",
+            is_active=True,
+            is_deleted=False,
+        ).all()
+        for old_device in previous:
+            if old_device.token_hash != token_hash:
+                old_device.deactivate()
+
+        if device is None:
+            device = NotificationPushDevice(
+                user_id=int(user.id),
+                device_id=installation_id,
+                platform="android",
+                provider="fcm",
+                token_hash=token_hash,
+                token_encrypted=encrypted_token,
+                device_name=device_name,
+                app_version=app_version,
+                is_active=True,
+                last_registered_at=now,
+                last_seen_at=now,
+                disabled_at=None,
+            )
+            try:
+                with db.session.begin_nested():
+                    db.session.add(device)
+                    db.session.flush()
+            except IntegrityError:
+                # Concurrent registration of the same token: lock and update
+                # the winning row rather than creating a duplicate.
+                device = (
+                    NotificationPushDevice.query
+                    .filter_by(token_hash=token_hash)
+                    .with_for_update()
+                    .first()
+                )
+                if device is None or int(device.user_id) != int(user.id):
+                    raise
+        device.user_id = int(user.id)
+        device.device_id = installation_id
+        device.platform = "android"
+        device.provider = "fcm"
+        device.token_hash = token_hash
+        device.token_encrypted = encrypted_token
+        device.device_name = device_name
+        device.app_version = app_version
+        device.is_active = True
+        device.is_deleted = False
+        device.deleted_at = None
+        device.last_registered_at = now
+        device.last_seen_at = now
+        device.disabled_at = None
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not save encrypted FCM registration for User %s", user.id)
+        return _error("push_registration_failed", "Pamoja could not register this device for phone notifications.", 503)
+
+    response = jsonify({
+        "success": True,
+        "data": {
+            "registered": True,
+            "platform": "android",
+            "provider": "fcm",
+        },
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
 @mobile_api_bp.get("/notifications")
 @_bearer_required("user")
 def mobile_user_notifications():
