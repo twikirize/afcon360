@@ -101,10 +101,10 @@ const checks = [
       journey.includes('"Plan a trip"') &&
       journey.includes('"Your Activity"') &&
       journey.includes('"See all"') &&
-      /wait_for_text\\(\\s*"Your next ride"/.test(journey) &&
+      /wait_for_text\(\s*"Your next ride"/.test(journey) &&
       journey.includes('"Pamoja Workspace"') &&
       journey.includes('"Become a Partner"') &&
-      journey.includes('tap_text_scrolling(\\n        "Rides"') &&
+      journey.includes('tap_text_scrolling(\n        "Rides"') &&
       !journey.includes('"View all trips"') &&
       !journey.includes('            "Trips",') &&
       journey.includes('run_workspace_fixture_command("cleanup-workspace-next-ride")') &&
