@@ -11,6 +11,7 @@ Fixed vulnerabilities:
 from datetime import datetime, timezone
 from decimal import Decimal
 from functools import wraps
+import uuid
 from flask import Blueprint, request, jsonify, current_app
 from flask_login import login_required, current_user
 
