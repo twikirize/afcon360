@@ -835,11 +835,27 @@ class NativeAccommodationService:
 
     @classmethod
     def list_bookings(cls, user, *, limit=20, offset=0):
+        from app.accommodation.models.booking import AccommodationBooking
         from app.accommodation.services.booking_service import BookingService
+
         page_size = max(1, min(int(limit or 20), 50))
         page_offset = max(0, int(offset or 0))
+        owner_id = int(user.id)
+        # Keep the total predicate in lockstep with BookingService.get_user_bookings:
+        # guest, primary guest, booker and booking owner can all see the booking.
+        total = (
+            AccommodationBooking.query
+            .filter(or_(
+                AccommodationBooking.guest_user_id == owner_id,
+                AccommodationBooking.primary_guest_id == owner_id,
+                AccommodationBooking.booked_by_user_id == owner_id,
+                AccommodationBooking.booking_owner_id == owner_id,
+            ))
+            .filter(AccommodationBooking.is_deleted.is_(False))
+            .count()
+        )
         rows = BookingService.get_user_bookings(
-            int(user.id),
+            owner_id,
             limit=page_size + 1,
             offset=page_offset,
         )
@@ -849,6 +865,7 @@ class NativeAccommodationService:
             "items": [cls._serialize_booking(item) for item in rows],
             "limit": page_size,
             "offset": page_offset,
+            "total": int(total),
             "has_more": has_more,
         }
 
