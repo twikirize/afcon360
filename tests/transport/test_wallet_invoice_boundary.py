@@ -767,6 +767,234 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         assert fare_authorization.status == "consumed"
 
 
+def test_completed_transport_booking_settles_one_wallet_invoice_once(
+    app, test_user, monkeypatch
+):
+    """Transport delegates one final charge to Wallet; a retry is read-only."""
+    from datetime import datetime, timezone
+
+    from app.identity.models.user import User
+    from app.transport.models import (
+        Booking,
+        BookingPayment,
+        BookingStatus,
+        Currency,
+        PaymentStatus,
+        ProviderType,
+        ServiceType,
+    )
+    from app.transport.services.payment_service import PaymentService
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceAllocation,
+        MarketplaceInvoiceAuthorization,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.repositories.account_repository import AccountRepository
+    from app.wallet.services.wallet_service import WalletService
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        booking = Booking(
+            user_id=payer_id,
+            provider_type=ProviderType.INDIVIDUAL_DRIVER,
+            service_type=ServiceType.ON_DEMAND,
+            pickup_location={"address": "Pickup"},
+            dropoff_location={"address": "Destination"},
+            pickup_time=datetime.now(timezone.utc),
+            passenger_count=1,
+            base_price=25,
+            subtotal=25,
+            total_amount=25,
+            final_price=25,
+            currency=Currency.USD,
+            payment_method="wallet",
+            payment_status=PaymentStatus.PENDING,
+            status=BookingStatus.COMPLETED,
+        )
+        db.session.add(booking)
+        db.session.flush()
+        booking_reference = booking.booking_reference
+        invoice = _create_invoice(
+            payer_id,
+            method="wallet",
+            amount="25.00",
+            reference=booking_reference,
+        )
+        booking.booking_metadata = {
+            "wallet_invoice_id": str(invoice.id),
+            "payment_timing": "pay_on_completion",
+        }
+        payment_record = BookingPayment(
+            booking_id=booking.id,
+            payment_reference="PAYTEST" + uuid.uuid4().hex[:10].upper(),
+            amount=Decimal("25.00"),
+            currency=Currency.USD,
+            payment_method="wallet",
+            payment_status=PaymentStatus.PENDING,
+            wallet_invoice_id=invoice.id,
+        )
+        db.session.add(payment_record)
+
+        payer = db.session.get(User, payer_id)
+        payer.set_transaction_pin("4826", session=db.session)
+        db.session.commit()
+
+        authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer_id,
+            maximum_amount="30.00",
+            currency="USD",
+            idempotency_key="transport-final-fare-auth:" + str(invoice.id),
+            transaction_pin="4826",
+        )
+
+        account = SimpleNamespace(
+            id=uuid.uuid4(),
+            currency="USD",
+            status="active",
+            is_frozen=False,
+            owner_type="user",
+        )
+        escrow_user = User(
+            email=f"transport-escrow-{uuid.uuid4().hex[:8]}@example.com",
+            username=f"transport_escrow_{uuid.uuid4().hex[:8]}",
+            password_hash="not-a-real-hash",
+            email_verified=True,
+            phone_verified=True,
+            kyc_level=2,
+            is_active=True,
+        )
+        db.session.add(escrow_user)
+        db.session.commit()
+        escrow = SimpleNamespace(
+            id=uuid.uuid4(),
+            user_id=escrow_user.id,
+            currency="USD",
+        )
+        monkeypatch.setattr(
+            AccountRepository,
+            "get_by_user_id",
+            lambda self, user_id, currency="USD", for_update=False: account,
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_get_transport_escrow_account",
+            staticmethod(lambda currency: escrow),
+        )
+
+        transfers = []
+        wallet_transaction_id = uuid.uuid4()
+
+        def fake_transfer(
+            self,
+            *,
+            from_account_id,
+            to_account_id,
+            amount,
+            currency,
+            client_request_id,
+            note,
+            metadata,
+            system_initiated,
+        ):
+            transfers.append({
+                "from_account_id": from_account_id,
+                "to_account_id": to_account_id,
+                "amount": amount,
+                "currency": currency,
+                "client_request_id": client_request_id,
+                "metadata": metadata,
+            })
+            db.session.add(TransactionModel(
+                id=wallet_transaction_id,
+                client_request_id=client_request_id,
+                tx_type="transfer",
+                status="completed",
+                amount=Decimal("25.00"),
+                currency="USD",
+                user_id=payer_id,
+                recipient_user_id=escrow.user_id,
+                tx_metadata=metadata,
+            ))
+            db.session.commit()
+            return {
+                "status": "success",
+                "transaction_id": str(wallet_transaction_id),
+                "amount": "25.00",
+                "currency": "USD",
+            }
+
+        monkeypatch.setattr(WalletService, "transfer", fake_transfer)
+        monkeypatch.setattr(
+            PaymentService,
+            "_validate_payment_method",
+            staticmethod(lambda booking, method: None),
+        )
+
+        request_id = "trip-complete:" + booking_reference
+        first = PaymentService.process_payment(
+            booking.id,
+            {
+                "amount": "25.00",
+                "currency": "USD",
+                "payment_method": "wallet",
+            },
+            request_id=request_id,
+        )
+        assert first["success"] is True
+        assert first["data"]["payment_status"] == "captured"
+        assert first["data"]["wallet_txn_id"] == str(wallet_transaction_id)
+        assert len(transfers) == 1
+        assert transfers[0]["client_request_id"] == (
+            "MARKETPLACE-INVOICE-" + str(invoice.id)
+        )
+
+        replay = PaymentService.process_payment(
+            booking.id,
+            {
+                "amount": "25.00",
+                "currency": "USD",
+                "payment_method": "wallet",
+            },
+            request_id=request_id,
+        )
+        assert replay["success"] is True
+        assert replay["data"]["payment_status"] == "captured"
+        assert replay["data"]["idempotent_replay"] is True
+        assert len(transfers) == 1
+
+        db.session.expire_all()
+        persisted_booking = db.session.get(Booking, booking.id)
+        persisted_invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
+        persisted_payment = BookingPayment.query.filter_by(
+            booking_id=booking.id
+        ).one()
+        persisted_authorization = db.session.get(
+            MarketplaceInvoiceAuthorization,
+            authorization.id,
+        )
+        assert persisted_booking.status == BookingStatus.COMPLETED.value
+        assert persisted_booking.payment_status == PaymentStatus.CAPTURED.value
+        assert persisted_booking.wallet_transaction_id == wallet_transaction_id
+        assert persisted_invoice.status == "paid"
+        assert persisted_invoice.transaction_id == wallet_transaction_id
+        assert persisted_payment.wallet_invoice_id == invoice.id
+        assert persisted_payment.payment_status == PaymentStatus.CAPTURED
+        assert persisted_payment.wallet_txn_id == str(wallet_transaction_id)
+        assert persisted_authorization.status == "consumed"
+        assert MarketplaceInvoice.query.filter_by(
+            service_code="transport",
+            service_reference=booking_reference,
+        ).count() == 1
+        assert MarketplaceAllocation.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+        assert TransactionModel.query.filter_by(
+            client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+        ).count() == 1
+
+
 def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms(
     app, test_user, monkeypatch
 ):
