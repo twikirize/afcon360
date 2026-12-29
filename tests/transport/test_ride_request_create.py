@@ -635,3 +635,284 @@ class TestLegacyPathsUnchanged:
             "distance_km": 5})
         assert resp.status_code == 200, resp.get_data(as_text=True)
         assert resp.get_json()["success"] is True
+
+
+def test_request_to_driver_completion_settles_the_originating_wallet_invoice_once(
+    app, client, _seed_current_matchable_supply, monkeypatch
+):
+    """One ride request remains one consented Wallet invoice through settlement."""
+    from types import SimpleNamespace
+
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import (
+        Booking,
+        BookingPayment,
+        DriverProfile,
+        DriverVehicleHistory,
+        RideRequest,
+        Vehicle,
+    )
+    from app.transport.services.matching_service import MatchingService
+    from app.transport.services.ride_request_dispatch_service import (
+        RideRequestDispatchService,
+    )
+    from app.transport.api.driver_routes import _execute_driver_trip_action
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceAllocation,
+        MarketplaceInvoice,
+        MarketplaceInvoiceAuthorization,
+        MarketplacePaymentAttempt,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.repositories.account_repository import AccountRepository
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.wallet_service import WalletService
+    from app.transport.services.payment_service import PaymentService
+
+    rider_id = _seed_rider(app, "request_to_wallet_settlement")
+    _promote_to_tier2(app, rider_id)
+    _login_as(app, client, rider_id)
+
+    payload = _payload(
+        app,
+        booking_mode="instant",
+        payment_method="wallet",
+    )
+    response = client.post(URL, json=payload)
+    assert response.status_code == 201, response.get_data(as_text=True)
+    request_data = response.get_json()["data"]
+    request_public_id = request_data["request_id"]
+    invoice_id = uuid.UUID(request_data["payment"]["wallet_invoice_id"])
+    quoted_amount = Decimal(str(request_data["fare_estimate"]["amount"])).quantize(
+        Decimal("0.01")
+    )
+    currency_code = str(request_data["fare_estimate"]["currency"]).upper()
+
+    with app.app_context():
+        request_row = RideRequest.query.filter_by(
+            public_id=request_public_id,
+            user_id=rider_id,
+            is_deleted=False,
+        ).one()
+        invoice = MarketplaceInvoiceService.get_invoice(invoice_id)
+        assert invoice.service_code == "transport"
+        assert invoice.service_reference == request_public_id
+        assert invoice.payer_user_id == rider_id
+        assert invoice.quoted_amount == quoted_amount
+        assert invoice.amount == quoted_amount
+        assert invoice.status == "pending"
+
+        payer = db.session.get(User, rider_id)
+        payer.set_transaction_pin("4826", session=db.session)
+        db.session.commit()
+        authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=rider_id,
+            maximum_amount=(quoted_amount * Decimal("1.20")).quantize(Decimal("0.01")),
+            currency=currency_code,
+            idempotency_key="request-to-completion-auth:" + str(invoice.id),
+            transaction_pin="4826",
+        )
+
+        driver_profile_id = int(_seed_current_matchable_supply)
+        driver_profile = db.session.get(DriverProfile, driver_profile_id)
+        active_vehicle_assignment = DriverVehicleHistory.query.filter_by(
+            driver_id=driver_profile_id,
+            ended_at=None,
+            is_deleted=False,
+        ).one()
+        vehicle = db.session.get(Vehicle, active_vehicle_assignment.vehicle_id)
+        assert driver_profile is not None
+        assert vehicle is not None
+        assert vehicle.is_available is True
+
+        # Only the candidate selection is deterministic test setup. Offer
+        # creation, acceptance, Booking conversion, assignment and payment
+        # linkage execute through the real request-first dispatch service.
+        ranked_candidate = {
+            "driver_id": driver_profile_id,
+            "vehicle_id": vehicle.id,
+            "match_score": 100,
+            "estimated_arrival_time": 1,
+            "rank": 1,
+        }
+        monkeypatch.setattr(
+            MatchingService,
+            "_ranked_candidates",
+            staticmethod(lambda _request: ([ranked_candidate], [ranked_candidate])),
+        )
+        search = RideRequestDispatchService.start_search(request_public_id)
+        assert search["status"] == "offered"
+        accepted = RideRequestDispatchService.accept_offer(
+            request_public_id,
+            driver_profile_id,
+            vehicle.id,
+            actor=db.session.get(User, driver_profile.user_id),
+        )
+        assert accepted
+
+        booking = Booking.query.filter_by(
+            ride_request_id=request_row.id,
+            is_deleted=False,
+        ).one()
+        payment_record = BookingPayment.query.filter_by(
+            booking_id=booking.id
+        ).one()
+        assert booking.booking_metadata["wallet_invoice_id"] == str(invoice.id)
+        assert booking.booking_metadata["ride_request_public_id"] == request_public_id
+        assert booking.ride_request_id == request_row.id
+        assert payment_record.wallet_invoice_id == invoice.id
+        assert payment_record.payment_status.value == "pending"
+        assert MarketplaceInvoice.query.filter_by(
+            service_code="transport",
+            service_reference=request_public_id,
+        ).count() == 1
+
+        # The Wallet ledger transfer is kept as the canonical settlement
+        # boundary, with a deterministic completed transaction inserted by
+        # the fake provider/balance transfer. We still execute the real
+        # MarketplaceInvoiceService and Transport payment orchestration.
+        wallet_account = SimpleNamespace(
+            id=uuid.uuid4(),
+            currency=currency_code,
+            status="active",
+            is_frozen=False,
+            owner_type="user",
+        )
+        escrow_user = User(
+            email=f"request-wallet-escrow-{uuid.uuid4().hex[:10]}@example.com",
+            username=f"request_wallet_escrow_{uuid.uuid4().hex[:10]}",
+            password_hash="not-a-real-hash",
+            email_verified=True,
+            phone_verified=True,
+            kyc_level=2,
+            is_active=True,
+        )
+        db.session.add(escrow_user)
+        db.session.commit()
+        escrow = SimpleNamespace(
+            id=uuid.uuid4(),
+            user_id=escrow_user.id,
+            currency=currency_code,
+        )
+        monkeypatch.setattr(
+            AccountRepository,
+            "get_by_user_id",
+            lambda self, user_id, currency=currency_code, for_update=False: wallet_account,
+        )
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_get_transport_escrow_account",
+            staticmethod(lambda currency: escrow),
+        )
+        monkeypatch.setattr(
+            PaymentService,
+            "_validate_payment_method",
+            staticmethod(lambda booking, method: None),
+        )
+
+        transfers = []
+        transaction_id = uuid.uuid4()
+
+        def fake_wallet_transfer(
+            self,
+            *,
+            from_account_id,
+            to_account_id,
+            amount,
+            currency,
+            client_request_id,
+            note,
+            metadata,
+            system_initiated,
+        ):
+            transfers.append({
+                "from_account_id": from_account_id,
+                "to_account_id": to_account_id,
+                "amount": amount,
+                "currency": currency,
+                "client_request_id": client_request_id,
+            })
+            db.session.add(TransactionModel(
+                id=transaction_id,
+                client_request_id=client_request_id,
+                tx_type="transfer",
+                status="completed",
+                amount=Decimal(str(amount)),
+                currency=currency,
+                user_id=rider_id,
+                recipient_user_id=escrow.user_id,
+                tx_metadata=metadata,
+            ))
+            db.session.commit()
+            return {
+                "status": "success",
+                "transaction_id": str(transaction_id),
+                "amount": str(amount),
+                "currency": currency,
+            }
+
+        monkeypatch.setattr(WalletService, "transfer", fake_wallet_transfer)
+
+        # Run the actual driver transition sequence. Fare authorization is
+        # required at start; Wallet collection is deferred until completion.
+        actor = db.session.get(User, driver_profile.user_id)
+        profile = db.session.get(DriverProfile, driver_profile_id)
+        for action in ("en_route", "arrive", "start", "complete"):
+            db.session.expire_all()
+            current_booking = Booking.query.filter_by(
+                id=booking.id,
+                is_deleted=False,
+            ).one()
+            result, status = _execute_driver_trip_action(
+                current_booking,
+                profile=profile,
+                action=action,
+                actor=actor,
+            )
+            assert status == 200, (action, result)
+            assert result["success"] is True
+
+        db.session.expire_all()
+        final_booking = db.session.get(Booking, booking.id)
+        final_invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
+        final_payment = BookingPayment.query.filter_by(
+            booking_id=booking.id
+        ).one()
+        final_authorization = db.session.get(
+            MarketplaceInvoiceAuthorization,
+            authorization.id,
+        )
+
+        assert final_booking.status.value == "completed"
+        assert final_booking.payment_status.value == "captured"
+        assert final_booking.wallet_transaction_id == str(transaction_id)
+        assert final_payment.wallet_invoice_id == invoice.id
+        assert final_payment.payment_status.value == "captured"
+        assert final_payment.wallet_txn_id == str(transaction_id)
+        assert final_invoice.service_reference == request_public_id
+        assert final_invoice.quoted_amount == quoted_amount
+        assert final_invoice.amount == quoted_amount
+        assert final_invoice.status == "paid"
+        assert final_invoice.transaction_id == transaction_id
+        assert final_authorization.status == "consumed"
+        assert final_authorization.consumed_at is not None
+        assert MarketplaceInvoice.query.filter_by(
+            service_code="transport",
+            service_reference=request_public_id,
+        ).count() == 1
+        assert MarketplacePaymentAttempt.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+        assert MarketplaceAllocation.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
+        assert TransactionModel.query.filter_by(
+            client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+        ).count() == 1
+        assert len(transfers) == 1
+        assert transfers[0]["client_request_id"] == (
+            "MARKETPLACE-INVOICE-" + str(invoice.id)
+        )
+
