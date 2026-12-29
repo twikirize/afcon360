@@ -249,6 +249,15 @@ class TestRequestCreate:
             "native_user": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}/authorize-fare",
             "native_user_status": f"/api/mobile/v1/wallet/marketplace/invoices/{invoice_id}/fare-authorization",
         }
+
+        # The rider's tracking page must actually render the maximum-fare
+        # consent panel from the payment contract returned above.
+        tracking_page = client.get(f"/transport/rides/{data['request_id']}")
+        assert tracking_page.status_code == 200, tracking_page.get_data(as_text=True)
+        tracking_html = tracking_page.get_data(as_text=True)
+        assert 'id="fareAuthorizationPanel"' in tracking_html
+        assert f"/api/wallet/marketplace/invoices/{invoice_id}/authorize-fare" in tracking_html
+        assert f"/api/wallet/marketplace/invoices/{invoice_id}/fare-authorization" in tracking_html
         assert set(data["cycle"]) <= {"number", "status", "started_at", "deadline"}
         blob = resp.get_data(as_text=True).lower()
         assert "booking_reference" not in blob
