@@ -979,3 +979,48 @@ def test_wallet_cash_receipt_rejects_missing_rider_fare_authorization(app, test_
         assert invoice.status == "due"
         assert invoice.cash_received_at is None
         assert invoice.transaction_id is None
+
+
+def test_driver_start_is_rejected_until_wallet_has_bounded_fare_authorization(
+    app, test_user
+):
+    from types import SimpleNamespace
+    from app.transport.api.driver_routes import _execute_driver_trip_action
+
+    with app.app_context():
+        payer_id = db.session.merge(test_user).id
+        _configure_wallet_methods()
+        invoice = _create_invoice(
+            payer_id,
+            method="wallet",
+            amount="25.00",
+            reference="ride-start-auth-" + uuid.uuid4().hex,
+        )
+
+        booking = SimpleNamespace(
+            id=uuid.uuid4(),
+            user_id=payer_id,
+            booking_reference="TR-FARE-AUTH-START-001",
+            currency="USD",
+            booking_metadata={
+                "wallet_invoice_id": str(invoice.id),
+                "payment_timing": "pay_on_completion",
+                "ride_request_public_id": invoice.service_reference,
+            },
+            assigned_driver_id=987654,
+        )
+
+        result, status = _execute_driver_trip_action(
+            booking,
+            profile=None,
+            action="start",
+            actor=None,
+        )
+
+        assert status == 409
+        assert result["success"] is False
+        assert result["code"] == "fare_authorization_required"
+        persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
+        assert persisted.status == "pending"
+        assert persisted.transaction_id is None
+
