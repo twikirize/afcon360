@@ -3884,7 +3884,7 @@ def mobile_wallet_transactions():
             "status": str(getattr(row.status, "value", row.status)),
             "created_at": row.created_at.isoformat() if row.created_at else None,
         })
-    return jsonify({
+    response = jsonify({
         "success": True,
         "data": {
             "items": items,
@@ -3893,7 +3893,81 @@ def mobile_wallet_transactions():
             "offset": offset,
             "has_more": offset + limit < total,
         },
-    }), 200
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+@mobile_api_bp.get("/wallet/transactions/<string:transaction_ref>")
+@limiter.limit("30 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_wallet_transaction_receipt(transaction_ref):
+    """Return a minimal Wallet-owned receipt for a transaction participant.
+
+    The UUID is the same public transaction reference already returned by the
+    mobile transaction-history endpoint. Access is limited to the authenticated
+    sender or recipient; raw metadata, ledger rows and provider payloads are
+    never exposed.
+    """
+    from uuid import UUID
+    from sqlalchemy import or_
+    from app.wallet.models.transaction import TransactionModel
+
+    user = _native_wallet_user()
+    try:
+        transaction_id = UUID(str(transaction_ref))
+    except (TypeError, ValueError, AttributeError):
+        return _error("transaction_not_found", "This transaction was not found.", 404)
+
+    transaction = TransactionModel.query.filter(
+        TransactionModel.id == transaction_id,
+        or_(
+            TransactionModel.user_id == int(user.id),
+            TransactionModel.recipient_user_id == int(user.id),
+        ),
+    ).first()
+    if transaction is None:
+        return _error("transaction_not_found", "This transaction was not found.", 404)
+
+    raw_status = getattr(transaction.status, "value", transaction.status)
+    raw_type = getattr(transaction.tx_type, "value", transaction.tx_type)
+    metadata = transaction.tx_metadata if isinstance(transaction.tx_metadata, dict) else {}
+    description = metadata.get("description")
+    if not isinstance(description, str):
+        description = metadata.get("service_label")
+    if not isinstance(description, str):
+        description = None
+    else:
+        description = description.strip()[:200] or None
+
+    receipt = {
+        "reference": str(transaction.id),
+        "type": str(raw_type),
+        "direction": (
+            "received"
+            if transaction.recipient_user_id == int(user.id)
+            and transaction.user_id != int(user.id)
+            else "sent"
+        ),
+        "description": description,
+        "amount": str(transaction.amount),
+        "currency": str(transaction.currency).upper(),
+        "status": str(raw_status),
+        "payment_method": str(transaction.payment_method) if transaction.payment_method else None,
+        "payment_provider": str(transaction.payment_provider) if transaction.payment_provider else None,
+        "fee": (
+            {"amount": str(transaction.fee_amount), "currency": str(transaction.fee_currency or transaction.currency).upper()}
+            if transaction.fee_amount is not None else None
+        ),
+        "created_at": transaction.created_at.isoformat() if transaction.created_at else None,
+        "completed_at": transaction.completed_at.isoformat() if transaction.completed_at else None,
+        "failed_at": transaction.failed_at.isoformat() if transaction.failed_at else None,
+    }
+    response = jsonify({"success": True, "data": receipt})
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
 
 
 @mobile_api_bp.get("/wallet/pin")
