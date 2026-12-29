@@ -13,6 +13,11 @@ const easProjectId =
   process.env.EAS_BUILD_PROJECT_ID?.trim();
 const isEasBuild = process.env.EAS_BUILD === "true";
 const isE2EBuild = process.env.AFCON360_E2E_BUILD === "true";
+const androidGoogleServicesFile = process.env.AFCON360_ANDROID_GOOGLE_SERVICES_FILE?.trim();
+if (androidGoogleServicesFile && !require("node:fs").existsSync(androidGoogleServicesFile)) {
+  throw new Error("AFCON360_ANDROID_GOOGLE_SERVICES_FILE must point to an existing google-services.json file.");
+}
+const androidFcmEnabled = Boolean(androidGoogleServicesFile);
 // CI E2E and the installable developer APK use separate isolated channels.
 // Neither publishes unreviewed feature code to the user-facing preview channel.
 const previewUpdateChannel =
@@ -126,6 +131,7 @@ const config: ExpoConfig = {
     package: appId,
     // Initial EAS remote version seed; EAS auto-increments this for every managed build.
     versionCode: 1,
+    ...(androidGoogleServicesFile ? { googleServicesFile: androidGoogleServicesFile } : {}),
     allowBackup: false,
     // Use the Android system photo/document picker instead of broad legacy storage.
     // The User app does not require full-screen overlay access.
@@ -138,6 +144,13 @@ const config: ExpoConfig = {
   },
   plugins: [
     "expo-router",
+    [
+      "expo-notifications",
+      {
+        defaultChannel: "pamoja-updates",
+        color: "#087A4B"
+      }
+    ],
     [
       "./plugins/withPreviewCleartextTraffic",
       { enabled: isPreview }
@@ -170,6 +183,7 @@ const config: ExpoConfig = {
   extra: {
     apiBaseUrl,
     allowServerSelection: isPreview,
+    androidFcmEnabled,
     ...(easProjectId ? { eas: { projectId: easProjectId } } : {})
   }
 };
