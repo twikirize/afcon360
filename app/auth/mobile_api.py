@@ -827,6 +827,11 @@ def mobile_logout():
     from app.auth.sessions import revoke_device_session, revoke_session
 
     try:
+        installation_id = str(record.get("device_id") or "").strip()
+        if installation_id:
+            # Deactivate only this authenticated installation. Other devices
+            # on the same User account keep their own notification registrations.
+            _deactivate_user_push_devices(int(user.id), installation_id)
         revoked = revoke_device_session(
             session_id,
             user_id=user.id,
@@ -873,6 +878,16 @@ def mobile_account_deletion():
         return _error(
             "account_deletion_failed",
             "AFCON360 could not complete the account closure request. Please contact support.",
+            503,
+        )
+    try:
+        _deactivate_user_push_devices(int(user.id))
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not deactivate push devices after User account closure")
+        return _error(
+            "push_device_revocation_failed",
+            "The account closure was accepted, but phone notification registrations could not be revoked. Contact support.",
             503,
         )
     return jsonify({"success": True, "data": result}), 200
