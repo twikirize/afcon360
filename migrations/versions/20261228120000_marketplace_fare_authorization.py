@@ -31,6 +31,30 @@ def upgrade():
         nullable=False,
     )
 
+    # The original rider quote is a contractual fact, not a mutable pricing
+    # field. Authorized changes update amount and append a revision row only.
+    op.execute("""
+        CREATE FUNCTION wallet_enforce_marketplace_quoted_amount_immutable()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $function$
+        BEGIN
+            IF NEW.quoted_amount IS DISTINCT FROM OLD.quoted_amount THEN
+                RAISE EXCEPTION
+                    'wallet marketplace invoice quoted_amount is immutable'
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $function$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_wallet_marketplace_quoted_amount_immutable
+        BEFORE UPDATE OF quoted_amount ON wallet_marketplace_invoices
+        FOR EACH ROW
+        EXECUTE FUNCTION wallet_enforce_marketplace_quoted_amount_immutable();
+    """)
+
     op.create_table(
         "wallet_marketplace_invoice_authorizations",
         sa.Column("id", postgresql.UUID(as_uuid=True), nullable=False),
@@ -138,6 +162,33 @@ def upgrade():
         ["invoice_id", "created_at"],
     )
 
+    # Fare revisions are an audit ledger. Prevent application-level UPDATE,
+    # DELETE and TRUNCATE, not merely mutation by service convention.
+    op.execute("""
+        CREATE FUNCTION wallet_reject_marketplace_invoice_revision_mutation()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $function$
+        BEGIN
+            RAISE EXCEPTION
+                'wallet marketplace invoice revisions are append-only'
+                USING ERRCODE = 'check_violation';
+        END;
+        $function$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_wallet_marketplace_invoice_revisions_no_row_mutation
+        BEFORE UPDATE OR DELETE ON wallet_marketplace_invoice_revisions
+        FOR EACH ROW
+        EXECUTE FUNCTION wallet_reject_marketplace_invoice_revision_mutation();
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_wallet_marketplace_invoice_revisions_no_truncate
+        BEFORE TRUNCATE ON wallet_marketplace_invoice_revisions
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION wallet_reject_marketplace_invoice_revision_mutation();
+    """)
+
 
 def downgrade():
     bind = op.get_bind()
@@ -150,6 +201,25 @@ def downgrade():
                 f"Refusing to discard {table} records. Reconcile/export authorization "
                 "and fare-revision audit data through a reviewed forward migration."
             )
+
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_wallet_marketplace_invoice_revisions_no_row_mutation "
+        "ON wallet_marketplace_invoice_revisions"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_wallet_marketplace_invoice_revisions_no_truncate "
+        "ON wallet_marketplace_invoice_revisions"
+    )
+    op.execute(
+        "DROP FUNCTION IF EXISTS wallet_reject_marketplace_invoice_revision_mutation()"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_wallet_marketplace_quoted_amount_immutable "
+        "ON wallet_marketplace_invoices"
+    )
+    op.execute(
+        "DROP FUNCTION IF EXISTS wallet_enforce_marketplace_quoted_amount_immutable()"
+    )
 
     op.drop_index(
         "ix_marketplace_revision_invoice_created",
