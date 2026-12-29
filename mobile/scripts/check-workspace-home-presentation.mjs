@@ -137,14 +137,22 @@ const checks = [
   ],
   [
     (() => {
-      const start = workflow.indexOf("  user-authenticated-journey:");
-      const end = workflow.indexOf("  user-android-version-compatibility:", start);
-      const job = start >= 0 && end > start ? workflow.slice(start, end) : "";
-      return job.includes("ref: main") &&
+      const primaryStart = workflow.indexOf("  user-authenticated-journey:");
+      const matrixStart = workflow.indexOf("  user-android-version-compatibility:", primaryStart);
+      const matrixEnd = workflow.indexOf("  build-user-dev-apk:", matrixStart);
+      const primaryJob = primaryStart >= 0 && matrixStart > primaryStart
+        ? workflow.slice(primaryStart, matrixStart)
+        : "";
+      const matrixJob = matrixStart >= 0 && matrixEnd > matrixStart
+        ? workflow.slice(matrixStart, matrixEnd)
+        : "";
+      const usesCanonicalBackend = (job) =>
+        job.includes("ref: main") &&
         job.includes("path: backend-under-test") &&
         !job.includes("ref: ${{ github.sha }}");
+      return usesCanonicalBackend(primaryJob) && usesCanonicalBackend(matrixJob);
     })(),
-    "The authenticated Android journey checks out canonical backend main, not the older Native User PR merge snapshot."
+    "The primary and Android compatibility journeys both check out canonical backend main rather than the older Native User PR merge snapshot."
   ],
   [
     backendFixture.includes("Native E2E Transport update") &&
