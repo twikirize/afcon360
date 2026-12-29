@@ -2786,6 +2786,41 @@ class MarketplaceInvoiceService:
             )
 
         invoice = cls.get_invoice(attempt.invoice_id, for_update=True)
+        method = str(attempt.payment_method or "").strip().lower()
+        if normalized_status in {"failed", "cancelled", "expired"} and method != "wallet":
+            # Terminal external outcomes release the invoice for another
+            # attempt. Do not trust a callback status or client-supplied error
+            # string alone: Wallet requires an adapter's independent provider
+            # verification that no collection succeeded and the outcome is
+            # definitive. Ambiguous results must remain pending/reconcilable.
+            adapter = MarketplaceCollectionIntegrationRegistry.get(method)
+            verifier = getattr(adapter, "verify_terminal_outcome", None)
+            if adapter is None or not callable(verifier):
+                raise MarketplaceInvoiceError(
+                    "provider_outcome_verification_unavailable",
+                    "Wallet cannot verify a definitive provider outcome. Keep this attempt open and reconcile it before retrying.",
+                )
+            try:
+                verified_terminal = verifier(
+                    invoice=invoice,
+                    attempt=attempt,
+                    status=normalized_status,
+                    provider_reference=provider_reference or attempt.provider_reference,
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Wallet terminal provider outcome verification failed for attempt %s",
+                    attempt.id,
+                )
+                raise MarketplaceInvoiceError(
+                    "provider_outcome_verification_unavailable",
+                    "Wallet could not verify the provider's terminal outcome. Reconcile the same attempt before retrying.",
+                ) from exc
+            if verified_terminal is not True:
+                raise MarketplaceInvoiceError(
+                    "provider_outcome_unverified",
+                    "The provider has not confirmed a definitive terminal outcome. This attempt remains open for reconciliation.",
+                )
         if normalized_status == "succeeded":
             method = str(attempt.payment_method or "").strip().lower()
             adapter = None
@@ -2959,6 +2994,14 @@ class MarketplaceInvoiceService:
             attempt.error_message = error_message
             if normalized_status in {"failed", "cancelled", "expired"}:
                 attempt.completed_at = datetime.now(timezone.utc)
+                if method != "wallet":
+                    attempt_metadata = dict(attempt.attempt_metadata or {})
+                    attempt_metadata["provider_terminal_outcome_verification"] = {
+                        "status": normalized_status,
+                        "verified": True,
+                        "verified_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    attempt.attempt_metadata = attempt_metadata
             if provider_reference:
                 attempt.provider_reference = provider_reference
 
