@@ -28,6 +28,16 @@ Implement a Wallet-owned adapter with:
 - `collect_invoice(invoice_id, attempt_id, amount, currency, idempotency_key,
   provider_reference, request_id) -> dict`
 - `verify_collection(invoice, attempt, transaction, provider_reference) -> bool`
+- `verify_terminal_outcome(invoice, attempt, status, provider_reference) -> bool`
+
+Wallet accepts an external `failed`, `cancelled` or `expired` status only
+when `verify_terminal_outcome` returns exactly `True`. That verifier must
+query the provider's authoritative status and prove the result is definitive
+and no collection succeeded. A timeout, unknown reference, pending provider
+state or verification error is not terminal: leave the same attempt
+`pending` / `requires_action`, reconcile it with the original provider
+idempotency key, and do not create a second attempt. Wallet records the
+verification timestamp/status with the attempt when a terminal result passes.
 
 Collection must be initiated with the stable Wallet attempt ID and idempotency
 key supplied by Wallet. The adapter must not create a second charge on retry.
