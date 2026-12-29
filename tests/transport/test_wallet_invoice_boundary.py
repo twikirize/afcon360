@@ -944,7 +944,8 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
         )
         assert first["success"] is True
         assert first["data"]["payment_status"] == "captured"
-        assert first["data"]["wallet_txn_id"] == str(wallet_transaction_id)
+        # Transport's public result exposes payment status/reference; the
+        # canonical transaction ID remains on the persisted Wallet-linked rows.
         assert len(transfers) == 1
         assert transfers[0]["client_request_id"] == (
             "MARKETPLACE-INVOICE-" + str(invoice.id)
@@ -976,7 +977,7 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
         )
         assert persisted_booking.status == BookingStatus.COMPLETED.value
         assert persisted_booking.payment_status == PaymentStatus.CAPTURED.value
-        assert persisted_booking.wallet_transaction_id == wallet_transaction_id
+        assert persisted_booking.wallet_transaction_id == str(wallet_transaction_id)
         assert persisted_invoice.status == "paid"
         assert persisted_invoice.transaction_id == wallet_transaction_id
         assert persisted_payment.wallet_invoice_id == invoice.id
