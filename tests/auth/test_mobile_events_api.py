@@ -1840,11 +1840,9 @@ def test_native_event_registration_history_service_returns_owner_scoped_total(mo
 
     user = SimpleNamespace(id=919, public_id="native-event-user-919")
     rows = [
-        SimpleNamespace(
-            registration_ref="ER-EVENT-919-A",
-            event_id=1,
-            created_at=None,
-        ),
+        SimpleNamespace(registration_ref="ER-EVENT-919-A", event_id=1, created_at=None),
+        SimpleNamespace(registration_ref="ER-EVENT-919-B", event_id=1, created_at=None),
+        SimpleNamespace(registration_ref="ER-EVENT-919-C", event_id=1, created_at=None),
     ]
 
     class Query:
@@ -1888,5 +1886,8 @@ def test_native_event_registration_history_service_returns_owner_scoped_total(mo
     assert result["limit"] == 2
     assert result["offset"] == 4
     assert result["has_more"] is True
-    assert result["items"] == [{"registration_reference": "ER-EVENT-919-A"}]
+    assert result["items"] == [
+        {"registration_reference": "ER-EVENT-919-A"},
+        {"registration_reference": "ER-EVENT-919-B"},
+    ]
     assert len(query.criteria) == 1
