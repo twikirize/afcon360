@@ -582,6 +582,18 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         invoice = _create_invoice(
             payer_id, method="wallet", amount="25.00"
         )
+        from app.identity.models.user import User
+        payer = db.session.get(User, payer_id)
+        payer.set_transaction_pin("4826", session=db.session)
+        db.session.commit()
+        fare_authorization = MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer_id,
+            maximum_amount="30.00",
+            currency="USD",
+            idempotency_key="wallet-settlement-fare-auth:" + str(invoice.id),
+            transaction_pin="4826",
+        )
         account = SimpleNamespace(
             id=uuid.uuid4(), currency="USD", status="active",
             is_frozen=False, owner_type="user",
@@ -659,6 +671,10 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         )
         assert first["status"] == "paid"
         assert first["transaction_id"] == str(transaction_id)
+        from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
+        db.session.refresh(fare_authorization)
+        assert fare_authorization.status == "consumed"
+        assert fare_authorization.consumed_at is not None
         assert calls == [{
             "from_account_id": str(account.id),
             "to_account_id": str(escrow.id),
@@ -689,6 +705,8 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         )
         assert replay["already_processed"] is True
         assert len(calls) == 1
+        db.session.refresh(fare_authorization)
+        assert fare_authorization.status == "consumed"
 
 
 def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms(
