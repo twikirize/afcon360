@@ -323,3 +323,115 @@ def test_marketplace_web_checkout_routes_refund_pending_invoice_to_service_verif
     with authenticated_client.session_transaction() as session:
         flashes = session.get("_flashes", [])
     assert any("Do not pay again" in message for _category, message in flashes)
+
+
+def test_marketplace_web_fare_authorization_post_uses_wallet_and_returns_consent_only(
+    authenticated_client, test_user, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    invoice = _invoice(SimpleNamespace(id=user_id))
+    invoice.service_code = "transport"
+    invoice.service_reference = "web-fare-auth-request-001"
+    invoice.quoted_amount = Decimal("50000.00")
+    invoice.payment_method = "wallet"
+    invoice.invoice_metadata = {"fare_version": "fare-v7", "fare_policy_digest": "a" * 64}
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    authorization = SimpleNamespace(
+        id=uuid.uuid4(),
+        max_amount=Decimal("65000.00"),
+        currency="UGX",
+        pricing_policy_version="fare-v7",
+        pricing_policy_digest="a" * 64,
+        status="active",
+        authorization_method="transaction_pin",
+        expires_at=expires_at,
+    )
+    captured = {}
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+
+    def authorize(**kwargs):
+        captured.update(kwargs)
+        return authorization
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "authorize_fare_amount",
+        staticmethod(authorize),
+    )
+
+    response = authenticated_client.post(
+        f"/api/wallet/marketplace/invoices/{invoice.id}/authorize-fare",
+        json={
+            "maximum_amount": "65000.00",
+            "currency": "UGX",
+            "transaction_pin": "4826",
+            "ttl_seconds": 3600,
+        },
+        headers={"Idempotency-Key": "web-fare-auth-request-001"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    data = response.get_json()["data"]
+    assert data["authorization_id"] == str(authorization.id)
+    assert data["invoice_id"] == str(invoice.id)
+    assert data["maximum_amount"] == "65000.00"
+    assert data["authorization_method"] == "transaction_pin"
+    assert data["funds_reserved"] is False
+    assert data["payment_collected"] is False
+    assert "4826" not in response.get_data(as_text=True)
+    assert captured["payer_user_id"] == user_id
+    assert captured["transaction_pin"] == "4826"
+    assert captured["idempotency_key"] == "web-fare-auth-request-001"
+    assert captured["pricing_policy_version"] == "fare-v7"
+    assert captured["pricing_policy_digest"] == "a" * 64
+
+
+def test_marketplace_web_fare_authorization_read_and_write_hide_foreign_invoice(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    invoice = _invoice(SimpleNamespace(id=user_id + 900000))
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "authorize_fare_amount",
+        staticmethod(lambda **_kwargs: pytest.fail("A foreign payer must not authorize this invoice")),
+    )
+
+    headers = {"Idempotency-Key": "web-fare-auth-foreign-001"}
+    read_response = authenticated_client.get(
+        f"/api/wallet/marketplace/invoices/{invoice.id}/fare-authorization"
+    )
+    write_response = authenticated_client.post(
+        f"/api/wallet/marketplace/invoices/{invoice.id}/authorize-fare",
+        json={
+            "maximum_amount": "65000.00",
+            "currency": "UGX",
+            "transaction_pin": "4826",
+        },
+        headers=headers,
+    )
+
+    assert read_response.status_code == 404
+    assert write_response.status_code == 404
+    assert read_response.get_json()["code"] == "invoice_not_found"
+    assert write_response.get_json()["code"] == "not_invoice_payer"
+    assert "invoice_id" not in read_response.get_json().get("data", {})
+    assert "invoice_id" not in write_response.get_json().get("data", {})
+    assert str(user_id + 900000) not in read_response.get_data(as_text=True)
+    assert str(user_id + 900000) not in write_response.get_data(as_text=True)
+
