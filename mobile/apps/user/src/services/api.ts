@@ -12,6 +12,7 @@ const ACCESS_TOKEN_KEY = "afcon360.user.access-token";
 const REFRESH_TOKEN_KEY = "afcon360.user.refresh-token";
 const DEVICE_ID_KEY = "afcon360.user.device-id";
 const API_BASE_URL_KEY = "afcon360.user.api-base-url";
+const PUSH_TOKEN_KEY = "afcon360.user.fcm-token";
 
 const DEFAULT_API_BASE_URL =
   (Constants.expoConfig?.extra?.apiBaseUrl as string | undefined) ??
@@ -50,6 +51,22 @@ export const authClient = new MobileAuthClient({
   getBaseUrl: async () => (await SecureStore.getItemAsync(API_BASE_URL_KEY)) ?? undefined,
   allowPrivateHttp: SERVER_SELECTION_ENABLED
 });
+
+export async function getNativeDeviceId(): Promise<string> {
+  return store.getDeviceId();
+}
+
+export async function getRegisteredPushToken(): Promise<string | null> {
+  return SecureStore.getItemAsync(PUSH_TOKEN_KEY);
+}
+
+export async function storeRegisteredPushToken(token: string): Promise<void> {
+  await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
+}
+
+export async function clearRegisteredPushToken(): Promise<void> {
+  await SecureStore.deleteItemAsync(PUSH_TOKEN_KEY);
+}
 
 export const walletClient = new MobileWalletClient(authClient);
 export const accommodationClient = new MobileAccommodationClient(authClient);
@@ -198,6 +215,7 @@ export async function changeApiServerBaseUrl(value: string): Promise<{
   } else {
     await authClient.clearLocalCredentials();
   }
+  await clearRegisteredPushToken();
 
   await SecureStore.setItemAsync(API_BASE_URL_KEY, nextBaseUrl);
   return { baseUrl: nextBaseUrl, changed: true, remoteLogoutConfirmed };
