@@ -16,7 +16,6 @@ import { useAuth } from "./AuthProvider";
 import {
   clearRegisteredPushToken,
   getNativeDeviceId,
-  getRegisteredPushToken,
   storeRegisteredPushToken,
 } from "../services/api";
 import { notificationClient } from "../services/notifications";
