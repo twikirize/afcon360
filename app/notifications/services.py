@@ -609,6 +609,9 @@ class NotificationService:
                         'channel': channel_str,
                         'success': True,
                         'skipped': True,
+                        # A previously successful push means accepted by FCM,
+                        # not confirmed delivered to the Android handset.
+                        'provider_status': 'accepted' if channel_str == NotificationChannel.PUSH.value else None,
                     })
                     continue
 
