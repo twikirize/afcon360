@@ -992,6 +992,9 @@ def test_external_marketplace_discovery_requires_adapter_eligibility_for_exact_c
         def verify_collection(self, **_kwargs):
             return False
 
+        def verify_terminal_outcome(self, **_kwargs):
+            return False
+
     adapter = Adapter()
     monkeypatch.setattr(PaymentMethodConfig, "query", ConfigQuery())
     MarketplaceCollectionIntegrationRegistry.unregister(method_id)
@@ -1283,4 +1286,184 @@ def test_fare_authorization_idempotency_key_cannot_be_reused_with_changed_terms(
         persisted = MarketplaceInvoiceService.get_invoice(invoice.id)
         assert persisted.amount == Decimal("100.00")
         assert original.status == "active"
+
+def _fake_external_attempt_service(monkeypatch, *, method="test_external", status="created"):
+    from types import SimpleNamespace
+    from app.wallet.models.marketplace_invoice import MarketplacePaymentAttempt
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    attempt = SimpleNamespace(
+        id=uuid.uuid4(),
+        invoice_id=uuid.uuid4(),
+        status=status,
+        payment_method=method,
+        attempt_metadata={},
+        provider_reference="provider-ref-001",
+        error_code=None,
+        error_message=None,
+        completed_at=None,
+        invoice=None,
+    )
+    invoice = SimpleNamespace(id=attempt.invoice_id, status="due")
+    attempt.invoice = invoice
+
+    class AttemptQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def with_for_update(self):
+            return self
+
+        def first(self):
+            return attempt
+
+    monkeypatch.setattr(MarketplacePaymentAttempt, "query", AttemptQuery())
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        classmethod(lambda cls, invoice_id, for_update=False: invoice),
+    )
+    return attempt, invoice
+
+
+def test_external_terminal_attempt_cannot_be_marked_without_registered_verifier(
+    monkeypatch
+):
+    from app.wallet.services.marketplace_collection_registry import (
+        MarketplaceCollectionIntegrationRegistry,
+    )
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    attempt, _invoice = _fake_external_attempt_service(monkeypatch)
+    monkeypatch.setattr(
+        MarketplaceCollectionIntegrationRegistry,
+        "get",
+        classmethod(lambda cls, method_id: None),
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.complete_payment_attempt(
+            attempt_id=attempt.id,
+            status="failed",
+            error_code="PROVIDER_DECLINED",
+            commit=False,
+        )
+    assert exc.value.code == "provider_outcome_verification_unavailable"
+    assert attempt.status == "created"
+    assert attempt.completed_at is None
+
+
+def test_external_terminal_attempt_requires_definitive_provider_verification(
+    monkeypatch
+):
+    from app.wallet.services.marketplace_collection_registry import (
+        MarketplaceCollectionIntegrationRegistry,
+    )
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    attempt, _invoice = _fake_external_attempt_service(monkeypatch)
+
+    class Adapter:
+        def verify_terminal_outcome(self, **_kwargs):
+            return False
+
+    monkeypatch.setattr(
+        MarketplaceCollectionIntegrationRegistry,
+        "get",
+        classmethod(lambda cls, method_id: Adapter()),
+    )
+
+    with pytest.raises(MarketplaceInvoiceError) as exc:
+        MarketplaceInvoiceService.complete_payment_attempt(
+            attempt_id=attempt.id,
+            status="failed",
+            error_code="PROVIDER_TIMEOUT",
+            commit=False,
+        )
+    assert exc.value.code == "provider_outcome_unverified"
+    assert attempt.status == "created"
+    assert attempt.completed_at is None
+
+
+def test_verified_external_terminal_attempt_records_provider_proof(
+    monkeypatch
+):
+    from app.wallet.services.marketplace_collection_registry import (
+        MarketplaceCollectionIntegrationRegistry,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    attempt, invoice = _fake_external_attempt_service(monkeypatch)
+    received = {}
+
+    class Adapter:
+        def verify_terminal_outcome(self, **kwargs):
+            received.update(kwargs)
+            return True
+
+    monkeypatch.setattr(
+        MarketplaceCollectionIntegrationRegistry,
+        "get",
+        classmethod(lambda cls, method_id: Adapter()),
+    )
+
+    result = MarketplaceInvoiceService.complete_payment_attempt(
+        attempt_id=attempt.id,
+        status="failed",
+        error_code="PROVIDER_DECLINED",
+        provider_reference="provider-ref-final",
+        commit=False,
+    )
+    assert result["status"] == "failed"
+    assert invoice.status == "due"
+    assert received["invoice"] is invoice
+    assert received["attempt"] is attempt
+    assert received["status"] == "failed"
+    assert received["provider_reference"] == "provider-ref-final"
+    assert attempt.status == "failed"
+    assert attempt.completed_at is not None
+    assert attempt.provider_reference == "provider-ref-final"
+    assert attempt.attempt_metadata["provider_terminal_outcome_verification"]["verified"] is True
+    assert attempt.attempt_metadata["provider_terminal_outcome_verification"]["status"] == "failed"
+
+
+def test_external_pending_attempt_does_not_require_terminal_verification(
+    monkeypatch
+):
+    from app.wallet.services.marketplace_collection_registry import (
+        MarketplaceCollectionIntegrationRegistry,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    attempt, invoice = _fake_external_attempt_service(monkeypatch)
+    calls = []
+
+    class Adapter:
+        def verify_terminal_outcome(self, **_kwargs):
+            calls.append(True)
+            return False
+
+    monkeypatch.setattr(
+        MarketplaceCollectionIntegrationRegistry,
+        "get",
+        classmethod(lambda cls, method_id: Adapter()),
+    )
+
+    result = MarketplaceInvoiceService.complete_payment_attempt(
+        attempt_id=attempt.id,
+        status="pending",
+        error_code="PROVIDER_TIMEOUT",
+        commit=False,
+    )
+    assert result["status"] == "pending"
+    assert attempt.status == "pending"
+    assert attempt.completed_at is None
+    assert calls == []
+    assert invoice.status == "due"
 
