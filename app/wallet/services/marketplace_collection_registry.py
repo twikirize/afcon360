@@ -5,7 +5,11 @@ service modules. An adapter must expose:
   * is_available(**invoice_context) -> bool
   * collect_invoice(invoice_id=..., attempt_id=..., idempotency_key=..., ...) -> mapping
   * verify_collection(invoice=..., attempt=..., transaction=..., ...) -> bool
+  * verify_terminal_outcome(invoice=..., attempt=..., status=..., ...) -> bool
 
+A provider attempt is not terminal merely because a callback or caller says
+failed/cancelled/expired. The adapter must independently verify that outcome
+with the provider before Wallet releases the invoice for a new attempt.
 The adapter must create/verify the canonical Wallet transaction and finalize
 the invoice through MarketplaceInvoiceService.complete_payment_attempt().
 The registry is process-local. Every web/API/worker process that performs
@@ -34,6 +38,10 @@ class MarketplaceCollectionIntegrationRegistry:
         if not callable(getattr(adapter, "verify_collection", None)):
             raise TypeError(
                 "Marketplace collection adapter must implement verify_collection"
+            )
+        if not callable(getattr(adapter, "verify_terminal_outcome", None)):
+            raise TypeError(
+                "Marketplace collection adapter must implement verify_terminal_outcome"
             )
         with cls._lock:
             if key in cls._integrations and not replace:
