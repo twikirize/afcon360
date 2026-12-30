@@ -765,6 +765,13 @@ This is an update to the relevant entries in the local configuration, not a comp
 
 A working SSH alias is not authorization to change a server. Do not edit live configuration, restart/reload services, alter databases, or perform backup/restore actions without explicit owner approval in the active task. Follow the current private operations runbook and retain command output as evidence.
 
+**Private operations reference — owner-managed, outside this public repository**
+
+The project owner maintains a separate handover record named `Pamoja_PRIVATE_Operations_Record_2026-12-30.md`. It is not stored in this public repository. Its intended canonical home is an access-restricted private operations repository (proposed name: `pamoja-operations-private`) or equivalent approved private document store. Do not assume this proposed repository has been provisioned or that an agent has access to it.
+
+The record is a **historical handover inventory, not an approved or verified executable runbook**. It may contain sensitive infrastructure and recovery details. Agents must not copy its contents, reconstruct those details, request broad access, or place them in this public repository, PRs, logs, test fixtures, or agent prompts. For a production task, ask the authorized human operator to supply only the current, verified, task-specific instructions and approval required for that operation. Credentials, private keys, tokens, and MFA recovery codes must remain in an approved secrets manager/password vault, never in the handover record or Git.
+
+
 ### 54.5 Reporting
 
 Do not report a remote operation as complete without the command result, exit code, target alias, and the evidence required by the task. Redact secrets and private host details from reports intended for public repository history.
