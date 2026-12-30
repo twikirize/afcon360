@@ -188,7 +188,7 @@ def test_native_dashboard_next_up_prefers_ongoing_and_never_selects_wallet(
     assert data["item"]["reference"] == "TR-1805-ACTIVE"
     assert data["item"]["domain"] == "transport"
     assert captured["owner"] is user
-    assert _eligible_for_next_up(rows[2]) is False
+    assert mobile_dashboard_api._eligible_for_next_up(rows[2]) is False
 
 
 def test_native_dashboard_next_up_returns_empty_without_active_commitments(
