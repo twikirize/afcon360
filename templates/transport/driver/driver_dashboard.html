@@ -1304,6 +1304,7 @@
             </div>
             {% if item.recovery_reserved %}
               <span class="badge badge-info">Reserved for recovery from upcoming digital earnings</span>
+              <div class="ws-muted" style="font-size:0.72rem;">Do not pay or hand them over again; this amount is already reserved for recovery.</div>
             {% else %}
               <form method="POST" action="{{ url_for('transport.driver_pay_cash_commission', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -1357,6 +1358,7 @@
               <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
               {% if item.recovery_reserved %}
                 <span class="badge badge-info">Reserved for recovery from upcoming digital earnings</span>
+                <div class="ws-muted" style="font-size:0.72rem;">Do not pay or hand them over again; this amount is already reserved for recovery.</div>
               {% endif %}
             </div>
             {% if not item.recovery_reserved %}
