@@ -1664,6 +1664,140 @@ def test_cash_owner_auto_debit_without_funds_leaves_receivable_and_clears_lock(
         assert summary["cash_vehicle_owner_due"]["UGX"] == "25500.00"
 
 
+def test_wallet_rejects_cash_owner_payout_without_driver_wallet_funding(
+    app, test_user, monkeypatch
+):
+    from datetime import datetime, timezone
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import MarketplaceSettlementLine
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.wallet_service import WalletService
+
+    seeded = _seed_settlement_invoice(app, test_user, method="cash", status="cash_received")
+    wallets = _seed_cash_owner_wallet_accounts(app, seeded)
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: db.session.get(
+            AccountModel,
+            wallets["escrow_id"],
+        )),
+    )
+
+    with app.app_context():
+        _seed_cash_owner_share_settlement(
+            app, seeded, wallets["owner_user_id"], auto_debit=False
+        )
+        line = MarketplaceSettlementLine.query.join(
+            MarketplaceSettlement
+        ).filter(
+            MarketplaceSettlement.invoice_id == seeded["invoice_id"],
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+        ).one()
+        line.status = "pending"
+        line.release_at = datetime.now(timezone.utc)
+        db.session.add(line)
+        db.session.commit()
+
+        request_id = f"MKT-BENEFICIARY-{line.id}"
+        metadata = {
+            "marketplace_settlement_id": str(line.settlement_id),
+            "marketplace_invoice_id": str(seeded["invoice_id"]),
+            "service_code": "transport",
+            "service_reference": line.settlement.service_reference,
+            "settlement_line_id": str(line.id),
+            "settlement_line_type": "vehicle_owner_earnings",
+            "settlement_purpose": "marketplace_cash_owner_share_release",
+            "beneficiary_user_id": wallets["owner_user_id"],
+        }
+        with pytest.raises(
+            PermissionError,
+            match="driver funding record is missing",
+        ):
+            WalletService().transfer(
+                from_account_id=str(wallets["escrow_id"]),
+                to_account_id=str(wallets["owner_wallet_id"]),
+                amount=Decimal("25500.00"),
+                currency="UGX",
+                client_request_id=request_id,
+                metadata=metadata,
+                system_initiated=True,
+                internal_settlement=True,
+            )
+        assert TransactionModel.query.filter_by(
+            client_request_id=request_id
+        ).count() == 0
+
+
+def test_wallet_rejects_automatic_cash_owner_debit_without_trip_start_mandate(
+    app, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import MarketplaceSettlementLine
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.wallet_service import WalletService
+
+    seeded = _seed_settlement_invoice(app, test_user, method="cash", status="cash_received")
+    wallets = _seed_cash_owner_wallet_accounts(app, seeded)
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: db.session.get(
+            AccountModel,
+            wallets["escrow_id"],
+        )),
+    )
+
+    with app.app_context():
+        _seed_cash_owner_share_settlement(
+            app, seeded, wallets["owner_user_id"], auto_debit=False
+        )
+        line = MarketplaceSettlementLine.query.join(
+            MarketplaceSettlement
+        ).filter(
+            MarketplaceSettlement.invoice_id == seeded["invoice_id"],
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+        ).one()
+        request_id = f"MKT-CASH-OWNER-SHARE-FUND-{line.id}"
+        line_metadata = dict(line.metadata_json or {})
+        line_metadata["cash_owner_share_funding_in_progress"] = True
+        line_metadata["cash_owner_share_funding_request_id"] = request_id
+        line.metadata_json = line_metadata
+        db.session.add(line)
+        db.session.commit()
+
+        metadata = {
+            "marketplace_settlement_id": str(line.settlement_id),
+            "marketplace_invoice_id": str(seeded["invoice_id"]),
+            "service_code": "transport",
+            "service_reference": line.settlement.service_reference,
+            "settlement_line_id": str(line.id),
+            "settlement_line_type": "vehicle_owner_earnings",
+            "settlement_purpose": "marketplace_cash_owner_share_funding",
+            "beneficiary_user_id": wallets["owner_user_id"],
+            "wallet_auto_debit": True,
+        }
+        with pytest.raises(
+            PermissionError,
+            match="trip-start mandate or cash receivable does not match",
+        ):
+            WalletService().transfer(
+                from_account_id=str(wallets["driver_wallet_id"]),
+                to_account_id=str(wallets["escrow_id"]),
+                amount=Decimal("25500.00"),
+                currency="UGX",
+                client_request_id=request_id,
+                metadata=metadata,
+                system_initiated=True,
+                internal_settlement=False,
+            )
+        assert TransactionModel.query.filter_by(
+            client_request_id=request_id
+        ).count() == 0
+
+
 def test_wallet_internal_settlement_rejects_metadata_without_a_real_settlement_line(
     app, test_user
 ):
