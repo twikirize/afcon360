@@ -305,7 +305,7 @@ def backfill_legacy_storage_locations(
     roots/buckets can be reconstructed without guessing. Unmapped rows remain
     untouched.
     """
-    from app.media.models import Media, MediaUploadSession
+    from app.media.models import Media, MediaUploadSession, MediaUploadChunk
     from app.accommodation.models.property import PropertyPhoto
 
     counts = {
