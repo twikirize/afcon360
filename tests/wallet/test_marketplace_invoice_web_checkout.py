@@ -435,3 +435,113 @@ def test_marketplace_web_fare_authorization_read_and_write_hide_foreign_invoice(
     assert str(user_id + 900000) not in read_response.get_data(as_text=True)
     assert str(user_id + 900000) not in write_response.get_data(as_text=True)
 
+
+
+
+def test_wallet_payment_certificate_checksum_covers_cash_receipt_facts():
+    from datetime import datetime, timezone
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        service_code="transport",
+        service_reference="RIDE-REQUEST-CERT-001",
+        payer_user_id=101,
+        amount=Decimal("250000.00"),
+        currency="UGX",
+        payment_method="cash",
+        status="cash_received",
+        paid_at=None,
+        transaction_id=None,
+        cash_received_at=datetime(2026, 12, 30, 9, 0, tzinfo=timezone.utc),
+        cash_received_by_user_id=202,
+        receipt_metadata={
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": "TRC-" + "E" * 32,
+            "confirmed_at": "2026-12-30T09:00:00+00:00",
+            "collection_channel": "direct_cash_to_driver",
+        },
+    )
+
+    original = MarketplaceInvoiceService._certificate_checksum(invoice)
+    invoice.receipt_metadata = {
+        "collection_channel": "direct_cash_to_driver",
+        "confirmed_at": "2026-12-30T09:00:00+00:00",
+        "receipt_number": "TRC-" + "E" * 32,
+        "receipt_type": "transport_driver_cash_receipt",
+    }
+    assert MarketplaceInvoiceService._certificate_checksum(invoice) == original
+
+    invoice.receipt_metadata["receipt_number"] = "TRC-" + "F" * 32
+    assert MarketplaceInvoiceService._certificate_checksum(invoice) != original
+
+
+def test_wallet_admin_marketplace_invoice_list_exposes_cash_receipt_identity(
+    authenticated_client, test_user, monkeypatch
+):
+    from datetime import datetime, timezone
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+
+    user_id = _user_id(test_user)
+    monkeypatch.setattr(
+        User,
+        "has_global_role",
+        lambda self, role: role == "wallet_admin",
+    )
+    receipt_number = "TRC-" + "G" * 32
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        service_code="transport",
+        service_reference="RIDE-REQUEST-ADMIN-001",
+        payer_user_id=user_id,
+        amount=Decimal("250000.00"),
+        currency="UGX",
+        payment_method="cash",
+        status="cash_received",
+        created_at=datetime(2026, 12, 30, 9, 0, tzinfo=timezone.utc),
+        paid_at=None,
+        cash_received_at=datetime(2026, 12, 30, 9, 5, tzinfo=timezone.utc),
+        receipt_metadata={
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": receipt_number,
+            "confirmed_at": "2026-12-30T09:05:00+00:00",
+            "collection_channel": "direct_cash_to_driver",
+            "driver_code": "DRV-CASH-001",
+        },
+    )
+
+    class _InvoiceQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def filter(self, *_criteria):
+            return self
+
+        def count(self):
+            return 1
+
+        def order_by(self, *_criteria):
+            return self
+
+        def offset(self, _value):
+            return self
+
+        def limit(self, _value):
+            return self
+
+        def all(self):
+            return [invoice]
+
+    monkeypatch.setattr(MarketplaceInvoice, "query", _InvoiceQuery())
+
+    response = authenticated_client.get(
+        "/api/wallet/marketplace/invoices?service_code=transport&status=cash_received"
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    entry = response.get_json()["data"]["invoices"][0]
+    assert entry["invoice_id"] == str(invoice.id)
+    assert entry["status"] == "cash_received"
+    assert entry["cash_receipt"]["receipt_number"] == receipt_number
+    assert entry["cash_receipt"]["collection_channel"] == "direct_cash_to_driver"
+    assert entry["cash_received_at"] == invoice.cash_received_at.isoformat()

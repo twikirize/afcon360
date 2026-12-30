@@ -624,6 +624,28 @@ def list_marketplace_invoices():
                         "status": inv.status,
                         "created_at": inv.created_at.isoformat(),
                         "paid_at": inv.paid_at.isoformat() if inv.paid_at else None,
+                        "cash_received_at": (
+                            inv.cash_received_at.isoformat()
+                            if inv.cash_received_at else None
+                        ),
+                        "cash_receipt": (
+                            {
+                                "receipt_number": inv.receipt_metadata.get("receipt_number"),
+                                "receipt_type": inv.receipt_metadata.get("receipt_type"),
+                                "confirmed_at": (
+                                    inv.receipt_metadata.get("confirmed_at")
+                                    or inv.receipt_metadata.get("received_at")
+                                ),
+                                "collection_channel": inv.receipt_metadata.get("collection_channel"),
+                                "driver_code": inv.receipt_metadata.get("driver_code"),
+                            }
+                            if (
+                                inv.status == "cash_received"
+                                and isinstance(inv.receipt_metadata, dict)
+                                and inv.receipt_metadata.get("receipt_number")
+                            )
+                            else None
+                        ),
                     }
                     for inv in invoices
                 ],

@@ -2070,7 +2070,11 @@ class MarketplaceInvoiceService:
             before_state={"invoice_id": str(invoice.id), "status": "due"},
             after_state={
                 "invoice_id": str(invoice.id),
+                "service_code": invoice.service_code,
+                "service_reference": invoice.service_reference,
                 "status": "cash_received",
+                "receipt_number": receipt_number,
+                "driver_user_id": int(driver_user_id),
                 "driver_profile_id": int(driver_profile_id),
                 "amount": str(invoice.amount),
                 "currency": invoice.currency,
@@ -2763,10 +2767,43 @@ class MarketplaceInvoiceService:
 
     @staticmethod
     def _certificate_checksum(invoice: MarketplaceInvoice) -> str:
-        """Tamper-evident hash of the immutable payment facts."""
+        """Tamper-evident hash of payment facts and the full receipt record."""
         import hashlib
-        data = f"{invoice.id}|{invoice.service_code}|{invoice.service_reference}|{invoice.payer_user_id}|{invoice.amount}|{invoice.currency}|{invoice.payment_method}|{invoice.status}|{invoice.paid_at}"
-        return hashlib.sha256(data.encode()).hexdigest()[:16]
+        import json
+
+        def _iso(value):
+            return value.isoformat() if hasattr(value, "isoformat") else value
+
+        receipt_metadata = (
+            invoice.receipt_metadata
+            if isinstance(invoice.receipt_metadata, dict)
+            else {}
+        )
+        facts = {
+            "invoice_id": str(invoice.id),
+            "service_code": invoice.service_code,
+            "service_reference": invoice.service_reference,
+            "payer_user_id": invoice.payer_user_id,
+            "amount": str(invoice.amount),
+            "currency": invoice.currency,
+            "payment_method": invoice.payment_method,
+            "status": invoice.status,
+            "paid_at": _iso(invoice.paid_at),
+            "transaction_id": str(invoice.transaction_id) if invoice.transaction_id else None,
+            "cash_received_at": _iso(getattr(invoice, "cash_received_at", None)),
+            "cash_received_by_user_id": getattr(
+                invoice, "cash_received_by_user_id", None
+            ),
+            "receipt_metadata": receipt_metadata,
+        }
+        canonical = json.dumps(
+            facts,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            default=str,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
     @classmethod
     def create_payment_attempt(
