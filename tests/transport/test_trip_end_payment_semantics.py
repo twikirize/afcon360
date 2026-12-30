@@ -311,10 +311,10 @@ def test_payment_service_validation_delegates_to_wallet_catalogue(monkeypatch):
     with pytest.raises(ValidationError, match="not available for Wallet marketplace settlement"):
         PaymentService._validate_payment_method(booking, "wallet")
 
-def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_cannot(
+def test_wallet_admin_can_manage_transport_payout_policy_but_transport_admin_cannot(
     app, client, test_user, monkeypatch
 ):
-    """Payout timing is a finance control, not a general Transport admin control."""
+    """Payout timing is a Wallet Admin control, not a general Transport admin control."""
     from app.auth.seed_roles import seed_all
     from app.extensions import db
     from app.identity.models.roles_permission import Role
@@ -326,15 +326,15 @@ def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_c
 
     with app.app_context():
         seed_all(verbose=False)
-        wallet_finance_role = Role.query.filter_by(
-            name="wallet_finance", scope="global"
+        wallet_admin_role = Role.query.filter_by(
+            name="wallet_admin", scope="global"
         ).one()
         transport_admin_role = Role.query.filter_by(
             name="transport_admin", scope="global"
         ).one()
 
-        finance_user = db.session.merge(test_user)
-        db.session.add(UserRole(user_id=finance_user.id, role_id=wallet_finance_role.id))
+        wallet_admin_user = db.session.merge(test_user)
+        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
 
         suffix = uuid.uuid4().hex[:10]
         admin_user = User(
@@ -360,7 +360,7 @@ def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_c
         )
         db.session.add(driver)
         db.session.commit()
-        finance_user_id = finance_user.id
+        wallet_admin_user_id = wallet_admin_user.id
         admin_user_id = admin_user.id
         driver_code = driver.driver_code
         driver_profile_id = driver.id
@@ -369,18 +369,19 @@ def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_c
 
     with client.session_transaction() as session:
         session.clear()
-        session["_user_id"] = str(finance_user_id)
+        session["_user_id"] = str(wallet_admin_user_id)
         session["_fresh"] = True
     response = client.post(
         policy_url,
-        data={"payout_schedule": "daily", "reason": "Finance-approved driver release cadence"},
+        data={"payout_schedule": "daily", "reason": "Wallet Admin-approved driver release cadence"},
     )
     assert response.status_code == 302
+    assert response.headers["Location"].endswith(f"/drivers/{driver_code}/detail")
 
     with app.app_context():
         driver = db.session.get(DriverProfile, driver_profile_id)
         assert driver.driver_metadata["payout_schedule"] == "daily"
-        assert driver.driver_metadata["payout_policy_updated_by"] == finance_user_id
+        assert driver.driver_metadata["payout_policy_updated_by"] == wallet_admin_user_id
 
     with client.session_transaction() as session:
         session.clear()
