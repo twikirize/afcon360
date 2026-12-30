@@ -182,6 +182,25 @@ if (serviceLayoutSource.includes('if (!user) return <Redirect href="/login" />;'
   );
 }
 
+const appSettingsIndex = serviceLayoutSource.indexOf('<Stack.Screen name="settings" />');
+const protectedRoutesIndex = serviceLayoutSource.indexOf("<Stack.Protected");
+const verificationIndex = serviceLayoutSource.indexOf('<Stack.Screen name="verification" />');
+const notificationIndex = serviceLayoutSource.indexOf('<Stack.Screen name="notifications" />');
+const deletionIndex = serviceLayoutSource.indexOf('<Stack.Screen name="delete-account" />');
+if (
+  appSettingsIndex < 0 ||
+  protectedRoutesIndex < 0 ||
+  appSettingsIndex > protectedRoutesIndex ||
+  verificationIndex < protectedRoutesIndex ||
+  notificationIndex < protectedRoutesIndex ||
+  deletionIndex < protectedRoutesIndex
+) {
+  throw new Error(
+    "App/device settings must remain available before sign-in, while verification, notifications and account deletion stay protected."
+  );
+}
+
+
 // Root-level User routes are public entry points only. New authenticated pages
 // must be placed in the guarded service Stack or the guarded tabs group.
 const publicRootRouteFiles = new Set([
@@ -193,7 +212,7 @@ const publicRootRouteFiles = new Set([
   // Public preview-only route: users must be able to select the laptop API
   // before login when the installed preview APK initially targets loopback.
   "server-settings.tsx",
-  // Hidden developer-only preview route, launched from the five-tap Account menu.
+  // Hidden developer-only preview route, launched from More → Developer tools.
   "connection.tsx",
 ]);
 
