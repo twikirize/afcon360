@@ -1265,6 +1265,15 @@ class WalletService:
                     or not (cash_owner_release_valid or normal_release_valid)
                     or str(line.line_type).lower() != line_type
                     or str(line.currency).upper() != str(currency).upper()
+                    or line.wallet_transaction_id is not None
+                    or str(client_request_id or "") != (
+                        f"MKT-BENEFICIARY-{line.id}"
+                        if purpose in {
+                            "marketplace_beneficiary_release",
+                            "marketplace_cash_owner_share_release",
+                        }
+                        else f"MKT-COMMISSION-{line.id}"
+                    )
                     or Decimal(str(line.amount)).quantize(Decimal("0.01"))
                         != Decimal(str(amount)).quantize(Decimal("0.01"))
                     or str(details.get("service_reference") or "")
@@ -1539,129 +1548,169 @@ class WalletService:
                 transfer_details.get("settlement_purpose") or ""
             ).strip().lower()
             if transfer_purpose == "marketplace_cash_owner_share_funding":
-                if not system_initiated:
-                    # Driver-initiated transfers are still permitted through
-                    # the normal PIN/ownership checks below.
-                    pass
-                else:
-                    import uuid as _fund_uuid
-                    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
-                    from app.wallet.models.marketplace_settlement import (
-                        MarketplaceSettlement,
-                        MarketplaceSettlementLine,
+                import uuid as _fund_uuid
+                from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+                from app.wallet.models.marketplace_settlement import (
+                    MarketplaceSettlement,
+                    MarketplaceSettlementLine,
+                )
+                from app.wallet.services.marketplace_invoice_service import (
+                    MarketplaceInvoiceService,
+                )
+
+                required = (
+                    "marketplace_settlement_id",
+                    "marketplace_invoice_id",
+                    "settlement_line_id",
+                    "service_reference",
+                    "service_code",
+                    "settlement_line_type",
+                    "beneficiary_user_id",
+                )
+                if any(
+                    not str(transfer_details.get(key) or "").strip()
+                    for key in required
+                ):
+                    raise PermissionError(
+                        "Wallet rejected an owner-share funding transfer with incomplete settlement references."
                     )
-                    from app.wallet.services.marketplace_invoice_service import (
-                        MarketplaceInvoiceService,
+                try:
+                    funding_settlement_id = _fund_uuid.UUID(
+                        str(transfer_details["marketplace_settlement_id"])
                     )
-                    required = (
-                        "marketplace_settlement_id",
-                        "marketplace_invoice_id",
-                        "settlement_line_id",
-                        "service_reference",
-                        "service_code",
-                        "settlement_line_type",
+                    funding_invoice_id = _fund_uuid.UUID(
+                        str(transfer_details["marketplace_invoice_id"])
                     )
-                    if (
-                        transfer_details.get("wallet_auto_debit") is not True
-                        or any(not str(transfer_details.get(key) or "").strip() for key in required)
-                    ):
-                        raise PermissionError(
-                            "Wallet rejected an automatic owner-share debit without an explicit trip-start mandate."
+                    funding_line_id = _fund_uuid.UUID(
+                        str(transfer_details["settlement_line_id"])
+                    )
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise PermissionError(
+                        "Wallet rejected an owner-share funding transfer with invalid settlement references."
+                    ) from exc
+
+                funding_settlement = MarketplaceSettlement.query.filter_by(
+                    id=funding_settlement_id
+                ).with_for_update().first()
+                funding_invoice = MarketplaceInvoice.query.filter_by(
+                    id=funding_invoice_id
+                ).with_for_update().first()
+                funding_line = MarketplaceSettlementLine.query.filter_by(
+                    id=funding_line_id,
+                    settlement_id=funding_settlement_id,
+                ).with_for_update().first()
+                policy = (
+                    funding_settlement.policy_snapshot
+                    if funding_settlement is not None
+                    and isinstance(funding_settlement.policy_snapshot, dict)
+                    else {}
+                )
+                contract = (
+                    policy.get("contract")
+                    if isinstance(policy.get("contract"), dict) else {}
+                )
+                funding_line_metadata = (
+                    funding_line.metadata_json
+                    if funding_line is not None
+                    and isinstance(funding_line.metadata_json, dict)
+                    else {}
+                )
+                expected_request_id = (
+                    f"MKT-CASH-OWNER-SHARE-FUND-{funding_line.id}"
+                    if funding_line is not None else ""
+                )
+                expected_escrow = MarketplaceInvoiceService._get_service_escrow_account(
+                    "transport", str(currency).upper()
+                )
+                auto_debit = bool(system_initiated)
+                if (
+                    transfer_details.get("wallet_auto_debit") is not auto_debit
+                    or str(client_request_id or "") != expected_request_id
+                    or funding_settlement is None
+                    or funding_invoice is None
+                    or funding_line is None
+                    or str(funding_settlement.service_code).lower() != "transport"
+                    or str(funding_invoice.service_code).lower() != "transport"
+                    or funding_settlement.invoice_id != funding_invoice.id
+                    or funding_settlement.collection_method != "cash"
+                    or str(funding_invoice.payment_method or "").lower() != "cash"
+                    or str(
+                        getattr(funding_invoice.status, "value", funding_invoice.status)
+                    ).lower() != "cash_received"
+                    or int(funding_invoice.cash_received_by_user_id or 0)
+                        != int(from_account.user_id or 0)
+                    or int(
+                        (
+                            funding_invoice.receipt_metadata
+                            if isinstance(funding_invoice.receipt_metadata, dict)
+                            else {}
+                        ).get("driver_user_id") or 0
+                    ) != int(from_account.user_id or 0)
+                    or str(funding_settlement.service_reference)
+                        != str(funding_invoice.service_reference)
+                    or str(transfer_details.get("service_reference") or "")
+                        != str(funding_invoice.service_reference)
+                    or transfer_details.get("service_code") != "transport"
+                    or transfer_details.get("settlement_line_type")
+                        != "vehicle_owner_earnings"
+                    or funding_line.line_type != "vehicle_owner_earnings"
+                    or funding_line.status != "cash_due_from_driver"
+                    or funding_line.wallet_transaction_id is not None
+                    or not funding_line_metadata.get(
+                        "cash_owner_share_funding_in_progress"
+                    )
+                    or funding_line_metadata.get(
+                        "cash_owner_share_funding_request_id"
+                    ) != expected_request_id
+                    or funding_line_metadata.get(
+                        "cash_recovery_reserved_by_settlement_id"
+                    )
+                    or int(funding_line.debtor_user_id or 0)
+                        != int(from_account.user_id or 0)
+                    or int(funding_line.beneficiary_user_id or 0)
+                        != int(to_account.user_id or 0)
+                    or int(transfer_details.get("beneficiary_user_id") or 0)
+                        != int(funding_line.beneficiary_user_id or 0)
+                    or Decimal(str(funding_line.amount)).quantize(Decimal("0.01"))
+                        != amount.quantize(Decimal("0.01"))
+                    or str(funding_line.currency).upper() != str(currency).upper()
+                    or str(funding_invoice.currency).upper() != str(currency).upper()
+                    or str(from_account.currency).upper() != str(currency).upper()
+                    or str(to_account.currency).upper() != str(currency).upper()
+                    or str(from_account.owner_type).lower() != "user"
+                    or str(from_account.account_type).lower() != "user_wallet"
+                    or int(from_account.user_id or 0) <= 0
+                    or str(to_account.owner_type).lower() != "platform"
+                    or not bool(to_account.platform_account)
+                    or str(to_account.account_type).lower() != "escrow"
+                    or str(expected_escrow.id) != str(to_account.id)
+                    or str(contract.get("contract_type") or "").lower()
+                        != "revenue_split"
+                    or str(contract.get("status") or "").lower() != "active"
+                    or int(contract.get("owner_user_id") or 0)
+                        != int(funding_line.beneficiary_user_id or 0)
+                    or (
+                        auto_debit
+                        and (
+                            policy.get("wallet_owner_share_auto_debit_authorized")
+                                is not True
+                            or not policy.get(
+                                "wallet_owner_share_auto_debit_accepted_at"
+                            )
+                            or policy.get(
+                                "wallet_owner_share_auto_debit_policy_version"
+                            ) != "transport-owner-share-wallet-debit-v1"
                         )
-                    try:
-                        funding_settlement_id = _fund_uuid.UUID(
-                            str(transfer_details["marketplace_settlement_id"])
-                        )
-                        funding_invoice_id = _fund_uuid.UUID(
-                            str(transfer_details["marketplace_invoice_id"])
-                        )
-                        funding_line_id = _fund_uuid.UUID(
-                            str(transfer_details["settlement_line_id"])
-                        )
-                    except (ValueError, TypeError, AttributeError) as exc:
-                        raise PermissionError(
-                            "Wallet rejected an automatic owner-share debit with invalid settlement references."
-                        ) from exc
-                    funding_settlement = MarketplaceSettlement.query.filter_by(
-                        id=funding_settlement_id
-                    ).with_for_update().first()
-                    funding_invoice = MarketplaceInvoice.query.filter_by(
-                        id=funding_invoice_id
-                    ).with_for_update().first()
-                    funding_line = MarketplaceSettlementLine.query.filter_by(
-                        id=funding_line_id,
-                        settlement_id=funding_settlement_id,
-                    ).with_for_update().first()
-                    policy = (
-                        funding_settlement.policy_snapshot
-                        if funding_settlement is not None
-                        and isinstance(funding_settlement.policy_snapshot, dict)
-                        else {}
                     )
-                    funding_line_metadata = (
-                        funding_line.metadata_json
-                        if funding_line is not None and isinstance(funding_line.metadata_json, dict)
-                        else {}
-                    )
-                    expected_request_id = (
-                        f"MKT-CASH-OWNER-SHARE-FUND-{funding_line.id}"
-                        if funding_line is not None else ""
-                    )
-                    expected_escrow = MarketplaceInvoiceService._get_service_escrow_account(
-                        "transport", str(currency).upper()
-                    )
-                    if (
-                        funding_settlement is None
-                        or funding_invoice is None
-                        or funding_line is None
-                        or str(funding_settlement.service_code).lower() != "transport"
-                        or str(funding_invoice.service_code).lower() != "transport"
-                        or funding_settlement.invoice_id != funding_invoice.id
-                        or funding_settlement.collection_method != "cash"
-                        or str(funding_invoice.payment_method or "").lower() != "cash"
-                        or str(getattr(funding_invoice.status, "value", funding_invoice.status)).lower()
-                            != "cash_received"
-                        or int(funding_invoice.cash_received_by_user_id or 0)
+                    or (
+                        not auto_debit
+                        and int(authorized_user_id or 0)
                             != int(from_account.user_id or 0)
-                        or str(funding_settlement.service_reference)
-                            != str(funding_invoice.service_reference)
-                        or str(transfer_details.get("service_reference") or "")
-                            != str(funding_invoice.service_reference)
-                        or transfer_details.get("service_code") != "transport"
-                        or transfer_details.get("settlement_line_type")
-                            != "vehicle_owner_earnings"
-                        or funding_line.line_type != "vehicle_owner_earnings"
-                        or funding_line.status != "cash_due_from_driver"
-                        or not funding_line_metadata.get("cash_owner_share_funding_in_progress")
-                        or funding_line_metadata.get("cash_owner_share_funding_request_id")
-                            != expected_request_id
-                        or funding_line_metadata.get("cash_recovery_reserved_by_settlement_id")
-                        or int(funding_line.debtor_user_id or 0)
-                            != int(from_account.user_id or 0)
-                        or int(funding_line.beneficiary_user_id or 0)
-                            != int(to_account.user_id or 0)
-                        or int(transfer_details.get("beneficiary_user_id") or 0)
-                            != int(funding_line.beneficiary_user_id or 0)
-                        or Decimal(str(funding_line.amount)).quantize(Decimal("0.01"))
-                            != amount.quantize(Decimal("0.01"))
-                        or str(funding_line.currency).upper() != str(currency).upper()
-                        or str(from_account.currency).upper() != str(currency).upper()
-                        or str(to_account.currency).upper() != str(currency).upper()
-                        or str(from_account.owner_type).lower() != "user"
-                        or str(from_account.account_type).lower() != "user_wallet"
-                        or int(from_account.user_id or 0) <= 0
-                        or str(to_account.owner_type).lower() != "platform"
-                        or not bool(to_account.platform_account)
-                        or str(to_account.account_type).lower() != "escrow"
-                        or str(expected_escrow.id) != str(to_account.id)
-                        or policy.get("wallet_owner_share_auto_debit_authorized") is not True
-                        or not policy.get("wallet_owner_share_auto_debit_accepted_at")
-                        or policy.get("wallet_owner_share_auto_debit_policy_version")
-                            != "transport-owner-share-wallet-debit-v1"
-                    ):
-                        raise PermissionError(
-                            "Wallet rejected the automatic owner-share debit because the trip-start mandate or cash receivable does not match."
-                        )
+                    )
+                ):
+                    raise PermissionError(
+                        "Wallet rejected the owner-share funding transfer because the driver, cash receipt, active contract, request ID, or debit mandate does not match."
+                    )
 
             # Ownership validation - defense in depth (sender only)
             # system_initiated skips ownership check for system-initiated transactions
