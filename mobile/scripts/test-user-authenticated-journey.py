@@ -610,6 +610,54 @@ class TapTextScrollingRecoveryTests(unittest.TestCase):
         swipe.assert_called_once_with("down", anchor_label="Events")
 
 
+    def test_non_drawer_more_page_control_uses_long_observation_window(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: 'Version and updates'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 1s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "swipe_page_body") as swipe,
+            patch.object(journey, "swipe_drawer_navigation") as drawer_swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling("Version and updates", max_swipes=2)
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        swipe.assert_not_called()
+        drawer_swipe.assert_not_called()
+
+
+class UiHierarchyCommandTimeoutTests(unittest.TestCase):
+    def test_short_tap_timeout_does_not_round_adb_dump_down_to_one_second(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'text="Version and updates" clickable="true" enabled="true" '
+            'bounds="[100,100][900,200]" /></hierarchy>'
+        )
+
+        def fake_adb(*args: str, **kwargs: object) -> str:
+            if args == ("shell", "wm", "size"):
+                return "Physical size: 1080x2400"
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey, "dump_tree", return_value=root) as dump,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.1]),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Version and updates", timeout=2)
+
+        self.assertEqual(dump.call_args.kwargs["command_timeout"], 2)
+
+
 class PageScrollBandTests(unittest.TestCase):
     """Reveal gestures must be measured from the live hierarchy.
 
