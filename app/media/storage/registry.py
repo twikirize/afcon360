@@ -144,20 +144,27 @@ def get_active_storage_location():
     return get_or_create_storage_location()
 
 
-def get_legacy_storage_location(backend_type: str | None = None):
-    """Create a compatibility snapshot for rows predating location identities."""
+def get_legacy_storage_location(backend_type: str):
+    """Create an explicitly requested legacy snapshot for non-Media legacy paths."""
+    if not backend_type:
+        raise ValueError("An explicit legacy backend type is required.")
     return get_or_create_storage_location(backend_type, legacy=True)
 
 
 def get_storage_backend_for_location(
     location_key: str | None, backend_type: str | None = None
 ):
-    """Resolve one exact persisted location, or an explicit legacy backend snapshot."""
-    location = (
-        get_storage_location(location_key)
-        if location_key
-        else get_legacy_storage_location(backend_type)
-    )
+    """Resolve a registered location or an explicitly named legacy backend.
+
+    Passing neither value is an error; this resolver never falls back to the
+    current STORAGE_TYPE write destination.
+    """
+    if location_key:
+        location = get_storage_location(location_key)
+    elif backend_type:
+        location = get_legacy_storage_location(backend_type)
+    else:
+        raise ValueError("A storage location key or explicit legacy backend is required.")
     return build_storage_backend(location)
 
 
