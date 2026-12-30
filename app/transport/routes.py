@@ -3185,9 +3185,17 @@ def cash_vehicle_owner_handover_confirm_page(invoice_id):
 @transport_admin_bp.post("/marketplace-settlements/<uuid:line_id>/release")
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
 def admin_release_manual_marketplace_settlement(line_id):
-    """Finance/admin action to release a manually held Transport beneficiary amount."""
+    """Wallet Finance action to release a manually held Transport beneficiary amount."""
+    from app.auth.policy import can_release_marketplace_settlements
+
+    if not can_release_marketplace_settlements(current_user):
+        return jsonify({
+            "success": False,
+            "code": "FORBIDDEN",
+            "error": "Wallet Finance authorization is required to release marketplace settlements.",
+        }), 403
+
     try:
         from app.wallet.services.marketplace_settlement_service import (
             MarketplaceSettlementError,
@@ -3199,7 +3207,16 @@ def admin_release_manual_marketplace_settlement(line_id):
         )
         return jsonify({"success": True, "data": result}), 200
     except MarketplaceSettlementError as exc:
-        return jsonify({"success": False, "error": str(exc)}), 409
+        db.session.rollback()
+        logger.warning(
+            "Manual Transport marketplace release rejected for line %s: %s",
+            line_id,
+            exc,
+        )
+        return jsonify({
+            "success": False,
+            "error": "The manual beneficiary release could not be completed.",
+        }), 409
     except Exception:
         db.session.rollback()
         logger.exception(
