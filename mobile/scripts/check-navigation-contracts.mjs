@@ -411,6 +411,8 @@ const riderTransportContracts = [
   [ridesSource, "response.data.pagination?.has_more", "Dashboard Rides must honor the server continuation flag."],
   [ridesSource, "encodeURIComponent(nextCursor)", "Dashboard Rides must URL-encode the opaque server cursor."],
   [ridesSource, "appendUniqueTrips", "Dashboard Rides must de-duplicate records when appending a server page."],
+  [ridesSource, "Could not load more trips. Your existing trip history is still available.", "A failed next-page request must not be mislabeled as a failed refresh."],
+  [ridesSource, 'label={failedRequest === "next-page" ? "Retry loading more" : "Try again"}', "A failed next-page request must offer a retry for that page."],
   [ridesSource, "<RefreshControl", "Dashboard Rides must support swipe-to-refresh."],
   [screenShellSource, "refreshControl={refreshControl ?? undefined}", "The shared Pamoja screen must forward an optional refresh control without changing other screens."],
   [ridesSource, 'tripCount === 0', "Dashboard Rides must use plain-language empty-state copy instead of displaying a zero count."],
