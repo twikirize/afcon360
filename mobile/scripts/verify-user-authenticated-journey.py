@@ -1914,6 +1914,25 @@ def run_workspace_fixture_command(command: str) -> None:
         )
 
 
+def assert_more_option_selected(label: str) -> None:
+    """Prove a More preference option is selected in the native accessibility tree."""
+    root = dump_tree()
+    matches = [
+        node for node in root.iter("node")
+        if node.attrib.get("content-desc", "").strip() == label
+        and node.attrib.get("class", "").endswith(".Button")
+    ]
+    if len(matches) != 1:
+        raise AssertionError(
+            f"Expected one accessible More preference button for {label!r}; found {len(matches)}."
+        )
+    if matches[0].attrib.get("selected", "").lower() != "true":
+        raise AssertionError(
+            f"More preference {label!r} is not selected in the native accessibility tree."
+        )
+    print(f"PASS: More preference {label!r} is selected.", flush=True)
+
+
 def open_dashboard_account(*, label: str) -> str:
     """Open the user Account screen through the Dashboard workspace, never the More tab."""
     current = visible_text()
@@ -1997,6 +2016,57 @@ def main() -> None:
         )
     save_screen("01-more-signed-out")
     mark_stage("signed_out_more_app_settings")
+
+    # Change non-default preferences and prove they are reflected by native
+    # selected-state accessibility, not merely by transient button colour.
+    tap_text("Kiswahili")
+    wait_for_text(
+        "Preferences saved securely on this device.",
+        timeout=20,
+        label="language preference save confirmation",
+    )
+    assert_more_option_selected("Kiswahili")
+    tap_text("Kenya")
+    wait_for_text(
+        "Preferences saved securely on this device.",
+        timeout=20,
+        label="region preference save confirmation",
+    )
+    assert_more_option_selected("Kenya")
+    save_screen("01-more-preferences-selected")
+
+    # A process restart is a remount boundary. Restore More and verify that the
+    # SecureStore-backed language/region selections survive it while signed out.
+    run_adb("shell", "am", "force-stop", PACKAGE)
+    time.sleep(1)
+    run_adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        "journey matter.",
+        timeout=45,
+        label="signed-out Home after More preference persistence restart",
+    )
+    tap_text("More", last=True, allow_tab_bar=True)
+    wait_for_text(
+        "Language preference",
+        "Region preference",
+        timeout=30,
+        label="More after preference persistence restart",
+    )
+    assert_more_option_selected("Kiswahili")
+    assert_more_option_selected("Kenya")
+    save_screen("01-more-preferences-restored-after-restart")
+
+    # Restore the neutral defaults so later steps and screenshots do not rely
+    # on an artificial locale/region choice.
+    tap_text("English")
+    wait_for_text("Preferences saved securely on this device.", timeout=20, label="restore default language preference")
+    tap_text("International")
+    wait_for_text("Preferences saved securely on this device.", timeout=20, label="restore default region preference")
+    assert_more_option_selected("English")
+    assert_more_option_selected("International")
+    save_screen("01-more-preferences-defaults-restored")
 
     tap_text("Home", last=True, allow_tab_bar=True)
     wait_for_text(
