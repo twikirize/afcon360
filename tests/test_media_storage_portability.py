@@ -510,3 +510,72 @@ def test_media_id_original_and_download_routes_resolve_private_recorded_location
     assert download.status_code == 200
     assert download.data == payload
     assert "attachment" in download.headers.get("Content-Disposition", "")
+
+
+def test_kyb_media_reference_resolves_only_active_kyc_media_rows(app, test_user):
+    """Compliance link generation never treats external URLs as Media identities."""
+    import uuid
+
+    from app.admin.compliance.routes import _kyb_document_media_public_id
+
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        public_id = str(uuid.uuid4())
+        storage_key = (
+            f"kyc/{uuid.UUID(str(owner.public_id)).hex}/raw/"
+            f"{uuid.UUID(public_id).hex}_certificate.pdf"
+        )
+        media = Media(
+            public_id=public_id,
+            module="kyc",
+            entity_id=str(owner.public_id),
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            original_filename="certificate.pdf",
+            file_size=12,
+            mime_type="application/pdf",
+            status="ready",
+            urls={},
+            is_public=False,
+        )
+        db.session.add(media)
+        db.session.commit()
+
+        assert _kyb_document_media_public_id(
+            f"/api/media/{public_id}/original"
+        ) == public_id
+        assert _kyb_document_media_public_id(public_id) == public_id
+        assert _kyb_document_media_public_id(
+            f"/api/media/files/{storage_key}"
+        ) == public_id
+        assert _kyb_document_media_public_id(
+            "https://legacy-provider.example/bucket/certificate.pdf"
+        ) is None
+
+
+def test_media_access_urls_rewrite_original_and_responsive_variants(app):
+    from app.media.service import MediaService
+
+    media = SimpleNamespace(
+        public_id="stable-responsive-media-id",
+        storage_key="tourism/entity/raw/original.jpg",
+        storage_backend="local",
+        storage_location_key="historical-location",
+        is_public=False,
+        urls={
+            "original": "https://old-provider.example/bucket/original.jpg",
+            "tiny": "https://old-provider.example/bucket/tiny.webp",
+            "small": "https://old-provider.example/bucket/small.webp",
+            "medium": "https://old-provider.example/bucket/medium.webp",
+            "large": "https://old-provider.example/bucket/large.webp",
+        },
+    )
+
+    urls = MediaService.get_access_urls(media)
+    assert urls["original"] == "/api/media/stable-responsive-media-id/original"
+    for variant in ("tiny", "small", "medium", "large"):
+        assert urls[variant] == (
+            f"/api/media/stable-responsive-media-id/variants/{variant}"
+        )

@@ -69,21 +69,10 @@ def _safe_local_media_storage_key(filename: str):
 
 
 def _media_access_urls(media):
-    """Return application-owned, media-ID links for originals and derivatives."""
-    urls = dict(media.urls or {}) if isinstance(media.urls, dict) else {}
-    if not getattr(media, "storage_key", None):
-        return urls
+    """Return only application-owned delivery links for object-backed media."""
     from app.media.service import MediaService
 
-    original_url = MediaService.get_original_url(media)
-    if original_url:
-        urls["original"] = original_url
-    public_id = getattr(media, "public_id", None)
-    if public_id:
-        for variant in ("tiny", "small", "medium", "large"):
-            if urls.get(variant):
-                urls[variant] = f"/api/media/{public_id}/variants/{variant}"
-    return urls
+    return MediaService.get_access_urls(media)
 
 
 def _media_for_local_storage_key(storage_key: str, components: list[str]):

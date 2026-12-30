@@ -417,13 +417,18 @@ class Property(BaseModel):
                 getattr(item, 'is_cover', False) is not True,
                 getattr(item, 'display_order', 0) or 0,
         )):
-            if (
-                getattr(photo, "is_deleted", False)
-                or not getattr(photo, "storage_key", None)
-                or not getattr(photo, "storage_location_key", None)
-            ):
-                # Historical rows remain hidden until their exact location is
-                # registered and explicitly mapped by the reviewed backfill.
+            storage_key = getattr(photo, "storage_key", None)
+            if getattr(photo, "is_deleted", False) or not storage_key:
+                continue
+            # Preserve explicitly external/static legacy gallery URLs. They
+            # are not files in the application's media storage registry.
+            if str(storage_key).startswith(("http://", "https://", "/")):
+                if storage_key not in urls:
+                    urls.append(storage_key)
+                continue
+            if not getattr(photo, "storage_location_key", None):
+                # Historical object rows remain hidden until their exact
+                # location is registered and explicitly mapped.
                 continue
             url = f"/api/media/accommodation-photos/{photo.id}/original"
             if url not in urls:

@@ -105,6 +105,29 @@ class MediaService:
         return None
 
     @classmethod
+    def get_access_urls(cls, media) -> dict:
+        """Return only application-owned delivery URLs for stored Media objects."""
+        urls = (
+            dict(media.urls or {})
+            if isinstance(getattr(media, "urls", None), dict)
+            else {}
+        )
+        if not getattr(media, "storage_key", None):
+            return urls
+
+        original_url = cls.get_original_url(media)
+        if original_url:
+            urls["original"] = original_url
+        public_id = getattr(media, "public_id", None)
+        if public_id:
+            for variant in ("tiny", "small", "medium", "large"):
+                if urls.get(variant):
+                    urls[variant] = (
+                        f"/api/media/{public_id}/variants/{variant}"
+                    )
+        return urls
+
+    @classmethod
     def get_display_url(cls, media):
         """Return media URL or placeholder if none exists."""
         return cls.get_original_url(media) or cls.PLACEHOLDER_IMAGE

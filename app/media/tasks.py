@@ -22,6 +22,7 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     processing the same object concurrently.
     """
     from app.media.models import Media
+    from app.media.service import MediaService
     from app.media.storage import get_storage_backend_for_media
 
     now = datetime.now(timezone.utc)
@@ -31,7 +32,11 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     if not media:
         return {"status": "failed", "error": "Media not found", "media_id": media_id}
     if media.status == "ready":
-        return {"status": "ready", "urls": media.urls, "skipped": True}
+        return {
+            "status": "ready",
+            "urls": MediaService.get_access_urls(media),
+            "skipped": True,
+        }
 
     # The worker has one slot. Keep a lease longer than its 30-minute hard task
     # limit so the recovery sweep cannot start a duplicate long-running job.
@@ -78,10 +83,17 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     if not completed:
         raise RuntimeError(f"Media {media_id} disappeared during processing")
     if completed.status == "ready":
-        return {"status": "ready", "urls": completed.urls, "skipped": True}
+        return {
+            "status": "ready",
+            "urls": MediaService.get_access_urls(completed),
+            "skipped": True,
+        }
 
     completed.status = "ready"
     completed.urls = result.get("urls", {})
+    # Persist application-owned links, not provider endpoints or expiring
+    # signed URLs, so future API/task consumers stay provider-independent.
+    completed.urls = MediaService.get_access_urls(completed)
     completed.width = result.get("width", completed.width)
     completed.height = result.get("height", completed.height)
     completed.is_animated = result.get("is_animated", completed.is_animated)
@@ -96,7 +108,7 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     except Exception:
         logger.warning("Media completion audit failed for %s", media_id, exc_info=True)
 
-    return {"status": "ready", "urls": completed.urls}
+    return {"status": "ready", "urls": MediaService.get_access_urls(completed)}
 
 
 def _record_media_processing_failure(media_id: int, error: Exception) -> str:

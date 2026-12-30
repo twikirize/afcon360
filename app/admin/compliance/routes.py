@@ -869,6 +869,116 @@ def organisations():
                           title="Organisation Queue")
 
 
+def _kyb_document_media_public_id(reference: str | None):
+    """Extract a Media public ID only from an application-owned media reference."""
+    if not reference:
+        return None
+    from urllib.parse import urlsplit
+    from app.media.models import Media
+
+    value = str(reference).strip()
+    path_parts = urlsplit(value).path.strip("/").split("/")
+    if (
+        len(path_parts) >= 4
+        and path_parts[0:2] == ["api", "media"]
+        and path_parts[2] == "files"
+    ):
+        storage_key = "/".join(path_parts[3:])
+        row = db.session.query(Media).filter(
+            Media.module == "kyc",
+            Media.storage_key == storage_key,
+            Media.is_deleted == False,
+        ).first()
+        return row.public_id if row else None
+
+    candidate = None
+    if (
+        len(path_parts) >= 3
+        and path_parts[0:2] == ["api", "media"]
+        and path_parts[2] not in {"files", "accommodation-photos"}
+    ):
+        candidate = path_parts[2]
+    elif "/" not in value and "://" not in value:
+        candidate = value
+
+    if not candidate:
+        return None
+    try:
+        candidate = str(uuid.UUID(candidate))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+    row = db.session.query(Media).filter(
+        Media.public_id == candidate,
+        Media.module == "kyc",
+        Media.is_deleted == False,
+    ).first()
+    return row.public_id if row else None
+
+
+@compliance_bp.route(
+    "/organisation/<int:org_id>/documents/<int:document_id>/original",
+    methods=["GET"],
+)
+@login_required
+@require_role("compliance_officer", "admin", "super_admin", "owner")
+def organisation_kyb_document_original(org_id: int, document_id: int):
+    """Stream an organisation's submitted KYB evidence from its recorded location."""
+    from flask import send_file
+    from app.media.models import Media
+    from app.media.storage import get_storage_backend_for_media
+
+    organisation = Organisation.query.filter_by(
+        id=org_id,
+        is_deleted=False,
+    ).first()
+    if not organisation:
+        abort(404)
+    document = OrganisationKYBDocument.query.filter_by(
+        id=document_id,
+        organisation_id=organisation.id,
+        is_deleted=False,
+    ).first()
+    if not document:
+        abort(404)
+
+    media_public_id = _kyb_document_media_public_id(document.storage_key)
+    if not media_public_id:
+        # External legacy URLs and non-Media documents are not proxied through
+        # this application-owned media endpoint.
+        abort(404)
+    media = db.session.query(Media).filter(
+        Media.public_id == media_public_id,
+        Media.module == "kyc",
+        Media.is_deleted == False,
+    ).first()
+    if not media or not media.storage_key:
+        abort(404)
+
+    try:
+        backend = get_storage_backend_for_media(media)
+        stream = (
+            backend.get_raw(media.storage_key, version_id=media.storage_version_id)
+            if getattr(media, "storage_version_id", None)
+            else backend.get_raw(media.storage_key)
+        )
+        response = send_file(
+            stream,
+            mimetype=media.mime_type or "application/octet-stream",
+            as_attachment=False,
+            download_name=media.original_filename or "kyb-evidence",
+            conditional=False,
+            max_age=0,
+        )
+    except (FileNotFoundError, OSError, ValueError, LookupError, RuntimeError):
+        abort(404)
+
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @compliance_bp.route('/organisation/<string:org_id>')
 @login_required
 @require_role('compliance_officer', 'admin', 'super_admin', 'owner')
@@ -889,9 +999,20 @@ def view_org(org_id):
     if org.compliance_case_id:
         compliance_case = db.session.get(ComplianceCase, org.compliance_case_id)
     
+    kyb_document_download_urls = {}
+    for document in kyb_documents:
+        media_public_id = _kyb_document_media_public_id(document.storage_key)
+        if media_public_id:
+            kyb_document_download_urls[document.id] = url_for(
+                "compliance.organisation_kyb_document_original",
+                org_id=org.id,
+                document_id=document.id,
+            )
+
     return render_template('admin/compliance/view_org.html',
                           org=org,
                           kyb_documents=kyb_documents,
+                          kyb_document_download_urls=kyb_document_download_urls,
                           reupload_requests=(
                               get_organisation_reupload_requests(org.compliance_notes)
                           ),
