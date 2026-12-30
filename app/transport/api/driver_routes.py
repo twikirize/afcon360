@@ -312,6 +312,62 @@ class DriverDetailResource(Resource):
             "max_passenger_capacity", "max_luggage_capacity",
             "commission_rate", "is_online", "is_available",
         ]
+        if "commission_rate" in data:
+            from decimal import Decimal, InvalidOperation
+            try:
+                commission_rate = Decimal(str(data["commission_rate"]))
+            except (InvalidOperation, TypeError, ValueError):
+                return {"success": False, "error": "commission_rate must be a valid number"}, 400
+            if not commission_rate.is_finite() or commission_rate < 0 or commission_rate > 100:
+                return {"success": False, "error": "commission_rate must be between 0 and 100"}, 400
+            data["commission_rate"] = commission_rate
+
+        payout_schedule = data.get("payout_schedule")
+        payout_delay_days = data.get("payout_delay_days")
+        if payout_schedule is not None or payout_delay_days is not None:
+            allowed_schedules = {"instant", "daily", "weekly", "biweekly", "deferred", "manual"}
+            existing_metadata = (
+                driver.driver_metadata if isinstance(driver.driver_metadata, dict)
+                else {}
+            )
+            selected_schedule = str(
+                payout_schedule or existing_metadata.get("payout_schedule") or "weekly"
+            ).strip().lower()
+            if selected_schedule not in allowed_schedules:
+                return {
+                    "success": False,
+                    "error": "payout_schedule must be instant, daily, weekly, biweekly, deferred, or manual",
+                }, 400
+            if selected_schedule == "deferred":
+                delay = (
+                    payout_delay_days
+                    if payout_delay_days is not None
+                    else existing_metadata.get("payout_delay_days")
+                )
+                try:
+                    delay = int(delay)
+                except (TypeError, ValueError):
+                    return {
+                        "success": False,
+                        "error": "deferred payout_schedule requires payout_delay_days between 1 and 90",
+                    }, 400
+                if delay < 1 or delay > 90:
+                    return {
+                        "success": False,
+                        "error": "payout_delay_days must be between 1 and 90",
+                    }, 400
+            else:
+                delay = None
+            driver_metadata = dict(existing_metadata)
+            driver_metadata["payout_schedule"] = selected_schedule
+            if delay is not None:
+                driver_metadata["payout_delay_days"] = delay
+            else:
+                driver_metadata.pop("payout_delay_days", None)
+            driver_metadata["payout_policy_updated_at"] = datetime.now(timezone.utc).isoformat()
+            driver_metadata["payout_policy_updated_by"] = int(current_user.id)
+            driver.driver_metadata = driver_metadata
+
         # SUPPLY-00c: enforce is_online => is_available against the projected
         # end state before applying any field.
         projected_online = data.get("is_online", driver.is_online)
@@ -1256,6 +1312,73 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                 values[ts_col] = now
             if actual_col:
                 values[actual_col] = now
+            if action == "start":
+                # Freeze commission, payout timing and vehicle-contract terms
+                # at the moment the authorized ride actually begins.
+                from app.transport.models import VehicleContract
+
+                profile_metadata = (
+                    profile.driver_metadata
+                    if isinstance(profile.driver_metadata, dict)
+                    else {}
+                )
+                commission_rate = Decimal(str(
+                    profile.commission_rate
+                    if profile.commission_rate is not None else "15.00"
+                ))
+                payout_schedule = str(
+                    profile_metadata.get("payout_schedule") or "weekly"
+                ).strip().lower()
+                payout_delay_days = profile_metadata.get("payout_delay_days")
+                contract_snapshot = None
+                snapshot_vehicle_id = booking.assigned_vehicle_id
+                if snapshot_vehicle_id is not None:
+                    contract = (
+                        VehicleContract.query.filter_by(
+                            vehicle_id=int(snapshot_vehicle_id),
+                            driver_id=int(profile.id),
+                            is_deleted=False,
+                        )
+                        .order_by(VehicleContract.start_date.desc())
+                        .first()
+                    )
+                    if contract is not None:
+                        contract_status = str(
+                            getattr(contract.status, "value", contract.status)
+                        ).lower()
+                        if contract_status == "active":
+                            contract_snapshot = {
+                                "contract_id": int(contract.id),
+                                "contract_type": str(
+                                    getattr(contract.contract_type, "value", contract.contract_type)
+                                ).lower(),
+                                "status": contract_status,
+                                "owner_user_id": int(contract.owner_id),
+                                "driver_revenue_share_pct": str(
+                                    contract.driver_revenue_share_pct
+                                ),
+                                "fixed_rental_amount": (
+                                    str(contract.fixed_rental_amount)
+                                    if contract.fixed_rental_amount is not None else None
+                                ),
+                                "rental_frequency": contract.rental_frequency,
+                                "effective_at_trip_start": now.isoformat(),
+                            }
+                booking_metadata = dict(booking.booking_metadata or {})
+                booking_metadata["transport_settlement_policy_snapshot"] = {
+                    "driver_profile_id": int(profile.id),
+                    "driver_user_id": int(profile.user_id),
+                    "vehicle_id": (
+                        int(snapshot_vehicle_id) if snapshot_vehicle_id is not None else None
+                    ),
+                    "commission_rate": str(commission_rate),
+                    "payout_schedule": payout_schedule,
+                    "payout_delay_days": payout_delay_days,
+                    "vehicle_contract": contract_snapshot,
+                    "captured_at": now.isoformat(),
+                    "policy_source": "driver_profile_and_active_vehicle_contract_at_trip_start",
+                }
+                values["booking_metadata"] = booking_metadata
             res = db.session.execute(
                 sa.update(Booking.__table__)
                 .where(

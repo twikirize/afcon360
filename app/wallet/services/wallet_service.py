@@ -982,7 +982,8 @@ class WalletService:
         fee_currency: Optional[str] = None,
         pin: Optional[str] = None,
         system_initiated: bool = False,
-        authorized_user_id: Optional[int] = None
+        authorized_user_id: Optional[int] = None,
+        internal_settlement: bool = False,
     ) -> Dict[str, Any]:
         """
         Transfer funds with full atomicity.
@@ -1016,6 +1017,11 @@ class WalletService:
             TransactionPINError: If PIN is invalid
         """
         amount = self._quantize(amount)
+
+        if internal_settlement and not system_initiated:
+            raise PermissionError(
+                "Wallet internal settlement transfers must be initiated by a trusted Wallet service"
+            )
 
         if from_account_id == to_account_id:
             raise ValueError("Cannot transfer to yourself")
@@ -1098,6 +1104,63 @@ class WalletService:
             from_account = accounts[from_account_id]
             to_account = accounts[to_account_id]
 
+            if internal_settlement:
+                details = metadata if isinstance(metadata, dict) else {}
+                purpose = str(details.get("settlement_purpose") or "").strip().lower()
+                required_fields = (
+                    "marketplace_settlement_id",
+                    "marketplace_invoice_id",
+                    "service_code",
+                    "settlement_line_id",
+                    "settlement_line_type",
+                )
+                if (
+                    purpose not in {
+                        "marketplace_commission",
+                        "marketplace_beneficiary_release",
+                    }
+                    or any(not str(details.get(key) or "").strip() for key in required_fields)
+                    or str(details.get("service_code") or "").strip().lower()
+                        not in {"transport", "accommodation", "events", "tourism"}
+                    or str(from_account.currency).upper() != str(currency).upper()
+                    or str(to_account.currency).upper() != str(currency).upper()
+                ):
+                    raise PermissionError("Wallet rejected an incomplete internal settlement instruction.")
+
+                source_is_service_escrow = (
+                    str(from_account.owner_type).lower() == "platform"
+                    and bool(from_account.platform_account)
+                    and str(from_account.account_type).lower() == "escrow"
+                )
+                destination_is_platform_revenue = (
+                    str(to_account.owner_type).lower() == "platform"
+                    and bool(to_account.platform_account)
+                    and str(to_account.account_type).lower() == "revenue"
+                )
+                destination_is_user_wallet = (
+                    str(to_account.owner_type).lower() == "user"
+                    and str(to_account.account_type).lower() == "user_wallet"
+                    and to_account.user_id is not None
+                )
+                line_type = str(details.get("settlement_line_type") or "").strip().lower()
+                if purpose == "marketplace_commission":
+                    valid_accounts = (
+                        source_is_service_escrow
+                        and destination_is_platform_revenue
+                        and line_type in {"platform_commission", "cash_commission_recovery"}
+                    )
+                else:
+                    valid_accounts = (
+                        source_is_service_escrow
+                        and destination_is_user_wallet
+                        and line_type in {"driver_earnings", "vehicle_owner_earnings"}
+                        and int(details.get("beneficiary_user_id") or 0) == int(to_account.user_id)
+                    )
+                if not valid_accounts:
+                    raise PermissionError(
+                        "Wallet rejected an internal settlement transfer with an invalid account route."
+                    )
+
             # Ownership validation - defense in depth (sender only)
             # system_initiated skips ownership check for system-initiated transactions
             if not system_initiated:
@@ -1144,6 +1207,11 @@ class WalletService:
                     "settlement_timing",
                     "escrow_account_id",
                     "escrow_service_type",
+                    "marketplace_settlement_id",
+                    "settlement_line_id",
+                    "settlement_line_type",
+                    "settlement_purpose",
+                    "beneficiary_user_id",
                 ):
                     if key in expected_metadata or key in candidate_metadata:
                         if expected_metadata.get(key) != candidate_metadata.get(key):
@@ -1187,7 +1255,8 @@ class WalletService:
                     "new_balance_to": str(to_balance),
                 }
 
-            self._check_transaction_limit(amount, "transfer")
+            if not internal_settlement:
+                self._check_transaction_limit(amount, "transfer")
 
             # 2. Freeze check (both accounts)
             if from_account.is_frozen:
@@ -1203,20 +1272,21 @@ class WalletService:
 
             # 3. KYC limit check (sender) — pass recipient so org->individual
             # "personal transfers" are gated by full organisation KYB.
-            self._check_kyc_limits(
-                from_account.user_id, amount, 'send', currency,
-                recipient_user_id=to_account.user_id,
-                account_id=str(from_account.id)
-            )
-            
-            # 4. Fraud risk check (sender)
-            self._check_fraud_risk(
-                from_account.user_id, 
-                amount, 
-                currency, 
-                recipient_id=to_account.user_id,
-                ip_address=self._get_ip_address()
-            )
+            if not internal_settlement:
+                self._check_kyc_limits(
+                    from_account.user_id, amount, 'send', currency,
+                    recipient_user_id=to_account.user_id,
+                    account_id=str(from_account.id)
+                )
+
+                # 4. Fraud risk check (sender)
+                self._check_fraud_risk(
+                    from_account.user_id,
+                    amount,
+                    currency,
+                    recipient_id=to_account.user_id,
+                    ip_address=self._get_ip_address()
+                )
 
             # Cross-currency support
             debit_amount = amount
@@ -1253,11 +1323,11 @@ class WalletService:
                     debit_currency, float(total_debit), float(from_balance)
                 )
 
-            # 6. Daily limit check
-            self._check_daily_limit(from_account.id, debit_amount, debit_currency, "transfer")
-            
-            # 7. Monthly limit check
-            self._check_monthly_limit(from_account.id, debit_amount, debit_currency)
+            # 6. Customer transfer limits do not apply to Wallet's
+            # strictly validated internal escrow/revenue/beneficiary movements.
+            if not internal_settlement:
+                self._check_daily_limit(from_account.id, debit_amount, debit_currency, "transfer")
+                self._check_monthly_limit(from_account.id, debit_amount, debit_currency)
 
             # 5. Atomic idempotency
             tx = self.tx_repo.get_or_create(

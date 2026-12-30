@@ -56,3 +56,398 @@ def test_payout_schedule_is_snapshotted_and_bounded():
     assert MarketplaceSettlementService._release_at("deferred", now, 10) == now + timedelta(days=10)
     with pytest.raises(MarketplaceSettlementError):
         MarketplaceSettlementService._release_at("deferred", now, 0)
+
+
+def _seed_settlement_invoice(
+    app, payer, *, method, status,
+    existing_driver_user_id=None,
+    existing_driver_profile_id=None,
+):
+    import uuid
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.transaction import TransactionModel
+
+    with app.app_context():
+        payer = db.session.merge(payer)
+        suffix = uuid.uuid4().hex[:10]
+        if existing_driver_user_id is None:
+            driver_user = User(
+                username=f"settlement_driver_{suffix}",
+                email=f"settlement_driver_{suffix}@example.test",
+                is_verified=True,
+                is_active=True,
+            )
+            driver_user.set_password("TestPass123!")
+            db.session.add(driver_user)
+            db.session.flush()
+            driver = DriverProfile(
+                user_id=driver_user.id,
+                driver_code=f"ST-{suffix[:8]}",
+            )
+            db.session.add(driver)
+            db.session.flush()
+        else:
+            driver_user = db.session.get(User, int(existing_driver_user_id))
+            driver = db.session.get(DriverProfile, int(existing_driver_profile_id))
+            assert driver_user is not None and driver is not None
+
+        escrow_id = uuid.uuid4()
+        invoice = MarketplaceInvoice(
+            id=uuid.uuid4(),
+            idempotency_key=f"test-settlement-invoice:{suffix}",
+            service_code="transport",
+            service_reference=f"RIDE-{suffix}",
+            payer_user_id=payer.id,
+            quoted_amount=Decimal("100000.00"),
+            amount=Decimal("100000.00"),
+            currency="UGX",
+            payment_method=method,
+            settlement_timing="pay_on_completion",
+            status=status,
+            invoice_metadata={"booking_reference": f"RIDE-{suffix}"},
+            receipt_metadata=(
+                {
+                    "driver_user_id": driver_user.id,
+                    "driver_profile_id": driver.id,
+                    "collection_channel": "direct_cash_to_driver",
+                }
+                if method == "cash" and status == "cash_received" else {}
+            ),
+            cash_received_by_user_id=(
+                driver_user.id
+                if method == "cash" and status == "cash_received" else None
+            ),
+        )
+        db.session.add(invoice)
+        db.session.flush()
+
+        transaction = None
+        if status == "paid":
+            transaction = TransactionModel(
+                client_request_id=f"test-marketplace-settlement-{suffix}",
+                tx_type="transfer",
+                status="completed",
+                amount=Decimal("100000.00"),
+                currency="UGX",
+                user_id=payer.id,
+                recipient_user_id=driver_user.id,
+                tx_metadata={
+                    "marketplace_invoice_id": str(invoice.id),
+                    "service_code": "transport",
+                    "service_reference": invoice.service_reference,
+                    "settlement_timing": "pay_on_completion",
+                    "escrow_account_id": str(escrow_id),
+                    "escrow_service_type": "transport",
+                },
+            )
+            db.session.add(transaction)
+            db.session.flush()
+            invoice.transaction_id = transaction.id
+        db.session.commit()
+        return {
+            "driver_user_id": driver_user.id,
+            "driver_profile_id": driver.id,
+            "invoice_id": invoice.id,
+            "invoice_reference": invoice.service_reference,
+            "escrow": SimpleNamespace(id=escrow_id, user_id=driver_user.id),
+        }
+
+
+def test_digital_transport_invoice_creates_platform_and_driver_settlement_lines(
+    app, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+
+    seeded = _seed_settlement_invoice(app, test_user, method="wallet", status="paid")
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: seeded["escrow"]),
+    )
+    monkeypatch.setattr(
+        MarketplaceSettlementService,
+        "_post_platform_commission",
+        classmethod(lambda cls, settlement: None),
+    )
+
+    with app.app_context():
+        result = MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=seeded["invoice_id"],
+            driver_profile_id=seeded["driver_profile_id"],
+            payout_schedule="weekly",
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        lines = {
+            line.line_type: line
+            for line in MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id
+            ).all()
+        }
+        assert result["gross_amount"] == "100000.00"
+        assert result["commission_amount"] == "15000.00"
+        assert result["provider_net_amount"] == "85000.00"
+        assert lines["platform_commission"].amount == Decimal("15000.00")
+        assert lines["platform_commission"].status == "pending"
+        assert lines["driver_earnings"].amount == Decimal("85000.00")
+        assert lines["driver_earnings"].status == "pending"
+        assert lines["driver_earnings"].release_at is not None
+        summary = MarketplaceSettlementService.get_user_summary(
+            seeded["driver_user_id"]
+        )
+        assert summary["pending_settlement"]["UGX"] == "85000.00"
+
+        # Replaying the same invoice must not create a second settlement or
+        # second set of financial lines.
+        MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=seeded["invoice_id"],
+            driver_profile_id=seeded["driver_profile_id"],
+            payout_schedule="instant",
+        )
+        assert MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).count() == 1
+        assert MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id
+        ).count() == 2
+
+
+def test_cash_transport_invoice_records_commission_receivable_without_escrow_credit(
+    app, test_user
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+
+    seeded = _seed_settlement_invoice(
+        app, test_user, method="cash", status="cash_received"
+    )
+    with app.app_context():
+        result = MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=seeded["invoice_id"],
+            driver_profile_id=seeded["driver_profile_id"],
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        lines = {
+            line.line_type: line
+            for line in MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id
+            ).all()
+        }
+        assert result["status"] == "cash_commission_due"
+        assert lines["platform_commission"].amount == Decimal("15000.00")
+        assert lines["platform_commission"].status == "receivable"
+        assert lines["platform_commission"].debtor_user_id == seeded["driver_user_id"]
+        assert lines["driver_earnings"].amount == Decimal("85000.00")
+        assert lines["driver_earnings"].status == "cash_collected"
+        assert lines["platform_commission"].wallet_transaction_id is None
+        assert lines["driver_earnings"].wallet_transaction_id is None
+        summary = MarketplaceSettlementService.get_user_summary(seeded["driver_user_id"])
+        assert summary["cash_collected_by_driver"]["UGX"] == "100000.00"
+        assert summary["cash_commission_due"]["UGX"] == "15000.00"
+
+
+def test_driver_settlement_summary_does_not_trigger_a_money_movement(app, test_user, monkeypatch):
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+
+    def unexpected_release(*args, **kwargs):
+        pytest.fail("Earnings GET must not trigger payout or ledger movement")
+
+    monkeypatch.setattr(
+        MarketplaceSettlementService,
+        "release_due_settlements",
+        unexpected_release,
+    )
+    with app.app_context():
+        summary = MarketplaceSettlementService.get_user_summary(test_user.id)
+        assert summary["pending_settlement"] == {}
+        assert summary["released_to_wallet"] == {}
+        assert summary["cash_commission_due"] == {}
+        assert summary["cash_vehicle_owner_due"] == {}
+
+
+def test_wallet_account_lookup_uses_requested_currency(app, test_user):
+    from decimal import Decimal
+    from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.routes import get_account
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        ugx = AccountModel(
+            user_id=user.id,
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"UGX wallet {user.id}",
+            status="active",
+            currency="UGX",
+            is_frozen=False,
+            daily_volume=Decimal("0"),
+            monthly_volume=Decimal("0"),
+            verified=True,
+        )
+        usd = AccountModel(
+            user_id=user.id,
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"USD wallet {user.id}",
+            status="active",
+            currency="USD",
+            is_frozen=False,
+            daily_volume=Decimal("0"),
+            monthly_volume=Decimal("0"),
+            verified=True,
+        )
+        db.session.add_all([ugx, usd])
+        db.session.commit()
+        assert get_account(user.id, "UGX").id == ugx.id
+        assert get_account(user.id, "USD").id == usd.id
+        assert get_account(user.id).id == ugx.id
+
+
+def test_next_digital_ride_recovers_outstanding_cash_commission_before_driver_payout(
+    app, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    cash = _seed_settlement_invoice(
+        app, test_user, method="cash", status="cash_received"
+    )
+    with app.app_context():
+        MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=cash["invoice_id"],
+            driver_profile_id=cash["driver_profile_id"],
+        )
+    digital = _seed_settlement_invoice(
+        app,
+        test_user,
+        method="wallet",
+        status="paid",
+        existing_driver_user_id=cash["driver_user_id"],
+        existing_driver_profile_id=cash["driver_profile_id"],
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: digital["escrow"]),
+    )
+    monkeypatch.setattr(
+        MarketplaceSettlementService,
+        "_post_platform_commission",
+        classmethod(lambda cls, settlement: None),
+    )
+
+    with app.app_context():
+        MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=digital["invoice_id"],
+            driver_profile_id=digital["driver_profile_id"],
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=digital["invoice_id"]
+        ).one()
+        lines = {
+            line.line_type: line
+            for line in MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id
+            ).all()
+        }
+        assert lines["platform_commission"].amount == Decimal("15000.00")
+        assert lines["cash_commission_recovery"].amount == Decimal("15000.00")
+        assert lines["driver_earnings"].amount == Decimal("70000.00")
+        old_commission = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=MarketplaceSettlement.query.filter_by(
+                invoice_id=cash["invoice_id"]
+            ).one().id,
+            line_type="platform_commission",
+        ).one()
+        assert old_commission.status == "receivable"
+        assert old_commission.amount == Decimal("15000.00")
+        summary = MarketplaceSettlementService.get_user_summary(
+            digital["driver_user_id"]
+        )
+        assert summary["pending_settlement"]["UGX"] == "70000.00"
+        assert summary["cash_commission_due"]["UGX"] == "15000.00"
+
+
+def test_transport_settlement_uses_the_ride_start_commission_snapshot(app, test_user):
+    from decimal import Decimal
+    from app.wallet.models.marketplace_settlement import MarketplaceSettlement
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+
+    seeded = _seed_settlement_invoice(
+        app, test_user, method="cash", status="cash_received"
+    )
+    snapshot = {
+        "driver_profile_id": seeded["driver_profile_id"],
+        "driver_user_id": seeded["driver_user_id"],
+        "vehicle_id": None,
+        "commission_rate": "10.00",
+        "payout_schedule": "weekly",
+        "payout_delay_days": None,
+        "vehicle_contract": None,
+        "captured_at": "2026-12-30T08:00:00+03:00",
+    }
+    with app.app_context():
+        MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=seeded["invoice_id"],
+            driver_profile_id=seeded["driver_profile_id"],
+            policy_snapshot=snapshot,
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        assert settlement.commission_rate == Decimal("10.00")
+        assert settlement.commission_amount == Decimal("10000.00")
+        assert settlement.provider_net_amount == Decimal("90000.00")
+        assert settlement.policy_snapshot["trip_start_snapshot"]["commission_rate"] == "10.00"
+
+
+def test_internal_settlement_cannot_be_requested_without_wallet_system_authority(app):
+    from decimal import Decimal
+    from app.wallet.services.wallet_service import WalletService
+
+    with app.app_context():
+        with pytest.raises(PermissionError):
+            WalletService().transfer(
+                from_account_id="not-an-account",
+                to_account_id="not-another-account",
+                amount=Decimal("1.00"),
+                currency="UGX",
+                client_request_id="untrusted-internal-settlement",
+                internal_settlement=True,
+            )

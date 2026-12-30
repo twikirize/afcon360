@@ -444,7 +444,7 @@ jobs:
 
             echo "Upgrading disposable $database to head"
             python -m flask --app 'app:create_app()' db upgrade head
-            verify_revision "$database" "20261228120000"
+            verify_revision "$database" "20261230120000"
 
             echo "Checking SQLAlchemy column/index/constraint metadata on $database"
             python -m flask --app 'app:create_app()' db check

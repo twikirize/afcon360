@@ -19,7 +19,7 @@ def release_due_marketplace_settlements(limit=100):
 @shared_task(name="wallet.reconcile_unsettled_transport_invoices")
 def reconcile_unsettled_transport_invoices(limit=100):
     """Recover a settlement record if ride collection committed before settlement posting."""
-    from app.transport.models import Booking
+    from app.transport.models import Booking, RideRequest
     from app.wallet.models.marketplace_invoice import MarketplaceInvoice
     from app.wallet.models.marketplace_settlement import MarketplaceSettlement
     from app.wallet.services.marketplace_settlement_service import MarketplaceSettlementService
@@ -41,10 +41,26 @@ def reconcile_unsettled_transport_invoices(limit=100):
     created = 0
     skipped = 0
     for invoice in invoices:
+        # Request-first invoices are keyed by RideRequest.public_id;
+        # legacy Booking-first invoices are keyed by Booking.booking_reference.
         booking = Booking.query.filter_by(
             booking_reference=invoice.service_reference,
             is_deleted=False,
         ).first()
+        if booking is None:
+            ride_request = RideRequest.query.filter_by(
+                public_id=invoice.service_reference,
+                is_deleted=False,
+            ).first()
+            if ride_request is not None:
+                booking = (
+                    Booking.query.filter_by(
+                        ride_request_id=ride_request.id,
+                        is_deleted=False,
+                    )
+                    .order_by(Booking.created_at.desc(), Booking.id.desc())
+                    .first()
+                )
         metadata = booking.booking_metadata if booking and isinstance(booking.booking_metadata, dict) else {}
         driver_profile_id = metadata.get("completed_by_driver_profile_id")
         vehicle_id = metadata.get("completed_vehicle_id")
@@ -56,8 +72,15 @@ def reconcile_unsettled_transport_invoices(limit=100):
                 invoice_id=invoice.id,
                 driver_profile_id=int(driver_profile_id),
                 vehicle_id=int(vehicle_id) if vehicle_id else None,
+                policy_snapshot=(
+                    metadata.get("transport_settlement_policy_snapshot")
+                    if isinstance(metadata.get("transport_settlement_policy_snapshot"), dict)
+                    else None
+                ),
             )
             created += 1
         except Exception:
+            from app.extensions import db
+            db.session.rollback()
             logger.exception("Could not settle Transport invoice %s", invoice.id)
     return {"created": created, "skipped": skipped, "checked": len(invoices)}

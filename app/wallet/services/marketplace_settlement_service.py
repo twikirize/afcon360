@@ -6,6 +6,7 @@ beneficiary amounts remain represented as liabilities against the service
 escrow until their configured release time. Cash amounts never enter escrow.
 """
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, Optional
@@ -156,6 +157,7 @@ class MarketplaceSettlementService:
         vehicle_id: Optional[int] = None,
         payout_schedule: Optional[str] = None,
         release_delay_days: Optional[int] = None,
+        policy_snapshot: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Snapshot fare obligations, collect commission, and queue provider payouts.
 
@@ -182,6 +184,58 @@ class MarketplaceSettlementService:
         profile = db.session.get(DriverProfile, int(driver_profile_id))
         if profile is None or profile.is_deleted or not profile.user_id:
             raise MarketplaceSettlementError("The completed ride driver could not be resolved.")
+
+        # A paid invoice status alone is not sufficient proof for a beneficiary
+        # payout. Recheck the exact canonical transaction and escrow destination.
+        if is_digital:
+            from app.wallet.models.transaction import TransactionModel
+
+            escrow = MarketplaceInvoiceService._get_service_escrow_account(
+                "transport", invoice.currency
+            )
+            transaction = TransactionModel.query.filter_by(
+                id=invoice.transaction_id
+            ).first()
+            metadata = (
+                transaction.tx_metadata
+                if transaction is not None and isinstance(transaction.tx_metadata, dict)
+                else {}
+            )
+            if (
+                transaction is None
+                or str(getattr(transaction.status, "value", transaction.status)).lower() != "completed"
+                or str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() != "transfer"
+                or Decimal(str(transaction.amount)).quantize(_CENT)
+                    != Decimal(str(invoice.amount)).quantize(_CENT)
+                or str(transaction.currency).upper() != str(invoice.currency).upper()
+                or transaction.user_id is None
+                or int(transaction.user_id) != int(invoice.payer_user_id)
+                or transaction.recipient_user_id is None
+                or int(transaction.recipient_user_id) != int(escrow.user_id)
+                or metadata.get("marketplace_invoice_id") != str(invoice.id)
+                or metadata.get("escrow_account_id") != str(escrow.id)
+                or metadata.get("service_code") != "transport"
+                or metadata.get("service_reference") != invoice.service_reference
+            ):
+                raise MarketplaceSettlementError(
+                    "The invoice does not have a verified canonical Transport collection in Hailing escrow."
+                )
+        else:
+            receipt = invoice.receipt_metadata if isinstance(invoice.receipt_metadata, dict) else {}
+            try:
+                receipt_driver_profile_id = int(receipt.get("driver_profile_id") or 0)
+                receipt_driver_user_id = int(invoice.cash_received_by_user_id or 0)
+            except (TypeError, ValueError):
+                receipt_driver_profile_id = 0
+                receipt_driver_user_id = 0
+            if (
+                receipt_driver_profile_id != int(profile.id)
+                or receipt_driver_user_id != int(profile.user_id)
+                or receipt.get("collection_channel") != "direct_cash_to_driver"
+            ):
+                raise MarketplaceSettlementError(
+                    "The Wallet cash receipt does not identify this ride's assigned driver."
+                )
         existing = MarketplaceSettlement.query.filter_by(invoice_id=invoice.id).first()
         if existing is not None:
             if not is_cash:
@@ -189,12 +243,63 @@ class MarketplaceSettlementService:
                 cls.release_due_settlements(limit=100, settlement_id=existing.id)
             return cls._serialize(existing)
 
-        rate = profile.commission_rate
+        trip_policy = policy_snapshot if isinstance(policy_snapshot, dict) else {}
+        if trip_policy:
+            if (
+                int(trip_policy.get("driver_profile_id") or 0) != int(profile.id)
+                or int(trip_policy.get("driver_user_id") or 0) != int(profile.user_id)
+            ):
+                raise MarketplaceSettlementError(
+                    "The ride-start settlement policy does not match the completing driver."
+                )
+            snapshot_vehicle_id = trip_policy.get("vehicle_id")
+            if (
+                vehicle_id is not None
+                and snapshot_vehicle_id is not None
+                and int(vehicle_id) != int(snapshot_vehicle_id)
+            ):
+                raise MarketplaceSettlementError(
+                    "The ride-start vehicle contract does not match the completed ride."
+                )
+            vehicle_id = int(snapshot_vehicle_id) if snapshot_vehicle_id is not None else vehicle_id
+
+        rate = (
+            trip_policy.get("commission_rate")
+            if trip_policy else profile.commission_rate
+        )
         rate = Decimal(str(rate if rate is not None else "15.00"))
+        if not rate.is_finite() or rate < 0 or rate > 100:
+            raise MarketplaceSettlementError(
+                "The snapshotted Transport commission rate is invalid."
+            )
         owner_user_id = None
         driver_share_pct = Decimal("100")
         contract_snapshot = None
-        if vehicle_id is not None:
+        snapshotted_contract = (
+            trip_policy.get("vehicle_contract")
+            if isinstance(trip_policy.get("vehicle_contract"), dict) else None
+        )
+        if snapshotted_contract is not None:
+            contract_type = str(snapshotted_contract.get("contract_type") or "").lower()
+            contract_status = str(snapshotted_contract.get("status") or "").lower()
+            contract_owner_id = int(snapshotted_contract.get("owner_user_id") or 0)
+            if (
+                contract_status == "active"
+                and contract_type == "revenue_split"
+                and contract_owner_id
+                and contract_owner_id != int(profile.user_id)
+            ):
+                owner_user_id = contract_owner_id
+                driver_share_pct = Decimal(str(
+                    snapshotted_contract.get("driver_revenue_share_pct")
+                ))
+                contract_snapshot = {
+                    **snapshotted_contract,
+                    "calculation_base": "provider_net_after_platform_commission",
+                }
+        elif vehicle_id is not None:
+            # Legacy booking path without a trip-start snapshot. Use the
+            # currently active contract only for old completed rides.
             contract = (
                 VehicleContract.query.filter_by(
                     vehicle_id=int(vehicle_id),
@@ -207,7 +312,11 @@ class MarketplaceSettlementService:
             if contract is not None:
                 contract_status = str(getattr(contract.status, "value", contract.status)).lower()
                 contract_type = str(getattr(contract.contract_type, "value", contract.contract_type)).lower()
-                if contract_status == "active" and contract_type == "revenue_split":
+                if (
+                    contract_status == "active"
+                    and contract_type == "revenue_split"
+                    and int(contract.owner_id) != int(profile.user_id)
+                ):
                     owner_user_id = int(contract.owner_id)
                     driver_share_pct = Decimal(str(contract.driver_revenue_share_pct))
                     contract_snapshot = {
@@ -216,6 +325,7 @@ class MarketplaceSettlementService:
                         "driver_revenue_share_pct": str(driver_share_pct),
                         "owner_user_id": owner_user_id,
                         "calculation_base": "provider_net_after_platform_commission",
+                        "source": "legacy_completion_time_fallback",
                     }
 
         split = calculate_transport_distribution(
@@ -223,13 +333,65 @@ class MarketplaceSettlementService:
             rate,
             driver_share_pct,
         )
+
+        # Outstanding commission from earlier cash rides is recovered from
+        # this driver's next electronic earnings before those earnings become
+        # withdrawable. It is capped at this ride's driver share, never at the
+        # owner's contractual share.
+        cash_commission_offsets = []
+        cash_commission_offset_total = Decimal("0.00")
+        driver_amount_after_offsets = split["driver_amount"]
+        if is_digital and driver_amount_after_offsets > 0:
+            outstanding_cash_commission = (
+                MarketplaceSettlementLine.query
+                .filter(
+                    MarketplaceSettlementLine.debtor_user_id == int(profile.user_id),
+                    MarketplaceSettlementLine.line_type == "platform_commission",
+                    MarketplaceSettlementLine.currency == str(invoice.currency).upper(),
+                    MarketplaceSettlementLine.status == "receivable",
+                )
+                .order_by(
+                    MarketplaceSettlementLine.created_at.asc(),
+                    MarketplaceSettlementLine.id.asc(),
+                )
+                .with_for_update()
+                .all()
+            )
+            for debt_line in outstanding_cash_commission:
+                remaining_driver_share = driver_amount_after_offsets - cash_commission_offset_total
+                if remaining_driver_share <= 0:
+                    break
+                debt_amount = Decimal(str(debt_line.amount)).quantize(_CENT)
+                offset_amount = min(debt_amount, remaining_driver_share).quantize(_CENT)
+                if offset_amount <= 0:
+                    continue
+                cash_commission_offsets.append({
+                    "line_id": str(debt_line.id),
+                    "invoice_id": str(debt_line.settlement.invoice_id),
+                    "settlement_id": str(debt_line.settlement_id),
+                    "amount": format(offset_amount, "f"),
+                })
+                cash_commission_offset_total += offset_amount
+            driver_amount_after_offsets = (
+                split["driver_amount"] - cash_commission_offset_total
+            ).quantize(_CENT)
+
+        payout_policy = profile.driver_metadata if isinstance(profile.driver_metadata, dict) else {}
         schedule = str(
             payout_schedule
-            or (profile.driver_metadata or {}).get("payout_schedule")
+            or trip_policy.get("payout_schedule")
+            or payout_policy.get("payout_schedule")
             or "weekly"
         ).lower()
+        delay_days = (
+            release_delay_days
+            if release_delay_days is not None
+            else trip_policy.get("payout_delay_days")
+            if trip_policy.get("payout_delay_days") is not None
+            else payout_policy.get("payout_delay_days")
+        )
         now = datetime.now(timezone.utc)
-        release_at = cls._release_at(schedule, now, release_delay_days)
+        release_at = cls._release_at(schedule, now, delay_days)
         settlement = MarketplaceSettlement(
             invoice_id=invoice.id,
             service_code="transport",
@@ -252,6 +414,9 @@ class MarketplaceSettlementService:
                 "driver_revenue_share_pct": str(split["driver_revenue_share_pct"]),
                 "contract": contract_snapshot,
                 "release_at": release_at.isoformat() if release_at else None,
+                "cash_commission_offset_total": format(cash_commission_offset_total, "f"),
+                "cash_commission_offsets": cash_commission_offsets,
+                "trip_start_snapshot": trip_policy or None,
                 "rounding": "ROUND_HALF_UP to 0.01; remainder assigned to vehicle owner",
             },
         )
@@ -272,18 +437,35 @@ class MarketplaceSettlementService:
                 status=commission_status,
                 metadata_json={"rate": str(rate), "collection_method": method},
             ))
-        db.session.add(MarketplaceSettlementLine(
-            settlement_id=settlement.id,
-            line_key=f"driver:{int(profile.user_id)}",
-            line_type="driver_earnings",
-            beneficiary_user_id=int(profile.user_id),
-            debtor_user_id=int(profile.user_id) if is_cash and owner_user_id else None,
-            amount=split["driver_amount"],
-            currency=invoice.currency,
-            status="cash_collected" if is_cash else "pending",
-            release_at=None if is_cash else release_at,
-            metadata_json={"driver_profile_id": int(profile.id)},
-        ))
+        if cash_commission_offset_total > 0:
+            db.session.add(MarketplaceSettlementLine(
+                settlement_id=settlement.id,
+                line_key="cash_commission_recovery",
+                line_type="cash_commission_recovery",
+                amount=cash_commission_offset_total,
+                currency=invoice.currency,
+                status="pending",
+                metadata_json={
+                    "recovered_from_cash_ride_commission": cash_commission_offsets,
+                    "collection_method": method,
+                },
+            ))
+        if is_cash or driver_amount_after_offsets > 0:
+            db.session.add(MarketplaceSettlementLine(
+                settlement_id=settlement.id,
+                line_key=f"driver:{int(profile.user_id)}",
+                line_type="driver_earnings",
+                beneficiary_user_id=int(profile.user_id),
+                debtor_user_id=int(profile.user_id) if is_cash and owner_user_id else None,
+                amount=split["driver_amount"] if is_cash else driver_amount_after_offsets,
+                currency=invoice.currency,
+                status="cash_collected" if is_cash else "pending",
+                release_at=None if is_cash else release_at,
+                metadata_json={
+                    "driver_profile_id": int(profile.id),
+                    "cash_commission_offset_amount": format(cash_commission_offset_total, "f"),
+                },
+            ))
         if owner_user_id is not None and split["owner_amount"] > 0:
             db.session.add(MarketplaceSettlementLine(
                 settlement_id=settlement.id,
@@ -304,47 +486,203 @@ class MarketplaceSettlementService:
             cls.release_due_settlements(limit=100, settlement_id=settlement.id)
         return cls._serialize(MarketplaceSettlement.query.filter_by(id=settlement.id).first())
 
+    @staticmethod
+    def _verify_wallet_transfer(
+        result: Dict[str, Any],
+        *,
+        request_id: str,
+        sender_user_id: int,
+        recipient_user_id: int,
+        amount: Decimal,
+        currency: str,
+        settlement_line_id: Any,
+    ):
+        """Re-read Wallet's immutable transaction before settling a payable line."""
+        import uuid
+        from app.wallet.models.transaction import TransactionModel
+
+        if (
+            not isinstance(result, dict)
+            or result.get("status") != "success"
+            or not result.get("transaction_id")
+        ):
+            raise MarketplaceSettlementError("Wallet did not confirm the financial transfer.")
+        try:
+            transaction_id = uuid.UUID(str(result["transaction_id"]))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise MarketplaceSettlementError("Wallet returned an invalid transaction reference.") from exc
+        transaction = TransactionModel.query.filter_by(id=transaction_id).first()
+        metadata = (
+            transaction.tx_metadata
+            if transaction is not None and isinstance(transaction.tx_metadata, dict)
+            else {}
+        )
+        if (
+            transaction is None
+            or str(getattr(transaction.status, "value", transaction.status)).lower() != "completed"
+            or str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() != "transfer"
+            or Decimal(str(transaction.amount)).quantize(_CENT) != Decimal(str(amount)).quantize(_CENT)
+            or str(transaction.currency).upper() != str(currency).upper()
+            or int(transaction.user_id or 0) != int(sender_user_id)
+            or int(transaction.recipient_user_id or 0) != int(recipient_user_id)
+            or str(transaction.client_request_id) != str(request_id)
+            or metadata.get("settlement_line_id") != str(settlement_line_id)
+        ):
+            raise MarketplaceSettlementError(
+                "Wallet's canonical transfer does not match this settlement obligation."
+            )
+        return transaction_id
+
     @classmethod
     def _post_platform_commission(cls, settlement: MarketplaceSettlement):
-        line = MarketplaceSettlementLine.query.filter_by(
-            settlement_id=settlement.id,
-            line_key="platform_commission",
-        ).first()
-        if line is None or line.status == "paid" or line.status == "receivable":
-            return
+        """Move current commission and any cash-commission recovery into revenue."""
         from app.wallet.services.marketplace_invoice_service import (
             MarketplaceInvoiceService,
         )
         from app.wallet.services.wallet_service import WalletService
 
-        escrow = MarketplaceInvoiceService._get_service_escrow_account(
-            settlement.service_code, settlement.currency
+        lines = (
+            MarketplaceSettlementLine.query
+            .filter(
+                MarketplaceSettlementLine.settlement_id == settlement.id,
+                MarketplaceSettlementLine.line_type.in_(
+                    ("platform_commission", "cash_commission_recovery")
+                ),
+                MarketplaceSettlementLine.status == "pending",
+            )
+            .order_by(MarketplaceSettlementLine.created_at.asc())
+            .all()
         )
-        revenue = cls._platform_revenue_account(settlement.currency)
-        result = WalletService().transfer(
-            from_account_id=str(escrow.id),
-            to_account_id=str(revenue.id),
-            amount=Decimal(str(line.amount)),
-            currency=line.currency,
-            client_request_id=f"MKT-COMMISSION-{settlement.id}",
-            note=f"Marketplace commission for {settlement.service_reference}",
-            metadata={
-                "marketplace_settlement_id": str(settlement.id),
-                "marketplace_invoice_id": str(settlement.invoice_id),
-                "service_code": settlement.service_code,
-                "service_reference": settlement.service_reference,
-                "settlement_line_id": str(line.id),
-                "settlement_line_type": "platform_commission",
-            },
-            system_initiated=True,
+        for line in lines:
+            escrow = MarketplaceInvoiceService._get_service_escrow_account(
+                settlement.service_code, settlement.currency
+            )
+            revenue = cls._platform_revenue_account(settlement.currency)
+            request_id = f"MKT-COMMISSION-{line.id}"
+            result = WalletService().transfer(
+                from_account_id=str(escrow.id),
+                to_account_id=str(revenue.id),
+                amount=Decimal(str(line.amount)),
+                currency=line.currency,
+                client_request_id=request_id,
+                note=(
+                    f"Marketplace commission for {settlement.service_reference}"
+                    if line.line_type == "platform_commission"
+                    else f"Cash-ride commission recovery for {settlement.service_reference}"
+                ),
+                metadata={
+                    "marketplace_settlement_id": str(settlement.id),
+                    "marketplace_invoice_id": str(settlement.invoice_id),
+                    "service_code": settlement.service_code,
+                    "service_reference": settlement.service_reference,
+                    "settlement_line_id": str(line.id),
+                    "settlement_line_type": line.line_type,
+                    "settlement_purpose": "marketplace_commission",
+                },
+                system_initiated=True,
+                internal_settlement=True,
+            )
+            transaction_id = cls._verify_wallet_transfer(
+                result,
+                request_id=request_id,
+                sender_user_id=int(escrow.user_id),
+                recipient_user_id=int(revenue.user_id),
+                amount=Decimal(str(line.amount)),
+                currency=line.currency,
+                settlement_line_id=line.id,
+            )
+            line.wallet_transaction_id = transaction_id
+            line.status = "paid"
+            line.paid_at = datetime.now(timezone.utc)
+            db.session.add(line)
+
+            if line.line_type == "cash_commission_recovery":
+                line_metadata = (
+                    line.metadata_json if isinstance(line.metadata_json, dict) else {}
+                )
+                offsets = line_metadata.get("recovered_from_cash_ride_commission") or []
+                for offset in offsets:
+                    try:
+                        old_line_id = uuid.UUID(str(offset.get("line_id")))
+                        offset_amount = Decimal(str(offset.get("amount"))).quantize(_CENT)
+                    except (ValueError, TypeError, AttributeError):
+                        raise MarketplaceSettlementError(
+                            "Cash commission recovery contains an invalid original receivable reference."
+                        )
+                    old_line = MarketplaceSettlementLine.query.filter_by(
+                        id=old_line_id,
+                    ).with_for_update().first()
+                    if (
+                        old_line is None
+                        or old_line.line_type != "platform_commission"
+                        or old_line.status != "receivable"
+                        or int(old_line.debtor_user_id or 0)
+                            != int(settlement.policy_snapshot.get("driver_user_id") or 0)
+                        or str(old_line.currency).upper() != str(line.currency).upper()
+                        or offset_amount <= 0
+                        or offset_amount > Decimal(str(old_line.amount)).quantize(_CENT)
+                    ):
+                        raise MarketplaceSettlementError(
+                            "The original cash commission receivable no longer matches the recovery allocation."
+                        )
+                    old_line_amount = Decimal(str(old_line.amount)).quantize(_CENT)
+                    old_line.status = (
+                        "paid" if offset_amount == old_line_amount else "partially_paid"
+                    )
+                    old_line.wallet_transaction_id = transaction_id
+                    old_line.paid_at = datetime.now(timezone.utc)
+                    old_metadata = (
+                        dict(old_line.metadata_json)
+                        if isinstance(old_line.metadata_json, dict) else {}
+                    )
+                    old_metadata["partially_recovered_by_transaction"] = str(transaction_id)
+                    old_metadata["recovered_amount"] = format(offset_amount, "f")
+                    old_line.metadata_json = old_metadata
+                    db.session.add(old_line)
+                    if offset_amount < old_line_amount:
+                        remainder = (old_line_amount - offset_amount).quantize(_CENT)
+                        db.session.add(MarketplaceSettlementLine(
+                            settlement_id=old_line.settlement_id,
+                            line_key=f"platform_commission_remainder:{uuid.uuid4()}",
+                            line_type="platform_commission",
+                            debtor_user_id=old_line.debtor_user_id,
+                            amount=remainder,
+                            currency=old_line.currency,
+                            status="receivable",
+                            metadata_json={
+                                "remainder_of_line_id": str(old_line.id),
+                                "partially_recovered_transaction_id": str(transaction_id),
+                            },
+                        ))
+                    cls._refresh_cash_status(old_line.settlement_id, commit=False)
+
+            db.session.commit()
+
+        cls._refresh_status(settlement.id)
+
+    @classmethod
+    def _refresh_cash_status(cls, settlement_id, *, commit=True):
+        settlement = MarketplaceSettlement.query.filter_by(id=settlement_id).first()
+        if settlement is None or settlement.collection_method != "cash":
+            return
+        open_commission = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="platform_commission",
+            status="receivable",
+        ).count()
+        open_owner_share = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+            status="cash_due_from_driver",
+        ).count()
+        settlement.status = (
+            "cash_commission_due" if open_commission else
+            "cash_owner_share_due" if open_owner_share else
+            "cash_recorded"
         )
-        if not isinstance(result, dict) or result.get("status") != "success" or not result.get("transaction_id"):
-            raise MarketplaceSettlementError("Wallet could not verify the commission transfer.")
-        line.wallet_transaction_id = result["transaction_id"]
-        line.status = "paid"
-        line.paid_at = datetime.now(timezone.utc)
-        db.session.add(line)
-        db.session.commit()
+        db.session.add(settlement)
+        if commit:
+            db.session.commit()
 
     @classmethod
     def _release_line(cls, line: MarketplaceSettlementLine):
@@ -373,12 +711,22 @@ class MarketplaceSettlementService:
                 "service_reference": line.settlement.service_reference,
                 "settlement_line_id": str(line.id),
                 "settlement_line_type": line.line_type,
+                "settlement_purpose": "marketplace_beneficiary_release",
+                "beneficiary_user_id": int(beneficiary.user_id),
             },
             system_initiated=True,
+            internal_settlement=True,
         )
-        if not isinstance(result, dict) or result.get("status") != "success" or not result.get("transaction_id"):
-            raise MarketplaceSettlementError("Wallet could not verify the beneficiary payout.")
-        line.wallet_transaction_id = result["transaction_id"]
+        transaction_id = cls._verify_wallet_transfer(
+            result,
+            request_id=f"MKT-BENEFICIARY-{line.id}",
+            sender_user_id=int(escrow.user_id),
+            recipient_user_id=int(beneficiary.user_id),
+            amount=Decimal(str(line.amount)),
+            currency=line.currency,
+            settlement_line_id=line.id,
+        )
+        line.wallet_transaction_id = transaction_id
         line.status = "paid"
         line.paid_at = datetime.now(timezone.utc)
         db.session.add(line)
@@ -414,6 +762,62 @@ class MarketplaceSettlementService:
         return {"released": released, "failed": failed, "checked": len(lines)}
 
     @classmethod
+    def release_manual_settlement(cls, *, line_id: Any, actor_user_id: int):
+        """Release a manually held beneficiary amount after an authorized review."""
+        line = MarketplaceSettlementLine.query.filter_by(
+            id=line_id,
+        ).with_for_update().first()
+        if line is None:
+            raise MarketplaceSettlementError("Settlement line not found.")
+        if line.status != "pending" or line.release_at is not None:
+            raise MarketplaceSettlementError("This settlement line is not awaiting manual release.")
+        settlement = MarketplaceSettlement.query.filter_by(
+            id=line.settlement_id
+        ).first()
+        if (
+            settlement is None
+            or settlement.payout_schedule != "manual"
+            or line.line_type not in {"driver_earnings", "vehicle_owner_earnings"}
+            or not line.beneficiary_user_id
+        ):
+            raise MarketplaceSettlementError("This line is not eligible for manual beneficiary release.")
+        metadata = dict(line.metadata_json or {})
+        metadata["manual_release_authorized_by"] = int(actor_user_id)
+        metadata["manual_release_authorized_at"] = datetime.now(timezone.utc).isoformat()
+        line.metadata_json = metadata
+        line.release_at = datetime.now(timezone.utc)
+        db.session.add(line)
+        db.session.commit()
+        try:
+            cls._release_line(
+                MarketplaceSettlementLine.query.filter_by(id=line.id).first()
+            )
+        except Exception:
+            db.session.rollback()
+            retry_line = MarketplaceSettlementLine.query.filter_by(id=line.id).with_for_update().first()
+            if retry_line is not None and retry_line.status == "pending":
+                retry_line.release_at = None
+                retry_metadata = dict(retry_line.metadata_json or {})
+                retry_metadata["manual_release_last_error_at"] = datetime.now(timezone.utc).isoformat()
+                retry_line.metadata_json = retry_metadata
+                db.session.add(retry_line)
+                db.session.commit()
+            raise
+        refreshed = MarketplaceSettlementLine.query.filter_by(id=line.id).first()
+        return {
+            "settlement_id": str(settlement.id),
+            "settlement_line_id": str(line.id),
+            "beneficiary_user_id": int(line.beneficiary_user_id),
+            "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+            "currency": line.currency,
+            "status": refreshed.status if refreshed else "unknown",
+            "wallet_transaction_id": (
+                str(refreshed.wallet_transaction_id)
+                if refreshed and refreshed.wallet_transaction_id else None
+            ),
+        }
+
+    @classmethod
     def _refresh_status(cls, settlement_id):
         settlement = MarketplaceSettlement.query.filter_by(id=settlement_id).first()
         if settlement is None or settlement.collection_method == "cash":
@@ -424,7 +828,11 @@ class MarketplaceSettlementService:
         provider_lines = [line for line in lines if line.line_type in {
             "driver_earnings", "vehicle_owner_earnings"
         }]
-        if provider_lines and all(line.status == "paid" for line in provider_lines):
+        commission_lines = [line for line in lines if line.line_type in {
+            "platform_commission", "cash_commission_recovery"
+        }]
+        commissions_complete = all(line.status == "paid" for line in commission_lines)
+        if commissions_complete and all(line.status == "paid" for line in provider_lines):
             settlement.status = "released"
             settlement.completed_at = datetime.now(timezone.utc)
         elif any(line.status == "paid" for line in provider_lines):
@@ -435,18 +843,103 @@ class MarketplaceSettlementService:
         db.session.commit()
 
     @classmethod
+    def pay_cash_vehicle_owner_share(
+        cls, *, invoice_id: Any, driver_user_id: int, pin: str
+    ) -> Dict[str, Any]:
+        """Remit a cash-collected fleet owner's share to the contract owner Wallet."""
+        settlement = MarketplaceSettlement.query.filter_by(invoice_id=invoice_id).first()
+        if settlement is None or settlement.collection_method != "cash":
+            raise MarketplaceSettlementError("No Transport cash settlement exists for this invoice.")
+        line = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+            debtor_user_id=int(driver_user_id),
+            status="cash_due_from_driver",
+        ).with_for_update().first()
+        if line is None or not line.beneficiary_user_id:
+            raise MarketplaceSettlementError("There is no outstanding fleet-owner share for this cash ride.")
+        from app.wallet.services.wallet_service import WalletService
+
+        driver_wallet = cls._user_wallet(int(driver_user_id), line.currency)
+        owner_wallet = cls._user_wallet(int(line.beneficiary_user_id), line.currency)
+        result = WalletService().transfer(
+            from_account_id=str(driver_wallet.id),
+            to_account_id=str(owner_wallet.id),
+            amount=Decimal(str(line.amount)),
+            currency=line.currency,
+            client_request_id=f"MKT-CASH-OWNER-SHARE-{line.id}",
+            note=f"Vehicle owner cash settlement {settlement.service_reference}",
+            metadata={
+                "marketplace_settlement_id": str(settlement.id),
+                "marketplace_invoice_id": str(settlement.invoice_id),
+                "service_code": "transport",
+                "settlement_line_id": str(line.id),
+                "settlement_line_type": "cash_vehicle_owner_share",
+                "vehicle_owner_user_id": int(line.beneficiary_user_id),
+            },
+            pin=pin,
+            authorized_user_id=int(driver_user_id),
+        )
+        transaction_id = cls._verify_wallet_transfer(
+            result,
+            request_id=f"MKT-CASH-OWNER-SHARE-{line.id}",
+            sender_user_id=int(driver_user_id),
+            recipient_user_id=int(owner_wallet.user_id),
+            amount=Decimal(str(line.amount)),
+            currency=line.currency,
+            settlement_line_id=line.id,
+        )
+        line.wallet_transaction_id = transaction_id
+        line.status = "paid"
+        line.paid_at = datetime.now(timezone.utc)
+        db.session.add(line)
+        open_commission = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="platform_commission",
+            status="receivable",
+        ).count()
+        open_owner_share = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+            status="cash_due_from_driver",
+        ).count()
+        settlement.status = (
+            "cash_commission_due" if open_commission else
+            "cash_owner_share_due" if open_owner_share else
+            "cash_recorded"
+        )
+        db.session.add(settlement)
+        db.session.commit()
+        return {
+            "invoice_id": str(invoice_id),
+            "owner_user_id": int(line.beneficiary_user_id),
+            "owner_share_paid": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+            "currency": line.currency,
+            "status": line.status,
+        }
+
+    @classmethod
     def pay_cash_commission(
         cls, *, invoice_id: Any, driver_user_id: int, pin: str
     ) -> Dict[str, Any]:
         settlement = MarketplaceSettlement.query.filter_by(invoice_id=invoice_id).first()
         if settlement is None or settlement.collection_method != "cash":
             raise MarketplaceSettlementError("No Transport cash settlement exists for this invoice.")
-        line = MarketplaceSettlementLine.query.filter_by(
-            settlement_id=settlement.id,
-            line_key="platform_commission",
-            debtor_user_id=int(driver_user_id),
-        ).with_for_update().first()
-        if line is None or line.status != "receivable":
+        line = (
+            MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id,
+                line_type="platform_commission",
+                debtor_user_id=int(driver_user_id),
+                status="receivable",
+            )
+            .order_by(
+                MarketplaceSettlementLine.created_at.asc(),
+                MarketplaceSettlementLine.id.asc(),
+            )
+            .with_for_update()
+            .first()
+        )
+        if line is None:
             raise MarketplaceSettlementError("There is no outstanding commission for this cash ride.")
         from app.wallet.services.wallet_service import WalletService
 
@@ -469,69 +962,137 @@ class MarketplaceSettlementService:
             pin=pin,
             authorized_user_id=int(driver_user_id),
         )
-        if not isinstance(result, dict) or result.get("status") != "success" or not result.get("transaction_id"):
-            raise MarketplaceSettlementError("Wallet could not verify the cash commission payment.")
-        line.wallet_transaction_id = result["transaction_id"]
+        transaction_id = cls._verify_wallet_transfer(
+            result,
+            request_id=f"MKT-CASH-COMMISSION-{line.id}",
+            sender_user_id=int(driver_user_id),
+            recipient_user_id=int(revenue.user_id),
+            amount=Decimal(str(line.amount)),
+            currency=line.currency,
+            settlement_line_id=line.id,
+        )
+        line.wallet_transaction_id = transaction_id
         line.status = "paid"
         line.paid_at = datetime.now(timezone.utc)
         db.session.add(line)
+        open_commission = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="platform_commission",
+            status="receivable",
+        ).count()
+        open_owner_share = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+            status="cash_due_from_driver",
+        ).count()
         settlement.status = (
+            "cash_commission_due" if open_commission else
+            "cash_owner_share_due" if open_owner_share else
             "cash_recorded"
-            if not MarketplaceSettlementLine.query.filter_by(
-                settlement_id=settlement.id, status="receivable"
-            ).count()
-            else "cash_commission_due"
         )
         db.session.add(settlement)
         db.session.commit()
-        return {"invoice_id": str(invoice_id), "commission_paid": str(line.amount), "status": line.status}
+        return {
+            "invoice_id": str(invoice_id),
+            "commission_paid": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+            "currency": line.currency,
+            "status": line.status,
+        }
 
     @classmethod
     def get_user_summary(cls, user_id: int) -> Dict[str, Any]:
-        from sqlalchemy import func
-
-        cls.release_due_settlements(limit=100)
+        """Read-only earnings and commission position; Celery performs releases."""
         lines = MarketplaceSettlementLine.query.filter(
             MarketplaceSettlementLine.beneficiary_user_id == int(user_id)
         ).all()
         pending = {}
         released = {}
-        cash_collected = {}
         for line in lines:
+            if line.line_type not in {"driver_earnings", "vehicle_owner_earnings"}:
+                continue
             code = str(line.currency).upper()
-            bucket = pending if line.status == "pending" else (
-                released if line.status == "paid" else (
-                    cash_collected if line.status == "cash_collected" else None
-                )
+            amount = Decimal(str(line.amount))
+            if line.status == "pending":
+                pending[code] = pending.get(code, Decimal("0")) + amount
+            elif line.status == "paid":
+                released[code] = released.get(code, Decimal("0")) + amount
+
+        # Physical cash is the gross fare the driver confirmed, not the
+        # driver's net contract entitlement line after commission/owner share.
+        cash_collected = {}
+        cash_settlements = MarketplaceSettlement.query.filter(
+            MarketplaceSettlement.collection_method == "cash",
+            MarketplaceSettlement.policy_snapshot["driver_user_id"].astext == str(int(user_id)),
+        ).all()
+        for cash_settlement in cash_settlements:
+            code = str(cash_settlement.currency).upper()
+            cash_collected[code] = (
+                cash_collected.get(code, Decimal("0"))
+                + Decimal(str(cash_settlement.gross_amount))
             )
-            if bucket is not None:
-                bucket[code] = bucket.get(code, Decimal("0")) + Decimal(str(line.amount))
         commission_due = {}
         due_lines = MarketplaceSettlementLine.query.filter(
             MarketplaceSettlementLine.debtor_user_id == int(user_id),
             MarketplaceSettlementLine.line_type == "platform_commission",
             MarketplaceSettlementLine.status == "receivable",
         ).all()
+        cash_commission_items = []
         for line in due_lines:
             code = str(line.currency).upper()
             commission_due[code] = commission_due.get(code, Decimal("0")) + Decimal(str(line.amount))
+            cash_commission_items.append({
+                "invoice_id": str(line.settlement.invoice_id),
+                "service_reference": line.settlement.service_reference,
+                "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
+                "currency": code,
+            })
         owner_cash_due = {}
         owner_debt_lines = MarketplaceSettlementLine.query.filter(
             MarketplaceSettlementLine.debtor_user_id == int(user_id),
             MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
             MarketplaceSettlementLine.status == "cash_due_from_driver",
         ).all()
+        cash_vehicle_owner_items = []
         for line in owner_debt_lines:
             code = str(line.currency).upper()
             owner_cash_due[code] = owner_cash_due.get(code, Decimal("0")) + Decimal(str(line.amount))
+            cash_vehicle_owner_items.append({
+                "invoice_id": str(line.settlement.invoice_id),
+                "service_reference": line.settlement.service_reference,
+                "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
+                "currency": code,
+                "owner_user_id": int(line.beneficiary_user_id or 0),
+            })
+        available_wallet_balance = {}
+        for account in cls._user_wallet_read_only(int(user_id)):
+            code = str(account.currency).upper()
+            from app.wallet.services.wallet_service import WalletService
+            balance = WalletService().ledger_repo.get_balance(account.id, code)
+            available_wallet_balance[code] = str(
+                Decimal(str(balance or 0)).quantize(_CENT)
+            )
         return {
+            "available_wallet_balance": available_wallet_balance,
             "pending_settlement": {k: str(v.quantize(_CENT)) for k, v in pending.items()},
             "released_to_wallet": {k: str(v.quantize(_CENT)) for k, v in released.items()},
             "cash_collected_by_driver": {k: str(v.quantize(_CENT)) for k, v in cash_collected.items()},
             "cash_commission_due": {k: str(v.quantize(_CENT)) for k, v in commission_due.items()},
+            "cash_commission_items": cash_commission_items,
             "cash_vehicle_owner_due": {k: str(v.quantize(_CENT)) for k, v in owner_cash_due.items()},
+            "cash_vehicle_owner_items": cash_vehicle_owner_items,
             "withdrawal_source": "the driver's ordinary Wallet balance; withdrawal is a separate Wallet operation",
         }
+
+    @staticmethod
+    def _user_wallet_read_only(user_id: int):
+        """Return existing active Wallet accounts without creating one on a GET."""
+        return AccountModel.query.filter_by(
+            user_id=int(user_id),
+            owner_type="user",
+            account_type="user_wallet",
+            status="active",
+            is_frozen=False,
+        ).all()
 
     @staticmethod
     def _serialize(settlement: MarketplaceSettlement):
@@ -539,9 +1100,9 @@ class MarketplaceSettlementService:
             "settlement_id": str(settlement.id),
             "invoice_id": str(settlement.invoice_id),
             "service_code": settlement.service_code,
-            "gross_amount": str(settlement.gross_amount),
-            "commission_amount": str(settlement.commission_amount),
-            "provider_net_amount": str(settlement.provider_net_amount),
+            "gross_amount": format(Decimal(str(settlement.gross_amount)).quantize(_CENT), "f"),
+            "commission_amount": format(Decimal(str(settlement.commission_amount)).quantize(_CENT), "f"),
+            "provider_net_amount": format(Decimal(str(settlement.provider_net_amount)).quantize(_CENT), "f"),
             "currency": settlement.currency,
             "collection_method": settlement.collection_method,
             "payout_schedule": settlement.payout_schedule,

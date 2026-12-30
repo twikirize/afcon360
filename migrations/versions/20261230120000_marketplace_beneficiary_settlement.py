@@ -38,7 +38,7 @@ def upgrade():
         sa.CheckConstraint("gross_amount > 0", name="ck_marketplace_settlement_gross_positive"),
         sa.CheckConstraint("commission_rate >= 0 AND commission_rate <= 100", name="ck_marketplace_settlement_commission_rate"),
         sa.CheckConstraint("commission_amount >= 0 AND provider_net_amount >= 0", name="ck_marketplace_settlement_amounts_nonnegative"),
-        sa.CheckConstraint("status IN ('pending', 'partially_released', 'released', 'cash_commission_due', 'cash_recorded', 'review_required')", name="ck_marketplace_settlement_status"),
+        sa.CheckConstraint("status IN ('pending', 'partially_released', 'released', 'cash_commission_due', 'cash_owner_share_due', 'cash_recorded', 'review_required')", name="ck_marketplace_settlement_status"),
     )
     op.create_index("ix_marketplace_settlement_service_created", "wallet_marketplace_settlements", ["service_code", "created_at"])
     op.create_index("ix_marketplace_settlement_status", "wallet_marketplace_settlements", ["status"])
@@ -66,7 +66,7 @@ def upgrade():
         sa.PrimaryKeyConstraint("id", name="pk_wallet_marketplace_settlement_lines"),
         sa.UniqueConstraint("settlement_id", "line_key", name="uq_marketplace_settlement_line_key"),
         sa.CheckConstraint("amount > 0", name="ck_marketplace_settlement_line_positive"),
-        sa.CheckConstraint("status IN ('pending', 'paid', 'cash_collected', 'receivable', 'cash_due_from_driver', 'review_required')", name="ck_marketplace_settlement_line_status"),
+        sa.CheckConstraint("status IN ('pending', 'paid', 'partially_paid', 'cash_collected', 'receivable', 'cash_due_from_driver', 'review_required')", name="ck_marketplace_settlement_line_status"),
     )
     op.create_index("ix_marketplace_settlement_line_due", "wallet_marketplace_settlement_lines", ["status", "release_at"])
     op.create_index("ix_marketplace_settlement_line_beneficiary", "wallet_marketplace_settlement_lines", ["beneficiary_user_id", "status"])

@@ -51,6 +51,11 @@ class PaymentService:
                 invoice_id=invoice_id,
                 driver_profile_id=int(driver_profile_id),
                 vehicle_id=int(vehicle_id) if vehicle_id else None,
+                policy_snapshot=(
+                    metadata.get("transport_settlement_policy_snapshot")
+                    if isinstance(metadata.get("transport_settlement_policy_snapshot"), dict)
+                    else None
+                ),
             )
             current_app.logger.info(
                 "Transport beneficiary settlement recorded for invoice %s: %s",

@@ -2681,6 +2681,34 @@ def driver_dashboard():
         owned_vehicles = []
         assigned_vehicle = None
 
+    # Earnings balances come from Wallet's settlement ledger, not the
+    # historical Transport gross-fare report. This read path is side-effect free.
+    settlement_summary = {}
+    payout_schedule = "weekly"
+    if profile is not None:
+        try:
+            from app.wallet.services.marketplace_settlement_service import (
+                MarketplaceSettlementService,
+            )
+            settlement_summary = MarketplaceSettlementService.get_user_summary(
+                int(current_user.id)
+            )
+            driver_metadata = (
+                profile.driver_metadata
+                if isinstance(profile.driver_metadata, dict)
+                else {}
+            )
+            payout_schedule = str(
+                driver_metadata.get("payout_schedule") or "weekly"
+            ).lower()
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Driver Wallet settlement summary unavailable for user_id=%s",
+                _uid(),
+            )
+            settlement_summary = {}
+
     # Live offers have two compatible sources while the request-first
     # lifecycle is rolled out: legacy Redis/Booking offers, plus durable
     # PostgreSQL RideRequest/SearchCycle/OfferAttempt offers. Render both
@@ -2899,6 +2927,8 @@ def driver_dashboard():
         upcoming=upcoming,
         recent=recent,
         earnings=earnings,
+        settlement_summary=settlement_summary,
+        payout_schedule=payout_schedule,
         owned_vehicles=owned_vehicles,
         assigned_vehicle=assigned_vehicle,
         go_live=go_live,
@@ -2916,6 +2946,103 @@ def driver_dashboard():
         notification_unread=notification_unread,
     )
 
+
+
+@transport_bp.post("/driver/earnings/cash-commission/<uuid:invoice_id>/pay")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_pay_cash_commission(invoice_id):
+    """Pay the platform commission recorded against a driver's cash ride."""
+    data = request.get_json(silent=True) if request.is_json else request.form
+    pin = data.get("pin") if data else None
+    if not isinstance(pin, str) or not pin.strip():
+        flash("Enter your Wallet transaction PIN to pay the cash-ride commission.", "warning")
+        return redirect(url_for("transport.driver_dashboard") + "#earnings")
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.pay_cash_commission(
+            invoice_id=invoice_id,
+            driver_user_id=int(current_user.id),
+            pin=pin,
+        )
+        flash(
+            f"Cash-ride commission of {result['commission_paid']} {result.get('currency', '')} paid.",
+            "success",
+        )
+    except MarketplaceSettlementError as exc:
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception("Cash-ride commission payment failed for driver %s", _uid())
+        flash("The commission payment could not be completed. No payment was confirmed.", "danger")
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
+
+
+@transport_bp.post("/driver/earnings/cash-owner-share/<uuid:invoice_id>/pay")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_pay_cash_vehicle_owner_share(invoice_id):
+    """Remit the vehicle owner's recorded share from a cash-collected ride."""
+    data = request.get_json(silent=True) if request.is_json else request.form
+    pin = data.get("pin") if data else None
+    if not isinstance(pin, str) or not pin.strip():
+        flash("Enter your Wallet transaction PIN to remit the vehicle-owner share.", "warning")
+        return redirect(url_for("transport.driver_dashboard") + "#earnings")
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+            invoice_id=invoice_id,
+            driver_user_id=int(current_user.id),
+            pin=pin,
+        )
+        flash(
+            f"Vehicle-owner share of {result['owner_share_paid']} was transferred to the owner's Wallet.",
+            "success",
+        )
+    except MarketplaceSettlementError as exc:
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception("Cash vehicle-owner share remittance failed for driver %s", _uid())
+        flash("The vehicle-owner share could not be transferred. No payment was confirmed.", "danger")
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
+
+
+@transport_admin_bp.post("/marketplace-settlements/<uuid:line_id>/release")
+@login_required
+@transport_admin_required
+def admin_release_manual_marketplace_settlement(line_id):
+    """Finance/admin action to release a manually held Transport beneficiary amount."""
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.release_manual_settlement(
+            line_id=line_id,
+            actor_user_id=int(current_user.id),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except MarketplaceSettlementError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 409
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Manual Transport marketplace release failed for line %s",
+            line_id,
+        )
+        return jsonify({
+            "success": False,
+            "error": "The manual beneficiary release could not be completed.",
+        }), 503
 
 
 # Driver demand overlay — aggregate booking requests, never live driver supply.

@@ -29,7 +29,7 @@ class MarketplaceSettlement(db.Model):
                         name="ck_marketplace_settlement_amounts_nonnegative"),
         CheckConstraint(
             "status IN ('pending', 'partially_released', 'released', "
-            "'cash_commission_due', 'cash_recorded', 'review_required')",
+            "'cash_commission_due', 'cash_owner_share_due', 'cash_recorded', 'review_required')",
             name="ck_marketplace_settlement_status",
         ),
         Index("ix_marketplace_settlement_service_created", "service_code", "created_at"),
@@ -87,7 +87,7 @@ class MarketplaceSettlementLine(db.Model):
                          name="uq_marketplace_settlement_line_key"),
         CheckConstraint("amount > 0", name="ck_marketplace_settlement_line_positive"),
         CheckConstraint(
-            "status IN ('pending', 'paid', 'cash_collected', "
+            "status IN ('pending', 'paid', 'partially_paid', 'cash_collected', "
             "'receivable', 'cash_due_from_driver', 'review_required')",
             name="ck_marketplace_settlement_line_status",
         ),

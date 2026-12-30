@@ -142,8 +142,8 @@
         </div>
         <div class="tp-meta">
           <span class="tp-name">{{ driver_profile.user.name if driver_profile.user else 'Driver' }}</span>
-          {% if earnings is defined and earnings %}
-          <span class="tp-earn">UGX {{ '%.0f'|format(earnings|float) }}</span>
+          {% if settlement_summary is defined and settlement_summary.get('available_wallet_balance') and 'UGX' in settlement_summary.get('available_wallet_balance') %}
+          <span class="tp-earn">Wallet UGX {{ settlement_summary.get('available_wallet_balance').get('UGX') }}</span>
           {% else %}
           <span class="tp-earn">{{ driver_profile.driver_code }}</span>
           {% endif %}

@@ -791,8 +791,8 @@
     </div>
     <div class="stat-card green">
       <div class="stat-icon green"><i class="fa-solid fa-sack-dollar"></i></div>
-      <div class="stat-value">UGX {{ '%.0f'|format(earnings|float) if earnings else '0' }}</div>
-      <div class="stat-label">Earnings</div>
+      <div class="stat-value">UGX {{ (settlement_summary or {}).get('available_wallet_balance', {}).get('UGX', '0.00') }}</div>
+      <div class="stat-label">Available Wallet</div>
     </div>
     <div class="stat-card blue">
       <div class="stat-icon blue"><i class="fa-solid fa-percent"></i></div>
@@ -1208,25 +1208,136 @@
 </section>
 
 {# ============================ EARNINGS ============================ #}
-<section class="ck-panel" data-panel="earnings" aria-label="Earnings and performance">
+<section class="ck-panel" data-panel="earnings" aria-label="Earnings, Wallet balances and cash obligations">
+  {% set settlement = settlement_summary or {} %}
   <div class="ck-col">
     <div class="card ws-card">
-      <div class="card-header"><span class="card-title"><i class="fa-solid fa-sack-dollar"></i> Total captured earnings</span></div>
-      <div style="padding:20px 16px;">
-        <div style="font-family:var(--font-display);font-size:1.7rem;font-weight:800;color:var(--green);">
-          UGX {{ '%.0f'|format(earnings|float) if earnings else '0' }}
-        </div>
-        <div style="font-size:0.76rem;color:var(--text-muted);margin-top:2px;">
-          Sum of your completed, captured trips on this driver profile.
+      <div class="card-header">
+        <span class="card-title"><i class="fa-solid fa-wallet"></i> Available in Wallet</span>
+      </div>
+      <div style="padding:16px;">
+        {% if settlement.get('available_wallet_balance') %}
+          {% for currency, balance in settlement.get('available_wallet_balance').items() %}
+          <div class="ws-row">
+            <span class="ws-k">{{ currency }} wallet balance</span>
+            <strong class="ws-v">{{ currency }} {{ balance }}</strong>
+          </div>
+          <a class="btn btn-primary" href="{{ url_for('wallet.withdraw', currency=currency) }}" style="display:inline-flex;margin:6px 0 12px;">
+            <i class="fa-solid fa-arrow-up-from-bracket"></i> Withdraw {{ currency }}
+          </a>
+          {% endfor %}
+        {% else %}
+          <div class="ws-empty">No active Wallet balance was found. Earnings will appear here after a settlement is released.</div>
+        {% endif %}
+        <div style="font-size:0.74rem;color:var(--text-muted);margin-top:8px;">
+          Only released Wallet funds can be withdrawn. Pending ride earnings are not available for withdrawal yet.
         </div>
       </div>
     </div>
-    <div style="font-size:0.74rem;color:var(--text-muted);line-height:1.5;padding:0 4px;">
-      Detailed payout schedules and period reports are managed by the AFCON360 finance team. Dashboard totals reflect trips captured on your driver profile.
+
+    <div class="card ws-card">
+      <div class="card-header">
+        <span class="card-title"><i class="fa-solid fa-clock"></i> Earnings awaiting release</span>
+        <span class="badge badge-gray">{{ payout_schedule|default('weekly')|replace('_',' ')|title }}</span>
+      </div>
+      <div style="padding:16px;">
+        {% if settlement.get('pending_settlement') %}
+          {% for currency, amount in settlement.get('pending_settlement').items() %}
+          <div class="ws-row">
+            <span class="ws-k">{{ currency }} pending settlement</span>
+            <strong class="ws-v">{{ currency }} {{ amount }}</strong>
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="ws-empty">No electronic ride earnings are currently waiting for release.</div>
+        {% endif %}
+        <div style="font-size:0.74rem;color:var(--text-muted);margin-top:8px;">
+          Release timing is set by the platform's Transport payout policy. Changing the policy applies to future rides; existing rides keep their recorded release date.
+        </div>
+      </div>
+    </div>
+
+    <div class="card ws-card">
+      <div class="card-header"><span class="card-title"><i class="fa-solid fa-receipt"></i> Cash ride obligations</span></div>
+      <div style="padding:16px;">
+        {% if settlement.get('cash_collected_by_driver') %}
+          {% for currency, amount in settlement.get('cash_collected_by_driver').items() %}
+          <div class="ws-row">
+            <span class="ws-k">Your recorded cash earnings</span>
+            <strong class="ws-v">{{ currency }} {{ amount }}</strong>
+          </div>
+          {% endfor %}
+        {% endif %}
+
+        {% if settlement.get('cash_commission_items') %}
+          <h4 style="font-size:0.88rem;margin:16px 0 8px;">Platform commission to pay</h4>
+          {% for item in settlement.get('cash_commission_items') %}
+          <div class="ws-row" style="align-items:flex-start;">
+            <div style="flex:1;min-width:0;">
+              <strong>{{ item.service_reference }}</strong>
+              <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
+            </div>
+            <form method="POST" action="{{ url_for('transport.driver_pay_cash_commission', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
+              <button type="submit" class="btn btn-primary btn-sm">Pay commission</button>
+            </form>
+          </div>
+          {% endfor %}
+        {% endif %}
+
+        {% if settlement.get('cash_vehicle_owner_items') %}
+          <h4 style="font-size:0.88rem;margin:16px 0 8px;">Vehicle-owner share to remit</h4>
+          {% for item in settlement.get('cash_vehicle_owner_items') %}
+          <div class="ws-row" style="align-items:flex-start;">
+            <div style="flex:1;min-width:0;">
+              <strong>{{ item.service_reference }}</strong>
+              <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
+            </div>
+            <form method="POST" action="{{ url_for('transport.driver_pay_cash_vehicle_owner_share', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
+              <button type="submit" class="btn btn-primary btn-sm">Pay owner</button>
+            </form>
+          </div>
+          {% endfor %}
+        {% endif %}
+
+        {% if not settlement.get('cash_commission_items') and not settlement.get('cash_vehicle_owner_items') %}
+          <div class="ws-empty">No outstanding cash-ride commission or vehicle-owner obligations.</div>
+        {% endif %}
+        <div style="font-size:0.74rem;color:var(--text-muted);margin-top:8px;">
+          Cash already received by you is not deposited into platform escrow or credited to your Wallet a second time. These payment controls settle only the recorded commission or vehicle-owner obligation.
+        </div>
+      </div>
+    </div>
+
+    <div class="card ws-card">
+      <div class="card-header"><span class="card-title"><i class="fa-solid fa-chart-line"></i> Settlement history</span></div>
+      <div style="padding:16px;">
+        {% if settlement.get('released_to_wallet') %}
+          {% for currency, amount in settlement.get('released_to_wallet').items() %}
+          <div class="ws-row">
+            <span class="ws-k">Transport earnings credited to {{ currency }} Wallet</span>
+            <strong class="ws-v">{{ currency }} {{ amount }}</strong>
+          </div>
+          {% endfor %}
+        {% else %}
+          <div class="ws-empty">No Transport earnings have been released to your Wallet yet.</div>
+        {% endif %}
+      </div>
     </div>
   </div>
 
   <div class="ck-col">
+    <div class="card ws-card">
+      <div class="card-header"><span class="card-title"><i class="fa-solid fa-percent"></i> Ride earnings calculation</span></div>
+      <div class="ws-row"><span class="ws-k">Current profile commission rate</span><span class="ws-v">{{ driver_profile.commission_rate|default(15) }}%</span></div>
+      <div class="ws-row"><span class="ws-k">Payout schedule</span><span class="ws-v">{{ payout_schedule|default('weekly')|replace('_',' ')|title }}</span></div>
+      <div style="font-size:0.74rem;color:var(--text-muted);padding:12px 0;">
+        Each ride snapshots the commission rate, vehicle contract share, payout schedule and release date used for that settlement. Historical settlements are not recalculated when these settings change.
+      </div>
+    </div>
     <div class="card ws-card">
       <div class="card-header"><span class="card-title"><i class="fa-solid fa-chart-line"></i> Performance</span></div>
       <div class="ws-row"><span class="ws-k">Reliability score</span><span class="ws-v">{{ driver_profile.reliability_score|default(0) }}/100</span></div>
