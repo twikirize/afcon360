@@ -296,6 +296,10 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     const currentOwner = user?.public_id ?? null;
     if (groupOwnerRef.current !== currentOwner) {
       groupOwnerRef.current = currentOwner;
+      registrationDetailRequestId.current += 1;
+      setSelectedRegistrationDetail(null);
+      setRegistrationDetailError(null);
+      setRegistrationDetailLoading(false);
       setGroupTicket(null);
       setGroupRegistrationMode("group");
       setGroupAttendees([]);
@@ -399,13 +403,6 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     if (!routeRegistrationReference || !user?.public_id) return;
     void loadRegistrationDetail(routeRegistrationReference);
   }, [loadRegistrationDetail, routeRegistrationReference, user?.public_id]);
-
-  useEffect(() => {
-    registrationDetailRequestId.current += 1;
-    setSelectedRegistrationDetail(null);
-    setRegistrationDetailError(null);
-    setRegistrationDetailLoading(false);
-  }, [user?.public_id]);
 
   const showAccessPass = async (registrationReference: string) => {
     if (!registrationsLive || isOffline) {
