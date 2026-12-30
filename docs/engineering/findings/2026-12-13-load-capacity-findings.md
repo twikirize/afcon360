@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-13
 **Repository:** `afcon360_app`
-**Environment checked:** Server 1 (`pamoja.space`, `150.230.155.121`)
+**Environment checked:** Server 1 (`pamoja.space`, `<PRODUCTION_PUBLIC_IP>`)
 **Purpose:** determine what breaks first under 54,000 transactions in 5 minutes, using the real deployed configuration and current code paths.
 **Status:** findings complete; actual production load test not run.
 
@@ -193,7 +193,7 @@ Each process can therefore reach 25 pooled connections.
 
 ```text
 PostgreSQL max_connections = 80
-Current afcon360_prod connections = 13
+Current <PRODUCTION_DB_NAME> connections = 13
 ```
 
 ### 5.3 Why this is not the first wall
@@ -295,7 +295,7 @@ It refused to run:
 
 ```text
 RuntimeError: Refusing to run the test suite against a non-test database
-'afcon360_prod' (resolved from TEST_DATABASE_URL/DATABASE_URL).
+'<PRODUCTION_DB_NAME>' (resolved from TEST_DATABASE_URL/DATABASE_URL).
 ```
 
 The guard was not overridden. No production test or production load test was run.
