@@ -1482,11 +1482,53 @@ class MarketplaceSettlementService:
             "transport", line.currency
         )
         request_id = f"MKT-CASH-OWNER-SHARE-FUND-{line.id}"
+        if line_metadata.get("cash_owner_share_funding_in_progress"):
+            from app.wallet.models.transaction import TransactionModel
+
+            prior_funding = TransactionModel.query.filter_by(
+                client_request_id=request_id
+            ).first()
+            prior_status = str(
+                getattr(prior_funding.status, "value", prior_funding.status)
+            ).lower() if prior_funding is not None else ""
+            if prior_funding is not None and prior_status != "completed":
+                raise MarketplaceSettlementError(
+                    "A previous Wallet owner-share debit is unresolved; no second attempt will be started."
+                )
+            if prior_status != "completed":
+                started_at = line_metadata.get(
+                    "cash_owner_share_funding_started_at"
+                )
+                try:
+                    started = datetime.fromisoformat(
+                        str(started_at).replace("Z", "+00:00")
+                    )
+                    if started.tzinfo is None:
+                        started = started.replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError):
+                    started = None
+                age_seconds = (
+                    (datetime.now(timezone.utc) - started).total_seconds()
+                    if started is not None else 0
+                )
+                if age_seconds < 300:
+                    raise MarketplaceSettlementError(
+                        "This vehicle-owner share is already being funded through Wallet. Please do not submit another payment."
+                    )
+                # An abandoned reservation with no Wallet transaction can be
+                # retried after five minutes using the same idempotency key.
+                line_metadata.pop("cash_owner_share_funding_in_progress", None)
+                line_metadata.pop("cash_owner_share_funding_request_id", None)
+                line_metadata.pop("cash_owner_share_funding_started_at", None)
+
         # Commit a short-lived reservation before WalletService opens its own
         # transaction (it rolls back the caller's read transaction). Future
-        # digital-earnings recovery skips a line while this reservation exists.
+        # digital-earnings recovery and competing payment actions skip this line.
         line_metadata["cash_owner_share_funding_in_progress"] = True
         line_metadata["cash_owner_share_funding_request_id"] = request_id
+        line_metadata["cash_owner_share_funding_started_at"] = (
+            datetime.now(timezone.utc).isoformat()
+        )
         line_metadata["cash_owner_share_funding_method"] = (
             "automatic_wallet_mandate" if automatic else "driver_wallet_pin"
         )
@@ -1549,6 +1591,7 @@ class MarketplaceSettlementService:
                     if retry_metadata.get("cash_owner_share_funding_request_id") == request_id:
                         retry_metadata.pop("cash_owner_share_funding_in_progress", None)
                         retry_metadata.pop("cash_owner_share_funding_request_id", None)
+                        retry_metadata.pop("cash_owner_share_funding_started_at", None)
                         retry_line.metadata_json = retry_metadata
                         db.session.add(retry_line)
                         db.session.commit()
@@ -1597,6 +1640,7 @@ class MarketplaceSettlementService:
                 "The driver Wallet remittance was received, but the owner-share receivable changed concurrently. Wallet has held the amount for reconciliation; no second payment was made."
             )
         line_metadata.pop("cash_owner_share_funding_in_progress", None)
+        line_metadata.pop("cash_owner_share_funding_started_at", None)
         line_metadata["cash_owner_share_funding_transaction_id"] = str(
             transaction_id
         )
