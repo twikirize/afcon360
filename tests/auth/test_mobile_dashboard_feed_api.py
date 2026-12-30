@@ -468,10 +468,7 @@ def test_transport_next_up_query_includes_metadata_only_scheduled_bookings():
     from sqlalchemy.dialects import postgresql
     from app.transport.models import Booking
 
-    scheduled = or_(
-        Booking.pickup_mode == "scheduled",
-        Booking.booking_metadata["booking_mode"].astext == "scheduled",
-    )
+    scheduled = Booking.booking_metadata["booking_mode"].astext == "scheduled"
     sql = str(
         scheduled.compile(
             dialect=postgresql.dialect(),
@@ -479,8 +476,8 @@ def test_transport_next_up_query_includes_metadata_only_scheduled_bookings():
         )
     ).lower()
 
-    assert "pickup_mode = 'scheduled'" in sql
     assert "booking_metadata ->> 'booking_mode' = 'scheduled'" in sql
+    assert "pickup_mode = 'scheduled'" not in sql
 
 def test_ride_request_activity_preserves_expired_search_cycle_as_past_history(monkeypatch):
     from app.transport.services import ride_request_service
