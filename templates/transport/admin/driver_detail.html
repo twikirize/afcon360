@@ -62,6 +62,7 @@
   </div>
 
   <div style="display:flex; flex-direction:column; gap:16px;">
+    {% if can_operate_transport %}
     <div class="card">
       <div class="card-header">
         <span class="card-title">Admin Online Override</span>
@@ -120,6 +121,62 @@
             {% if override_active %}Disable override{% else %}Enable override{% endif %}
           </button>
         </div>
+      </div>
+    </div>
+    {% endif %}
+    <div class="card">
+      <div class="card-header"><span class="card-title">Driver Payout Policy — Future Trips</span></div>
+      <div style="padding:16px;">
+        <div class="dd-row">
+          <span class="dd-k">Current schedule</span>
+          <span class="dd-v">{{ payout_policy.schedule|replace('_',' ')|title }}</span>
+        </div>
+        {% if payout_policy.schedule == 'deferred' and payout_policy.delay_days %}
+        <div class="dd-row">
+          <span class="dd-k">Release delay</span>
+          <span class="dd-v">{{ payout_policy.delay_days }} days</span>
+        </div>
+        {% endif %}
+        {% if payout_policy.updated_at %}
+        <div style="font-size:.78rem;color:var(--text-muted);margin:8px 0;">
+          Last updated {{ payout_policy.updated_at }}{% if payout_policy.reason %}<br>Reason: {{ payout_policy.reason }}{% endif %}
+        </div>
+        {% endif %}
+        {% if can_manage_payout_policy %}
+        <form method="POST" action="{{ url_for('transport_admin.admin_update_driver_payout_policy', driver_code=driver.driver_code) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="form-label" for="payoutSchedule">Payout schedule</label>
+          <select class="form-control" id="payoutSchedule" name="payout_schedule" required>
+            {% for value, label in [
+              ('instant', 'Instant — after platform commission is paid'),
+              ('daily', 'Daily — next day'),
+              ('weekly', 'Weekly — 7 days'),
+              ('biweekly', 'Biweekly — 14 days'),
+              ('deferred', 'Deferred — custom 1–90 days'),
+            ] %}
+            <option value="{{ value }}" {% if payout_policy.schedule == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <label class="form-label" for="payoutDelayDays" style="margin-top:12px;">Deferred days (only for Deferred)</label>
+          <input class="form-control" type="number" id="payoutDelayDays" name="payout_delay_days"
+                 min="1" max="90" step="1" value="{{ payout_policy.delay_days or '' }}"
+                 placeholder="1–90">
+          <label class="form-label" for="payoutReason" style="margin-top:12px;">Reason for change</label>
+          <input class="form-control" type="text" id="payoutReason" name="reason"
+                 maxlength="300" required placeholder="Record the finance decision">
+          <button type="submit" class="btn btn-primary btn-sm" style="margin-top:14px;">
+            <i class="fa-solid fa-floppy-disk"></i> Save payout policy
+          </button>
+        </form>
+        {% else %}
+        <div class="alert alert-warning" role="status" style="margin:12px 0 0;">
+          <strong>Read-only payout policy.</strong>
+          You can view this policy, but only the Super Admin or application owner may change it.
+        </div>
+        {% endif %}
+        <p style="font-size:.78rem;color:var(--text-muted);margin:12px 0 0;">
+          The policy is snapshotted when each trip starts. Changes never alter an existing trip or an already-recorded release date. Instant payout is still blocked until platform commission and cash-recovery obligations are paid. Manual release is not selectable until its dedicated Wallet Admin release workflow is available.
+        </p>
       </div>
     </div>
   </div>

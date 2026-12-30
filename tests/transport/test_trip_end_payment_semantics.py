@@ -310,3 +310,396 @@ def test_payment_service_validation_delegates_to_wallet_catalogue(monkeypatch):
     booking.currency = Currency.UGX
     with pytest.raises(ValidationError, match="not available for Wallet marketplace settlement"):
         PaymentService._validate_payment_method(booking, "wallet")
+
+def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
+    app, client, test_user, monkeypatch
+):
+    """Wallet Admin and Transport operators can view, but only Owner/Super Admin can change policy."""
+    from app.auth.seed_roles import seed_all
+    from app.extensions import db
+    from app.identity.models.roles_permission import Role
+    from app.identity.models.user import User, UserRole
+    from app.transport.models import DriverProfile
+
+    module_flags = app.config.setdefault("MODULE_FLAGS", {})
+    monkeypatch.setitem(module_flags, "transport", True)
+
+    with app.app_context():
+        seed_all(verbose=False)
+        roles = {
+            name: Role.query.filter_by(name=name, scope="global").one()
+            for name in ("wallet_admin", "transport_admin", "admin", "super_admin", "owner")
+        }
+
+        wallet_admin_user = db.session.merge(test_user)
+
+        suffix = uuid.uuid4().hex[:10]
+        role_users = {"wallet_admin": wallet_admin_user}
+        for role_name in ("transport_admin", "admin", "super_admin", "owner"):
+            user = User(
+                username=f"payout_{role_name}_{suffix}",
+                email=f"payout_{role_name}_{suffix}@example.test",
+                is_verified=True,
+                is_active=True,
+            )
+            user.set_password("TestPass123!")
+            db.session.add(user)
+            role_users[role_name] = user
+        driver_user = User(
+            username=f"payout_policy_driver_{suffix}",
+            email=f"payout_policy_driver_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        driver_user.set_password("TestPass123!")
+        db.session.add(driver_user)
+        db.session.flush()
+
+        for role_name, user in role_users.items():
+            db.session.add(UserRole(user_id=user.id, role_id=roles[role_name].id))
+
+        driver = DriverProfile(
+            user_id=driver_user.id,
+            driver_code=f"PP-{suffix[:8]}",
+            driver_metadata={"payout_schedule": "weekly"},
+        )
+        db.session.add(driver)
+        db.session.commit()
+
+        user_ids = {name: user.id for name, user in role_users.items()}
+        driver_code = driver.driver_code
+        driver_profile_id = driver.id
+
+    detail_url = f"/transport/admin/drivers/{driver_code}/detail"
+    policy_url = f"/transport/admin/drivers/{driver_code}/payout-policy"
+
+    from tests.conftest import _login_client
+
+    def authenticate(user):
+        _login_client(client, user)
+
+    # Both top-level authorities can change the policy.
+    authenticate(role_users["super_admin"])
+    super_admin_update = client.post(
+        policy_url,
+        data={"payout_schedule": "daily", "reason": "Super Admin-approved release cadence"},
+    )
+    assert super_admin_update.status_code == 302
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_profile_id)
+        assert driver.driver_metadata["payout_schedule"] == "daily"
+        assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["super_admin"]
+
+    authenticate(role_users["owner"])
+    owner_update = client.post(
+        policy_url,
+        data={"payout_schedule": "weekly", "reason": "Owner-approved release cadence"},
+    )
+    assert owner_update.status_code == 302
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_profile_id)
+        assert driver.driver_metadata["payout_schedule"] == "weekly"
+        assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["owner"]
+
+    # Wallet Admin, general Admin, and Transport Admin can inspect the policy,
+    # but none may edit it or change the stored value.
+    for role_name in ("wallet_admin", "admin", "transport_admin"):
+        authenticate(role_users[role_name])
+        view = client.get(detail_url)
+        assert view.status_code == 200
+        html = view.get_data(as_text=True)
+        assert "Driver Payout Policy" in html
+        assert "Current schedule" in html
+        assert "Weekly" in html
+        assert "Save payout policy" not in html
+        assert "only the Super Admin or application owner may change it" in html
+
+        denied = client.post(
+            policy_url,
+            data={
+                "payout_schedule": "instant",
+                "reason": f"{role_name} must not set Transport payout timing",
+            },
+        )
+        assert denied.status_code == 403
+
+        with app.app_context():
+            driver = db.session.get(DriverProfile, driver_profile_id)
+            assert driver.driver_metadata["payout_schedule"] == "weekly"
+            assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["owner"]
+
+
+
+def test_driver_cash_confirmation_uses_originating_request_wallet_reference(
+    app, authenticated_client, test_user, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.transport.api import driver_routes
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    request_reference = "RR-CASH-REQUEST-REFERENCE"
+    booking_reference = "TR-CASH-BOOKING-REFERENCE"
+    invoice_id = uuid.uuid4()
+    receipt_number = "TRC-" + invoice_id.hex.upper()
+
+    with app.app_context():
+        rider_id = db.session.merge(test_user).id
+        booking_id = _booking(rider_id, BookingStatus.COMPLETED, "cash")
+        booking = db.session.get(Booking, booking_id)
+        booking.booking_reference = booking_reference
+        booking.booking_metadata = {
+            "completed_by_driver_profile_id": "778899",
+            "ride_request_public_id": request_reference,
+            "wallet_invoice_id": str(invoice_id),
+            "wallet_invoice_status": "due",
+        }
+        db.session.commit()
+
+    driver_profile = SimpleNamespace(
+        id=778899, user_id=rider_id, driver_code="CASH-REQUEST-DRIVER"
+    )
+    with app.app_context():
+        invoice = MarketplaceInvoice(
+            id=invoice_id,
+            idempotency_key=f"transport-cash-confirm-test-{invoice_id.hex}",
+            service_code="transport",
+            service_reference=request_reference,
+            payer_user_id=rider_id,
+            quoted_amount=Decimal("25.00"),
+            amount=Decimal("25.00"),
+            currency="USD",
+            payment_method="cash",
+            settlement_timing="pay_on_completion",
+            status="pending",
+        )
+        db.session.add(invoice)
+        db.session.flush()
+        # The confirmation endpoint runs in a separate request/app context.
+        # Commit the real Wallet invoice here so the booking-payment FK update
+        # can reference it during the authenticated cash-confirmation request.
+        db.session.commit()
+
+    calls = {}
+
+    def _load_invoice():
+        row = db.session.get(MarketplaceInvoice, invoice_id)
+        assert row is not None, "the test must use a persisted Wallet invoice"
+        return row
+
+    def fake_get_invoice(_invoice_id, for_update=False):
+        assert str(_invoice_id) == str(invoice_id)
+        return _load_invoice()
+
+    def fake_mark_due(**kwargs):
+        calls["mark_due"] = kwargs
+        invoice = _load_invoice()
+        invoice.status = "due"
+        return invoice
+
+    def fake_confirm(**kwargs):
+        calls["confirm"] = kwargs
+        invoice = _load_invoice()
+        now = datetime.now(timezone.utc)
+        invoice.status = "cash_received"
+        invoice.cash_received_at = now
+        invoice.cash_received_by_user_id = driver_profile.user_id
+        invoice.receipt_metadata = {
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": receipt_number,
+            "receipt_issued_at": now.isoformat(),
+            "driver_user_id": rider_id,
+            "driver_profile_id": driver_profile.id,
+            "driver_code": driver_profile.driver_code,
+            "confirmed_at": now.isoformat(),
+            "amount": "25.00",
+            "currency": "USD",
+            "service_reference": request_reference,
+            "collection_channel": "direct_cash_to_driver",
+        }
+        return {"status": "cash_received", "receipt_number": receipt_number}
+
+    monkeypatch.setattr(driver_routes, "_current_driver_profile", lambda: (driver_profile, None, None))
+    monkeypatch.setattr(MarketplaceInvoiceService, "get_invoice", staticmethod(fake_get_invoice))
+    monkeypatch.setattr(MarketplaceInvoiceService, "mark_due_after_completion", staticmethod(fake_mark_due))
+    monkeypatch.setattr(MarketplaceInvoiceService, "confirm_cash_receipt", staticmethod(fake_confirm))
+    monkeypatch.setattr(
+        "app.transport.services.payment_service.PaymentService._record_transport_beneficiary_settlement",
+        staticmethod(lambda _booking, _invoice_id=None: None),
+    )
+
+    response = authenticated_client.post(
+        f"/api/transport/drivers/me/trips/{booking_reference}/payment/confirm-cash",
+        json={},
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["data"]["cash_receipt"]["receipt_number"] == receipt_number
+    assert calls["mark_due"]["service_reference"] == request_reference
+    assert calls["confirm"]["service_reference"] == request_reference
+
+    with app.app_context():
+        booking = db.session.get(Booking, booking_id)
+        assert booking.payment_status == PaymentStatus.CAPTURED
+        assert booking.booking_metadata["wallet_invoice_status"] == "cash_received"
+        assert booking.booking_metadata["cash_receipt"]["receipt_number"] == receipt_number
+
+
+def test_rider_booking_detail_reads_receipt_with_wallet_invoice_reference(
+    app, authenticated_client, test_user, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    request_reference = "RR-RIDER-CASH-REFERENCE"
+    booking_reference = "TR-RIDER-CASH-REFERENCE"
+    invoice_id = uuid.uuid4()
+    receipt_number = "TRC-" + invoice_id.hex.upper()
+
+    with app.app_context():
+        rider_id = db.session.merge(test_user).id
+        booking_id = _booking(rider_id, BookingStatus.COMPLETED, "cash")
+        booking = db.session.get(Booking, booking_id)
+        booking.booking_reference = booking_reference
+        booking.payment_status = PaymentStatus.CAPTURED
+        booking.booking_metadata = {
+            "ride_request_public_id": request_reference,
+            "wallet_invoice_id": str(invoice_id),
+            "wallet_invoice_status": "cash_received",
+        }
+        db.session.commit()
+
+    invoice = SimpleNamespace(
+        id=invoice_id,
+        service_code="transport",
+        service_reference=request_reference,
+        payer_user_id=rider_id,
+        payment_method="cash",
+        amount=Decimal("25.00"),
+        currency="USD",
+    )
+    calls = {}
+
+    def fake_get_invoice(_invoice_id, for_update=False):
+        assert str(_invoice_id) == str(invoice_id)
+        return invoice
+
+    def fake_outcome(**kwargs):
+        calls.update(kwargs)
+        return {
+            "cash_receipt": {
+                "receipt_type": "transport_driver_cash_receipt",
+                "receipt_number": receipt_number,
+                "receipt_issued_at": "2026-12-30T10:00:00+03:00",
+                "booking_reference": request_reference,
+                "amount": "25.00",
+                "currency": "USD",
+                "driver_code": "CASH-REQUEST-DRIVER",
+                "confirmed_at": "2026-12-30T10:00:00+03:00",
+                "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
+                "paid_to": "driver",
+            }
+        }
+
+    monkeypatch.setattr(MarketplaceInvoiceService, "get_invoice", staticmethod(fake_get_invoice))
+    monkeypatch.setattr(MarketplaceInvoiceService, "get_service_financial_outcome", staticmethod(fake_outcome))
+
+    response = authenticated_client.get(
+        f"/api/transport/bookings/{booking_reference}"
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    body = response.get_json()
+    assert body["data"]["booking"]["cash_receipt"]["receipt_number"] == receipt_number
+    assert body["data"]["booking"]["cash_receipt"]["booking_reference"] == booking_reference
+    assert calls["service_reference"] == request_reference
+
+
+def test_rider_trip_projection_exposes_only_verified_receipt_summary():
+    from types import SimpleNamespace
+    from app.transport.services.booking_service import rider_trip_row
+
+    booking = SimpleNamespace(
+        id=991,
+        booking_reference="TR-RIDER-CASH-PROJECTION",
+        pickup_address="Pickup",
+        dropoff_address="Destination",
+        pickup_location={"address": "Pickup"},
+        dropoff_location={"address": "Destination"},
+        status=BookingStatus.COMPLETED,
+        payment_status=PaymentStatus.CAPTURED,
+        payment_method="cash",
+        created_at=datetime.now(timezone.utc),
+        pickup_time=datetime.now(timezone.utc),
+        final_price=Decimal("25.00"),
+        total_amount=Decimal("25.00"),
+        currency=Currency.USD,
+        booking_metadata={
+            "wallet_invoice_id": "wallet-invoice-test",
+            "wallet_invoice_status": "cash_received",
+            "completed_by_driver_profile_id": "778899",
+            "cash_receipt": {
+                "receipt_type": "transport_driver_cash_receipt",
+                "receipt_number": "TRC-" + "A" * 32,
+                "receipt_issued_at": "2026-12-30T10:00:00+03:00",
+                "booking_reference": "TR-RIDER-CASH-PROJECTION",
+                "confirmed_by_driver_profile_id": 778899,
+                "confirmed_by_driver_code": "CASH-DRIVER",
+                "confirmed_at": "2026-12-30T10:00:00+03:00",
+                "amount": "25.00",
+                "currency": "USD",
+                "wallet_invoice_id": "wallet-invoice-test",
+                "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
+                "driver_user_id": 12345,
+            },
+        },
+    )
+
+    row = rider_trip_row(booking)
+    assert row["cash_receipt"]["receipt_number"] == "TRC-" + "A" * 32
+    assert row["cash_receipt"]["paid_to"] == "driver"
+    assert "driver_user_id" not in row["cash_receipt"]
+    assert "wallet_invoice_id" not in row["cash_receipt"]
+
+
+def test_rider_trip_projection_hides_receipt_when_driver_or_invoice_contract_mismatches():
+    from types import SimpleNamespace
+    from app.transport.services.booking_service import rider_trip_row
+
+    booking = SimpleNamespace(
+        id=992,
+        booking_reference="TR-RIDER-CASH-MISMATCH",
+        pickup_address="Pickup",
+        dropoff_address="Destination",
+        pickup_location={"address": "Pickup"},
+        dropoff_location={"address": "Destination"},
+        status=BookingStatus.COMPLETED,
+        payment_status=PaymentStatus.CAPTURED,
+        payment_method="cash",
+        created_at=datetime.now(timezone.utc),
+        pickup_time=datetime.now(timezone.utc),
+        final_price=Decimal("25.00"),
+        total_amount=Decimal("25.00"),
+        currency=Currency.USD,
+        booking_metadata={
+            "wallet_invoice_id": "wallet-invoice-test",
+            "wallet_invoice_status": "cash_received",
+            "completed_by_driver_profile_id": "778899",
+            "cash_receipt": {
+                "receipt_type": "transport_driver_cash_receipt",
+                "receipt_number": "TRC-" + "B" * 32,
+                "receipt_issued_at": "2026-12-30T10:00:00+03:00",
+                "booking_reference": "TR-RIDER-CASH-MISMATCH",
+                "confirmed_by_driver_profile_id": 778898,
+                "confirmed_by_driver_code": "CASH-DRIVER",
+                "confirmed_at": "2026-12-30T10:00:00+03:00",
+                "amount": "25.00",
+                "currency": "USD",
+                "wallet_invoice_id": "wallet-invoice-test",
+                "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
+            },
+        },
+    )
+    assert rider_trip_row(booking)["cash_receipt"] is None

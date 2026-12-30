@@ -217,6 +217,42 @@ def serialize_request(ride_request: "RideRequest", cycle: "SearchCycle") -> Dict
         "fare_estimate": {
             "amount": fare.get("amount"),
             "currency": fare.get("currency"),
+            "version": meta.get("fare_version"),
+            "effective_from": meta.get("fare_effective_from"),
+            "distance_km": meta.get("distance_km"),
+            "estimated_duration_minutes": meta.get("estimated_duration_minutes"),
+        },
+        "payment": {
+            "method": ride_request.payment_method,
+            "timing": meta.get("payment_timing", "pay_on_completion"),
+            "wallet_invoice_id": meta.get("wallet_invoice_id"),
+            "requires_fare_authorization": bool(
+                meta.get("wallet_invoice_id")
+                and str(meta.get("payment_timing", "pay_on_completion")).lower()
+                    == "pay_on_completion"
+            ),
+            "authorization_endpoints": ({
+                "web": (
+                    "/api/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/authorize-fare"
+                ),
+                "web_status": (
+                    "/api/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/fare-authorization"
+                ),
+                "native_user": (
+                    "/api/mobile/v1/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/authorize-fare"
+                ),
+                "native_user_status": (
+                    "/api/mobile/v1/wallet/marketplace/invoices/"
+                    + str(meta.get("wallet_invoice_id"))
+                    + "/fare-authorization"
+                ),
+            } if meta.get("wallet_invoice_id") else None),
         },
         "payment_method": ride_request.payment_method,
         "created_at": (ride_request.created_at.isoformat()
@@ -552,6 +588,14 @@ class RideRequestService:
                     metadata={
                         "ride_request_public_id": ride_request.public_id,
                         "fare_version": estimate.get("version"),
+                        "fare_effective_from": estimate.get("effective_from"),
+                        "fare_estimate": {
+                            "amount": str(accepted_fare_amount),
+                            "currency": currency_code,
+                            "inputs": estimate.get("inputs") or {},
+                            "breakdown": estimate.get("breakdown") or {},
+                        },
+                        "fare_policy_digest": trip_hash,
                         "trip_hash": trip_hash,
                     },
                     commit=False,

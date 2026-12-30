@@ -288,3 +288,43 @@ def test_mobile_driver_trip_history_uses_upcoming_service_and_validates_scope_an
     )
     assert non_integer_limit.status_code == 400
     assert non_integer_limit.get_json()["code"] == "driver_trip_limit_invalid"
+
+
+
+def test_mobile_driver_recent_trip_history_includes_safe_cash_receipt_facts(
+    client, monkeypatch
+):
+    from app.transport.services.booking_service import BookingService
+
+    _user, profile, _calls = _driver_mobile_context(monkeypatch)
+    row = _trip_row()
+    row.update({
+        "payment_method": "cash",
+        "payment_status": "captured",
+        "cash_receipt": {
+            "receipt_number": "TRC-" + "D" * 32,
+            "receipt_type": "transport_driver_cash_receipt",
+            "amount": "120.00",
+            "currency": "USD",
+            "confirmed_at": "2026-11-09T09:05:00+00:00",
+            "receipt_issued_at": "2026-11-09T09:05:00+00:00",
+            "collection_channel": "direct_cash_to_driver",
+        },
+    })
+    monkeypatch.setattr(
+        BookingService, "get_driver_recent_bookings",
+        lambda self, driver_user_id, limit=10: [row],
+    )
+
+    response = client.get(
+        "/api/mobile/v1/driver/trips?scope=recent",
+        headers={"Authorization": "Bearer synthetic-driver-access-token"},
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    item = response.get_json()["data"]["items"][0]
+    assert item["cash_receipt"]["receipt_number"] == "TRC-" + "D" * 32
+    assert item["cash_receipt"]["collection_channel"] == "direct_cash_to_driver"
+    serialized = response.get_data(as_text=True).lower()
+    assert "wallet_invoice_id" not in serialized
+    assert "booking_metadata" not in serialized
+    assert "driver_user_id" not in serialized

@@ -28,6 +28,51 @@ class PaymentService:
     """Service for handling transport payments"""
 
     @staticmethod
+    def _record_transport_beneficiary_settlement(booking, invoice_id):
+        """Wallet distributes a completed ride after canonical collection/receipt."""
+        if not invoice_id:
+            return
+        metadata = booking.booking_metadata if isinstance(booking.booking_metadata, dict) else {}
+        driver_profile_id = metadata.get("completed_by_driver_profile_id")
+        if not driver_profile_id:
+            driver_profile_id = booking.assigned_driver_id
+        if not driver_profile_id:
+            current_app.logger.warning(
+                "Transport invoice %s has no immutable completing-driver reference; settlement left for reconciliation",
+                invoice_id,
+            )
+            return
+        vehicle_id = metadata.get("completed_vehicle_id") or booking.assigned_vehicle_id
+        try:
+            from app.wallet.services.marketplace_settlement_service import (
+                MarketplaceSettlementService,
+            )
+            result = MarketplaceSettlementService.settle_transport_invoice(
+                invoice_id=invoice_id,
+                driver_profile_id=int(driver_profile_id),
+                vehicle_id=int(vehicle_id) if vehicle_id else None,
+                policy_snapshot=(
+                    metadata.get("transport_settlement_policy_snapshot")
+                    if isinstance(metadata.get("transport_settlement_policy_snapshot"), dict)
+                    else None
+                ),
+            )
+            current_app.logger.info(
+                "Transport beneficiary settlement recorded for invoice %s: %s",
+                invoice_id,
+                result.get("status"),
+            )
+        except Exception:
+            # Collection/cash receipt is already committed. Never report it as
+            # unpaid because beneficiary allocation failed; the Wallet
+            # reconciliation task retries missing settlement records safely.
+            db.session.rollback()
+            current_app.logger.exception(
+                "Transport beneficiary settlement failed after collection for invoice %s",
+                invoice_id,
+            )
+
+    @staticmethod
     @monitor_endpoint("process_payment")
     def process_payment(booking_id: int, payment_data: Dict[str, Any],
                         request_id: Optional[str] = None) -> Dict[str, Any]:
@@ -89,6 +134,8 @@ class PaymentService:
                     booking.wallet_transaction_id or payment_record.wallet_txn_id
                 )
                 db.session.commit()
+                replay_invoice_id = payment_record.wallet_invoice_id or (booking.booking_metadata or {}).get("wallet_invoice_id")
+                PaymentService._record_transport_beneficiary_settlement(booking, replay_invoice_id)
                 return {
                     "success": True,
                     "message": "Payment is already settled",
@@ -142,11 +189,46 @@ class PaymentService:
 
             invoice_amount = Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
             if invoice_amount != final_price.quantize(Decimal("0.01")):
+                try:
+                    fare_metadata = dict(booking.booking_metadata or {})
+                    MarketplaceInvoiceService.revise_invoice_amount(
+                        invoice_id=invoice.id,
+                        payer_user_id=int(booking.user_id),
+                        amount=final_price,
+                        currency=str(invoice.currency),
+                        reason_code="fare_variance",
+                        idempotency_key=(
+                            "transport-final-fare:%s:%s"
+                            % (booking.booking_reference, format(final_price, ".2f"))
+                        ),
+                        revision_metadata={
+                            "booking_reference": booking.booking_reference,
+                            "booking_id": str(booking.id),
+                            "fare_version": fare_metadata.get("fare_version"),
+                            "fare_components": {
+                                "base_price": str(booking.base_price or 0),
+                                "toll_fees": str(booking.toll_fees or 0),
+                                "parking_fees": str(booking.parking_fees or 0),
+                                "promotion_discount": str(booking.promotion_discount or 0),
+                            },
+                            "source": "transport_trip_completion",
+                        },
+                        commit=False,
+                    )
+                except MarketplaceInvoiceError as exc:
+                    raise ValidationError(
+                        message=exc.message,
+                        field="amount",
+                    ) from exc
+                invoice = MarketplaceInvoiceService.get_invoice(
+                    invoice.id, for_update=True
+                )
+                invoice_amount = Decimal(str(invoice.amount)).quantize(
+                    Decimal("0.01")
+                )
+            if invoice_amount != final_price.quantize(Decimal("0.01")):
                 raise ValidationError(
-                    message=(
-                        "The completed fare no longer matches the confirmed Wallet invoice. "
-                        "A fare adjustment must be confirmed before settlement."
-                    ),
+                    message="Wallet's current fare obligation does not match the completed trip fare.",
                     field="amount",
                 )
 
@@ -339,6 +421,8 @@ class PaymentService:
             # stays completed; the booking summary, payment ledger and audit row
             # commit together. Wallet retries reuse the stable booking key.
             db.session.commit()
+            if payment_processed and payment_method == "wallet":
+                PaymentService._record_transport_beneficiary_settlement(booking, invoice.id)
 
             # Observability must not turn a committed payment into a reported
             # failure. The financial state and audit record are authoritative.
@@ -453,7 +537,9 @@ class PaymentService:
                 or invoice.service_reference != expected_reference
                 or int(invoice.payer_user_id) != int(booking.user_id)
                 or (expected_amount is not None
-                    and Decimal(str(invoice.amount)).quantize(Decimal("0.01")) != expected_amount)
+                    and Decimal(str(
+                        getattr(invoice, "quoted_amount", None) or invoice.amount
+                    )).quantize(Decimal("0.01")) != expected_amount)
                 or str(invoice.currency or "").upper() != expected_currency
                 or str(invoice.payment_method or "").strip().lower() != expected_method
                 or str(invoice.payment_method or "").strip().lower()

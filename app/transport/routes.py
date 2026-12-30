@@ -12,6 +12,7 @@ Design principles:
 - Single responsibility: routing only - business logic lives in services
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import logging
 import os
 from sqlalchemy.orm import joinedload
@@ -267,6 +268,7 @@ _PUBLIC_ENDPOINTS = {
     "transport.vehicle_dashboard",
     "transport.driver_dashboard",
     "transport.driver_dashboard_slash",
+    "transport.driver_set_owner_share_auto_debit",
     "transport.driver_demand_cells",
     "transport.transport_service_worker",
     "transport.vehicle_marketplace",
@@ -1596,6 +1598,155 @@ def rides_show(booking_reference):
         logger.warning(f"Ride {booking_reference}: rating lookup failed: {e}")
         existing_rating = None
 
+    fare_authorization_context = None
+    try:
+        booking_meta = (
+            booking_model.booking_metadata
+            if isinstance(booking_model.booking_metadata, dict)
+            else {}
+        )
+        wallet_invoice_id = booking_meta.get("wallet_invoice_id")
+        if (
+            wallet_invoice_id
+            and str(booking_meta.get("payment_timing") or "").lower()
+                == "pay_on_completion"
+        ):
+            from app.wallet.models.marketplace_invoice import (
+                MarketplaceInvoiceAuthorization,
+            )
+            from app.wallet.services.marketplace_invoice_service import (
+                MarketplaceInvoiceService,
+            )
+
+            wallet_invoice = MarketplaceInvoiceService.get_invoice(
+                wallet_invoice_id
+            )
+            expected_service_reference = str(
+                booking_meta.get("ride_request_public_id")
+                or booking_model.booking_reference
+            )
+            if (
+                wallet_invoice.service_code == "transport"
+                and wallet_invoice.service_reference == expected_service_reference
+                and int(wallet_invoice.payer_user_id) == int(booking_model.user_id)
+                and str(wallet_invoice.currency).upper()
+                    == str(getattr(booking_model.currency, "value", booking_model.currency)).upper()
+                and wallet_invoice.status not in {"paid", "cash_received", "cancelled"}
+            ):
+                latest_authorization = (
+                    MarketplaceInvoiceAuthorization.query
+                    .filter_by(
+                        invoice_id=wallet_invoice.id,
+                        payer_user_id=int(current_user.id),
+                    )
+                    .order_by(
+                        MarketplaceInvoiceAuthorization.authorized_at.desc()
+                    )
+                    .first()
+                )
+                now = datetime.now(timezone.utc)
+                authorized = bool(
+                    latest_authorization is not None
+                    and latest_authorization.status == "active"
+                    and latest_authorization.expires_at > now
+                    and latest_authorization.max_amount >= wallet_invoice.amount
+                )
+                fare_authorization_context = {
+                    "invoice_id": str(wallet_invoice.id),
+                    "quoted_amount": str(
+                        getattr(wallet_invoice, "quoted_amount", None)
+                        or wallet_invoice.amount
+                    ),
+                    "current_amount": str(wallet_invoice.amount),
+                    "maximum_amount": (
+                        str(latest_authorization.max_amount)
+                        if authorized
+                        else str(wallet_invoice.amount)
+                    ),
+                    "currency": wallet_invoice.currency,
+                    "payment_method": wallet_invoice.payment_method,
+                    "authorized": authorized,
+                    "authorization_status": (
+                        latest_authorization.status
+                        if latest_authorization is not None
+                        else None
+                    ),
+                }
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Could not load Wallet fare authorization state for ride %s",
+            booking_reference,
+        )
+
+    cash_receipt = None
+    booking_meta = (
+        booking_model.booking_metadata
+        if isinstance(booking_model.booking_metadata, dict) else {}
+    )
+    cash_invoice_id = booking_meta.get("wallet_invoice_id")
+    if (
+        status_value == "completed"
+        and str(booking_model.payment_method or "").lower() == "cash"
+        and cash_invoice_id
+    ):
+        try:
+            from app.wallet.services.marketplace_invoice_service import (
+                MarketplaceInvoiceError,
+                MarketplaceInvoiceService,
+            )
+            wallet_invoice = MarketplaceInvoiceService.get_invoice(
+                cash_invoice_id, for_update=False
+            )
+            ride_request = getattr(booking_model, "ride_request", None)
+            allowed_references = {str(booking_model.booking_reference)}
+            request_reference = str(
+                booking_meta.get("ride_request_public_id")
+                or getattr(ride_request, "public_id", "")
+                or ""
+            ).strip()
+            if request_reference:
+                allowed_references.add(request_reference)
+            invoice_reference = str(
+                getattr(wallet_invoice, "service_reference", "") or ""
+            ).strip()
+            expected_amount = Decimal(str(
+                booking_model.final_price
+                if booking_model.final_price is not None
+                else booking_model.total_amount
+            )).quantize(Decimal("0.01"))
+            invoice_amount = Decimal(str(wallet_invoice.amount)).quantize(Decimal("0.01"))
+            expected_currency = str(getattr(
+                booking_model.currency, "value", booking_model.currency
+            ) or "").upper()
+            if (
+                str(getattr(wallet_invoice, "service_code", "") or "").strip().lower() != "transport"
+                or int(getattr(wallet_invoice, "payer_user_id", 0) or 0) != int(booking_model.user_id)
+                or str(getattr(wallet_invoice, "payment_method", "") or "").strip().lower() != "cash"
+                or invoice_reference not in allowed_references
+                or invoice_amount != expected_amount
+                or str(getattr(wallet_invoice, "currency", "") or "").upper() != expected_currency
+            ):
+                raise MarketplaceInvoiceError(
+                    "invoice_context_mismatch",
+                    "The Wallet receipt does not match this rider's booking.",
+                )
+            cash_outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+                service_code="transport",
+                service_reference=invoice_reference,
+                invoice_id=cash_invoice_id,
+            )
+            cash_receipt = cash_outcome.get("cash_receipt")
+            if isinstance(cash_receipt, dict):
+                cash_receipt = dict(cash_receipt)
+                cash_receipt["booking_reference"] = str(booking_model.booking_reference)
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Could not load verified Transport cash receipt for rider page %s",
+                booking_reference,
+            )
+
     return render_template(
         "transport/rides/show.html",
         booking=booking,
@@ -1604,6 +1755,8 @@ def rides_show(booking_reference):
         is_matching=is_matching,
         can_rate_driver=can_rate_driver,
         existing_rating=existing_rating,
+        fare_authorization_context=fare_authorization_context,
+        cash_receipt=cash_receipt,
         # MATCH-01-owned: terminal reason for the no_match branch (None
         # unless status is no_match; read from the model, never from rider
         # input). Also passed explicitly because cached service dicts may
@@ -2599,6 +2752,35 @@ def driver_dashboard():
         owned_vehicles = []
         assigned_vehicle = None
 
+    # Earnings balances come from Wallet's settlement ledger, not the
+    # historical Transport gross-fare report. This read path is side-effect free.
+    settlement_summary = {}
+    payout_schedule = "weekly"
+    if profile is not None:
+        try:
+            from app.wallet.services.marketplace_settlement_service import (
+                MarketplaceSettlementService,
+            )
+            settlement_summary = MarketplaceSettlementService.get_user_summary(
+                int(current_user.id),
+                service_code="transport",
+            )
+            driver_metadata = (
+                profile.driver_metadata
+                if isinstance(profile.driver_metadata, dict)
+                else {}
+            )
+            payout_schedule = str(
+                driver_metadata.get("payout_schedule") or "weekly"
+            ).lower()
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Driver Wallet settlement summary unavailable for user_id=%s",
+                _uid(),
+            )
+            settlement_summary = {}
+
     # Live offers have two compatible sources while the request-first
     # lifecycle is rolled out: legacy Redis/Booking offers, plus durable
     # PostgreSQL RideRequest/SearchCycle/OfferAttempt offers. Render both
@@ -2817,6 +2999,8 @@ def driver_dashboard():
         upcoming=upcoming,
         recent=recent,
         earnings=earnings,
+        settlement_summary=settlement_summary,
+        payout_schedule=payout_schedule,
         owned_vehicles=owned_vehicles,
         assigned_vehicle=assigned_vehicle,
         go_live=go_live,
@@ -2834,6 +3018,237 @@ def driver_dashboard():
         notification_unread=notification_unread,
     )
 
+
+
+@transport_bp.post("/driver/earnings/owner-share-auto-debit")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_set_owner_share_auto_debit():
+    """Record or revoke a driver's standing mandate for future cash-owner obligations."""
+    from app.transport.models import DriverProfile
+    from app.wallet.models.audit import AuditLogModel
+
+    data = request.get_json(silent=True) if request.is_json else request.form
+    raw_value = data.get("authorize") if data else None
+    if isinstance(raw_value, bool):
+        authorize = raw_value
+    else:
+        normalized_value = str(raw_value or "").strip().lower()
+        if normalized_value not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            return jsonify({
+                "success": False,
+                "error": "An explicit authorize=true or authorize=false choice is required.",
+            }), 400
+        authorize = normalized_value in {"1", "true", "yes", "on"}
+
+    confirmation = data.get("confirm_auto_debit") if data else None
+    if authorize and not (
+        confirmation is True
+        or str(confirmation or "").strip().lower() in {"1", "true", "yes", "on"}
+    ):
+        return jsonify({
+            "success": False,
+            "error": "Explicit confirmation of the automatic Wallet debit mandate is required.",
+        }), 400
+
+    profile = (
+        DriverProfile.query.filter_by(
+            user_id=int(current_user.id),
+            is_deleted=False,
+        )
+        .with_for_update()
+        .first()
+    )
+    if profile is None:
+        return jsonify({
+            "success": False,
+            "error": "An active driver profile is required.",
+        }), 403
+
+    metadata = dict(profile.driver_metadata or {}) if isinstance(
+        profile.driver_metadata, dict
+    ) else {}
+    previous = metadata.get("wallet_owner_share_auto_debit_authorized") is True
+    now = datetime.now(timezone.utc)
+    if authorize:
+        metadata["wallet_owner_share_auto_debit_authorized"] = True
+        metadata["wallet_owner_share_auto_debit_accepted_at"] = now.isoformat()
+        metadata["wallet_owner_share_auto_debit_policy_version"] = (
+            "transport-owner-share-wallet-debit-v1"
+        )
+    else:
+        metadata["wallet_owner_share_auto_debit_authorized"] = False
+        metadata["wallet_owner_share_auto_debit_revoked_at"] = now.isoformat()
+    profile.driver_metadata = metadata
+    db.session.add(profile)
+    db.session.add(AuditLogModel(
+        actor_id=int(current_user.id),
+        action=(
+            "transport_owner_share_wallet_auto_debit_authorized"
+            if authorize else
+            "transport_owner_share_wallet_auto_debit_revoked"
+        ),
+        description=(
+            "Driver authorized automatic Wallet recovery of recorded vehicle-owner cash-share obligations for trips started after this consent."
+            if authorize else
+            "Driver revoked automatic Wallet recovery for trips started after this revocation; existing trip-start mandates remain unchanged."
+        ),
+        before_state={
+            "wallet_owner_share_auto_debit_authorized": previous,
+        },
+        after_state={
+            "wallet_owner_share_auto_debit_authorized": authorize,
+            "policy_version": (
+                "transport-owner-share-wallet-debit-v1" if authorize else None
+            ),
+            "effective_scope": "future_trip_start_snapshots_only",
+        },
+        request_id=f"transport-owner-share-auto-debit:{profile.id}:{int(now.timestamp())}",
+    ))
+    db.session.commit()
+
+    if request.is_json:
+        return jsonify({
+            "success": True,
+            "data": {
+                "wallet_owner_share_auto_debit_authorized": authorize,
+                "policy_version": (
+                    "transport-owner-share-wallet-debit-v1" if authorize else None
+                ),
+                "effective_scope": "future_trip_start_snapshots_only",
+            },
+        }), 200
+    flash(
+        (
+            "Automatic Wallet recovery is enabled for future revenue-share rides."
+            if authorize else
+            "Automatic Wallet recovery is disabled for future rides. Existing ride obligations remain payable."
+        ),
+        "success",
+    )
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
+
+
+@transport_bp.post("/driver/earnings/cash-commission/<uuid:invoice_id>/pay")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_pay_cash_commission(invoice_id):
+    """Pay the platform commission recorded against a driver's cash ride."""
+    data = request.get_json(silent=True) if request.is_json else request.form
+    pin = data.get("pin") if data else None
+    if not isinstance(pin, str) or not pin.strip():
+        flash("Enter your Wallet transaction PIN to pay the cash-ride commission.", "warning")
+        return redirect(url_for("transport.driver_dashboard") + "#earnings")
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.pay_cash_commission(
+            invoice_id=invoice_id,
+            driver_user_id=int(current_user.id),
+            pin=pin,
+        )
+        flash(
+            f"Cash-ride commission of {result['commission_paid']} {result.get('currency', '')} paid.",
+            "success",
+        )
+    except MarketplaceSettlementError as exc:
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception("Cash-ride commission payment failed for driver %s", _uid())
+        flash("The commission payment could not be completed. No payment was confirmed.", "danger")
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
+
+
+@transport_bp.post("/driver/earnings/cash-owner-share/<uuid:invoice_id>/pay")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_pay_cash_vehicle_owner_share(invoice_id):
+    """Remit the vehicle owner's recorded share from a cash-collected ride."""
+    data = request.get_json(silent=True) if request.is_json else request.form
+    pin = data.get("pin") if data else None
+    if not isinstance(pin, str) or not pin.strip():
+        flash("Enter your Wallet transaction PIN to remit the vehicle-owner share.", "warning")
+        return redirect(url_for("transport.driver_dashboard") + "#earnings")
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+            invoice_id=invoice_id,
+            driver_user_id=int(current_user.id),
+            pin=pin,
+        )
+        if result.get("status") == "paid":
+            flash(
+                f"{result['owner_share_paid']} {result.get('currency', '')} was collected into Pamoja and credited to the vehicle owner's Wallet.",
+                "success",
+            )
+        else:
+            flash(
+                f"{result['owner_share_paid']} {result.get('currency', '')} was collected into Transport escrow. The vehicle owner's Wallet credit is queued; you do not need to hand over cash or pay again.",
+                "info",
+            )
+    except MarketplaceSettlementError as exc:
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception("Cash vehicle-owner share remittance failed for driver %s", _uid())
+        flash("The vehicle-owner share could not be transferred. No payment was confirmed.", "danger")
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
+
+
+@transport_admin_bp.post("/marketplace-settlements/<uuid:line_id>/release")
+@module_enabled_required("transport")
+@login_required
+def admin_release_manual_marketplace_settlement(line_id):
+    """Wallet Admin action to release a manually held Transport beneficiary amount."""
+    from app.auth.policy import can_release_marketplace_settlements
+
+    if not can_release_marketplace_settlements(current_user):
+        return jsonify({
+            "success": False,
+            "code": "FORBIDDEN",
+            "error": "Wallet Admin authorization is required to release marketplace settlements.",
+        }), 403
+
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.release_manual_settlement(
+            line_id=line_id,
+            actor_user_id=int(current_user.id),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except MarketplaceSettlementError as exc:
+        db.session.rollback()
+        logger.warning(
+            "Manual Transport marketplace release rejected for line %s: %s",
+            line_id,
+            exc,
+        )
+        return jsonify({
+            "success": False,
+            "error": "The manual beneficiary release could not be completed.",
+        }), 409
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Manual Transport marketplace release failed for line %s",
+            line_id,
+        )
+        return jsonify({
+            "success": False,
+            "error": "The manual beneficiary release could not be completed.",
+        }), 503
 
 
 # Driver demand overlay — aggregate booking requests, never live driver supply.
@@ -3740,24 +4155,154 @@ def reject_driver(driver_id):
 @transport_admin_bp.route("/drivers/<string:driver_code>/detail", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
 def admin_driver_detail(driver_code):
     """Admin driver detail page resolved by the public driver code."""
+    from flask import abort
+    from app.auth.helpers import has_global_role
+
+    can_operate_transport = has_global_role(
+        current_user, "owner", "super_admin", "admin", "transport_admin"
+    )
+    # Wallet Admin may inspect Transport's driver payout policy, but policy
+    # ownership remains with the platform's top-level authorities.
+    can_view_payout_policy = has_global_role(current_user, "wallet_admin")
+    can_manage_payout_policy = has_global_role(
+        current_user, "super_admin", "owner"
+    )
+    if not (can_operate_transport or can_view_payout_policy):
+        abort(403)
+
     driver = DriverProfile.query.filter_by(
         driver_code=driver_code,
         is_deleted=False,
     ).first_or_404()
 
-    meta = driver.driver_metadata or {}
-    override = meta.get("admin_online_override") if isinstance(meta, dict) else None
+    meta = (
+        driver.driver_metadata
+        if isinstance(driver.driver_metadata, dict)
+        else {}
+    )
+    override = meta.get("admin_online_override")
     override_active = bool(isinstance(override, dict) and override.get("enabled"))
+
+    payout_schedule = str(meta.get("payout_schedule") or "weekly").strip().lower()
+    if payout_schedule not in {"instant", "daily", "weekly", "biweekly", "deferred"}:
+        payout_schedule = "weekly"
+    payout_policy = {
+        "schedule": payout_schedule,
+        "delay_days": meta.get("payout_delay_days"),
+        "updated_at": meta.get("payout_policy_updated_at"),
+        "updated_by": meta.get("payout_policy_updated_by"),
+        "reason": meta.get("payout_policy_reason"),
+    }
 
     return render_template(
         "transport/admin/driver_detail.html",
         driver=driver,
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
+        payout_policy=payout_policy,
+        can_operate_transport=can_operate_transport,
+        can_manage_payout_policy=can_manage_payout_policy,
     )
+
+
+@transport_admin_bp.post("/drivers/<string:driver_code>/payout-policy")
+@module_enabled_required("transport")
+@login_required
+def admin_update_driver_payout_policy(driver_code):
+    """Owner/Super Admin-controlled Transport payout timing policy for future trips."""
+    from flask import abort
+    from app.auth.helpers import has_global_role
+    if not has_global_role(current_user, "super_admin", "owner"):
+        abort(403)
+
+    driver = (
+        DriverProfile.query.filter_by(
+            driver_code=driver_code,
+            is_deleted=False,
+        )
+        .with_for_update()
+        .first_or_404()
+    )
+    data = request.get_json(silent=True) if request.is_json else request.form
+    data = data or {}
+    schedule = str(data.get("payout_schedule") or "").strip().lower()
+    reason = str(data.get("reason") or "").strip()
+
+    # Manual release remains unavailable until its dedicated finance release queue/API exists.
+    allowed_schedules = {"instant", "daily", "weekly", "biweekly", "deferred"}
+    if schedule not in allowed_schedules:
+        flash("Choose a valid driver payout schedule.", "warning")
+        return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
+    if not reason or len(reason) > 300:
+        flash("A reason of 1–300 characters is required for a payout policy change.", "warning")
+        return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
+
+    delay_days = None
+    if schedule == "deferred":
+        try:
+            raw_delay = data.get("payout_delay_days")
+            if isinstance(raw_delay, bool):
+                raise ValueError("boolean is not a number of days")
+            delay_days = int(raw_delay)
+        except (TypeError, ValueError):
+            delay_days = None
+        if delay_days is None or delay_days < 1 or delay_days > 90:
+            flash("Deferred payout must be between 1 and 90 days.", "warning")
+            return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
+
+    before_meta = (
+        dict(driver.driver_metadata)
+        if isinstance(driver.driver_metadata, dict)
+        else {}
+    )
+    before = {
+        "payout_schedule": before_meta.get("payout_schedule", "weekly"),
+        "payout_delay_days": before_meta.get("payout_delay_days"),
+    }
+    now = datetime.now(timezone.utc)
+    after = {
+        "payout_schedule": schedule,
+        "payout_delay_days": delay_days,
+    }
+    updated_meta = dict(before_meta)
+    updated_meta.update(after)
+    updated_meta.update({
+        "payout_policy_updated_at": now.isoformat(),
+        "payout_policy_updated_by": int(current_user.id),
+        "payout_policy_reason": reason,
+    })
+    driver.driver_metadata = updated_meta
+
+    from app.wallet.models.audit import AuditLogModel
+    audit = AuditLogModel(
+        actor_id=int(current_user.id),
+        action="transport_driver_payout_policy_updated",
+        description="Owner/Super Admin changed the payout schedule for future Transport trips.",
+        before_state=before,
+        after_state={
+            **after,
+            "effective_from": "trips_started_after_this_change",
+            "reason": reason,
+        },
+        ip_address=request.remote_addr,
+        user_agent=request.user_agent.string if request.user_agent else None,
+        request_id=(
+            request.headers.get("X-Request-ID")
+            or request.headers.get("X-Correlation-ID")
+            or f"transport-payout-policy:{driver.driver_code}:{now.isoformat()}"
+        )[:100],
+        audit_metadata={"driver_code": driver.driver_code},
+    )
+    db.session.add(audit)
+    db.session.add(driver)
+    db.session.commit()
+    flash(
+        "Payout policy saved. It applies to trips started after this change; existing trip snapshots are unchanged.",
+        "success",
+    )
+    return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
 
 
 # -------------------------------------------------------------------------

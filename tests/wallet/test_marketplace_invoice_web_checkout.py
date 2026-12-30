@@ -323,3 +323,226 @@ def test_marketplace_web_checkout_routes_refund_pending_invoice_to_service_verif
     with authenticated_client.session_transaction() as session:
         flashes = session.get("_flashes", [])
     assert any("Do not pay again" in message for _category, message in flashes)
+
+
+def test_marketplace_web_fare_authorization_post_uses_wallet_and_returns_consent_only(
+    authenticated_client, test_user, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    invoice = _invoice(SimpleNamespace(id=user_id))
+    invoice.service_code = "transport"
+    invoice.service_reference = "web-fare-auth-request-001"
+    invoice.quoted_amount = Decimal("50000.00")
+    invoice.payment_method = "wallet"
+    invoice.invoice_metadata = {"fare_version": "fare-v7", "fare_policy_digest": "a" * 64}
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    authorization = SimpleNamespace(
+        id=uuid.uuid4(),
+        max_amount=Decimal("65000.00"),
+        currency="UGX",
+        pricing_policy_version="fare-v7",
+        pricing_policy_digest="a" * 64,
+        status="active",
+        authorization_method="transaction_pin",
+        expires_at=expires_at,
+    )
+    captured = {}
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+
+    def authorize(**kwargs):
+        captured.update(kwargs)
+        return authorization
+
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "authorize_fare_amount",
+        staticmethod(authorize),
+    )
+
+    response = authenticated_client.post(
+        f"/api/wallet/marketplace/invoices/{invoice.id}/authorize-fare",
+        json={
+            "maximum_amount": "65000.00",
+            "currency": "UGX",
+            "transaction_pin": "4826",
+            "ttl_seconds": 3600,
+        },
+        headers={"Idempotency-Key": "web-fare-auth-request-001"},
+    )
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    data = response.get_json()["data"]
+    assert data["authorization_id"] == str(authorization.id)
+    assert data["invoice_id"] == str(invoice.id)
+    assert data["maximum_amount"] == "65000.00"
+    assert data["authorization_method"] == "transaction_pin"
+    assert data["funds_reserved"] is False
+    assert data["payment_collected"] is False
+    assert "4826" not in response.get_data(as_text=True)
+    assert captured["payer_user_id"] == user_id
+    assert captured["transaction_pin"] == "4826"
+    assert captured["idempotency_key"] == "web-fare-auth-request-001"
+    assert captured["pricing_policy_version"] == "fare-v7"
+    assert captured["pricing_policy_digest"] == "a" * 64
+
+
+def test_marketplace_web_fare_authorization_read_and_write_hide_foreign_invoice(
+    authenticated_client, test_user, monkeypatch
+):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    user_id = _user_id(test_user)
+    invoice = _invoice(SimpleNamespace(id=user_id + 900000))
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "authorize_fare_amount",
+        staticmethod(lambda **_kwargs: pytest.fail("A foreign payer must not authorize this invoice")),
+    )
+
+    headers = {"Idempotency-Key": "web-fare-auth-foreign-001"}
+    read_response = authenticated_client.get(
+        f"/api/wallet/marketplace/invoices/{invoice.id}/fare-authorization"
+    )
+    write_response = authenticated_client.post(
+        f"/api/wallet/marketplace/invoices/{invoice.id}/authorize-fare",
+        json={
+            "maximum_amount": "65000.00",
+            "currency": "UGX",
+            "transaction_pin": "4826",
+        },
+        headers=headers,
+    )
+
+    assert read_response.status_code == 404
+    assert write_response.status_code == 404
+    assert read_response.get_json()["code"] == "invoice_not_found"
+    assert write_response.get_json()["code"] == "not_invoice_payer"
+    assert "invoice_id" not in read_response.get_json().get("data", {})
+    assert "invoice_id" not in write_response.get_json().get("data", {})
+    assert str(user_id + 900000) not in read_response.get_data(as_text=True)
+    assert str(user_id + 900000) not in write_response.get_data(as_text=True)
+
+
+
+
+def test_wallet_payment_certificate_checksum_covers_cash_receipt_facts():
+    from datetime import datetime, timezone
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        service_code="transport",
+        service_reference="RIDE-REQUEST-CERT-001",
+        payer_user_id=101,
+        amount=Decimal("250000.00"),
+        currency="UGX",
+        payment_method="cash",
+        status="cash_received",
+        paid_at=None,
+        transaction_id=None,
+        cash_received_at=datetime(2026, 12, 30, 9, 0, tzinfo=timezone.utc),
+        cash_received_by_user_id=202,
+        receipt_metadata={
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": "TRC-" + "E" * 32,
+            "confirmed_at": "2026-12-30T09:00:00+00:00",
+            "collection_channel": "direct_cash_to_driver",
+        },
+    )
+
+    original = MarketplaceInvoiceService._certificate_checksum(invoice)
+    invoice.receipt_metadata = {
+        "collection_channel": "direct_cash_to_driver",
+        "confirmed_at": "2026-12-30T09:00:00+00:00",
+        "receipt_number": "TRC-" + "E" * 32,
+        "receipt_type": "transport_driver_cash_receipt",
+    }
+    assert MarketplaceInvoiceService._certificate_checksum(invoice) == original
+
+    invoice.receipt_metadata["receipt_number"] = "TRC-" + "F" * 32
+    assert MarketplaceInvoiceService._certificate_checksum(invoice) != original
+
+
+def test_wallet_admin_marketplace_invoice_list_exposes_cash_receipt_identity(
+    app, authenticated_client, test_user, monkeypatch
+):
+    from datetime import datetime, timezone
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+
+    user_id = _user_id(test_user)
+    monkeypatch.setattr(
+        User,
+        "has_global_role",
+        lambda self, role: role == "wallet_admin",
+    )
+    receipt_number = "TRC-" + "G" * 32
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        service_code="transport",
+        service_reference="RIDE-REQUEST-ADMIN-001",
+        payer_user_id=user_id,
+        amount=Decimal("250000.00"),
+        currency="UGX",
+        payment_method="cash",
+        status="cash_received",
+        created_at=datetime(2026, 12, 30, 9, 0, tzinfo=timezone.utc),
+        paid_at=None,
+        cash_received_at=datetime(2026, 12, 30, 9, 5, tzinfo=timezone.utc),
+        receipt_metadata={
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": receipt_number,
+            "confirmed_at": "2026-12-30T09:05:00+00:00",
+            "collection_channel": "direct_cash_to_driver",
+            "driver_code": "DRV-CASH-001",
+        },
+    )
+
+    class _InvoiceQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def filter(self, *_criteria):
+            return self
+
+        def count(self):
+            return 1
+
+        def order_by(self, *_criteria):
+            return self
+
+        def offset(self, _value):
+            return self
+
+        def limit(self, _value):
+            return self
+
+        def all(self):
+            return [invoice]
+
+    with app.app_context():
+        monkeypatch.setattr(MarketplaceInvoice, "query", _InvoiceQuery())
+
+    response = authenticated_client.get(
+        "/api/wallet/marketplace/invoices?service_code=transport&status=cash_received"
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    entry = response.get_json()["data"]["invoices"][0]
+    assert entry["invoice_id"] == str(invoice.id)
+    assert entry["status"] == "cash_received"
+    assert entry["cash_receipt"]["receipt_number"] == receipt_number
+    assert entry["cash_receipt"]["collection_channel"] == "direct_cash_to_driver"
+    assert entry["cash_received_at"] == invoice.cash_received_at.isoformat()

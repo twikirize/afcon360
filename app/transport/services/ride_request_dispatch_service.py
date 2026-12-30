@@ -746,7 +746,9 @@ class RideRequestDispatchService:
                 invoice.service_code != "transport"
                 or invoice.service_reference != request.public_id
                 or int(invoice.payer_user_id) != int(request.user_id)
-                or Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
+                or Decimal(str(
+                    getattr(invoice, "quoted_amount", None) or invoice.amount
+                )).quantize(Decimal("0.01"))
                     != Decimal(str(request.fare_estimate_amount)).quantize(Decimal("0.01"))
                 or str(invoice.currency).upper() != str(request.currency_code).upper()
                 or str(invoice.payment_method).lower() != str(request.payment_method).lower()

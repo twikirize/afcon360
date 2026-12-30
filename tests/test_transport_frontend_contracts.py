@@ -162,3 +162,74 @@ def test_csrf_refresh_does_not_rotate_session_seed():
     assert 'Cache-Control"] = "private, no-store, max-age=0"' in refresh
     assert 'Vary"] = "Cookie"' in refresh
 
+def test_driver_cash_receipt_and_reserved_arrears_ui_are_explicit():
+    template = _read("templates/transport/driver/driver_dashboard.html")
+    client = _read("static/js/modules/transport/driver-dashboard.js")
+
+    # Driver's explicit post-trip cash confirmation is the only UI action
+    # that asks Wallet to issue the system receipt.
+    assert "Confirm cash received" in template
+    assert "/payment/confirm-cash" in template
+    assert "response.data.cash_receipt" in client
+    assert "receipt.receipt_number" in client
+    assert "Cash receipt ' + receiptNumber + ' issued" in client
+    assert "cash was paid directly to you" in client
+
+    # Once an old cash debt is reserved against a future digital ride,
+    # the driver must not be offered another manual payment or cash handover.
+    assert "{% if item.recovery_reserved %}" in template
+    assert "{% if not item.recovery_reserved %}" in template
+    assert "Reserved for recovery from upcoming digital earnings" in template
+    owner_share_ui = template.split(
+        "{% if settlement.get('cash_vehicle_owner_items') %}", 1
+    )[1].split(
+        "{% if settlement.get('cash_vehicle_owner_funded_items') %}", 1
+    )[0]
+    assert owner_share_ui.index("{% if not item.recovery_reserved %}") < owner_share_ui.index(
+        "driver_pay_cash_vehicle_owner_share"
+    )
+    assert "do not pay or hand them over again" in template
+
+def test_driver_trip_history_exposes_only_verified_cash_receipt_fields():
+    service = _read("app/transport/services/booking_service.py")
+    template = _read("templates/transport/driver/driver_dashboard.html")
+
+    assert 'raw_receipt.get("collection_channel") == "direct_cash_to_driver"' in service
+    assert "receipt_driver_profile_id == completed_driver_profile_id" in service
+    assert 'receipt_number.startswith("TRC-")' in service
+    assert '"cash_receipt": cash_receipt' in service
+    assert "b.cash_receipt.receipt_number" in template
+    assert "b.cash_receipt.amount" in template
+
+
+def test_rider_my_trips_and_driver_all_trips_keep_cash_receipt_accessible():
+    rider_panel = _read("templates/transport/bookings/_trips_panel.html")
+    driver_panel = _read("templates/transport/driver/driver_dashboard.html")
+    booking_projection = _read("app/transport/services/booking_service.py")
+
+    assert '"cash_receipt": cash_receipt' in booking_projection
+    assert 'metadata.get("wallet_invoice_status")' in booking_projection
+    assert 'receipt_driver_id == completed_driver_id' in booking_projection
+    assert 'data-cash-receipt-number="{{ ride.cash_receipt.receipt_number }}"' in rider_panel
+    assert "View trip & receipt" in rider_panel
+    assert "Paid directly to the driver" in rider_panel
+    assert 'data-cash-receipt-number="{{ b.cash_receipt.receipt_number }}"' in driver_panel
+    assert "Cash paid directly to you" in driver_panel
+    rider_web_route = _read("app/transport/routes.py")
+    rider_api_route = _read("app/transport/api/booking_routes.py")
+    assert "service_reference=invoice_reference" in rider_web_route
+    assert 'cash_receipt["booking_reference"] = str(booking_model.booking_reference)' in rider_web_route
+    assert 'cash_receipt["booking_reference"] = str(booking.booking_reference)' in rider_api_route
+
+
+
+def test_mobile_trip_history_contracts_expose_only_safe_cash_receipt_summaries():
+    mobile_api = _read("app/auth/mobile_api.py")
+    booking_service = _read("app/transport/services/booking_service.py")
+
+    assert 'if isinstance(row.get("cash_receipt"), dict):' in mobile_api
+    assert 'item["cash_receipt"] = row["cash_receipt"]' in mobile_api
+    assert 'trip_item["cash_receipt"] = row["cash_receipt"]' in mobile_api
+    assert 'metadata.get("wallet_invoice_status")' in booking_service
+    assert 'receipt_driver_profile_id == completed_driver_profile_id' in booking_service
+    assert 'raw_receipt.get("wallet_invoice_id") or "") == invoice_id' in booking_service

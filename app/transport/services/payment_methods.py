@@ -97,6 +97,20 @@ def get_available_transport_payment_methods(
         seen_codes.add(code)
 
         metadata = item.get("metadata")
+        normalized_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        # Preserve Wallet's payment requirements for the rider client. In
+        # particular, deferred methods require explicit maximum-fare consent.
+        normalized_metadata.update({
+            "requires_fare_authorization": bool(
+                item.get("requires_fare_authorization")
+            ),
+            "requires_transaction_pin": bool(
+                item.get("requires_transaction_pin")
+            ),
+            "transaction_pin_configured": item.get(
+                "transaction_pin_configured"
+            ),
+        })
         available.append({
             "code": code,
             "label": label,
@@ -109,7 +123,7 @@ def get_available_transport_payment_methods(
             "onboarding_url": None,
             "balance": None,
             "gateway": item.get("gateway"),
-            "metadata": metadata if isinstance(metadata, dict) else {},
+            "metadata": normalized_metadata,
         })
 
     return available

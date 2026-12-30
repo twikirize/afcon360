@@ -58,6 +58,14 @@ def register_all_models():
     from app.wallet.models.audit import AuditLogModel
     from app.wallet.models.fx import FXRateModel, FXTransactionModel
     from app.wallet.models.payment_identity import PaymentIdentityModel
+    from app.wallet.models.marketplace_settlement import MarketplaceSettlement, MarketplaceSettlementLine
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceInvoice,
+        MarketplacePaymentAttempt,
+        MarketplaceAllocation,
+        MarketplaceInvoiceAuthorization,
+        MarketplaceInvoiceRevision,
+    )
 
     # Accommodation domain
     # NOTE: previously this domain had NO entry here at all (not even a

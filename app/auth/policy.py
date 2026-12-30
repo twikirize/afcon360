@@ -134,6 +134,11 @@ def can_approve_withdrawals(user: "User") -> bool:
     return can(user, "wallet.approve_withdrawals")
 
 
+def can_release_marketplace_settlements(user: "User") -> bool:
+    """Check Wallet Admin or higher authority for beneficiary settlement release."""
+    return can(user, "wallet.marketplace_settlements.release")
+
+
 def can_toggle_modules(user: "User") -> bool:
     """Only the ``owner`` can enable or disable platform modules."""
     return can(user, "system.modules")

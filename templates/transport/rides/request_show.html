@@ -28,7 +28,17 @@
   .request-actions{padding:16px 22px;border-top:1px solid #e2e8f0;display:flex;gap:10px;flex-wrap:wrap}
   .request-button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;border:0;border-radius:9px;background:#166534;color:#fff;font-weight:700;text-decoration:none;cursor:pointer}
   .request-note{font-size:.82rem;color:#64748b;line-height:1.5}
-  @media(max-width:600px){.request-route,.request-grid{grid-template-columns:1fr}.request-cell:nth-child(even){border-left:0}}
+  .fare-auth{margin:18px 22px;padding:18px;border:1px solid #bfdbfe;border-radius:12px;background:#f8fbff}
+  .fare-auth h2{font-size:1rem;margin:0 0 7px;color:#0f172a}
+  .fare-auth p{font-size:.82rem;line-height:1.5;color:#475569}
+  .fare-auth label{display:block;font-size:.82rem;font-weight:700;color:#334155;margin:12px 0 5px}
+  .fare-auth input[type=number],.fare-auth input[type=password]{width:100%;max-width:360px;min-height:42px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
+  .fare-auth .fare-auth-status{margin:12px 0 0;font-size:.84rem;color:#334155}
+  .fare-auth .fare-auth-ok{color:#166534;font-weight:700}
+  .fare-auth .fare-auth-error{color:#991b1b;font-weight:700}
+  .fare-auth .fare-auth-check{display:flex;gap:9px;align-items:flex-start;font-weight:500}
+  .fare-auth .fare-auth-check input{margin-top:3px}
+  @media(max-width:600px){.request-route,.request-grid{grid-template-columns:1fr}.request-cell:nth-child(even){border-left:0}.fare-auth{margin:16px;padding:14px}}
 </style>
 {% endblock %}
 
@@ -36,11 +46,16 @@
 {% set pickup = request_model.pickup_location if request_model.pickup_location is mapping else {} %}
 {% set dropoff = request_model.dropoff_location if request_model.dropoff_location is mapping else {} %}
 {% set cycle_state = cycle.status|string|lower %}
+{% set payment_data = request_data.get('payment', {}) if request_data is mapping else {} %}
+{% set fare_data = request_data.get('fare_estimate', {}) if request_data is mapping else {} %}
+{% set wallet_invoice_id = payment_data.get('wallet_invoice_id') %}
 <div class="request-wrap"
      id="rideRequestTracker"
      data-status-url="{{ url_for('transport_api.ride_request_detail', request_public_id=booking_reference) }}"
      data-request-status="{{ request_model.status }}"
-     data-cycle-status="{{ cycle_state }}">
+     data-cycle-status="{{ cycle_state }}"
+     data-payment-method="{{ request_model.payment_method or '' }}"
+     data-fare-authorization-required="{{ 'true' if payment_data.get('requires_fare_authorization') else 'false' }}">
   <section class="request-card">
     <header class="request-head">
       <div>
@@ -115,6 +130,48 @@
       </div>
     </div>
 
+    {% if wallet_invoice_id and payment_data.get('requires_fare_authorization') and payment_data.get('authorization_endpoints') %}
+    <section class="fare-auth" id="fareAuthorizationPanel"
+             data-authorized="false"
+             data-method="{{ (request_model.payment_method or '')|lower }}"
+             data-quote="{{ fare_data.get('amount') or request_model.fare_estimate_amount or 0 }}"
+             data-currency="{{ fare_data.get('currency') or request_model.currency_code or '' }}"
+             data-status-url="{{ url_for('wallet_api.get_marketplace_invoice_fare_authorization', invoice_id=wallet_invoice_id) }}"
+             data-authorize-url="{{ url_for('wallet_api.authorize_marketplace_invoice_fare', invoice_id=wallet_invoice_id) }}">
+      <h2>Approve your maximum fare</h2>
+      <p>
+        Your quoted fare is <strong>{{ fare_data.get('currency') or request_model.currency_code }} {{ '%.2f'|format((fare_data.get('amount') or request_model.fare_estimate_amount or 0)|float) }}</strong>.
+        Choose the highest total fare you agree to pay. Wallet will not collect or reserve funds now.
+        Any amount above your approved maximum needs your renewed consent.
+      </p>
+      <form id="fareAuthorizationForm" novalidate>
+        <label for="fareMaximumAmount">Maximum fare you authorize ({{ fare_data.get('currency') or request_model.currency_code }})</label>
+        <input id="fareMaximumAmount" name="maximum_amount" type="number"
+               min="{{ fare_data.get('amount') or request_model.fare_estimate_amount or 0 }}"
+               step="0.01" value="{{ fare_data.get('amount') or request_model.fare_estimate_amount or 0 }}"
+               inputmode="decimal" required>
+        {% if (request_model.payment_method or '')|lower == 'cash' %}
+        <label class="fare-auth-check">
+          <input id="fareCashConsent" type="checkbox">
+          <span>I explicitly agree that this is the maximum cash fare for this ride. The driver cannot increase it without my renewed consent.</span>
+        </label>
+        {% else %}
+        <label for="fareAuthorizationPin">Wallet transaction PIN</label>
+        <input id="fareAuthorizationPin" name="transaction_pin" type="password"
+               inputmode="numeric" autocomplete="current-password"
+               minlength="4" maxlength="6" pattern="[0-9]{4,6}" required>
+        {% endif %}
+        <input type="hidden" id="fareAuthorizationCsrf" value="{{ csrf_token() }}">
+        <button class="request-button" id="fareAuthorizationSubmit" type="submit">
+          Authorize maximum fare
+        </button>
+        <p class="fare-auth-status" id="fareAuthorizationStatus" role="status" aria-live="polite">
+          Your trip cannot start until this authorization is recorded in Wallet.
+        </p>
+      </form>
+    </section>
+    {% endif %}
+
     <div class="request-actions">
       {% if cycle_state in ['expired','cancelled'] and request_model.status == 'searching' %}
       <form method="post" action="{{ url_for('transport.rides_retry_matching', booking_reference=booking_reference) }}">
@@ -151,6 +208,12 @@
   var assignedEvent = document.getElementById('assignedEvent');
   var paymentStatus = document.getElementById('requestPaymentStatus');
   var cancelForm = document.getElementById('cancelRideRequestForm');
+  var farePanel = document.getElementById('fareAuthorizationPanel');
+  var fareForm = document.getElementById('fareAuthorizationForm');
+  var fareStatus = document.getElementById('fareAuthorizationStatus');
+  var fareSubmit = document.getElementById('fareAuthorizationSubmit');
+  var fareAuthorizationDone = !farePanel;
+  var convertedWaitingForAuthorization = false;
   var stopped = false;
   var inFlight = false;
   var pollTimer = null;
@@ -185,7 +248,13 @@
       if (searchingEvent) searchingEvent.classList.add('done');
       if (assignedEvent) assignedEvent.classList.add('done','active');
       if (paymentStatus) paymentStatus.textContent = 'Unpaid / pending — payment is due at trip completion';
-      window.setTimeout(function(){ window.location.reload(); }, 700);
+      if (fareAuthorizationDone) {
+        window.setTimeout(function(){ window.location.reload(); }, 700);
+      } else {
+        convertedWaitingForAuthorization = true;
+        if (statusMessage) statusMessage.textContent =
+          'A driver has accepted. Complete your maximum-fare authorization before the driver can start the trip.';
+      }
       return;
     }
     var cycle = data.cycle || {};
@@ -212,6 +281,131 @@
       if (searchingEvent) searchingEvent.classList.add('active');
     }
   }
+
+  function showFareAuthorizationSuccess(data) {
+    if (!farePanel || !data) return;
+    fareAuthorizationDone = true;
+    farePanel.setAttribute('data-authorized', 'true');
+    if (fareForm) fareForm.hidden = true;
+    if (fareStatus) {
+      fareStatus.className = 'fare-auth-status fare-auth-ok';
+      fareStatus.textContent =
+        'Wallet recorded your maximum of ' +
+        String(data.maximum_amount || data.authorization && data.authorization.maximum_amount || '') +
+        ' ' + String(data.currency || farePanel.getAttribute('data-currency') || '') +
+        '. No funds were reserved or collected.';
+    }
+    if (convertedWaitingForAuthorization) {
+      window.setTimeout(function(){ window.location.reload(); }, 700);
+    }
+  }
+
+  function loadFareAuthorizationStatus() {
+    if (!farePanel) return Promise.resolve();
+    var statusUrl = farePanel.getAttribute('data-status-url');
+    return fetch(statusUrl, {
+      credentials: 'same-origin',
+      headers: {'Accept': 'application/json'}
+    }).then(function(response) {
+      if (!response.ok) throw new Error('Could not check Wallet authorization');
+      return response.json();
+    }).then(function(body) {
+      if (body && body.success && body.data && body.data.authorized) {
+        showFareAuthorizationSuccess(body.data.authorization || body.data);
+      }
+    }).catch(function() {
+      if (fareStatus) fareStatus.textContent =
+        'Wallet authorization status could not be checked. Please retry before the driver starts.';
+    });
+  }
+
+  if (fareForm && farePanel) {
+    fareForm.addEventListener('submit', function(event) {
+      event.preventDefault();
+      if (fareSubmit && fareSubmit.disabled) return;
+      var maximumInput = document.getElementById('fareMaximumAmount');
+      var maximum = maximumInput ? Number(maximumInput.value) : NaN;
+      var quote = Number(farePanel.getAttribute('data-quote'));
+      var method = String(farePanel.getAttribute('data-method') || '').toLowerCase();
+      var currency = String(farePanel.getAttribute('data-currency') || '').toUpperCase();
+      var payload = {
+        maximum_amount: maximum,
+        currency: currency,
+        idempotency_key: (
+          window.crypto && typeof window.crypto.randomUUID === 'function'
+            ? window.crypto.randomUUID()
+            : 'fare-auth-' + Date.now() + '-' + Math.random().toString(16).slice(2)
+        )
+      };
+      if (!Number.isFinite(maximum) || maximum < quote || maximum <= 0) {
+        if (fareStatus) {
+          fareStatus.className = 'fare-auth-status fare-auth-error';
+          fareStatus.textContent = 'The maximum fare must be at least the quoted fare.';
+        }
+        return;
+      }
+      if (method === 'cash') {
+        var cashConsent = document.getElementById('fareCashConsent');
+        if (!cashConsent || !cashConsent.checked) {
+          if (fareStatus) {
+            fareStatus.className = 'fare-auth-status fare-auth-error';
+            fareStatus.textContent = 'Confirm the maximum cash fare before continuing.';
+          }
+          return;
+        }
+        payload.consent_confirmed = true;
+      } else {
+        var pinInput = document.getElementById('fareAuthorizationPin');
+        var pin = pinInput ? pinInput.value : '';
+        if (!/^[0-9]{4,6}$/.test(pin)) {
+          if (fareStatus) {
+            fareStatus.className = 'fare-auth-status fare-auth-error';
+            fareStatus.textContent = 'Enter your 4–6 digit Wallet transaction PIN.';
+          }
+          return;
+        }
+        payload.transaction_pin = pin;
+        if (pinInput) pinInput.value = '';
+      }
+      if (fareSubmit) fareSubmit.disabled = true;
+      if (fareStatus) {
+        fareStatus.className = 'fare-auth-status';
+        fareStatus.textContent = 'Verifying your consent securely with Wallet…';
+      }
+      fetch(farePanel.getAttribute('data-authorize-url'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRFToken': document.getElementById('fareAuthorizationCsrf').value,
+          'Idempotency-Key': payload.idempotency_key
+        },
+        body: JSON.stringify(payload)
+      }).then(function(response) {
+        return response.json().then(function(body) {
+          if (!response.ok || !body || !body.success) {
+            var error = new Error(body && (body.message || body.error) || 'Wallet could not record this authorization.');
+            error.payload = body;
+            throw error;
+          }
+          return body.data;
+        });
+      }).then(function(data) {
+        showFareAuthorizationSuccess(data);
+      }).catch(function(error) {
+        if (fareStatus) {
+          fareStatus.className = 'fare-auth-status fare-auth-error';
+          fareStatus.textContent =
+            error && error.message ? error.message :
+            'Wallet could not record your fare authorization. No payment was collected.';
+        }
+        if (fareSubmit) fareSubmit.disabled = false;
+      });
+    });
+    loadFareAuthorizationStatus();
+  }
+
   function poll(){
     if (stopped || document.hidden || inFlight) return;
     inFlight = true;

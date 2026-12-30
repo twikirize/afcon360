@@ -305,6 +305,11 @@ class DriverDetailResource(Resource):
         data = request.get_json()
         if not data:
             return {"success": False, "error": "JSON body required"}, 400
+        if "payout_schedule" in data or "payout_delay_days" in data:
+            return {
+                "success": False,
+                "error": "Payout policy changes must use the audited Transport Finance control.",
+            }, 403
 
         updatable_fields = [
             "languages_spoken", "vehicle_classes", "service_types",
@@ -312,6 +317,16 @@ class DriverDetailResource(Resource):
             "max_passenger_capacity", "max_luggage_capacity",
             "commission_rate", "is_online", "is_available",
         ]
+        if "commission_rate" in data:
+            from decimal import Decimal, InvalidOperation
+            try:
+                commission_rate = Decimal(str(data["commission_rate"]))
+            except (InvalidOperation, TypeError, ValueError):
+                return {"success": False, "error": "commission_rate must be a valid number"}, 400
+            if not commission_rate.is_finite() or commission_rate < 0 or commission_rate > 100:
+                return {"success": False, "error": "commission_rate must be between 0 and 100"}, 400
+            data["commission_rate"] = commission_rate
+
         # SUPPLY-00c: enforce is_online => is_available against the projected
         # end state before applying any field.
         projected_online = data.get("is_online", driver.is_online)
@@ -1105,6 +1120,69 @@ def _execute_driver_trip_action(booking, profile, action, actor):
     now = datetime.now(timezone.utc)
     booking_id = booking.id
 
+    # Deferred marketplace rides may not start until the payer has explicitly
+    # approved a bounded fare through Wallet. Assignment and driver arrival
+    # remain possible; no trip-time charge can be authorized by the driver.
+    if action == "start":
+        booking_meta = (
+            booking.booking_metadata
+            if isinstance(booking.booking_metadata, dict)
+            else {}
+        )
+        invoice_id = booking_meta.get("wallet_invoice_id")
+        if invoice_id and str(booking_meta.get("payment_timing") or "").lower() == "pay_on_completion":
+            try:
+                from app.wallet.services.marketplace_invoice_service import (
+                    MarketplaceInvoiceError,
+                    MarketplaceInvoiceService,
+                )
+
+                invoice = MarketplaceInvoiceService.get_invoice(invoice_id)
+                expected_reference = str(
+                    booking_meta.get("ride_request_public_id")
+                    or booking.booking_reference
+                )
+                if (
+                    invoice.service_code != "transport"
+                    or invoice.service_reference != expected_reference
+                    or int(invoice.payer_user_id) != int(booking.user_id)
+                    or str(invoice.currency).upper()
+                        != str(getattr(booking.currency, "value", booking.currency)).upper()
+                ):
+                    raise MarketplaceInvoiceError(
+                        "invoice_context_mismatch",
+                        "Wallet invoice does not match this rider and booking.",
+                    )
+                required_method = (
+                    "explicit_consent"
+                    if str(invoice.payment_method).lower() == "cash"
+                    else "transaction_pin"
+                )
+                MarketplaceInvoiceService.require_fare_authorization(
+                    invoice_id=invoice.id,
+                    payer_user_id=int(booking.user_id),
+                    amount=invoice.amount,
+                    required_method=required_method,
+                )
+            except MarketplaceInvoiceError as exc:
+                db.session.rollback()
+                return {
+                    "success": False,
+                    "error": exc.message,
+                    "code": exc.code,
+                }, 409
+            except Exception:
+                db.session.rollback()
+                logger.exception(
+                    "Deferred fare authorization could not be verified for booking %s",
+                    booking.booking_reference,
+                )
+                return {
+                    "success": False,
+                    "error": "Wallet could not verify the rider's fare authorization.",
+                    "code": "fare_authorization_unavailable",
+                }, 503
+
     # Helper to capture actual start lifecycle event
     def _capture_actual_start(booking, profile, transition_at):
         """Capture ACTUAL_START lifecycle event referencing closest GEO observation."""
@@ -1175,6 +1253,8 @@ def _execute_driver_trip_action(booking, profile, action, actor):
             completion_meta["completed_by_driver_profile_id"] = int(profile.id)
             completion_meta["completed_by_driver_code"] = profile.driver_code
             completion_meta["completed_by_user_id"] = int(profile.user_id)
+            if booking.assigned_vehicle_id is not None:
+                completion_meta["completed_vehicle_id"] = int(booking.assigned_vehicle_id)
             booking.booking_metadata = completion_meta
             if actual_col:
                 setattr(booking, actual_col, now)
@@ -1191,6 +1271,105 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                 values[ts_col] = now
             if actual_col:
                 values[actual_col] = now
+            if action == "start":
+                # Freeze commission, payout timing and vehicle-contract terms
+                # at the moment the authorized ride actually begins.
+                from app.transport.models import VehicleContract
+
+                profile_metadata = (
+                    profile.driver_metadata
+                    if isinstance(profile.driver_metadata, dict)
+                    else {}
+                )
+                commission_rate = Decimal(str(
+                    profile.commission_rate
+                    if profile.commission_rate is not None else "15.00"
+                ))
+                payout_schedule = str(
+                    profile_metadata.get("payout_schedule") or "weekly"
+                ).strip().lower()
+                payout_delay_days = profile_metadata.get("payout_delay_days")
+                allowed_payout_schedules = {
+                    "instant", "daily", "weekly", "biweekly", "deferred"
+                }
+                if payout_schedule not in allowed_payout_schedules:
+                    # Legacy/manual values without an authenticated release
+                    # queue must not strand already-collected ride proceeds.
+                    payout_schedule = "weekly"
+                    payout_delay_days = None
+                elif payout_schedule == "deferred":
+                    try:
+                        if isinstance(payout_delay_days, bool):
+                            raise ValueError("boolean delay")
+                        payout_delay_days = int(payout_delay_days)
+                    except (TypeError, ValueError):
+                        payout_delay_days = None
+                    if payout_delay_days is None or not 1 <= payout_delay_days <= 90:
+                        payout_schedule = "weekly"
+                        payout_delay_days = None
+                else:
+                    payout_delay_days = None
+                contract_snapshot = None
+                snapshot_vehicle_id = booking.assigned_vehicle_id
+                if snapshot_vehicle_id is not None:
+                    contract = (
+                        VehicleContract.query.filter_by(
+                            vehicle_id=int(snapshot_vehicle_id),
+                            driver_id=int(profile.id),
+                            is_deleted=False,
+                        )
+                        .order_by(VehicleContract.start_date.desc())
+                        .first()
+                    )
+                    if contract is not None:
+                        contract_status = str(
+                            getattr(contract.status, "value", contract.status)
+                        ).lower()
+                        if contract_status == "active":
+                            contract_snapshot = {
+                                "contract_id": int(contract.id),
+                                "contract_type": str(
+                                    getattr(contract.contract_type, "value", contract.contract_type)
+                                ).lower(),
+                                "status": contract_status,
+                                "owner_user_id": int(contract.owner_id),
+                                "driver_revenue_share_pct": str(
+                                    contract.driver_revenue_share_pct
+                                ),
+                                "fixed_rental_amount": (
+                                    str(contract.fixed_rental_amount)
+                                    if contract.fixed_rental_amount is not None else None
+                                ),
+                                "rental_frequency": contract.rental_frequency,
+                                "effective_at_trip_start": now.isoformat(),
+                            }
+                booking_metadata = dict(booking.booking_metadata or {})
+                booking_metadata["transport_settlement_policy_snapshot"] = {
+                    "driver_profile_id": int(profile.id),
+                    "driver_user_id": int(profile.user_id),
+                    "vehicle_id": (
+                        int(snapshot_vehicle_id) if snapshot_vehicle_id is not None else None
+                    ),
+                    "commission_rate": str(commission_rate),
+                    "payout_schedule": payout_schedule,
+                    "payout_delay_days": payout_delay_days,
+                    "payout_policy_updated_at": profile_metadata.get("payout_policy_updated_at"),
+                    "payout_policy_updated_by": profile_metadata.get("payout_policy_updated_by"),
+                    "payout_policy_reason": profile_metadata.get("payout_policy_reason"),
+                    "wallet_owner_share_auto_debit_authorized": (
+                        profile_metadata.get("wallet_owner_share_auto_debit_authorized") is True
+                    ),
+                    "wallet_owner_share_auto_debit_accepted_at": (
+                        profile_metadata.get("wallet_owner_share_auto_debit_accepted_at")
+                    ),
+                    "wallet_owner_share_auto_debit_policy_version": (
+                        profile_metadata.get("wallet_owner_share_auto_debit_policy_version")
+                    ),
+                    "vehicle_contract": contract_snapshot,
+                    "captured_at": now.isoformat(),
+                    "policy_source": "finance_managed_driver_payout_policy_active_vehicle_contract_and_wallet_mandate_at_trip_start",
+                }
+                values["booking_metadata"] = booking_metadata
             res = db.session.execute(
                 sa.update(Booking.__table__)
                 .where(
@@ -1407,11 +1586,20 @@ class DriverTripPaymentResource(Resource):
         receipt = metadata.get("cash_receipt") or {}
         if booking.payment_status == PaymentStatus.CAPTURED:
             if receipt.get("confirmed_by_driver_profile_id") == int(profile.id):
+                from app.transport.services.payment_service import PaymentService
+                PaymentService._record_transport_beneficiary_settlement(
+                    booking, (booking.booking_metadata or {}).get("wallet_invoice_id")
+                )
                 return {
                     "success": True,
                     "data": {
                         "booking_reference": booking_reference,
                         "payment_status": "captured",
+                        "cash_receipt": {
+                            **receipt,
+                            "receipt_number": receipt.get("receipt_number"),
+                            "collection_channel": "direct_cash_to_driver",
+                        },
                         "idempotent_replay": True,
                     },
                 }, 200
@@ -1452,27 +1640,64 @@ class DriverTripPaymentResource(Resource):
             # after Wallet accepts the cash receipt for the matching invoice.
             metadata = dict(booking.booking_metadata or {})
             raw_invoice_id = payment_record.wallet_invoice_id or metadata.get("wallet_invoice_id")
+            ride_request = getattr(booking, "ride_request", None)
+            ride_request_reference = str(
+                metadata.get("ride_request_public_id")
+                or getattr(ride_request, "public_id", "")
+                or ""
+            ).strip()
+            allowed_invoice_references = {str(booking_reference).strip()}
+            if ride_request_reference:
+                allowed_invoice_references.add(ride_request_reference)
+
             if raw_invoice_id:
                 invoice = MarketplaceInvoiceService.get_invoice(
                     raw_invoice_id, for_update=True
                 )
             else:
-                invoice = MarketplaceInvoiceService.find_invoice(
-                    "transport", booking_reference, for_update=True
-                )
+                invoice = None
+                invoice_references = []
+                if ride_request_reference:
+                    invoice_references.append(ride_request_reference)
+                invoice_references.append(str(booking_reference).strip())
+                for invoice_reference in dict.fromkeys(invoice_references):
+                    invoice = MarketplaceInvoiceService.find_invoice(
+                        "transport", invoice_reference, for_update=True
+                    )
+                    if invoice is not None:
+                        break
+
             if invoice is None:
+                invoice_reference = ride_request_reference or str(booking_reference).strip()
                 invoice = MarketplaceInvoiceService.create_invoice(
                     idempotency_key="transport-booking:%s" % booking.booking_reference,
                     service_code="transport",
-                    service_reference=booking.booking_reference,
+                    service_reference=invoice_reference,
                     payer_user_id=booking.user_id,
                     amount=amount,
                     currency=currency,
                     payment_method="cash",
                     settlement_timing="pay_on_completion",
-                    metadata={"booking_reference": booking.booking_reference},
+                    metadata={
+                        "booking_reference": booking.booking_reference,
+                        "ride_request_public_id": ride_request_reference or None,
+                    },
                     commit=False,
                 )
+
+            # The originating request invoice is the immutable Wallet contract.
+            # Accept only this booking's own reference or its linked request ID.
+            if (
+                str(getattr(invoice, "service_code", "") or "").strip().lower() != "transport"
+                or str(getattr(invoice, "service_reference", "") or "").strip() not in allowed_invoice_references
+                or int(getattr(invoice, "payer_user_id", 0) or 0) != int(booking.user_id)
+                or str(getattr(invoice, "payment_method", "") or "").strip().lower() != "cash"
+            ):
+                raise MarketplaceInvoiceError(
+                    "invoice_context_mismatch",
+                    "The Wallet invoice does not match this completed cash booking.",
+                )
+            settlement_reference = str(invoice.service_reference).strip()
 
             payment_record.wallet_invoice_id = invoice.id
             metadata["wallet_invoice_id"] = str(invoice.id)
@@ -1484,7 +1709,7 @@ class DriverTripPaymentResource(Resource):
                 invoice_id=invoice.id,
                 payer_user_id=booking.user_id,
                 service_code="transport",
-                service_reference=booking_reference,
+                service_reference=settlement_reference,
                 amount=amount,
                 currency=currency,
                 commit=False,
@@ -1493,7 +1718,7 @@ class DriverTripPaymentResource(Resource):
                 invoice_id=invoice.id,
                 payer_user_id=booking.user_id,
                 service_code="transport",
-                service_reference=booking_reference,
+                service_reference=settlement_reference,
                 amount=amount,
                 currency=currency,
                 driver_user_id=int(profile.user_id),
@@ -1511,6 +1736,10 @@ class DriverTripPaymentResource(Resource):
             invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
             canonical_receipt = dict(invoice.receipt_metadata or {})
             receipt_cache = {
+                "receipt_type": canonical_receipt.get("receipt_type") or "transport_driver_cash_receipt",
+                "receipt_number": canonical_receipt.get("receipt_number"),
+                "receipt_issued_at": canonical_receipt.get("receipt_issued_at") or canonical_receipt.get("confirmed_at") or now.isoformat(),
+                "booking_reference": booking_reference,
                 "confirmed_by_driver_profile_id": int(canonical_receipt.get("driver_profile_id") or profile.id),
                 "confirmed_by_driver_code": canonical_receipt.get("driver_code") or profile.driver_code,
                 "confirmed_at": canonical_receipt.get("confirmed_at") or now.isoformat(),
@@ -1518,6 +1747,7 @@ class DriverTripPaymentResource(Resource):
                 "currency": invoice.currency,
                 "wallet_invoice_id": str(invoice.id),
                 "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
             }
             metadata = dict(booking.booking_metadata or {})
             metadata["wallet_invoice_id"] = str(invoice.id)
@@ -1552,6 +1782,8 @@ class DriverTripPaymentResource(Resource):
                     "currency": currency,
                     "wallet_invoice_id": str(invoice.id),
                     "confirmed_by_driver_code": profile.driver_code,
+                    "receipt_number": canonical_receipt.get("receipt_number"),
+                    "collection_channel": "direct_cash_to_driver",
                     "confirmed_at": (invoice.cash_received_at or now).isoformat(),
                 },
                 db_session=db.session,
@@ -1573,6 +1805,11 @@ class DriverTripPaymentResource(Resource):
             logger.exception("Cash receipt confirmation failed for %s", booking_reference)
             return {"success": False, "error": "Could not record cash receipt"}, 503
 
+        from app.transport.services.payment_service import PaymentService
+        PaymentService._record_transport_beneficiary_settlement(
+            booking, (booking.booking_metadata or {}).get("wallet_invoice_id")
+        )
+
         try:
             from app.transport.services.booking_service import get_booking_service
             get_booking_service()._invalidate_booking_caches(booking.id)
@@ -1587,6 +1824,7 @@ class DriverTripPaymentResource(Resource):
                 "amount": float(booking.final_price or booking.total_amount or 0),
                 "currency": str(getattr(booking.currency, "value", booking.currency)),
                 "captured_at": now.isoformat(),
+                "cash_receipt": receipt_cache,
             },
         }, 200
 

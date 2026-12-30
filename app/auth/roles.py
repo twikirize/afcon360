@@ -45,7 +45,7 @@ ROLE_MODERATOR = "moderator"               # NEW: content moderation
 ROLE_SUPPORT = "support"                   # NEW: customer support
 ROLE_EVENT_ADMIN = "event_admin"           # NEW: platform event administration
 ROLE_TRANSPORT_ADMIN = "transport_admin"     # NEW: transport management
-ROLE_WALLET_ADMIN = "wallet_admin"         # NEW: wallet management
+ROLE_WALLET_ADMIN = "wallet_admin"         # Wallet administration and financial operations
 ROLE_ACCOMMODATION_ADMIN = "accommodation_admin"  # NEW: accommodation management
 ROLE_TOURISM_ADMIN = "tourism_admin"       # NEW: tourism management
 ROLE_USER = "user"
@@ -75,9 +75,9 @@ ALL_GLOBAL_ROLES_LIST = [
 
 # Role → permissions mapping
 ROLE_PERMISSIONS = {
-    ROLE_OWNER: ["audit.read", "audit.export", "audit.delete", "aml.review", "aml.resolve", "system.admin", "impersonate.any"],
-    ROLE_SUPER_ADMIN: ["audit.read", "audit.export", "aml.review", "system.admin", "events.manage", "events.approve", "events.analytics"],
-    ROLE_ADMIN: ["audit.read", "audit.export", "content.manage", "events.manage", "events.approve", "events.analytics"],
+    ROLE_OWNER: ["audit.read", "audit.export", "audit.delete", "aml.review", "aml.resolve", "system.admin", "impersonate.any", "wallet.view", "wallet.manage", "wallet.approve_withdrawals", "wallet.marketplace_settlements.release"],
+    ROLE_SUPER_ADMIN: ["audit.read", "audit.export", "aml.review", "system.admin", "events.manage", "events.approve", "events.analytics", "wallet.view", "wallet.manage", "wallet.approve_withdrawals", "wallet.marketplace_settlements.release"],
+    ROLE_ADMIN: ["audit.read", "audit.export", "content.manage", "events.manage", "events.approve", "events.analytics", "wallet.view", "wallet.manage", "wallet.approve_withdrawals", "wallet.marketplace_settlements.release"],
     ROLE_AUDITOR: ["audit.read"],
     ROLE_COMPLIANCE_OFFICER: ["audit.read", "aml.review", "aml.resolve"],
     ROLE_MODERATOR: ["content.moderate", "audit.read"],
@@ -92,7 +92,7 @@ ROLE_PERMISSIONS = {
         "events.checkin",     # NEW: Check in attendees
     ],
     ROLE_TRANSPORT_ADMIN: ["transport.manage", "transport.analytics"],
-    ROLE_WALLET_ADMIN: ["wallet.manage", "transactions.view", "wallet.approve"],
+    ROLE_WALLET_ADMIN: ["wallet.view", "wallet.manage", "transactions.view", "wallet.approve", "wallet.approve_withdrawals", "wallet.marketplace_settlements.release"],
     ROLE_ACCOMMODATION_ADMIN: ["accommodation.manage", "accommodation.approve"],
     ROLE_TOURISM_ADMIN: ["tourism.manage", "content.manage"],
     ROLE_USER: [],

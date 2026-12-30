@@ -721,7 +721,25 @@ def cleanup_inserted_rows(
     cleanup_table_timings = []
     for table_name in delete_order:
         table_started = time.perf_counter()
-        count = cleanup_table(conn, table_name, snapshot[table_name])
+        if table_name == "wallet_marketplace_invoice_revisions":
+            # Fare revision rows are immutable in application transactions.
+            # This test-only cleanup runs on the schema-owning CI database
+            # connection, and temporarily disables only the row-mutation
+            # trigger so per-test inserted rows can be removed. The trigger
+            # remains enabled for all application sessions and all tests.
+            conn.exec_driver_sql(
+                "ALTER TABLE wallet_marketplace_invoice_revisions "
+                "DISABLE TRIGGER trg_wallet_marketplace_invoice_revisions_no_row_mutation"
+            )
+            try:
+                count = cleanup_table(conn, table_name, snapshot[table_name])
+            finally:
+                conn.exec_driver_sql(
+                    "ALTER TABLE wallet_marketplace_invoice_revisions "
+                    "ENABLE TRIGGER trg_wallet_marketplace_invoice_revisions_no_row_mutation"
+                )
+        else:
+            count = cleanup_table(conn, table_name, snapshot[table_name])
         elapsed = time.perf_counter() - table_started
         cleanup_table_timings.append((elapsed, table_name, count))
         if count > 0:

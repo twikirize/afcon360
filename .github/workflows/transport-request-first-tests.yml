@@ -49,6 +49,9 @@ on:
       - "tests/transport/test_ride_request_create.py"
       - "tests/transport/test_trip_end_payment_semantics.py"
       - "tests/transport/test_wallet_invoice_boundary.py"
+      - "tests/wallet/test_marketplace_beneficiary_settlement.py"
+      - "tests/wallet/test_marketplace_invoice_allocation_refunds.py"
+      - "tests/wallet/test_marketplace_fare_authorization.py"
       - "tests/transport/test_location_lifecycle_booking_set.py"
       - "tests/transport/test_cancel_fee_scheduled_p1.py"
       - "tests/test_geo_realtime.py"
@@ -68,6 +71,7 @@ on:
       - "tests/test_payment_method_capabilities.py"
       - "tests/conftest.py"
       - "tests/helpers/**"
+      - "tests/ci/failed_test_targets.txt"
       - "scripts/ci/redis_socketio_runtime_smoke.py"
       - "scripts/ops/**"
       - "docs/release/**"
@@ -267,6 +271,7 @@ jobs:
           tests/transport/test_trip_end_payment_semantics.py
           tests/transport/test_wallet_marketplace_method_consumer.py
           tests/transport/test_wallet_invoice_boundary.py
+          tests/wallet/test_marketplace_fare_authorization.py
           tests/transport/test_location_lifecycle_booking_set.py
           tests/transport/test_cancel_fee_scheduled_p1.py
           tests/test_geo_realtime.py
@@ -442,7 +447,7 @@ jobs:
 
             echo "Upgrading disposable $database to head"
             python -m flask --app 'app:create_app()' db upgrade head
-            verify_revision "$database" "20261214010000"
+            verify_revision "$database" "20261230120000"
 
             echo "Checking SQLAlchemy column/index/constraint metadata on $database"
             python -m flask --app 'app:create_app()' db check
@@ -534,6 +539,9 @@ jobs:
               tests/transport/test_rider_booking_rating.py
               tests/test_transport_road_route_preview_frontend.py
               tests/transport/test_ride_request_create.py
+              tests/transport/test_wallet_invoice_boundary.py
+              tests/wallet/test_marketplace_beneficiary_settlement.py
+              tests/wallet/test_marketplace_invoice_allocation_refunds.py
               tests/transport/test_trip_end_payment_semantics.py
               tests/transport/test_wallet_marketplace_method_consumer.py
               tests/transport/test_driver_offer_contract.py

@@ -94,11 +94,11 @@ def calculate_transaction_usage(user_id):
 
 
 def get_account(user_id, currency='UGX', owner_type=None):
-    """Helper to get existing account (does NOT create one).
-    
+    """Return the existing owner account for the requested currency; never create it.
+
     Args:
         user_id: Can be either internal BIGINT id or public_id (UUID string)
-        currency: Currency code (default: UGX) - ignored, kept for signature compatibility
+        currency: ISO currency code. Defaults to UGX for legacy callers.
         owner_type: AccountOwnerType (USER or ORGANISATION). If None, defaults to USER.
     """
     from app.identity.models.user import User
@@ -122,10 +122,12 @@ def get_account(user_id, currency='UGX', owner_type=None):
     else:
         internal_id = user_id
     
+    normalized_currency = str(currency or "UGX").strip().upper()
     account = AccountModel.query.filter_by(
         user_id=internal_id,
-        owner_type=owner_type
-    ).first()
+        owner_type=owner_type,
+        currency=normalized_currency,
+    ).order_by(AccountModel.created_at.asc(), AccountModel.id.asc()).first()
     return account
 
 
@@ -1143,16 +1145,35 @@ def withdraw_page():
     """GET: Show withdraw form"""
     from app.wallet.services.wallet_service import WalletService
     
-    account = get_account(current_user.id)
+    selected_currency = str(request.args.get("currency") or "UGX").strip().upper()
+    account = get_account(current_user.id, selected_currency)
     if not account:
-        flash('You need to create a wallet first.', 'warning')
+        flash(
+            f'You do not have an active {selected_currency} Wallet to withdraw from.',
+            'warning',
+        )
         return redirect(url_for('wallet.wallet_dashboard'))
-    
-    # Get balance from canonical ledger-derived provider
-    balance_data = WalletService().get_balance(account.user_id)
-    balance = balance_data.get('balance', Decimal('0'))
-    
-    return render_template('wallet/withdraw.html', account=account, balance=balance)
+
+    # Read the exact account balance. A user may hold multiple wallet currencies.
+    balance = WalletService().ledger_repo.get_balance(
+        account.id, str(account.currency).upper()
+    )
+    available_accounts = AccountModel.query.filter_by(
+        user_id=int(current_user.id),
+        owner_type="user",
+        account_type="user_wallet",
+        status="active",
+        is_frozen=False,
+    ).order_by(AccountModel.currency.asc()).all()
+    wallet_currencies = sorted({
+        str(item.currency).upper() for item in available_accounts
+    })
+    return render_template(
+        'wallet/withdraw.html',
+        account=account,
+        balance=balance,
+        wallet_currencies=wallet_currencies,
+    )
 
 
 @wallet_bp.route('/withdraw', methods=['POST'])

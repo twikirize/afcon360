@@ -34,7 +34,12 @@ Legacy models remain in legacy_models.py for existing services to import directl
 # New ledger-based models
 from .ledger import LedgerEntryModel, AccountModel
 from .transaction import TransactionModel
-from .marketplace_invoice import MarketplaceInvoice
+from .marketplace_invoice import (
+    MarketplaceInvoice,
+    MarketplaceInvoiceAuthorization,
+    MarketplaceInvoiceRevision,
+)
+from .marketplace_settlement import MarketplaceSettlement, MarketplaceSettlementLine
 from .audit import AuditLogModel
 from .fx import FXRateModel, FXTransactionModel
 from .commission import AgentCommission
@@ -56,6 +61,10 @@ __all__ = [
     'AccountModel',
     'TransactionModel',
     'MarketplaceInvoice',
+    'MarketplaceInvoiceAuthorization',
+    'MarketplaceInvoiceRevision',
+    'MarketplaceSettlement',
+    'MarketplaceSettlementLine',
     'AuditLogModel',
     'FXRateModel',
     'FXTransactionModel',

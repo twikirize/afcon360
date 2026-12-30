@@ -52,9 +52,10 @@ class PaymentMethodConfig(BaseModel):
         server_default="[]",
         nullable=False,
     )
-    # Whether Wallet has implemented the marketplace collection/settlement
-    # lifecycle for this method. Only methods with this=True will surface
-    # in marketplace modules (transport, accommodation, events).
+    # Administrative capability switch. Wallet also requires a registered
+    # MarketplaceCollectionIntegrationRegistry adapter with availability,
+    # collection and verification behavior before any external method surfaces.
+    # This flag alone never proves that a provider integration is implemented.
     marketplace_collection_implemented = Column(
         Boolean,
         default=False,

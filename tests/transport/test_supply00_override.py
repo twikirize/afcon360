@@ -887,3 +887,159 @@ def test_override_notifications_link_to_public_driver_detail_route(
     assert len(admin_notifications) == 2
     assert all(item.get("link") == expected_link for item in admin_notifications)
 
+
+
+def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, admin_client):
+    from app.wallet.models.audit import AuditLogModel
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "drv_T19")
+    driver_code = _driver_code(app, driver_id)
+    detail_url = _admin_page_url(
+        app,
+        "transport_admin.admin_driver_detail",
+        driver_code=driver_code,
+    )
+    response = admin_client.get(detail_url)
+    assert response.status_code == 200
+    assert b"Driver Payout Policy" in response.data
+    assert b"Weekly" in response.data
+
+    save_url = _admin_page_url(
+        app,
+        "transport_admin.admin_update_driver_payout_policy",
+        driver_code=driver_code,
+    )
+    response = admin_client.post(
+        save_url,
+        data={
+            "payout_schedule": "deferred",
+            "payout_delay_days": "30",
+            "reason": "Approved fleet cashflow policy",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"policy saved" in response.data.lower()
+
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
+        metadata = dict(driver.driver_metadata or {})
+        assert metadata["payout_schedule"] == "deferred"
+        assert metadata["payout_delay_days"] == 30
+        assert metadata["payout_policy_updated_by"] is not None
+        assert metadata["payout_policy_reason"] == "Approved fleet cashflow policy"
+        audit = AuditLogModel.query.filter_by(
+            action="transport_driver_payout_policy_updated"
+        ).one()
+        assert audit.after_state["payout_schedule"] == "deferred"
+        assert audit.after_state["payout_delay_days"] == 30
+        assert audit.after_state["effective_from"] == "trips_started_after_this_change"
+
+    response = admin_client.post(
+        save_url,
+        data={
+            "payout_schedule": "deferred",
+            "payout_delay_days": "0",
+            "reason": "Invalid deferred period",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
+        metadata = dict(driver.driver_metadata or {})
+        assert metadata["payout_schedule"] == "deferred"
+        assert metadata["payout_delay_days"] == 30
+        assert AuditLogModel.query.filter_by(
+            action="transport_driver_payout_policy_updated"
+        ).count() == 1
+
+    response = admin_client.put(
+        f"/api/transport/drivers/{driver_id}",
+        json={"payout_schedule": "instant"},
+    )
+    assert response.status_code == 403
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
+        assert (driver.driver_metadata or {}).get("payout_schedule") == "deferred"
+
+    from app.identity.models.user import User, UserRole
+    from app.identity.models.roles_permission import get_or_create_role
+    from tests.conftest import _login_client
+    with app.app_context():
+        restricted_admin = User(
+            username=f"transport_admin_no_finance_{uuid.uuid4().hex[:8]}",
+            email=f"transport_admin_no_finance_{uuid.uuid4().hex[:8]}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        restricted_admin.set_password("TestPass123!")
+        db.session.add(restricted_admin)
+        db.session.flush()
+        admin_role = get_or_create_role("admin")
+        db.session.add(UserRole(user_id=restricted_admin.id, role_id=admin_role.id))
+        db.session.commit()
+    _login_client(admin_client, restricted_admin)
+    response = admin_client.get(detail_url)
+    assert response.status_code == 200
+    assert b"Read-only payout policy." in response.data
+    assert b"Current schedule" in response.data
+    assert b'id="payoutSchedule"' not in response.data
+    response = admin_client.post(
+        save_url,
+        data={
+            "payout_schedule": "instant",
+            "reason": "Unauthorized general admin change",
+        },
+    )
+    assert response.status_code == 403
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
+        assert (driver.driver_metadata or {}).get("payout_schedule") == "deferred"
+
+    # Wallet Admin can inspect the policy but cannot change Transport's
+    # payout timing or use the operational online-override control.
+    wallet_admin_user = User(
+        username=f"wallet_admin_{uuid.uuid4().hex[:8]}",
+        email=f"wallet_admin_{uuid.uuid4().hex[:8]}@example.test",
+        is_verified=True,
+        is_active=True,
+    )
+    wallet_admin_user.set_password("TestPass123!")
+    with app.app_context():
+        db.session.add(wallet_admin_user)
+        db.session.flush()
+        wallet_admin_role = get_or_create_role("wallet_admin")
+        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
+        db.session.commit()
+    _login_client(admin_client, wallet_admin_user)
+    response = admin_client.get(detail_url)
+    assert response.status_code == 200
+    assert b"Driver Payout Policy" in response.data
+    assert b"Current schedule" in response.data
+    assert b"Deferred" in response.data
+    assert b'id="payoutSchedule"' not in response.data
+    assert b"Save payout policy" not in response.data
+    assert b'id="ovToggleBtn"' not in response.data
+    response = admin_client.post(
+        save_url,
+        data={
+            "payout_schedule": "weekly",
+            "reason": "Wallet Admin attempted to change Transport payout timing",
+        },
+    )
+    assert response.status_code == 403
+    with app.app_context():
+        driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
+        assert (driver.driver_metadata or {}).get("payout_schedule") == "deferred"
+        assert AuditLogModel.query.filter_by(
+            action="transport_driver_payout_policy_updated"
+        ).count() == 1
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )

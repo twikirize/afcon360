@@ -565,7 +565,27 @@ def test_native_activity_routes_converted_request_to_booking(app, client, monkey
         driver=SimpleNamespace(driver_code="DRV-1", average_rating=4.5, user=None),
         vehicle=SimpleNamespace(make="Toyota", model="Corolla", license_plate="UGX123A"),
         payment_method="cash",
-        payment_status=SimpleNamespace(value="pending"),
+        payment_status=SimpleNamespace(value="captured"),
+        booking_metadata={
+            "wallet_invoice_id": "wallet-invoice-native-test",
+            "wallet_invoice_status": "cash_received",
+            "completed_by_driver_profile_id": "902",
+            "cash_receipt": {
+                "receipt_type": "transport_driver_cash_receipt",
+                "receipt_number": "TRC-" + "C" * 32,
+                "receipt_issued_at": "2026-12-10T13:30:00+00:00",
+                "booking_reference": "TR2612107VB8QK",
+                "confirmed_by_driver_profile_id": 902,
+                "confirmed_by_driver_code": "DRV-1",
+                "confirmed_at": "2026-12-10T13:30:00+00:00",
+                "amount": "36.72",
+                "currency": "USD",
+                "wallet_invoice_id": "wallet-invoice-native-test",
+                "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
+                "driver_user_id": 501,
+            },
+        },
         rating=None,
     )
 
@@ -641,6 +661,11 @@ def test_native_activity_routes_converted_request_to_booking(app, client, monkey
     assert item["service_type"] == "on_demand"
     # A priced booking supersedes the pre-match estimate the request carried.
     assert item["fare_estimate"] == {"amount": 36.72, "currency": "USD"}
+    assert item["cash_receipt"]["receipt_number"] == "TRC-" + "C" * 32
+    assert item["cash_receipt"]["booking_reference"] == "TR2612107VB8QK"
+    assert item["cash_receipt"]["paid_to"] == "driver"
+    assert "wallet_invoice_id" not in item["cash_receipt"]
+    assert "driver_user_id" not in item["cash_receipt"]
     assert item["rated"] is False
     assert "booking_id" not in item
     # The trip appears exactly once: the converted request owns the Booking row.
