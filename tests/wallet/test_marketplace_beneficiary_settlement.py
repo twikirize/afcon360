@@ -1669,7 +1669,11 @@ def test_wallet_rejects_cash_owner_payout_without_driver_wallet_funding(
 ):
     from datetime import datetime, timezone
     from app.extensions import db
-    from app.wallet.models.marketplace_settlement import MarketplaceSettlementLine
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
     from app.wallet.models.transaction import TransactionModel
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.wallet_service import WalletService
@@ -1734,7 +1738,11 @@ def test_wallet_rejects_automatic_cash_owner_debit_without_trip_start_mandate(
     app, test_user, monkeypatch
 ):
     from app.extensions import db
-    from app.wallet.models.marketplace_settlement import MarketplaceSettlementLine
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
     from app.wallet.models.transaction import TransactionModel
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.wallet_service import WalletService
