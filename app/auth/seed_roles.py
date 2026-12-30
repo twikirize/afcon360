@@ -58,6 +58,7 @@ GLOBAL_ROLE_DEFS: List[RoleDef] = [
     RoleDef("event_admin", 8, "Platform-wide event administration"),
     RoleDef("transport_admin", 9, "Transport system administration"),
     RoleDef("wallet_admin", 10, "Wallet and transaction management"),
+    RoleDef("wallet_finance", 10, "Wallet marketplace beneficiary settlement and payout release"),
     RoleDef("accommodation_admin", 11, "Accommodation property management"),
     RoleDef("tourism_admin", 12, "Tourism content and destination management"),
     # Individual/independent operator roles (not org employees)
@@ -143,6 +144,11 @@ GLOBAL_PERMISSION_DEFS: List[PermDef] = [
             ["owner", "super_admin"]),
     PermDef("wallet.approve_withdrawals", "Approve withdrawal requests",
             ["owner", "super_admin"]),
+    PermDef(
+        "wallet.marketplace_settlements.release",
+        "Release verified Wallet marketplace beneficiary settlements",
+        ["owner", "super_admin", "wallet_finance"],
+    ),
 
     # Transport
     PermDef("transport.view", "View bookings, drivers, routes",
