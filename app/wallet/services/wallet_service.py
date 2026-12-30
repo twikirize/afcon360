@@ -1129,10 +1129,6 @@ class WalletService:
                     or str(getattr(to_account.status, "value", to_account.status)).lower() != "active"
                     or bool(from_account.is_frozen)
                     or bool(to_account.is_frozen)
-                    or str(getattr(from_account.status, "value", from_account.status)).lower() != "active"
-                    or str(getattr(to_account.status, "value", to_account.status)).lower() != "active"
-                    or bool(from_account.is_frozen)
-                    or bool(to_account.is_frozen)
                 ):
                     raise PermissionError("Wallet rejected an incomplete internal settlement instruction.")
 
