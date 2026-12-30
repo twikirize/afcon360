@@ -1051,7 +1051,7 @@ def wait_for_text_scrolling_to_top(
     """Scroll a long native screen back to its top before asserting its heading.
 
     UIAutomator exposes only the current viewport. A previous action may have
-    scrolled Account down to Version & updates; after returning from Android
+    scrolled More down to Version and updates; after returning from Android
     Settings, restore the viewport before asserting the Account heading. The
     reverse gesture stays inside the measured page band for the same reason the
     downward swipe does.
