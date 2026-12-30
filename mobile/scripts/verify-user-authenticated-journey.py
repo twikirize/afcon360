@@ -1957,7 +1957,7 @@ def open_dashboard_account(*, label: str) -> str:
             # Workspace/app tabs can return to regular app Home. The Home
             # header then exposes the authenticated Account entry point.
             tap_text("Home", last=True, allow_tab_bar=True)
-            wait_for_text(
+            wait_for_text_scrolling_to_top(
                 "THE WORLD, OPEN TO YOU",
                 "Make every",
                 timeout=35,
