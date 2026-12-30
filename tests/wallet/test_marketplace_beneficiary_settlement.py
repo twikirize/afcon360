@@ -1374,6 +1374,69 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
                 owner_user_id=int(test_user_id),
             )
 
+        with pytest.raises(
+            MarketplaceSettlementError,
+            match="not the vehicle-owner beneficiary",
+        ):
+            MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
+                invoice_id=invoice.id,
+                owner_user_id=int(test_user_id),
+                reason="Not the owner",
+            )
+
+        with pytest.raises(
+            MarketplaceSettlementError,
+            match="reason of 1–300 characters",
+        ):
+            MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
+                invoice_id=invoice.id,
+                owner_user_id=owner.id,
+                reason=" ",
+            )
+
+        rejected = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            owner_user_id=owner.id,
+            reason="The declared cash was not physically received.",
+        )
+        assert rejected["status"] == "cash_due_from_driver"
+        assert rejected["wallet_transaction_id"] is None
+        assert rejected["already_processed"] is False
+
+        db.session.expire(line)
+        db.session.refresh(line)
+        assert line.status == "cash_due_from_driver"
+        assert line.wallet_transaction_id is None
+        assert "cash_handover" not in line.metadata_json
+        handover_history = line.metadata_json["cash_handover_history"]
+        assert handover_history[-1]["state"] == "rejected"
+        assert int(handover_history[-1]["rejected_by_user_id"]) == owner.id
+        assert handover_history[-1]["rejection_reason"] == (
+            "The declared cash was not physically received."
+        )
+
+        driver_summary = MarketplaceSettlementService.get_user_summary(
+            seeded["driver_user_id"],
+            service_code="transport",
+        )
+        assert driver_summary["cash_vehicle_owner_due"]["UGX"] == "25500.00"
+
+        replay_rejection = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            owner_user_id=owner.id,
+            reason="The declared cash was not physically received.",
+        )
+        assert replay_rejection["already_processed"] is True
+        assert replay_rejection["handover_id"] == declared["handover_id"]
+
+        # A new physical handover is a new declaration, independent of the rejected one.
+        redeclared = MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            driver_user_id=seeded["driver_user_id"],
+        )
+        assert redeclared["already_processed"] is False
+        assert redeclared["handover_id"] != declared["handover_id"]
+
         confirmed = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
             owner_user_id=owner.id,
@@ -1404,9 +1467,10 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         assert AuditLogModel.query.filter(
             AuditLogModel.action.in_([
                 "marketplace_cash_owner_handover_declared",
+                "marketplace_cash_owner_handover_rejected",
                 "marketplace_cash_owner_handover_confirmed",
             ])
-        ).count() == 2
+        ).count() == 4
 
         driver_summary = MarketplaceSettlementService.get_user_summary(
             seeded["driver_user_id"], service_code="transport"
