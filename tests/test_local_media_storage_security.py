@@ -755,8 +755,8 @@ def test_media_service_marks_public_module_upload_private_when_requested(
             return f"https://signed.example.test/{storage_key}?expires={expires_in}"
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: FakeStorage(),
+        "app.media.storage.registry.build_storage_backend",
+        lambda _location: FakeStorage(),
     )
     monkeypatch.setattr(
         UploadValidator,
@@ -1158,8 +1158,8 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
             return "https://signed.example.test/private.jpg?expires=300"
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: SignedStorage(),
+        "app.media.storage.get_storage_backend_for_media",
+        lambda _media: SignedStorage(),
     )
     _login_client(client, test_user)
     owner_response = client.get(f"/api/media/status/{media_public_id}")
@@ -1376,8 +1376,8 @@ def test_kyc_presign_creates_private_staging_media_record(
             }
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: PresignStorage(),
+        "app.media.storage.registry.build_storage_backend",
+        lambda _location: PresignStorage(),
     )
     monkeypatch.setattr(
         QuotaManager,
@@ -1497,7 +1497,7 @@ def test_presigned_upload_rejects_actual_size_mismatch_before_scanning(
     backend = _FakeObjectStorage(payload)
     scanner_calls = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         "app.media.utils.virus_scanner.VirusScanner.scan",
         lambda *_args, **_kwargs: scanner_calls.append(True) or (True, ""),
@@ -1524,7 +1524,7 @@ def test_presigned_upload_rejects_content_signature_mismatch_before_promotion(
     backend = _FakeObjectStorage(payload, content_type="application/pdf")
     queued = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         "app.media.utils.virus_scanner.VirusScanner.scan",
         lambda *_args, **_kwargs: (True, ""),
@@ -1569,7 +1569,7 @@ def test_presigned_upload_is_scanned_before_processing(
         scanner_calls.append((stream.read(), filename))
         return True, ""
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(virus_scanner.VirusScanner, "scan", scan_stream)
     monkeypatch.setattr(
         media_tasks.process_media_task,
@@ -1614,7 +1614,7 @@ def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
     backend = _FakeObjectStorage(payload)
     queued = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         virus_scanner.VirusScanner,
         "scan",
@@ -1655,7 +1655,7 @@ def test_presigned_upload_rejects_and_removes_infected_object(
     backend = _FakeObjectStorage(payload)
     queued = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         virus_scanner.VirusScanner,
         "scan",

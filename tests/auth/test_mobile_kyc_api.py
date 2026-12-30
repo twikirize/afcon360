@@ -159,7 +159,7 @@ def test_native_kyc_document_access_streams_only_record_linked_private_media(
             assert storage_key == media.storage_key
             return BytesIO(b"private-identity-document")
 
-    monkeypatch.setattr(storage_module, "get_storage_backend", lambda: FakeStorage())
+    monkeypatch.setattr(storage_module, "get_storage_backend_for_media", lambda _media: FakeStorage())
 
     denied = client.get(
         "/api/mobile/v1/kyc/documents/not-linked-to-record",

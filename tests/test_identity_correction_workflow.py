@@ -140,8 +140,8 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
             return f"https://signed.example.test/{storage_key}?expires={expires_in}"
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: FakeStorage(),
+        "app.media.storage.registry.build_storage_backend",
+        lambda _location: FakeStorage(),
     )
     monkeypatch.setattr(
         virus_scanner.VirusScanner,
@@ -1078,8 +1078,8 @@ def test_staff_evidence_http_endpoint_rejects_tampered_storage_key(
             raise AssertionError("Tampered evidence must never receive a signed URL")
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: (storage_accesses.append(("backend", None)) or FakeStorage()),
+        "app.media.storage.get_storage_backend_for_media",
+        lambda _media: (storage_accesses.append(("backend", None)) or FakeStorage()),
     )
 
     def case_for_review(_case_id):
