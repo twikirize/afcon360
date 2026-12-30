@@ -117,7 +117,7 @@ INFO  [alembic.ddl.postgresql] Detected sequence named 'event_moderation_logs_id
 INFO  [alembic.ddl.postgresql] Detected sequence named 'wallet_system_configs_id_seq' as owned by integer column 'wallet_system_configs(id)', assuming SERIAL and omitting
 INFO  [alembic.ddl.postgresql] Detected sequence named 'fx_transactions_id_seq' as owned by integer column 'fx_transactions(id)', assuming SERIAL and omitting
 INFO  [alembic.env] No changes in schema detected.
-(.venv) PS C:\Users\OBED\Desktop\afcon360_app> 
+(.venv) PS $env:USERPROFILE\Desktop\afcon360_app> 
 
 ---
 
@@ -143,16 +143,16 @@ Let me run the create_migration script with the proper message.
 **Output:**
 ```
 Traceback (most recent call last):
-  File "C:\Users\OBED\Desktop\afcon360_app\scripts\create_migration.py", line 88, in <module>
+  File "$env:USERPROFILE\Desktop\afcon360_app\scripts\create_migration.py", line 88, in <module>
     create_migration(sys.argv[1])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\scripts\create_migration.py", line 80, in create_migration
+  File "$env:USERPROFILE\Desktop\afcon360_app\scripts\create_migration.py", line 80, in create_migration
     _run(["flask", "db", "revision", "-m", message, "--rev-id", short_id])
     ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\scripts\create_migration.py", line 33, in _run
+  File "$env:USERPROFILE\Desktop\afcon360_app\scripts\create_migration.py", line 33, in _run
     print(f"\u25b6 {' '.join(cmd)}")
     ~~~~~^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\AppData\Local\Programs\Python\Python313\Lib\encodings\cp1252.py", line 19, in encode
+  File "$env:USERPROFILE\AppData\Local\Programs\Python\Python313\Lib\encodings\cp1252.py", line 19, in encode
     return codecs.charmap_encode(input,self.errors,encoding_table)[0]
            ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 UnicodeEncodeError: 'charmap' codec can't encode character '\u25b6' in position 0: character maps to <undefined>
@@ -221,7 +221,7 @@ The script has a Unicode issue with the arrow character. Let me fix the script o
 2026-08-22 15:21:32,856 [INFO] app: \u2705 Module reload hooks initialized (Instant Effect)
 2026-08-22 15:21:32,858 [INFO] app.endpoint_validator: \u2705 All known endpoint references validated successfully
 2026-08-22 15:21:32,859 [INFO] app: \u2705 App factory completed in 3.42 seconds
-Generating C:\Users\OBED\Desktop\afcon360_app\migrations\versions\20260822_1521_add_event_accommodation_assigned_and_.py ...  done
+Generating $env:USERPROFILE\Desktop\afcon360_app\migrations\versions\20260822_1521_add_event_accommodation_assigned_and_.py ...  done
 Created migration: 20260822_1521
 
 ```
@@ -245,7 +245,7 @@ Good, the migration file was created. Now I need to fill it with the proper CHEC
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\migrations\versions\20260822_1521_add_event_accommodation_assigned_and_.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\20260822_1521_add_event_accommodation_assigned_and_.py</path>
 <type>file</type>
 <content>
 1: """add event_accommodation_assigned and event_accommodation_cancelled to notification type CHECK constraint
@@ -412,9 +412,9 @@ The migration was applied successfully and the app starts. Let me run the contra
 **Output:**
 ```
 ============================= test session starts =============================
-platform win32 -- Python 3.13.14, pytest-8.3.0, pluggy-1.6.0 -- C:\Users\OBED\Desktop\afcon360_app\.venv\Scripts\python.exe
+platform win32 -- Python 3.13.14, pytest-8.3.0, pluggy-1.6.0 -- $env:USERPROFILE\Desktop\afcon360_app\.venv\Scripts\python.exe
 cachedir: .pytest_cache
-rootdir: C:\Users\OBED\Desktop\afcon360_app
+rootdir: $env:USERPROFILE\Desktop\afcon360_app
 plugins: locust-2.46.3, cov-6.0.0, flask-1.3.0
 collecting ... ✅ Kept 6 test items from 'tests/' directory.
 collected 6 items
@@ -429,7 +429,7 @@ tests/test_guest_coordination_contract.py::test_coordination_events_are_register
 ============================== warnings summary ===============================
 tests/test_guest_coordination_contract.py::test_registration_requires_confirmed_status
 tests/test_guest_coordination_contract.py::test_registration_requires_confirmed_status
-  C:\Users\OBED\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
+  $env:USERPROFILE\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
     return current_app.extensions['migrate'].db.get_engine()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -868,7 +868,7 @@ The user is pointing to a script called `sync_check_constraints.py` in the scrip
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\scripts\sync_check_constraints.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\scripts\sync_check_constraints.py</path>
 <type>file</type>
 <content>
 1: """
@@ -1889,7 +1889,7 @@ Now I understand why the user was pointing to this. Let me run this script to se
 
 AFCON360 CHECK CONSTRAINT SYNCHRONIZER
 ------------------------------------------------------------------------
-Project root : C:\Users\OBED\Desktop\afcon360_app
+Project root : $env:USERPROFILE\Desktop\afcon360_app
 Environment  : development
 Source       : SQLAlchemy models
 Target       : Live PostgreSQL database
@@ -2054,7 +2054,7 @@ Now run it to generate the migration:
 
 AFCON360 CHECK CONSTRAINT SYNCHRONIZER
 ------------------------------------------------------------------------
-Project root : C:\Users\OBED\Desktop\afcon360_app
+Project root : $env:USERPROFILE\Desktop\afcon360_app
 Environment  : development
 Source       : SQLAlchemy models
 Target       : Live PostgreSQL database
@@ -2149,7 +2149,7 @@ Alembic parent revision: 4855a635e4fd
 MIGRATION CREATED
 ========================================================================
 
-C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py
+$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py
 
 Review the migration before upgrading.
 
@@ -2180,7 +2180,7 @@ The constraint synchronizer created a migration that fixes all 5 semantic drifts
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py</path>
 <type>file</type>
 <content>
 1: """
@@ -2658,15 +2658,15 @@ The issue is that PowerShell is stripping out the single quotes. Let me try usin
 **Output:**
 ```
 At line:1 char:48
-+ cd C:\Users\OBED\Desktop\afcon360_app; python << 'EOF'
++ cd $env:USERPROFILE\Desktop\afcon360_app; python << 'EOF'
 +                                                ~
 Missing file specification after redirection operator.
 At line:1 char:47
-+ cd C:\Users\OBED\Desktop\afcon360_app; python << 'EOF'
++ cd $env:USERPROFILE\Desktop\afcon360_app; python << 'EOF'
 +                                               ~
 The '<' operator is reserved for future use.
 At line:1 char:48
-+ cd C:\Users\OBED\Desktop\afcon360_app; python << 'EOF'
++ cd $env:USERPROFILE\Desktop\afcon360_app; python << 'EOF'
 +                                                ~
 The '<' operator is reserved for future use.
 At line:2 char:1
@@ -2723,7 +2723,7 @@ PowerShell doesn't support heredoc syntax. Let me try using a temporary script f
 
 **Output:**
 ```
-SyntaxError: Non-UTF-8 code starting with '\xff' in file C:\Users\OBED\Desktop\afcon360_app\fix_ver.py on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details
+SyntaxError: Non-UTF-8 code starting with '\xff' in file $env:USERPROFILE\Desktop\afcon360_app\fix_ver.py on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details
 
 ```
 
@@ -2898,7 +2898,7 @@ The issue is that PowerShell is doing weird things with the string escaping. Let
 
 **Output:**
 ```
-SyntaxError: Non-UTF-8 code starting with '\xff' in file C:\Users\OBED\Desktop\afcon360_app\fix_ver.py on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details
+SyntaxError: Non-UTF-8 code starting with '\xff' in file $env:USERPROFILE\Desktop\afcon360_app\fix_ver.py on line 1, but no encoding declared; see https://peps.python.org/pep-0263/ for details
 
 ```
 
@@ -2944,7 +2944,7 @@ Let me try running the fix_ver.py script
 
 **Output:**
 ```
-  File "C:\Users\OBED\Desktop\afcon360_app\fix_ver.py", line 7
+  File "$env:USERPROFILE\Desktop\afcon360_app\fix_ver.py", line 7
     db.session.execute(text(" UPDATE alembic_version SET version_num = \4855a635e4fd\\))
                             ^
 SyntaxError: unterminated string literal (detected at line 7)
@@ -3016,7 +3016,7 @@ Let me try running the fix_ver.py directly now
 
 **Output:**
 ```
-  File "C:\Users\OBED\Desktop\afcon360_app\fix_ver.py", line 7
+  File "$env:USERPROFILE\Desktop\afcon360_app\fix_ver.py", line 7
     db.session.execute(text(" UPDATE alembic_version SET version_num = \4855a635e4fd\\))
                             ^
 SyntaxError: unterminated string literal (detected at line 7)
@@ -3042,7 +3042,7 @@ The file is being written incorrectly. Let me check what's in it
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\fix_ver.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\fix_ver.py</path>
 <type>file</type>
 <content>
 1: from app import create_app
@@ -3100,7 +3100,7 @@ I cannot use the write tool. Let me try a different approach.
 **Output:**
 ```
 At line:1 char:62
-+ ...  C:\Users\OBED\Desktop\afcon360_app; type nul > fix_ver.py && echo fr ...
++ ...  $env:USERPROFILE\Desktop\afcon360_app; type nul > fix_ver.py && echo fr ...
 +                                                                ~~
 The token '&&' is not a valid statement separator in this version.
 At line:1 char:111
@@ -3165,11 +3165,11 @@ The issue is PowerShell doesn't support `&&`. Let me try with `;` or just run ea
 
 **Output:**
 ```
-type : Cannot find path 'C:\Users\OBED\Desktop\afcon360_app\nul' because it does not exist.
+type : Cannot find path '$env:USERPROFILE\Desktop\afcon360_app\nul' because it does not exist.
 At line:1 char:40
-+ cd C:\Users\OBED\Desktop\afcon360_app; type nul > fix_ver.py
++ cd $env:USERPROFILE\Desktop\afcon360_app; type nul > fix_ver.py
 +                                        ~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : ObjectNotFound: (C:\Users\OBED\Desktop\afcon360_app\nul:String) [Get-Content], ItemNotFo 
+    + CategoryInfo          : ObjectNotFound: ($env:USERPROFILE\Desktop\afcon360_app\nul:String) [Get-Content], ItemNotFo 
    undException
     + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
  
@@ -3228,9 +3228,9 @@ Traceback (most recent call last):
   File "<string>", line 5, in <module>
     command.stamp(cfg, '4855a635e4fd')
     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\command.py", line 755, in stamp
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\command.py", line 755, in stamp
     script = ScriptDirectory.from_config(config)
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\script\base.py", line 171, in from_config
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\script\base.py", line 171, in from_config
     raise util.CommandError(
         "No 'script_location' key found in configuration."
     )
@@ -3328,7 +3328,7 @@ The error persists because the alembic_version table in the database still has t
 Traceback (most recent call last):
   File "<string>", line 3, in <module>
     conn = psycopg2.connect(host='localhost', database='afcon360', user='postgres', password='postgres')
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\psycopg2\__init__.py", line 135, in connect
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\psycopg2\__init__.py", line 135, in connect
     conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
 psycopg2.OperationalError: connection to server at "localhost" (::1), port 5432 failed: FATAL:  password authentication failed for user "postgres"
 
@@ -3359,11 +3359,11 @@ Using: None
   File "<string>", line 6, in <module>
     engine = create_engine(url)
   File "<string>", line 2, in create_engine
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\util\deprecations.py", line 281, in warned
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\util\deprecations.py", line 281, in warned
     return fn(*args, **kwargs)  # type: ignore[no-any-return]
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\create.py", line 564, in create_engine
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\create.py", line 564, in create_engine
     u = _url.make_url(url)
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\url.py", line 860, in make_url
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\url.py", line 860, in make_url
     raise exc.ArgumentError(
         f"Expected string or URL object, got {name_or_url!r}"
     )
@@ -3507,14 +3507,14 @@ INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade 4855a635e4fd -> 1787401908, sync check constraints: add event_accommodation_assigned and event_accommodation_cancelled + other drifts
 Traceback (most recent call last):
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
     self.dialect.do_execute(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         cursor, str_statement, effective_parameters, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
     cursor.execute(statement, parameters)
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
 psycopg2.errors.CheckViolation: check constraint "ck_notifications_type" of relation "notifications" is violated by some row
@@ -3526,104 +3526,104 @@ Traceback (most recent call last):
   File "<string>", line 6, in <module>
     upgrade()
     ~~~~~~~^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 111, in wrapped
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 111, in wrapped
     f(*args, **kwargs)
     ~^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 200, in upgrade
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 200, in upgrade
     command.upgrade(config, revision, sql=sql, tag=tag)
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\command.py", line 483, in upgrade
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\command.py", line 483, in upgrade
     script.run_env()
     ~~~~~~~~~~~~~~^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\script\base.py", line 545, in run_env
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\script\base.py", line 545, in run_env
     util.load_python_file(self.dir, "env.py")
     ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 116, in load_python_file
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 116, in load_python_file
     module = load_module_py(module_id, path)
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 136, in load_module_py
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 136, in load_module_py
     spec.loader.exec_module(module)  # type: ignore
     ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^
   File "<frozen importlib._bootstrap_external>", line 1023, in exec_module
   File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
-  File "C:\Users\OBED\Desktop\afcon360_app\migrations\env.py", line 179, in <module>
+  File "$env:USERPROFILE\Desktop\afcon360_app\migrations\env.py", line 179, in <module>
     run_migrations_online()
     ~~~~~~~~~~~~~~~~~~~~~^^
-  File "C:\Users\OBED\Desktop\afcon360_app\migrations\env.py", line 173, in run_migrations_online
+  File "$env:USERPROFILE\Desktop\afcon360_app\migrations\env.py", line 173, in run_migrations_online
     context.run_migrations()
     ~~~~~~~~~~~~~~~~~~~~~~^^
   File "<string>", line 8, in run_migrations
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\environment.py", line 946, in run_migrations
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\environment.py", line 946, in run_migrations
     self.get_context().run_migrations(**kw)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\migration.py", line 627, in run_migrations
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\migration.py", line 627, in run_migrations
     step.migration_fn(**kw)
     ~~~~~~~~~~~~~~~~~^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py", line 37, in upgrade
+  File "$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py", line 37, in upgrade
     op.create_check_constraint('ck_notifications_type', 'notifications', "type IN ('property_submitted','property_approved','property_rejected','property_changes_requested','property_suspended','property_reinstated','property_archived','property_restored','booking_confirmed','booking_pending','third_party_booking','booking_cancelled','accommodation_complaint_opened','booking_expired','booking_no_show','review_received','verification_email','password_reset','login_alert','booking_update','driver_assigned','event_registered','event_reminder','deposit_confirmed','withdrawal_completed','transaction_completed','payment_received','system_alert','platform_announcement','internal_message','internal_reply','admin_notification','signup_notification','transaction_notification','message_notification','compliance_case_created','compliance_case_assigned','compliance_case_updated','compliance_case_escalated','compliance_case_resolved')")
     ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "<string>", line 8, in create_check_constraint
   File "<string>", line 3, in create_check_constraint
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\ops.py", line 856, in create_check_constraint
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\ops.py", line 856, in create_check_constraint
     return operations.invoke(op)
            ~~~~~~~~~~~~~~~~~^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\base.py", line 454, in invoke
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\base.py", line 454, in invoke
     return fn(self, operation)
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\toimpl.py", line 202, in create_constraint
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\toimpl.py", line 202, in create_constraint
     operations.impl.add_constraint(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         operation.to_constraint(operations.migration_context)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 404, in add_constraint
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 404, in add_constraint
     self._exec(schema.AddConstraint(const))
     ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 246, in _exec
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 246, in _exec
     return conn.execute(construct, params)
            ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1419, in execute
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1419, in execute
     return meth(
         self,
         distilled_parameters,
         execution_options or NO_OPTIONS,
     )
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\sql\ddl.py", line 187, in _execute_on_connection
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\sql\ddl.py", line 187, in _execute_on_connection
     return connection._execute_ddl(
            ~~~~~~~~~~~~~~~~~~~~~~~^
         self, distilled_params, execution_options
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1530, in _execute_ddl
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1530, in _execute_ddl
     ret = self._execute_context(
         dialect,
     ...<4 lines>...
         compiled,
     )
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1846, in _execute_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1846, in _execute_context
     return self._exec_single_context(
            ~~~~~~~~~~~~~~~~~~~~~~~~~^
         dialect, context, statement, parameters
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1986, in _exec_single_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1986, in _exec_single_context
     self._handle_dbapi_exception(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         e, str_statement, effective_parameters, cursor, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2355, in _handle_dbapi_exception
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2355, in _handle_dbapi_exception
     raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
     self.dialect.do_execute(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         cursor, str_statement, effective_parameters, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
     cursor.execute(statement, parameters)
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
 sqlalchemy.exc.IntegrityError: (psycopg2.errors.CheckViolation) check constraint "ck_notifications_type" of relation "notifications" is violated by some row
@@ -3696,7 +3696,7 @@ You're right - the root cause is the hardcoded CHECK constraint in the model. Le
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\app\notifications\models.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\app\notifications\models.py</path>
 <type>file</type>
 <content>
 160: 
@@ -4037,7 +4037,7 @@ Let me check how the NotificationType enum is defined and how to make the constr
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\app\notifications\models.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\app\notifications\models.py</path>
 <type>file</type>
 <content>
 1: """
@@ -4365,7 +4365,7 @@ The app starts correctly. Now let me run the sync script to generate a migration
 
 AFCON360 CHECK CONSTRAINT SYNCHRONIZER
 ------------------------------------------------------------------------
-Project root : C:\Users\OBED\Desktop\afcon360_app
+Project root : $env:USERPROFILE\Desktop\afcon360_app
 Environment  : development
 Source       : SQLAlchemy models
 Target       : Live PostgreSQL database
@@ -4558,7 +4558,7 @@ Let me run the sync script with accept-model-truth.
 
 AFCON360 CHECK CONSTRAINT SYNCHRONIZER
 ------------------------------------------------------------------------
-Project root : C:\Users\OBED\Desktop\afcon360_app
+Project root : $env:USERPROFILE\Desktop\afcon360_app
 Environment  : development
 Source       : SQLAlchemy models
 Target       : Live PostgreSQL database
@@ -4653,7 +4653,7 @@ Alembic parent revision: 1787401908
 MIGRATION CREATED
 ========================================================================
 
-C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787403032_sync_check_constraints.py
+$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787403032_sync_check_constraints.py
 
 Review the migration before upgrading.
 
@@ -4694,7 +4694,7 @@ The user wants me to proceed with the migration. Let me first check the generate
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787403032_sync_check_constraints.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787403032_sync_check_constraints.py</path>
 <type>file</type>
 <content>
 1: """
@@ -4820,14 +4820,14 @@ INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade 4855a635e4fd -> 1787401908, sync check constraints: add event_accommodation_assigned and event_accommodation_cancelled + other drifts
 Traceback (most recent call last):
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
     self.dialect.do_execute(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         cursor, str_statement, effective_parameters, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
     cursor.execute(statement, parameters)
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
 psycopg2.errors.CheckViolation: check constraint "ck_notifications_type" of relation "notifications" is violated by some row
@@ -4839,104 +4839,104 @@ Traceback (most recent call last):
   File "<string>", line 6, in <module>
     upgrade()
     ~~~~~~~^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 111, in wrapped
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 111, in wrapped
     f(*args, **kwargs)
     ~^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 200, in upgrade
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\flask_migrate\__init__.py", line 200, in upgrade
     command.upgrade(config, revision, sql=sql, tag=tag)
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\command.py", line 483, in upgrade
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\command.py", line 483, in upgrade
     script.run_env()
     ~~~~~~~~~~~~~~^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\script\base.py", line 545, in run_env
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\script\base.py", line 545, in run_env
     util.load_python_file(self.dir, "env.py")
     ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 116, in load_python_file
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 116, in load_python_file
     module = load_module_py(module_id, path)
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 136, in load_module_py
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\util\pyfiles.py", line 136, in load_module_py
     spec.loader.exec_module(module)  # type: ignore
     ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^
   File "<frozen importlib._bootstrap_external>", line 1023, in exec_module
   File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
-  File "C:\Users\OBED\Desktop\afcon360_app\migrations\env.py", line 179, in <module>
+  File "$env:USERPROFILE\Desktop\afcon360_app\migrations\env.py", line 179, in <module>
     run_migrations_online()
     ~~~~~~~~~~~~~~~~~~~~~^^
-  File "C:\Users\OBED\Desktop\afcon360_app\migrations\env.py", line 173, in run_migrations_online
+  File "$env:USERPROFILE\Desktop\afcon360_app\migrations\env.py", line 173, in run_migrations_online
     context.run_migrations()
     ~~~~~~~~~~~~~~~~~~~~~~^^
   File "<string>", line 8, in run_migrations
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\environment.py", line 946, in run_migrations
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\environment.py", line 946, in run_migrations
     self.get_context().run_migrations(**kw)
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\migration.py", line 627, in run_migrations
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\runtime\migration.py", line 627, in run_migrations
     step.migration_fn(**kw)
     ~~~~~~~~~~~~~~~~~^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py", line 37, in upgrade
+  File "$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787401908_sync_check_constraints.py", line 37, in upgrade
     op.create_check_constraint('ck_notifications_type', 'notifications', "type IN ('property_submitted','property_approved','property_rejected','property_changes_requested','property_suspended','property_reinstated','property_archived','property_restored','booking_confirmed','booking_pending','third_party_booking','booking_cancelled','accommodation_complaint_opened','booking_expired','booking_no_show','review_received','verification_email','password_reset','login_alert','booking_update','driver_assigned','event_registered','event_reminder','deposit_confirmed','withdrawal_completed','transaction_completed','payment_received','system_alert','platform_announcement','internal_message','internal_reply','admin_notification','signup_notification','transaction_notification','message_notification','compliance_case_created','compliance_case_assigned','compliance_case_updated','compliance_case_escalated','compliance_case_resolved')")
     ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "<string>", line 8, in create_check_constraint
   File "<string>", line 3, in create_check_constraint
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\ops.py", line 856, in create_check_constraint
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\ops.py", line 856, in create_check_constraint
     return operations.invoke(op)
            ~~~~~~~~~~~~~~~~~^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\base.py", line 454, in invoke
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\base.py", line 454, in invoke
     return fn(self, operation)
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\toimpl.py", line 202, in create_constraint
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\operations\toimpl.py", line 202, in create_constraint
     operations.impl.add_constraint(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         operation.to_constraint(operations.migration_context)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 404, in add_constraint
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 404, in add_constraint
     self._exec(schema.AddConstraint(const))
     ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 246, in _exec
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\alembic\ddl\impl.py", line 246, in _exec
     return conn.execute(construct, params)
            ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1419, in execute
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1419, in execute
     return meth(
         self,
         distilled_parameters,
         execution_options or NO_OPTIONS,
     )
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\sql\ddl.py", line 187, in _execute_on_connection
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\sql\ddl.py", line 187, in _execute_on_connection
     return connection._execute_ddl(
            ~~~~~~~~~~~~~~~~~~~~~~~^
         self, distilled_params, execution_options
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1530, in _execute_ddl
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1530, in _execute_ddl
     ret = self._execute_context(
         dialect,
     ...<4 lines>...
         compiled,
     )
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1846, in _execute_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1846, in _execute_context
     return self._exec_single_context(
            ~~~~~~~~~~~~~~~~~~~~~~~~~^
         dialect, context, statement, parameters
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1986, in _exec_single_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1986, in _exec_single_context
     self._handle_dbapi_exception(
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
         e, str_statement, effective_parameters, cursor, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2355, in _handle_dbapi_exception
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 2355, in _handle_dbapi_exception
     raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context
     self.dialect.do_execute(
     ~~~~~~~~~~~~~~~~~~~~~~~^
         cursor, str_statement, effective_parameters, context
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     )
     ^
-  File "C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
+  File "$env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\engine\default.py", line 951, in do_execute
     cursor.execute(statement, parameters)
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
 sqlalchemy.exc.IntegrityError: (psycopg2.errors.CheckViolation) check constraint "ck_notifications_type" of relation "notifications" is violated by some row
@@ -4993,7 +4993,7 @@ Now let me check the current head and make sure the migration order is correct.
 ```
 
 
-    Directory: C:\Users\OBED\Desktop\afcon360_app\migrations\versions
+    Directory: $env:USERPROFILE\Desktop\afcon360_app\migrations\versions
 
 
 Mode                 LastWriteTime         Length Name                                                                 
@@ -5129,7 +5129,7 @@ The current alembic version is `4855a635e4fd` and it's trying to apply the next 
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787403032_sync_check_constraints.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787403032_sync_check_constraints.py</path>
 <type>file</type>
 <content>
 1: """
@@ -5411,7 +5411,7 @@ Now let me re-run the sync script to generate a new migration with the correct c
 
 AFCON360 CHECK CONSTRAINT SYNCHRONIZER
 ------------------------------------------------------------------------
-Project root : C:\Users\OBED\Desktop\afcon360_app
+Project root : $env:USERPROFILE\Desktop\afcon360_app
 Environment  : development
 Source       : SQLAlchemy models
 Target       : Live PostgreSQL database
@@ -5506,7 +5506,7 @@ Alembic parent revision: 4855a635e4fd
 MIGRATION CREATED
 ========================================================================
 
-C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787404053_sync_check_constraints.py
+$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787404053_sync_check_constraints.py
 
 Review the migration before upgrading.
 
@@ -5537,7 +5537,7 @@ The sync script now generated a new migration `1787404053_sync_check_constraints
 
 **Output:**
 ```
-<path>C:\Users\OBED\Desktop\afcon360_app\migrations\versions\1787404053_sync_check_constraints.py</path>
+<path>$env:USERPROFILE\Desktop\afcon360_app\migrations\versions\1787404053_sync_check_constraints.py</path>
 <type>file</type>
 <content>
 1: """
@@ -5756,9 +5756,9 @@ The constraint is now applied and includes all the enum values. Let me run the t
 **Output:**
 ```
 ============================= test session starts =============================
-platform win32 -- Python 3.13.14, pytest-8.3.0, pluggy-1.6.0 -- C:\Users\OBED\Desktop\afcon360_app\.venv\Scripts\python.exe
+platform win32 -- Python 3.13.14, pytest-8.3.0, pluggy-1.6.0 -- $env:USERPROFILE\Desktop\afcon360_app\.venv\Scripts\python.exe
 cachedir: .pytest_cache
-rootdir: C:\Users\OBED\Desktop\afcon360_app
+rootdir: $env:USERPROFILE\Desktop\afcon360_app
 plugins: locust-2.46.3, cov-6.0.0, flask-1.3.0
 collecting ... ✅ Kept 6 test items from 'tests/' directory.
 collected 6 items
@@ -5773,7 +5773,7 @@ tests/test_guest_coordination_contract.py::test_coordination_events_are_register
 ============================== warnings summary ===============================
 tests/test_guest_coordination_contract.py::test_registration_requires_confirmed_status
 tests/test_guest_coordination_contract.py::test_registration_requires_confirmed_status
-  C:\Users\OBED\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
+  $env:USERPROFILE\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
     return current_app.extensions['migrate'].db.get_engine()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -5801,9 +5801,9 @@ All contract tests pass. Let me also run the accommodation booking tests to make
 **Output:**
 ```
 ============================= test session starts =============================
-platform win32 -- Python 3.13.14, pytest-8.3.0, pluggy-1.6.0 -- C:\Users\OBED\Desktop\afcon360_app\.venv\Scripts\python.exe
+platform win32 -- Python 3.13.14, pytest-8.3.0, pluggy-1.6.0 -- $env:USERPROFILE\Desktop\afcon360_app\.venv\Scripts\python.exe
 cachedir: .pytest_cache
-rootdir: C:\Users\OBED\Desktop\afcon360_app
+rootdir: $env:USERPROFILE\Desktop\afcon360_app
 plugins: locust-2.46.3, cov-6.0.0, flask-1.3.0
 collecting ... ✅ Kept 26 test items from 'tests/' directory.
 collected 26 items
@@ -5887,11 +5887,11 @@ tests\test_accommodation_booking.py:618: AssertionError
 ============================== warnings summary ===============================
 tests/test_accommodation_booking.py::test_create_booking_idempotency
 tests/test_accommodation_booking.py::test_create_booking_idempotency
-  C:\Users\OBED\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
+  $env:USERPROFILE\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
     return current_app.extensions['migrate'].db.get_engine()
 
 tests/test_accommodation_booking.py: 136 warnings
-  C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\sql\schema.py:3624: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  $env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\sqlalchemy\sql\schema.py:3624: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
     return util.wrap_callable(lambda ctx: fn(), fn)  # type: ignore
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -5969,7 +5969,7 @@ Now let me also verify the sync check constraints script no longer shows drift f
 
 AFCON360 CHECK CONSTRAINT SYNCHRONIZER
 ------------------------------------------------------------------------
-Project root : C:\Users\OBED\Desktop\afcon360_app
+Project root : $env:USERPROFILE\Desktop\afcon360_app
 Environment  : development
 Source       : SQLAlchemy models
 Target       : Live PostgreSQL database
