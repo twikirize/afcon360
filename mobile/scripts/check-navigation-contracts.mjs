@@ -406,7 +406,7 @@ if (!tabBarSource.includes("navigateOnReselect")) {
 }
 
 const riderTransportContracts = [
-  [ridesSource, '"/api/mobile/v1/activity?limit=', "Dashboard Rides must request the authenticated rider feed with a bounded page size."],
+  [ridesSource, "/api/mobile/v1/activity?limit=", "Dashboard Rides must request the authenticated rider feed with a bounded page size."],
   [ridesSource, "response.data.pagination?.next_cursor", "Dashboard Rides must consume the signed server pagination cursor."],
   [ridesSource, "response.data.pagination?.has_more", "Dashboard Rides must honor the server continuation flag."],
   [ridesSource, "encodeURIComponent(nextCursor)", "Dashboard Rides must URL-encode the opaque server cursor."],
