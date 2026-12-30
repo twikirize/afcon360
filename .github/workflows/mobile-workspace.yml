@@ -754,7 +754,7 @@ jobs:
     if: >-
       ${{
         needs.user-prebuild-tests.result == 'success' &&
-        (github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'work/native-user-activity-pagination-20261230') &&
+        (github.event_name != 'pull_request' || (github.event.pull_request.head.ref != 'work/native-user-activity-pagination-20261230' && github.event.pull_request.head.ref != 'work/native-user-dashboard-feed-20261230')) &&
         github.ref_name != 'feat/user-offline-first-foundation-20261117' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
         (
@@ -1327,7 +1327,7 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
         # This task explicitly forbids OTA publication; the disposable APK is built from the PR source bundle.
-        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.ref != 'feat/native-user-accommodation-parity-20261218' && github.event.pull_request.head.ref != 'work/native-user-activity-pagination-20261230') }}
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.ref != 'feat/native-user-accommodation-parity-20261218' && github.event.pull_request.head.ref != 'work/native-user-activity-pagination-20261230' && github.event.pull_request.head.ref != 'work/native-user-dashboard-feed-20261230') }}
         working-directory: mobile/apps/user
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
