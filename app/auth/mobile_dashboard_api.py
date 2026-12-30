@@ -7,7 +7,7 @@ projection for the native User experience.
 from __future__ import annotations
 
 import hashlib
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timezone, timedelta
 from urllib.parse import quote
 
 from flask import current_app, g, jsonify, request
@@ -40,6 +40,15 @@ _SOURCE_STATUS = {
 
 def _owner():
     return g._afcon360_mobile_auth_context["user"]
+
+
+def _has_active_search_cycle(ride_request_model, search_cycle_model):
+    """Match only requests whose current search cycle is still dispatch-active."""
+    return exists().where(
+        search_cycle_model.ride_request_id == ride_request_model.id,
+        search_cycle_model.is_deleted.is_(False),
+        search_cycle_model.status.in_(("searching", "converting")),
+    )
 
 
 def _serializer():
@@ -177,10 +186,10 @@ def _transport_booking_item(booking):
     projected = rider_trip_row(booking)
     reference = str(booking.booking_reference)
     status = _value(booking.status).lower()
-    pickup_time = (
-        getattr(booking, "pickup_time", None)
-        or getattr(booking, "pickup_estimated_time", None)
-    )
+    # pickup_time is the domain-authoritative schedule. An estimate must
+    # never replace a missing or stale confirmed pickup time.
+    pickup_time = getattr(booking, "pickup_time", None)
+    pickup_mode = _value(getattr(booking, "pickup_mode", None)).lower() or None
     if status in {"driver_en_route", "pickup_arrived", "in_progress"}:
         phase = "ongoing"
     elif status in {"confirmed", "assigned", "pending_payment"}:
@@ -206,6 +215,7 @@ def _transport_booking_item(booking):
         "created_at": _iso_datetime(booking.created_at),
         "schedule_at": _iso_datetime(pickup_time),
         "schedule_type": "pickup",
+        "pickup_mode": pickup_mode,
         "pickup_location": pickup,
         "dropoff_location": dropoff,
         "pickup_time": _iso_datetime(pickup_time),
@@ -308,7 +318,6 @@ def _accommodation_item(booking):
         "check_out": booking.check_out.isoformat() if booking.check_out else None,
         "amount": str(getattr(booking, "total_amount", "") or "") or None,
         "currency": str(getattr(booking, "currency", "") or "").upper() or None,
-        "image_url": getattr(property_row, "cover_image_url", None) if property_row else None,
         "detail_endpoint": (
             "/api/mobile/v1/accommodation/bookings/" + quote(reference, safe="")
         ),
@@ -511,10 +520,7 @@ def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(RideRequest.status != "converted")
         .filter(RideRequest.created_at.is_not(None))
-        .filter(exists().where(
-            SearchCycle.ride_request_id == RideRequest.id,
-            SearchCycle.is_deleted.is_(False),
-        ))
+        .filter(_has_active_search_cycle(RideRequest, SearchCycle))
     )
 
     def scan_requests():
@@ -550,6 +556,7 @@ def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=
                 .filter(
                     SearchCycle.ride_request_id.in_([row.id for row in request_rows]),
                     SearchCycle.is_deleted.is_(False),
+                    SearchCycle.status.in_(("searching", "converting")),
                 )
                 .order_by(
                     SearchCycle.ride_request_id.asc(),
@@ -707,7 +714,9 @@ def _collect_next_up_rows(user):
         RideRequest.query
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(RideRequest.status.in_(("searching", "converting")))
+        .filter(_has_active_search_cycle(RideRequest, SearchCycle))
         .order_by(RideRequest.created_at.desc())
+        .limit(50)
         .all()
     )
     if request_rows:
@@ -716,6 +725,7 @@ def _collect_next_up_rows(user):
             .filter(
                 SearchCycle.ride_request_id.in_([row.id for row in request_rows]),
                 SearchCycle.is_deleted.is_(False),
+                SearchCycle.status.in_(("searching", "converting")),
             )
             .order_by(
                 SearchCycle.ride_request_id.asc(),
@@ -738,18 +748,36 @@ def _collect_next_up_rows(user):
                 "item": item,
             })
 
+    now = datetime.now(timezone.utc)
+    confirmed_booking_status = Booking.status.in_(("confirmed", "assigned"))
     booking_rows = (
         Booking.query
         .filter_by(user_id=int(user.id), is_deleted=False)
-        .filter(Booking.status.in_((
-            "driver_en_route", "in_progress", "confirmed", "assigned",
-        )))
-        .order_by(Booking.created_at.desc())
+        .filter(or_(
+            Booking.status.in_(("driver_en_route", "in_progress")),
+            and_(
+                confirmed_booking_status,
+                Booking.pickup_mode == "scheduled",
+                Booking.pickup_time >= now,
+            ),
+            and_(
+                confirmed_booking_status,
+                Booking.pickup_mode == "instant",
+                Booking.pickup_time >= now - timedelta(minutes=2),
+            ),
+            and_(
+                confirmed_booking_status,
+                Booking.pickup_mode.is_(None),
+                Booking.pickup_time >= now,
+            ),
+        ))
+        .order_by(Booking.pickup_time.asc().nullslast(), Booking.created_at.desc())
         .options(
             joinedload(Booking.driver),
             joinedload(Booking.vehicle),
             joinedload(Booking.rating),
         )
+        .limit(50)
         .all()
     )
     for booking in booking_rows:
@@ -760,6 +788,7 @@ def _collect_next_up_rows(user):
             "item": _transport_booking_item(booking),
         })
 
+    relevant_local_date_floor = datetime.now(timezone.utc).date() - timedelta(days=1)
     accommodation_rows = (
         AccommodationBooking.query
         .filter(or_(
@@ -771,8 +800,15 @@ def _collect_next_up_rows(user):
         .filter(
             AccommodationBooking.is_deleted.is_(False),
             AccommodationBooking.status.in_(("confirmed", "checked_in")),
+            or_(
+                AccommodationBooking.status == "checked_in",
+                AccommodationBooking.is_checked_in.is_(True),
+                AccommodationBooking.check_out >= relevant_local_date_floor,
+            ),
         )
         .options(joinedload(AccommodationBooking.accommodation_property))
+        .order_by(AccommodationBooking.check_in.asc(), AccommodationBooking.created_at.desc())
+        .limit(50)
         .all()
     )
     for booking in accommodation_rows:
@@ -783,8 +819,13 @@ def _collect_next_up_rows(user):
             "item": _accommodation_item(booking),
         })
 
+    from app.events.models import Event
+    from app.events.constants import EventStatus
+
+    event_date_floor = datetime.now(timezone.utc).date() - timedelta(days=1)
     event_rows = (
         EventRegistration.query
+        .join(EventRegistration.event)
         .filter(or_(
             EventRegistration.user_id == int(user.id),
             EventRegistration.booked_by_user_id == int(user.id),
@@ -794,8 +835,17 @@ def _collect_next_up_rows(user):
             EventRegistration.is_deleted.is_(False),
             EventRegistration.status == "confirmed",
             EventRegistration.payment_status.in_(("free", "paid")),
+            Event.is_deleted.is_(False),
+            Event.status == EventStatus.PUBLISHED.value,
+            Event.start_date.is_not(None),
+            or_(
+                Event.end_date >= event_date_floor,
+                and_(Event.end_date.is_(None), Event.start_date >= event_date_floor),
+            ),
         )
         .options(joinedload(EventRegistration.event))
+        .order_by(Event.start_date.asc(), EventRegistration.created_at.desc())
+        .limit(50)
         .all()
     )
     for registration in event_rows:
@@ -891,8 +941,12 @@ def _next_up_candidate_sort(row):
     normalized_schedule = _normal_datetime(schedule_at)
     return (
         phase_rank,
-        normalized_schedule.timestamp() if normalized_schedule else float("inf"),
-        _normal_datetime(row["created_at"]).timestamp(),
+        0.0 if phase_rank == 0 else (
+            normalized_schedule.timestamp() if normalized_schedule else float("inf")
+        ),
+        -_normal_datetime(row["created_at"]).timestamp(),
+        -_SOURCE_RANK[row["source"]],
+        str(row["ref"]),
     )
 
 
@@ -911,7 +965,17 @@ def _eligible_for_next_up(row):
                 pickup_at = _normal_datetime(datetime.fromisoformat(str(schedule)))
             except (TypeError, ValueError):
                 pickup_at = None
-            return bool(pickup_at and pickup_at >= datetime.now(timezone.utc))
+            if pickup_at is None:
+                return False
+            now = datetime.now(timezone.utc)
+            pickup_mode = str(item.get("pickup_mode") or "").strip().lower()
+            if pickup_mode == "instant":
+                # The Transport live-booking contract allows a small
+                # two-minute pickup-time freshness window for instant rides.
+                return pickup_at >= now - timedelta(minutes=2)
+            # Scheduled rides require their authoritative pickup time to
+            # remain in the future. Legacy rows without a mode fail safely.
+            return pickup_at >= now
         return status in {
             "searching", "converting", "driver_en_route", "in_progress",
         }
