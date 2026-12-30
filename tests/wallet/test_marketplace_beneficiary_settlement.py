@@ -70,7 +70,7 @@ def test_manual_marketplace_release_requires_wallet_admin_permission(
 
         with pytest.raises(
             MarketplaceSettlementError,
-            match="Wallet Wallet Admin authorization is required",
+            match="Wallet Admin authorization is required",
         ):
             MarketplaceSettlementService.release_manual_settlement(
                 line_id=uuid.uuid4(),
