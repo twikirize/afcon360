@@ -46,6 +46,7 @@ ROLE_SUPPORT = "support"                   # NEW: customer support
 ROLE_EVENT_ADMIN = "event_admin"           # NEW: platform event administration
 ROLE_TRANSPORT_ADMIN = "transport_admin"     # NEW: transport management
 ROLE_WALLET_ADMIN = "wallet_admin"         # NEW: wallet management
+ROLE_WALLET_FINANCE = "wallet_finance"     # Wallet marketplace payout release
 ROLE_ACCOMMODATION_ADMIN = "accommodation_admin"  # NEW: accommodation management
 ROLE_TOURISM_ADMIN = "tourism_admin"       # NEW: tourism management
 ROLE_USER = "user"
@@ -68,6 +69,7 @@ ALL_GLOBAL_ROLES_LIST = [
     ROLE_EVENT_ADMIN,
     ROLE_TRANSPORT_ADMIN,
     ROLE_WALLET_ADMIN,
+    ROLE_WALLET_FINANCE,
     ROLE_ACCOMMODATION_ADMIN,
     ROLE_TOURISM_ADMIN,
     ROLE_USER,
@@ -93,6 +95,7 @@ ROLE_PERMISSIONS = {
     ],
     ROLE_TRANSPORT_ADMIN: ["transport.manage", "transport.analytics"],
     ROLE_WALLET_ADMIN: ["wallet.manage", "transactions.view", "wallet.approve"],
+    ROLE_WALLET_FINANCE: ["wallet.marketplace_settlements.release"],
     ROLE_ACCOMMODATION_ADMIN: ["accommodation.manage", "accommodation.approve"],
     ROLE_TOURISM_ADMIN: ["tourism.manage", "content.manage"],
     ROLE_USER: [],
