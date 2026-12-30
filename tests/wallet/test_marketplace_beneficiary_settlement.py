@@ -918,6 +918,14 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         assert confirmed["wallet_transaction_id"] is None
         assert confirmed["already_processed"] is False
 
+        # Verify that the confirmation metadata survived a fresh ORM load;
+        # the replay below must be backed by persisted owner confirmation.
+        db.session.expire(line)
+        db.session.refresh(line)
+        persisted_handover = line.metadata_json["cash_handover"]
+        assert persisted_handover["state"] == "owner_confirmed"
+        assert int(persisted_handover["confirmed_by_user_id"]) == owner.id
+
         replay_confirmation = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
             owner_user_id=owner.id,
