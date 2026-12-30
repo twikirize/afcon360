@@ -1034,47 +1034,216 @@ def mobile_payment_method_options():
 @mobile_api_bp.get("/activity")
 @_bearer_required("user")
 def mobile_user_activity():
-    """Return one chronological rider feed for request-first and Booking-first trips."""
-    from app.transport.models import Booking, RideRequest, SearchCycle
+    """Return a deterministic, cursor-paginated rider feed across both ride lifecycles."""
+    from sqlalchemy import and_, exists, or_
+    from sqlalchemy.orm import joinedload
+    from itsdangerous import BadSignature, URLSafeTimedSerializer
+
+    from app.transport.models import Booking, DriverProfile, RideRequest, SearchCycle
     from app.transport.services.ride_request_service import serialize_request
     from app.transport.services.booking_service import rider_trip_row
 
     user = g._afcon360_mobile_auth_context["user"]
-    items = []
 
-    # Request-first rides (instant Quick Ride) keep their durable request id and
-    # search-cycle state until the driver accepts and a Booking is formed.
-    rows = (
+    try:
+        limit = int(request.args.get("limit", 30))
+    except (TypeError, ValueError):
+        return _error("pagination_invalid", "Use a positive limit between 1 and 50.", 400)
+    if limit < 1 or limit > 50:
+        return _error("pagination_invalid", "Use a positive limit between 1 and 50.", 400)
+
+    cursor_token = str(request.args.get("cursor") or "").strip()
+    if len(cursor_token) > 4096:
+        return _error("pagination_cursor_invalid", "The activity cursor is invalid or expired.", 400)
+
+    secret_key = current_app.secret_key
+    if not secret_key:
+        logger.error("Mobile activity cursor signing is unavailable: application secret is missing")
+        return _error("activity_unavailable", "Activity is temporarily unavailable.", 503)
+
+    cursor_serializer = URLSafeTimedSerializer(
+        secret_key,
+        salt="pamoja-mobile-activity-cursor-v1",
+    )
+    owner_binding = hashlib.sha256(
+        ("pamoja-mobile-activity-owner:" + str(user.id)).encode("utf-8")
+    ).hexdigest()
+    cursor = None
+    if cursor_token:
+        try:
+            payload = cursor_serializer.loads(cursor_token, max_age=60 * 60 * 24 * 7)
+            if (
+                not isinstance(payload, dict)
+                or payload.get("v") != 1
+                or payload.get("owner") != owner_binding
+                or payload.get("source") not in {"request", "booking"}
+                or not isinstance(payload.get("ref"), str)
+                or not payload.get("ref")
+                or len(payload["ref"]) > 128
+                or not isinstance(payload.get("created_at"), str)
+            ):
+                raise BadSignature("Invalid activity cursor payload")
+            cursor_at = datetime.fromisoformat(payload["created_at"])
+            if cursor_at.tzinfo is None or cursor_at.utcoffset() is None:
+                raise BadSignature("Activity cursor timestamp must include a timezone")
+            cursor = {
+                "created_at": cursor_at.astimezone(timezone.utc),
+                "source": payload["source"],
+                "ref": payload["ref"],
+            }
+        except (BadSignature, TypeError, ValueError, OverflowError):
+            return _error(
+                "pagination_cursor_invalid",
+                "The activity cursor is invalid, expired, or belongs to another account.",
+                400,
+            )
+
+    # The feed's stable global order is:
+    #   created_at DESC, source rank DESC (booking after request), public ref DESC.
+    # Use PostgreSQL's C collation for the reference tie-breaker so database
+    # keyset predicates and Python's ASCII/Unicode code-point comparison agree.
+    source_rank = {"request": 1, "booking": 0}
+    cursor_rank = source_rank[cursor["source"]] if cursor else None
+
+    def _after_cursor(query, created_at_column, reference_column, source):
+        if cursor is None:
+            return query
+        rank = source_rank[source]
+        if rank < cursor_rank:
+            return query.filter(created_at_column <= cursor["created_at"])
+        if rank > cursor_rank:
+            return query.filter(created_at_column < cursor["created_at"])
+        return query.filter(
+            or_(
+                created_at_column < cursor["created_at"],
+                and_(
+                    created_at_column == cursor["created_at"],
+                    reference_column.collate("C") < cursor["ref"],
+                ),
+            )
+        )
+
+    # A request is feed-eligible only when it has at least one current,
+    # non-deleted SearchCycle. The latest cycle itself is loaded in one batch
+    # below; no per-request cycle query is performed.
+    request_query = (
         RideRequest.query
         .filter_by(user_id=user.id, is_deleted=False)
-        .order_by(RideRequest.created_at.desc())
-        .limit(30)
+        .filter(
+            exists().where(
+                SearchCycle.ride_request_id == RideRequest.id,
+                SearchCycle.is_deleted.is_(False),
+            )
+        )
+        .filter(RideRequest.created_at.is_not(None))
+    )
+    request_query = _after_cursor(
+        request_query,
+        RideRequest.created_at,
+        RideRequest.public_id,
+        "request",
+    )
+    request_rows = (
+        request_query
+        .order_by(
+            RideRequest.created_at.desc(),
+            RideRequest.public_id.collate("C").desc(),
+        )
+        .limit(limit + 1)
         .all()
     )
-    for ride_request in rows:
-        cycle = (
-            SearchCycle.query
-            .filter_by(ride_request_id=ride_request.id, is_deleted=False)
-            .order_by(SearchCycle.cycle_number.desc())
-            .first()
+
+    booking_query = (
+        Booking.query
+        .filter_by(user_id=user.id, ride_request_id=None, is_deleted=False)
+        .filter(Booking.created_at.is_not(None))
+    )
+    booking_query = _after_cursor(
+        booking_query,
+        Booking.created_at,
+        Booking.booking_reference,
+        "booking",
+    )
+    booking_load_options = (
+        joinedload(Booking.driver).joinedload(DriverProfile.user),
+        joinedload(Booking.vehicle),
+        joinedload(Booking.rating),
+    )
+    booking_rows = (
+        booking_query
+        .options(*booking_load_options)
+        .order_by(
+            Booking.created_at.desc(),
+            Booking.booking_reference.collate("C").desc(),
         )
+        .limit(limit + 1)
+        .all()
+    )
+
+    # Bulk-load latest cycles and linked converted Bookings. Converted Bookings
+    # are always owner-scoped and are attached to the RideRequest feed identity;
+    # they are not separately emitted as booking-first rows.
+    cycles_by_request = {}
+    if request_rows:
+        request_ids = [row.id for row in request_rows]
+        cycle_rows = (
+            SearchCycle.query
+            .filter(
+                SearchCycle.ride_request_id.in_(request_ids),
+                SearchCycle.is_deleted.is_(False),
+            )
+            .order_by(
+                SearchCycle.ride_request_id.asc(),
+                SearchCycle.cycle_number.desc(),
+            )
+            .all()
+        )
+        for cycle in cycle_rows:
+            cycles_by_request.setdefault(cycle.ride_request_id, cycle)
+
+    converted_request_ids = [
+        row.id for row in request_rows if row.status == "converted"
+    ]
+    converted_bookings_by_request = {}
+    if converted_request_ids:
+        converted_bookings = (
+            Booking.query
+            .filter_by(user_id=user.id, is_deleted=False)
+            .filter(Booking.ride_request_id.in_(converted_request_ids))
+            .options(*booking_load_options)
+            .order_by(
+                Booking.created_at.desc(),
+                Booking.booking_reference.collate("C").desc(),
+            )
+            .all()
+        )
+        for booking in converted_bookings:
+            converted_bookings_by_request.setdefault(booking.ride_request_id, booking)
+
+    # Each record carries a private in-memory sort/cursor key. No database PK,
+    # source key, or internal relationship identifier is added to the response.
+    feed_rows = []
+
+    for ride_request in request_rows:
+        cycle = cycles_by_request.get(ride_request.id)
         if cycle is None:
+            # A concurrent deletion between the EXISTS and batch query must
+            # not expose a request without its lifecycle record.
             continue
+
         item = serialize_request(ride_request, cycle)
-        item["booking_reference"] = ride_request.public_id
+        request_reference = str(ride_request.public_id)
+        item["booking_reference"] = request_reference
         item["kind"] = "request"
         item["converted"] = ride_request.status == "converted"
         item["terminal_reason"] = cycle.terminal_reason
+
         if item["converted"]:
-            booking = Booking.query.filter_by(
-                ride_request_id=ride_request.id,
-                is_deleted=False,
-            ).first()
+            booking = converted_bookings_by_request.get(ride_request.id)
             if booking is not None:
-                # Once converted the trip IS the Booking — the same record the
-                # web ride page serves for that reference. Route the app to the
-                # booking detail (kind="booking") instead of the request
-                # tracker, and label the row with the My Trips fields.
+                # Once converted the trip IS the Booking. Keep the activity
+                # identity on the original public RideRequest ref, but route
+                # click-through to the canonical Booking reference.
                 row = rider_trip_row(booking)
                 row_reference = str(row.get("booking_reference") or "").strip()
                 if row_reference:
@@ -1090,7 +1259,6 @@ def mobile_user_activity():
                     getattr(booking.service_type, "value", booking.service_type) or ""
                 )
                 if row["final_price"] is not None:
-                    # A priced booking supersedes the pre-match fare estimate.
                     item["fare_estimate"] = {
                         "amount": row["final_price"],
                         "currency": row["currency"],
@@ -1098,7 +1266,10 @@ def mobile_user_activity():
                 driver = booking.driver
                 driver_user = getattr(driver, "user", None) if driver else None
                 item["driver"] = ({
-                    "display_name": getattr(driver_user, "display_name", None) or driver.driver_code,
+                    "display_name": (
+                        getattr(driver_user, "display_name", None)
+                        or getattr(driver, "driver_code", None)
+                    ),
                     "rating": float(driver.average_rating or 0),
                 } if driver else None)
                 vehicle = booking.vehicle
@@ -1116,23 +1287,19 @@ def mobile_user_activity():
                 if isinstance(row.get("cash_receipt"), dict):
                     item["cash_receipt"] = row["cash_receipt"]
                 item["rated"] = getattr(booking, "rating", None) is not None
-        items.append(item)
 
-    # Booking-first rides (scheduled pickups and non-on-demand services such
-    # as Airport Transfer) have no RideRequest row. Exclude converted
-    # request-first bookings above so the rider sees each trip exactly once.
-    booking_rows = (
-        Booking.query
-        .filter_by(user_id=user.id, is_deleted=False)
-        .filter(Booking.ride_request_id.is_(None))
-        .order_by(Booking.created_at.desc())
-        .limit(30)
-        .all()
-    )
+        feed_rows.append({
+            "item": item,
+            "created_at": ride_request.created_at,
+            "source": "request",
+            "ref": request_reference,
+        })
+
     for booking in booking_rows:
         reference = str(getattr(booking, "booking_reference", "") or "").strip()
         if not reference:
             continue
+
         status = str(getattr(booking.status, "value", booking.status))
         amount = (
             getattr(booking, "final_price", None)
@@ -1149,41 +1316,79 @@ def mobile_user_activity():
             or (metadata.get("booking_mode") if isinstance(metadata, dict) else None)
         )
         row = rider_trip_row(booking)
-        feed_item = {
-            # Preserve the existing Activity screen identifier contract while
-            # keeping the type explicit for status-screen resource routing.
-            "request_id": reference,
-            "booking_reference": reference,
-            "kind": "booking",
-            "status": status,
-            "booking_status": status,
-            "converted": bool(getattr(booking, "assigned_driver_id", None)),
-            "created_at": (
-                booking.created_at.isoformat()
-                if getattr(booking, "created_at", None) else None
-            ),
-            "booking_mode": str(getattr(booking_mode, "value", booking_mode) or ""),
-            "service_type": str(
-                getattr(booking.service_type, "value", booking.service_type) or ""
-            ),
-            # My Trips row parity: route and pickup time alongside the reference.
-            "pickup_location": row["pickup_location"],
-            "dropoff_location": row["dropoff_location"],
-            "pickup_time": row["pickup_time"],
-            "fare_estimate": {
-                "amount": float(amount) if amount is not None else None,
-                "currency": str(currency) if currency is not None else None,
+        feed_rows.append({
+            "item": {
+                # Preserve the existing Activity screen identifier contract.
+                "request_id": reference,
+                "booking_reference": reference,
+                "kind": "booking",
+                "status": status,
+                "booking_status": status,
+                "converted": bool(getattr(booking, "assigned_driver_id", None)),
+                "created_at": booking.created_at.isoformat(),
+                "booking_mode": str(getattr(booking_mode, "value", booking_mode) or ""),
+                "service_type": str(
+                    getattr(booking.service_type, "value", booking.service_type) or ""
+                ),
+                "pickup_location": row["pickup_location"],
+                "dropoff_location": row["dropoff_location"],
+                "pickup_time": row["pickup_time"],
+                "fare_estimate": {
+                    "amount": float(amount) if amount is not None else None,
+                    "currency": str(currency) if currency is not None else None,
+                },
+                "rated": getattr(booking, "rating", None) is not None,
+                **(
+                    {"cash_receipt": row["cash_receipt"]}
+                    if isinstance(row.get("cash_receipt"), dict)
+                    else {}
+                ),
             },
-            "rated": getattr(booking, "rating", None) is not None,
-        }
-        if isinstance(row.get("cash_receipt"), dict):
-            feed_item["cash_receipt"] = row["cash_receipt"]
-        items.append(feed_item)
+            "created_at": booking.created_at,
+            "source": "booking",
+            "ref": reference,
+        })
 
-    # Each source is queried newest-first; merge and sort on the server so
-    # Activity presents a single consistent rider timeline.
-    items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
-    return jsonify({"success": True, "data": {"items": items[:30]}}), 200
+    def _sort_timestamp(value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            # The mapped timestamp columns are timezone-aware. Treat any
+            # legacy naive value as UTC rather than mixing naive/aware sorts.
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+    feed_rows.sort(
+        key=lambda row: (
+            _sort_timestamp(row["created_at"]),
+            source_rank[row["source"]],
+            row["ref"],
+        ),
+        reverse=True,
+    )
+
+    has_more = len(feed_rows) > limit
+    page_rows = feed_rows[:limit]
+    response_data = {
+        "items": [row["item"] for row in page_rows],
+        "pagination": {
+            "limit": limit,
+            "has_more": has_more,
+            "next_cursor": None,
+        },
+    }
+    if has_more and page_rows:
+        last_row = page_rows[-1]
+        response_data["pagination"]["next_cursor"] = cursor_serializer.dumps({
+            "v": 1,
+            "owner": owner_binding,
+            "created_at": _sort_timestamp(last_row["created_at"]).isoformat(),
+            "source": last_row["source"],
+            "ref": last_row["ref"],
+        })
+
+    response = jsonify({"success": True, "data": response_data})
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
 
 
 @mobile_api_bp.post("/transport/bookings")
@@ -2928,7 +3133,7 @@ def mobile_driver_trips():
         else:
             schedule = None
 
-        trip_item = {
+        items.append({
             "booking_reference": row.get("booking_reference"),
             "status": str(status_value) if status_value is not None else "unknown",
             "booking_mode": row.get("booking_mode"),
@@ -2949,10 +3154,7 @@ def mobile_driver_trips():
             "can_mark_no_show": bool(row.get("can_mark_no_show", False)),
             "created_at": _iso(row.get("created_at")),
             "completed_at": _iso(row.get("completed_at")),
-        }
-        if isinstance(row.get("cash_receipt"), dict):
-            trip_item["cash_receipt"] = row["cash_receipt"]
-        items.append(trip_item)
+        })
 
     return jsonify({
         "success": True,
@@ -3892,7 +4094,7 @@ def mobile_wallet_transactions():
             "status": str(getattr(row.status, "value", row.status)),
             "created_at": row.created_at.isoformat() if row.created_at else None,
         })
-    return jsonify({
+    response = jsonify({
         "success": True,
         "data": {
             "items": items,
@@ -3901,7 +4103,81 @@ def mobile_wallet_transactions():
             "offset": offset,
             "has_more": offset + limit < total,
         },
-    }), 200
+    })
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
+
+
+@mobile_api_bp.get("/wallet/transactions/<string:transaction_ref>")
+@limiter.limit("30 per minute", key_func=get_remote_address)
+@_bearer_required("user")
+def mobile_wallet_transaction_receipt(transaction_ref):
+    """Return a minimal Wallet-owned receipt for a transaction participant.
+
+    The UUID is the same public transaction reference already returned by the
+    mobile transaction-history endpoint. Access is limited to the authenticated
+    sender or recipient; raw metadata, ledger rows and provider payloads are
+    never exposed.
+    """
+    from uuid import UUID
+    from sqlalchemy import or_
+    from app.wallet.models.transaction import TransactionModel
+
+    user = _native_wallet_user()
+    try:
+        transaction_id = UUID(str(transaction_ref))
+    except (TypeError, ValueError, AttributeError):
+        return _error("transaction_not_found", "This transaction was not found.", 404)
+
+    transaction = TransactionModel.query.filter(
+        TransactionModel.id == transaction_id,
+        or_(
+            TransactionModel.user_id == int(user.id),
+            TransactionModel.recipient_user_id == int(user.id),
+        ),
+    ).first()
+    if transaction is None:
+        return _error("transaction_not_found", "This transaction was not found.", 404)
+
+    raw_status = getattr(transaction.status, "value", transaction.status)
+    raw_type = getattr(transaction.tx_type, "value", transaction.tx_type)
+    metadata = transaction.tx_metadata if isinstance(transaction.tx_metadata, dict) else {}
+    description = metadata.get("description")
+    if not isinstance(description, str):
+        description = metadata.get("service_label")
+    if not isinstance(description, str):
+        description = None
+    else:
+        description = description.strip()[:200] or None
+
+    receipt = {
+        "reference": str(transaction.id),
+        "type": str(raw_type),
+        "direction": (
+            "received"
+            if transaction.recipient_user_id == int(user.id)
+            and transaction.user_id != int(user.id)
+            else "sent"
+        ),
+        "description": description,
+        "amount": str(transaction.amount),
+        "currency": str(transaction.currency).upper(),
+        "status": str(raw_status),
+        "payment_method": str(transaction.payment_method) if transaction.payment_method else None,
+        "payment_provider": str(transaction.payment_provider) if transaction.payment_provider else None,
+        "fee": (
+            {"amount": str(transaction.fee_amount), "currency": str(transaction.fee_currency or transaction.currency).upper()}
+            if transaction.fee_amount is not None else None
+        ),
+        "created_at": transaction.created_at.isoformat() if transaction.created_at else None,
+        "completed_at": transaction.completed_at.isoformat() if transaction.completed_at else None,
+        "failed_at": transaction.failed_at.isoformat() if transaction.failed_at else None,
+    }
+    response = jsonify({"success": True, "data": receipt})
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    response.headers["Vary"] = "Authorization"
+    return response, 200
 
 
 @mobile_api_bp.get("/wallet/pin")
@@ -4020,52 +4296,6 @@ def mobile_wallet_marketplace_invoice(invoice_id):
         db.session.rollback()
         logger.exception("Native marketplace invoice lookup failed for user %s", user.public_id)
         return _error("marketplace_invoice_unavailable", "Wallet could not retrieve this invoice.", 503)
-
-
-@mobile_api_bp.get("/wallet/marketplace/invoices/<string:invoice_id>/methods")
-@_bearer_required("user")
-def mobile_wallet_marketplace_invoice_methods(invoice_id):
-    """Wallet returns the only payment methods it can currently collect."""
-    from app.wallet.services.marketplace_invoice_service import (
-        MarketplaceInvoiceError,
-        MarketplaceInvoiceService,
-    )
-
-    user = _native_wallet_user()
-    try:
-        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
-        requested_amount = request.args.get("amount")
-        amount_due = MarketplaceInvoiceService._validated_collection_amount(
-            invoice, requested_amount
-        )
-        methods = MarketplaceInvoiceService.list_available_methods(
-            payer_user_id=user.id,
-            currency=invoice.currency,
-            amount=amount_due,
-            settlement_timing=invoice.settlement_timing,
-            service_country_code=invoice.service_country_code,
-            payer_country_code=invoice.payer_country_code,
-            service_code=invoice.service_code,
-        )
-        return jsonify({
-            "success": True,
-            "data": {
-                "invoice_id": str(invoice.id),
-                "currency": invoice.currency,
-                "amount_due": str(amount_due),
-                "outstanding_amount": str(invoice.outstanding_amount),
-                "methods": methods,
-            },
-        }), 200
-    except MarketplaceInvoiceError as exc:
-        status_code = 404 if exc.code == "invoice_not_found" else 409
-        return _error(exc.code, exc.message, status_code)
-    except Exception:
-        db.session.rollback()
-        logger.exception("Native marketplace payment-method lookup failed for user %s", user.public_id)
-        return _error("marketplace_methods_unavailable", "Wallet could not retrieve available payment methods.", 503)
-
-
 
 
 @mobile_api_bp.get(
@@ -4245,6 +4475,50 @@ def mobile_wallet_marketplace_invoice_authorize_fare(invoice_id):
             "Wallet could not record the fare authorization. No payment was collected.",
             503,
         )
+
+
+@mobile_api_bp.get("/wallet/marketplace/invoices/<string:invoice_id>/methods")
+@_bearer_required("user")
+def mobile_wallet_marketplace_invoice_methods(invoice_id):
+    """Wallet returns the only payment methods it can currently collect."""
+    from app.wallet.services.marketplace_invoice_service import (
+        MarketplaceInvoiceError,
+        MarketplaceInvoiceService,
+    )
+
+    user = _native_wallet_user()
+    try:
+        invoice = _native_marketplace_invoice_for_payer(invoice_id, user.id)
+        requested_amount = request.args.get("amount")
+        amount_due = MarketplaceInvoiceService._validated_collection_amount(
+            invoice, requested_amount
+        )
+        methods = MarketplaceInvoiceService.list_available_methods(
+            payer_user_id=user.id,
+            currency=invoice.currency,
+            amount=amount_due,
+            settlement_timing=invoice.settlement_timing,
+            service_country_code=invoice.service_country_code,
+            payer_country_code=invoice.payer_country_code,
+            service_code=invoice.service_code,
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "invoice_id": str(invoice.id),
+                "currency": invoice.currency,
+                "amount_due": str(amount_due),
+                "outstanding_amount": str(invoice.outstanding_amount),
+                "methods": methods,
+            },
+        }), 200
+    except MarketplaceInvoiceError as exc:
+        status_code = 404 if exc.code == "invoice_not_found" else 409
+        return _error(exc.code, exc.message, status_code)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Native marketplace payment-method lookup failed for user %s", user.public_id)
+        return _error("marketplace_methods_unavailable", "Wallet could not retrieve available payment methods.", 503)
 
 
 @mobile_api_bp.post("/wallet/marketplace/invoices/<string:invoice_id>/pay")

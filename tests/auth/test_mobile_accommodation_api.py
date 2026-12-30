@@ -126,7 +126,7 @@ def test_native_accommodation_booking_history_is_scoped_to_bearer_user(client, m
     def fake_list(owner, **kwargs):
         captured["owner"] = owner
         captured.update(kwargs)
-        return {"items": [{"booking_reference": "ACCOM-804"}], "limit": 5, "offset": 10}
+        return {"items": [{"booking_reference": "ACCOM-804"}], "limit": 5, "offset": 10, "total": 16, "has_more": True}
 
     monkeypatch.setattr(NativeAccommodationService, "list_bookings", fake_list)
     response = client.get(
@@ -139,6 +139,8 @@ def test_native_accommodation_booking_history_is_scoped_to_bearer_user(client, m
     assert captured["owner"] is user
     assert captured["limit"] == 5
     assert captured["offset"] == 10
+    assert response.get_json()["data"]["total"] == 16
+    assert response.get_json()["data"]["has_more"] is True
 
 
 def test_native_accommodation_cancel_requires_idempotency_key(client, monkeypatch):
@@ -362,3 +364,46 @@ def test_native_accommodation_checkin_uses_existing_state_machine_adapter(client
     assert captured["owner"] is user
     assert captured["reference"] == "ACC-810"
     assert captured["action"] == "check_in"
+
+
+
+def test_native_accommodation_booking_history_service_returns_participant_scoped_total(
+    monkeypatch,
+):
+    from app.accommodation.models.booking import AccommodationBooking
+    from app.accommodation.services.booking_service import BookingService
+    from app.accommodation.services.native_booking_service import NativeAccommodationService
+
+    user = SimpleNamespace(id=919)
+    rows = [SimpleNamespace(booking_reference="ACCOM-919-A")]
+
+    class CountQuery:
+        def __init__(self):
+            self.criteria = []
+
+        def filter(self, *criteria):
+            self.criteria.extend(criteria)
+            return self
+
+        def count(self):
+            return 9
+
+    query = CountQuery()
+    monkeypatch.setattr(AccommodationBooking, "query", query)
+    monkeypatch.setattr(BookingService, "get_user_bookings", staticmethod(
+        lambda user_id, limit, offset: rows
+    ))
+    monkeypatch.setattr(
+        NativeAccommodationService,
+        "_serialize_booking",
+        staticmethod(lambda row: {"booking_reference": row.booking_reference}),
+    )
+
+    result = NativeAccommodationService.list_bookings(user, limit=2, offset=4)
+
+    assert result["total"] == 9
+    assert result["limit"] == 2
+    assert result["offset"] == 4
+    assert result["has_more"] is False
+    assert result["items"] == [{"booking_reference": "ACCOM-919-A"}]
+    assert len(query.criteria) == 2
