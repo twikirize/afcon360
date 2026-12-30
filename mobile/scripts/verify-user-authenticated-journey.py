@@ -123,7 +123,7 @@ def run_adb(
     return output
 
 
-def dump_tree(retries: int = 4) -> ET.Element:
+def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
     """Read a fresh UI hierarchy, retrying transient Android UIAutomator bridge failures.
 
     Older emulator images can briefly return "null root node" even while the
@@ -134,14 +134,14 @@ def dump_tree(retries: int = 4) -> ET.Element:
     last_error = "Android did not return a UI hierarchy."
     for attempt in range(1, retries + 1):
         run_adb("shell", "rm", "-f", UI_XML, check=False)
-        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=15)
+        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=command_timeout)
         if "dumped to:" not in result.lower():
             last_error = (
                 "Android did not create a fresh UI hierarchy: "
                 + result[-1000:]
             )
         else:
-            raw = run_adb("shell", "cat", UI_XML, check=False, timeout=15)
+            raw = run_adb("shell", "cat", UI_XML, check=False, timeout=command_timeout)
             start = raw.find("<?xml")
             if start < 0:
                 last_error = (
@@ -1132,37 +1132,78 @@ def tap_text_scrolling(
     ) from last_error
 
 
-def open_workspace_navigation(timeout: int = 15) -> str:
-    """Open the drawer using a verified trigger, retrying a missed Android tap.
+def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | None]:
+    """Poll fresh Android hierarchies for the real drawer-open state.
 
-    API 26 evidence showed the enabled trigger remained visible after a tap but
-    the drawer did not enter its open state. API 27 accepted the same target.
-    Re-measure the live hierarchy before a bounded retry rather than assuming a
-    tap succeeded. The drawer's Close navigation control remains mandatory: no
-    retry, tap, or visible trigger is treated as proof that the drawer opened.
+    A single transient UIAutomator bridge failure must not consume the entire
+    retry window. Use one bounded snapshot attempt per poll and retain the last
+    valid hierarchy so the caller can decide whether another tap is safe.
     """
     deadline = time.monotonic() + timeout
-    current = visible_text()
+    last_root: ET.Element | None = None
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        command_timeout = min(4, max(1, int(remaining)))
+        try:
+            root = dump_tree(retries=1, command_timeout=command_timeout)
+        except Exception:
+            # The absence of a fresh tree is never treated as an opened drawer
+            # or as permission to repeat a tap. Continue only within this
+            # bounded observation window.
+            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+            continue
+
+        current = tree_text(root)
+        if "Close navigation" in current:
+            return current, root
+        last_root = root
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.25, remaining))
+
+    return "", last_root
+
+
+def open_workspace_navigation(timeout: int = 25) -> str:
+    """Open the drawer with a verified trigger and a genuinely bounded retry.
+
+    The app root supplies safe-area metrics so this control is laid out below
+    Android's status bar. Each retry is allowed only after a fresh hierarchy
+    proves the drawer is still closed and the enabled trigger remains visible.
+    The drawer's Close navigation control remains the sole success condition.
+    """
+    deadline = time.monotonic() + timeout
+    root = dump_tree()
+    current = tree_text(root)
     if "Close navigation" in current:
         return current
 
     if "Open workspace navigation" not in current:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(
+                "Timed out waiting for workspace navigation trigger. "
+                f"Last visible hierarchy:\\n{current[:6000]}"
+            )
         wait_for_text_scrolling_to_top(
             "Open workspace navigation",
-            timeout=timeout,
+            timeout=max(1, int(remaining)),
             label="workspace navigation trigger",
         )
-
-    attempts = 2
-    for attempt in range(1, attempts + 1):
         root = dump_tree()
         current = tree_text(root)
         if "Close navigation" in current:
             return current
 
-        trigger = next(
+    attempts = 2
+    last_root: ET.Element | None = root
+
+    def enabled_trigger(tree: ET.Element | None) -> ET.Element | None:
+        if tree is None:
+            return None
+        return next(
             (
-                node for node in root.iter("node")
+                node for node in tree.iter("node")
                 if node.attrib.get("content-desc", "").strip() == "Open workspace navigation"
                 and node.attrib.get("clickable") == "true"
                 and node.attrib.get("enabled") == "true"
@@ -1170,11 +1211,20 @@ def open_workspace_navigation(timeout: int = 15) -> str:
             ),
             None,
         )
+
+    for attempt in range(1, attempts + 1):
+        current = tree_text(root)
+        if "Close navigation" in current:
+            return current
+
+        trigger = enabled_trigger(root)
         if trigger is None:
             break
 
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        retry_reserve = 8 if attempt < attempts else 0
+        tap_budget = min(4, int(remaining - retry_reserve))
+        if tap_budget < 1:
             break
 
         print(
@@ -1183,48 +1233,42 @@ def open_workspace_navigation(timeout: int = 15) -> str:
             f"bounds={trigger.attrib.get('bounds', '')}",
             flush=True,
         )
-        tap_text("Open workspace navigation", timeout=min(4, max(1, int(remaining))))
+        tap_text("Open workspace navigation", timeout=tap_budget)
 
-        # Check the actual open-state control before considering another tap.
-        # If the first physical input was dropped, the original trigger must
-        # still be present and enabled in a fresh tree before retrying it.
+        # Reserve enough time for the second physical tap and its state check.
+        # Poll using fresh, single-attempt UI snapshots; don't burn the retry
+        # budget on dump_tree's four-attempt recovery loop.
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        observe_budget = min(4, int(remaining - retry_reserve))
+        if observe_budget < 1:
             break
-        try:
-            return wait_for_text(
-                "Close navigation",
-                timeout=min(4, max(1, int(remaining))),
-                label="workspace navigation drawer opened",
-            )
-        except AssertionError:
-            fresh = dump_tree()
-            fresh_text = tree_text(fresh)
-            if "Close navigation" in fresh_text:
-                return fresh_text
-            trigger_still_available = any(
-                node.attrib.get("content-desc", "").strip() == "Open workspace navigation"
-                and node.attrib.get("clickable") == "true"
-                and node.attrib.get("enabled") == "true"
-                and bounds_center(node.attrib.get("bounds", "")) is not None
-                for node in fresh.iter("node")
-            )
-            if not trigger_still_available:
-                break
-            if attempt < attempts:
-                print(
-                    "ANDROID_WORKSPACE_DRAWER_OPEN_RETRY: the drawer is still closed "
-                    "and its enabled trigger remains visible; retrying the real action.",
-                    flush=True,
-                )
-                time.sleep(0.5)
 
-    # Preserve the original fail-closed condition after bounded retries.
-    remaining = max(1, int(deadline - time.monotonic()))
-    return wait_for_text(
-        "Close navigation",
-        timeout=remaining,
-        label="workspace navigation drawer opened",
+        opened_text, observed_root = wait_for_workspace_drawer_state(observe_budget)
+        if opened_text and "Close navigation" in opened_text:
+            return opened_text
+
+        if observed_root is None:
+            break
+        last_root = observed_root
+        root = observed_root
+        trigger_still_available = enabled_trigger(observed_root) is not None
+        if not trigger_still_available:
+            break
+
+        if attempt < attempts:
+            print(
+                "ANDROID_WORKSPACE_DRAWER_OPEN_RETRY: the drawer is still closed "
+                "and its enabled trigger remains visible in a fresh hierarchy; "
+                "retrying the real action.",
+                flush=True,
+            )
+            time.sleep(0.25)
+
+    last_visible = tree_text(last_root) if last_root is not None else current
+    raise AssertionError(
+        "Timed out waiting for workspace navigation drawer opened: "
+        "('Close navigation',). Last visible hierarchy:\\n"
+        + last_visible[:6000]
     )
 
 
