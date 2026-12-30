@@ -1,0 +1,190 @@
+"""Storage-location portability contracts for the unified media service."""
+
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+
+from app.extensions import db
+from app.media.models import Media, MediaStorageLocation
+from app.media.storage import get_storage_backend_for_media
+from app.media.storage.local import LocalStorageBackend
+
+
+class MemoryBackend:
+    """Independent fake object store used to prove per-record location routing."""
+
+    def __init__(self, label):
+        self.label = label
+        self.objects = {}
+
+    def save(self, file_obj, storage_key, content_type):
+        self.objects[storage_key] = file_obj.read()
+        return f"memory://{self.label}/{storage_key}"
+
+    def get_raw(self, storage_key):
+        return BytesIO(self.objects[storage_key])
+
+    def delete(self, storage_key):
+        self.objects.pop(storage_key, None)
+        return True
+
+
+def _location(location_key, backend):
+    return MediaStorageLocation(
+        location_key=location_key,
+        backend=backend,
+        local_root=None,
+        local_url_prefix=None,
+        oci_namespace="test-namespace" if backend == "oci" else None,
+        oci_bucket=f"{location_key}-bucket" if backend == "oci" else None,
+        oci_endpoint="https://object.test" if backend == "oci" else None,
+        oci_region="us-ashburn-1" if backend == "oci" else None,
+        cdn_base_url=None,
+        credentials_profile="default" if backend == "oci" else None,
+        is_legacy=False,
+    )
+
+
+def test_media_read_uses_recorded_location_after_active_backend_switch(
+    app, monkeypatch
+):
+    from app.media.storage import registry
+
+    local = MemoryBackend("local-old")
+    oci = MemoryBackend("oci-old")
+    backends = {"local-old": local, "oci-old": oci}
+
+    with app.app_context():
+        db.session.add_all([
+            _location("local-old", "local"),
+            _location("oci-old", "oci"),
+        ])
+        db.session.commit()
+        monkeypatch.setattr(
+            registry,
+            "build_storage_backend",
+            lambda location: backends[location.location_key],
+        )
+        media = SimpleNamespace(
+            public_id="stable-media-public-id",
+            storage_backend="oci",
+            storage_location_key="oci-old",
+            storage_key="events/entity/raw/original.jpg",
+        )
+
+        app.config["STORAGE_TYPE"] = "local"
+        assert get_storage_backend_for_media(media) is oci
+        oci.save(BytesIO(b"original OCI bytes"), media.storage_key, "image/jpeg")
+
+        # Changing the write destination cannot redirect an existing media row.
+        app.config["STORAGE_TYPE"] = "oci"
+        assert get_storage_backend_for_media(media) is oci
+        assert get_storage_backend_for_media(media).get_raw(
+            media.storage_key
+        ).read() == b"original OCI bytes"
+
+        local_media = SimpleNamespace(
+            public_id="another-stable-media-id",
+            storage_backend="local",
+            storage_location_key="local-old",
+            storage_key="accommodation/entity/raw/property.jpg",
+        )
+        local.save(BytesIO(b"original local bytes"), local_media.storage_key, "image/jpeg")
+        assert get_storage_backend_for_media(local_media) is local
+        assert get_storage_backend_for_media(local_media).get_raw(
+            local_media.storage_key
+        ).read() == b"original local bytes"
+
+
+def test_unknown_storage_location_fails_closed_instead_of_using_active_backend(app):
+    with app.app_context():
+        media = SimpleNamespace(
+            storage_backend="local",
+            storage_location_key="location-that-does-not-exist",
+        )
+        with pytest.raises(LookupError, match="not registered"):
+            get_storage_backend_for_media(media)
+
+
+def test_legacy_media_backend_column_is_used_when_location_key_is_missing(
+    app, tmp_path
+):
+    with app.app_context():
+        legacy_root = tmp_path / "historical-local"
+        app.config.update(
+            STORAGE_TYPE="oci",
+            MEDIA_LOCAL_PATH=str(legacy_root),
+        )
+        media = SimpleNamespace(
+            storage_backend="local",
+            storage_location_key=None,
+        )
+
+        backend = get_storage_backend_for_media(media)
+        assert isinstance(backend, LocalStorageBackend)
+        assert backend._get_base_path() == str(legacy_root.resolve())
+
+
+def test_new_local_location_identity_changes_when_physical_root_changes(
+    app, tmp_path
+):
+    from app.media.storage.registry import get_active_storage_location
+
+    with app.app_context():
+        app.config.update(STORAGE_TYPE="local", MEDIA_STORAGE_LOCATION_ID=None)
+        app.config["MEDIA_LOCAL_PATH"] = str(tmp_path / "root-one")
+        first = get_active_storage_location()
+        first_key = first.location_key
+        db.session.flush()
+
+        app.config["MEDIA_LOCAL_PATH"] = str(tmp_path / "root-two")
+        second = get_active_storage_location()
+        assert second.location_key != first_key
+        assert second.local_root == str((tmp_path / "root-two").resolve())
+        db.session.rollback()
+
+
+def test_gallery_delete_soft_deletes_without_purging_retained_original(
+    app, test_user, monkeypatch
+):
+    from app.media.service import MediaService
+    from app.media.storage import registry
+
+    stored = MemoryBackend("retained")
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        location = _location("retained-local", "local")
+        db.session.add(location)
+        db.session.flush()
+        media = Media(
+            public_id="retained-media-public-id",
+            module="accommodation",
+            entity_id="11111111-1111-4111-8111-111111111111",
+            uploaded_by=owner.id,
+            media_type="photo",
+            storage_key="accommodation/entity/raw/photo.jpg",
+            storage_backend="local",
+            storage_location_key=location.location_key,
+            original_filename="photo.jpg",
+            file_size=8,
+            mime_type="image/jpeg",
+            status="ready",
+            urls={},
+            is_public=True,
+        )
+        db.session.add(media)
+        db.session.commit()
+        stored.save(BytesIO(b"retained"), media.storage_key, media.mime_type)
+        monkeypatch.setattr(
+            registry,
+            "build_storage_backend",
+            lambda resolved: stored,
+        )
+
+        assert MediaService.delete(media.public_id, owner.id) is True
+        db.session.refresh(media)
+        assert media.is_deleted is True
+        assert media.storage_key == "accommodation/entity/raw/photo.jpg"
+        assert media.storage_location_key == location.location_key
+        assert stored.get_raw(media.storage_key).read() == b"retained"

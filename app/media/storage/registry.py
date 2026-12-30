@@ -169,44 +169,55 @@ def get_storage_backend_for_media(media):
     )
 
 
-def backfill_legacy_storage_locations() -> dict:
-    """Attach current known physical locations to rows that lack location keys.
+def backfill_legacy_storage_locations(
+    *,
+    verified_media_backend_types: tuple[str, ...] = (),
+    upload_session_location_key: str | None = None,
+    property_photo_location_key: str | None = None,
+) -> dict:
+    """Backfill only after an operator verifies each historical destination.
 
-    Run once after the additive schema is deployed and before changing any
-    backend configuration. Historical bucket/root changes that predate location
-    recording cannot be inferred; reconstruct them from deployment records.
+    Media rows remember their old backend name, but not its bucket/root. Pass
+    backend types only after loading the matching historical configuration.
+    Old upload sessions and accommodation_photos had no provider identity;
+    pass exact registered location keys after reconstructing their locations.
+    Unmapped rows remain untouched rather than being assigned by guesswork.
     """
     from app.media.models import Media, MediaUploadSession
     from app.accommodation.models.property import PropertyPhoto
 
-    counts = {"media": 0, "sessions": 0, "chunks": 0, "property_photos": 0}
-    backend_types = {
-        row[0]
-        for row in db.session.query(Media.storage_backend).filter(
-            Media.storage_location_key.is_(None),
-            Media.storage_backend.in_(("local", "oci")),
-        ).distinct().all()
+    counts = {
+        "media": 0,
+        "media_unmapped": 0,
+        "sessions": 0,
+        "sessions_unmapped": 0,
+        "chunks": 0,
+        "property_photos": 0,
+        "property_photos_unmapped": 0,
     }
-    locations = {}
-    for backend_type in sorted(backend_types):
-        locations[backend_type] = get_or_create_storage_location(
-            backend_type, legacy=True
-        )
-        rows = db.session.query(Media).filter(
-            Media.storage_backend == backend_type,
-            Media.storage_location_key.is_(None),
-        ).all()
-        for row in rows:
-            row.storage_location_key = locations[backend_type].location_key
-            counts["media"] += 1
+    verified_types = {
+        str(value).strip().lower()
+        for value in verified_media_backend_types
+        if str(value).strip().lower() in _SUPPORTED_BACKENDS
+    }
+    media_rows = db.session.query(Media).filter(
+        Media.storage_location_key.is_(None),
+        Media.storage_backend.in_(("local", "oci")),
+    ).all()
+    for media in media_rows:
+        backend_type = str(media.storage_backend or "").lower()
+        if backend_type not in verified_types:
+            counts["media_unmapped"] += 1
+            continue
+        location = get_or_create_storage_location(backend_type, legacy=True)
+        media.storage_location_key = location.location_key
+        counts["media"] += 1
 
     sessions = db.session.query(MediaUploadSession).filter(
         MediaUploadSession.storage_location_key.is_(None)
     ).all()
-    if sessions:
-        # Sessions expire quickly. Configuration history is required if the
-        # old destination changed between session creation and this backfill.
-        session_location = get_or_create_storage_location(legacy=True)
+    if sessions and upload_session_location_key:
+        session_location = get_storage_location(upload_session_location_key)
         for session in sessions:
             session.storage_location_key = session_location.location_key
             counts["sessions"] += 1
@@ -214,17 +225,19 @@ def backfill_legacy_storage_locations() -> dict:
                 if chunk.storage_location_key is None:
                     chunk.storage_location_key = session_location.location_key
                     counts["chunks"] += 1
+    else:
+        counts["sessions_unmapped"] = len(sessions)
 
-    # Pre-unified accommodation photos never persisted a backend identity.
-    # Map them only after an operator verifies the historical deployment root.
     property_photos = db.session.query(PropertyPhoto).filter(
         PropertyPhoto.storage_location_key.is_(None)
     ).all()
-    if property_photos:
-        property_location = get_or_create_storage_location(legacy=True)
+    if property_photos and property_photo_location_key:
+        photo_location = get_storage_location(property_photo_location_key)
         for photo in property_photos:
-            photo.storage_location_key = property_location.location_key
+            photo.storage_location_key = photo_location.location_key
             counts["property_photos"] += 1
+    else:
+        counts["property_photos_unmapped"] = len(property_photos)
 
     db.session.commit()
     return counts

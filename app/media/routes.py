@@ -91,7 +91,6 @@ def _media_for_local_storage_key(storage_key: str, components: list[str]):
     if len(components) > raw_index + 1 and components[raw_index] == "raw":
         return Media.query.filter_by(
             storage_key=storage_key,
-            is_deleted=False,
         ).first()
 
     # Image/document variants use {module}/{entity_uuid}/{media_uuid}_{variant}.
@@ -105,7 +104,6 @@ def _media_for_local_storage_key(storage_key: str, components: list[str]):
                 return None
             return Media.query.filter_by(
                 public_id=media_public_id,
-                is_deleted=False,
             ).first()
     return None
 
@@ -508,6 +506,8 @@ def serve_local_file(filename: str):
         abort(404)
 
     media_record = _media_for_local_storage_key(storage_key, components)
+    if media_record is not None and getattr(media_record, "is_deleted", False):
+        abort(404)
     private_module = not module_config.get('is_public', True)
     private_record = bool(media_record and not media_record.is_public)
     if private_module or private_record:
@@ -742,6 +742,7 @@ def upload_chunk(upload_id: str):
     digest = sha256(payload).hexdigest()
     if existing:
         existing.storage_key = storage_key
+        existing.storage_location_key = upload_session.storage_location_key
         existing.file_size = len(payload)
         existing.sha256_hash = digest
     else:
@@ -818,6 +819,9 @@ def complete_chunked_upload(upload_id: str):
             'poll_url': f"/api/media/status/{prior_media.public_id}",
             'idempotent_replay': True,
         }), 202
+
+    if not upload_session.storage_location_key:
+        return jsonify({'error': 'Upload storage location is unavailable; restart this upload.'}), 409
 
     now = datetime.now(timezone.utc)
     expires_at = upload_session.expires_at

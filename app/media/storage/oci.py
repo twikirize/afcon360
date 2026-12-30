@@ -21,9 +21,9 @@ class OCIStorageBackend(StorageBackend):
         from flask import current_app
 
         if self.storage_location is not None:
-            value = getattr(self.storage_location, attribute, None)
-            if value is not None:
-                return value
+            # Persisted None (for example, no CDN) is part of the immutable
+            # snapshot; do not inherit a later deployment setting.
+            return getattr(self.storage_location, attribute, None)
         return current_app.config.get(config_key)
 
     def _get_client(self):
