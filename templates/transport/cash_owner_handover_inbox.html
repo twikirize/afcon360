@@ -66,6 +66,9 @@
     <h2 id="pending-handover-title">Awaiting your confirmation</h2>
     <p class="cash-handover-muted">
       These are handovers declared by drivers and addressed to your account.
+      Confirm only when the cash is physically in your possession. Reporting it as not received
+      records your reason and returns the amount to the driver's outstanding receivable; it does
+      not create a Wallet transfer.
     </p>
     {% if pending_handovers %}
       <div class="cash-handover-list">
@@ -77,11 +80,29 @@
                 Handover reference: {{ item.handover_id }}
               </div>
             </div>
-            <div class="cash-handover-action">
+            <div class="cash-handover-action" style="align-items:flex-start;flex-direction:column;">
               <span class="cash-handover-amount">{{ item.currency }} {{ item.amount }}</span>
               <form method="POST" action="{{ url_for('transport.cash_vehicle_owner_handover_confirm_page', invoice_id=item.invoice_id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit">Confirm cash received</button>
+              </form>
+              <form method="POST" action="{{ url_for('transport.cash_vehicle_owner_handover_reject_page', invoice_id=item.invoice_id) }}" style="display:grid;gap:6px;max-width:320px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label class="cash-handover-muted" for="cash-handover-reason-{{ item.handover_id }}">
+                  Reason cash was not received (required)
+                </label>
+                <input
+                  id="cash-handover-reason-{{ item.handover_id }}"
+                  type="text"
+                  name="reason"
+                  maxlength="300"
+                  required
+                  placeholder="Explain what was not received"
+                  style="width:100%;border:1px solid var(--border,#cbd5e1);border-radius:8px;padding:9px;"
+                >
+                <button type="submit" style="background:var(--danger,#b42318);">
+                  Report not received
+                </button>
               </form>
             </div>
           </article>
