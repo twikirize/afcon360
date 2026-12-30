@@ -584,7 +584,10 @@ export function WorkspaceHomeView() {
         ctaLabel: "View details",
         iconName: "bed-outline",
         dateIso: occurredAt ?? null,
-        onOpen: () => router.push("/(workspace)/stays" as never),
+        onOpen: () => router.push({
+          pathname: "/(workspace)/stays",
+          params: { booking_reference: item.booking_reference },
+        } as never),
       };
     });
 
@@ -623,7 +626,10 @@ export function WorkspaceHomeView() {
         ctaLabel: "View details",
         iconName: "ticket-outline",
         dateIso: occurredAt ?? null,
-        onOpen: () => router.push("/(workspace)/events" as never),
+        onOpen: () => router.push({
+          pathname: "/(workspace)/events",
+          params: { registration_reference: item.registration_reference },
+        } as never),
       };
     });
 
@@ -652,7 +658,7 @@ export function WorkspaceHomeView() {
         ctaLabel: "Open wallet",
         iconName: tx.direction === "received" ? "arrow-down-outline" : "wallet-outline",
         dateIso: occurredAt ?? null,
-        onOpen: () => router.push("/(tabs)/wallet" as never),
+        onOpen: () => router.push("/(workspace)/wallet" as never),
       };
     });
 
