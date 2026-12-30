@@ -134,7 +134,25 @@ def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
     last_error = "Android did not return a UI hierarchy."
     for attempt in range(1, retries + 1):
         run_adb("shell", "rm", "-f", UI_XML, check=False)
-        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=command_timeout)
+        try:
+            result = run_adb(
+                "shell", "uiautomator", "dump", UI_XML,
+                check=False, timeout=command_timeout,
+            )
+        except RuntimeError as error:
+            # adb can hit its local command deadline after the emulator has
+            # already written the requested hierarchy. run_adb preserves the
+            # command's partial stdout on timeout; accept this path only when
+            # that output explicitly confirms the fresh file was written.
+            diagnostic = str(error)
+            if "timed out after" not in diagnostic.casefold() or "dumped to:" not in diagnostic.casefold():
+                raise
+            result = diagnostic
+            print(
+                "ANDROID_UI_TREE_DUMP_COMPLETED_AFTER_ADB_TIMEOUT: the fresh "
+                "hierarchy file was reported written; reading that exact file.",
+                flush=True,
+            )
         if "dumped to:" not in result.lower():
             last_error = (
                 "Android did not create a fresh UI hierarchy: "
