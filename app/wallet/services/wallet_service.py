@@ -1118,6 +1118,7 @@ class WalletService:
                     purpose not in {
                         "marketplace_commission",
                         "marketplace_beneficiary_release",
+                        "marketplace_cash_owner_share_release",
                     }
                     or any(not str(details.get(key) or "").strip() for key in required_fields)
                     or str(details.get("service_code") or "").strip().lower()
@@ -1221,6 +1222,35 @@ class WalletService:
                 invoice = MarketplaceInvoice.query.filter_by(
                     id=invoice_id
                 ).with_for_update().first()
+                cash_owner_share_release = (
+                    purpose == "marketplace_cash_owner_share_release"
+                )
+                invoice_status = str(
+                    getattr(invoice.status, "value", invoice.status)
+                ).lower() if invoice is not None else ""
+                settlement_status = str(
+                    getattr(settlement.status, "value", settlement.status)
+                ).lower() if settlement is not None else ""
+                cash_owner_release_valid = (
+                    cash_owner_share_release
+                    and invoice_status == "cash_received"
+                    and str(invoice.payment_method or "").lower() == "cash"
+                    and str(settlement.collection_method or "").lower() == "cash"
+                    and line.status == "pending"
+                    and line_type == "vehicle_owner_earnings"
+                    and settlement_status in {
+                        "cash_commission_due", "cash_owner_share_due", "cash_recorded"
+                    }
+                )
+                normal_release_valid = (
+                    not cash_owner_share_release
+                    and invoice_status == "paid"
+                    and str(invoice.payment_method or "").lower() != "cash"
+                    and str(settlement.collection_method or "").lower() != "cash"
+                    and invoice.transaction_id is not None
+                    and line.status == "pending"
+                    and settlement_status in {"pending", "partially_released"}
+                )
                 if (
                     settlement is None
                     or line is None
@@ -1230,19 +1260,13 @@ class WalletService:
                     or str(settlement.service_code).lower() != service_code
                     or str(invoice.service_code).lower() != service_code
                     or settlement.service_reference != invoice.service_reference
-                    or str(getattr(invoice.status, "value", invoice.status)).lower() != "paid"
-                    or str(invoice.payment_method or "").lower() == "cash"
-                    or str(settlement.collection_method or "").lower() == "cash"
-                    or invoice.transaction_id is None
-                    or line.status != "pending"
+                    or not (cash_owner_release_valid or normal_release_valid)
                     or str(line.line_type).lower() != line_type
                     or str(line.currency).upper() != str(currency).upper()
                     or Decimal(str(line.amount)).quantize(Decimal("0.01"))
                         != Decimal(str(amount)).quantize(Decimal("0.01"))
                     or str(details.get("service_reference") or "")
                         != str(invoice.service_reference)
-                    or str(getattr(settlement.status, "value", settlement.status)).lower()
-                        not in {"pending", "partially_released"}
                 ):
                     raise PermissionError(
                         "Wallet rejected an internal transfer without a matching pending settlement line and paid invoice."
@@ -1256,83 +1280,146 @@ class WalletService:
                         "Wallet rejected an internal settlement from a non-canonical service escrow."
                     )
 
-                canonical_transaction = TransactionModel.query.filter_by(
-                    id=invoice.transaction_id
-                ).first()
-                allocations = MarketplaceAllocation.query.filter_by(
-                    invoice_id=invoice.id
-                ).all()
-                successful_attempts = MarketplacePaymentAttempt.query.filter_by(
-                    invoice_id=invoice.id,
-                    status="succeeded",
-                ).all()
-                attempts_by_id = {str(item.id): item for item in successful_attempts}
-                allocated_total = sum(
-                    (Decimal(str(item.amount)) for item in allocations),
-                    Decimal("0"),
-                ).quantize(Decimal("0.01"))
-                allocations_verified = bool(allocations)
-                for allocation in allocations:
-                    allocation_metadata = (
-                        allocation.allocation_metadata
-                        if isinstance(allocation.allocation_metadata, dict) else {}
+                if cash_owner_share_release:
+                    line_metadata = (
+                        line.metadata_json if isinstance(line.metadata_json, dict) else {}
                     )
-                    attempt = attempts_by_id.get(
-                        str(allocation_metadata.get("payment_attempt_id") or "")
+                    funding_transaction_id = line_metadata.get(
+                        "cash_owner_share_funding_transaction_id"
                     )
-                    transaction = TransactionModel.query.filter_by(
-                        id=allocation.transaction_id
+                    funding_request_id = line_metadata.get(
+                        "cash_owner_share_funding_request_id"
+                    )
+                    funding_escrow_id = line_metadata.get(
+                        "cash_owner_share_escrow_account_id"
+                    )
+                    try:
+                        funding_tx_id = _uuid.UUID(str(funding_transaction_id))
+                    except (ValueError, TypeError, AttributeError) as exc:
+                        raise PermissionError(
+                            "Wallet rejected the owner payout because its driver funding record is missing."
+                        ) from exc
+                    funding_tx = TransactionModel.query.filter_by(
+                        id=funding_tx_id
                     ).first()
-                    attempt_metadata = (
-                        attempt.attempt_metadata
-                        if attempt is not None and isinstance(attempt.attempt_metadata, dict)
-                        else {}
-                    )
-                    transaction_metadata = (
-                        transaction.tx_metadata
-                        if transaction is not None and isinstance(transaction.tx_metadata, dict)
+                    funding_metadata = (
+                        funding_tx.tx_metadata
+                        if funding_tx is not None and isinstance(funding_tx.tx_metadata, dict)
                         else {}
                     )
                     if not (
-                        attempt is not None
-                        and transaction is not None
-                        and str(getattr(transaction.status, "value", transaction.status)).lower() == "completed"
-                        and str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() == "transfer"
-                        and int(transaction.user_id or 0) == int(invoice.payer_user_id)
-                        and int(transaction.recipient_user_id or 0) == int(escrow.user_id)
-                        and str(transaction.currency).upper() == str(invoice.currency).upper()
-                        and str(allocation.currency).upper() == str(invoice.currency).upper()
-                        and str(attempt.currency).upper() == str(invoice.currency).upper()
-                        and Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
-                            == Decimal(str(allocation.amount)).quantize(Decimal("0.01"))
-                        and Decimal(str(attempt.amount)).quantize(Decimal("0.01"))
-                            == Decimal(str(allocation.amount)).quantize(Decimal("0.01"))
-                        and str(attempt.payment_method or "").lower()
-                            == str(allocation_metadata.get("payment_method") or "").lower()
-                        and str(attempt_metadata.get("canonical_transaction_id") or "")
-                            == str(transaction.id)
-                        and str(transaction_metadata.get("marketplace_invoice_id") or "")
+                        funding_tx is not None
+                        and str(getattr(funding_tx.status, "value", funding_tx.status)).lower() == "completed"
+                        and str(getattr(funding_tx.tx_type, "value", funding_tx.tx_type)).lower() == "transfer"
+                        and Decimal(str(funding_tx.amount)).quantize(Decimal("0.01"))
+                            == Decimal(str(line.amount)).quantize(Decimal("0.01"))
+                        and str(funding_tx.currency).upper() == str(line.currency).upper()
+                        and int(funding_tx.user_id or 0) == int(line.debtor_user_id or 0)
+                        and int(funding_tx.recipient_user_id or 0) == int(escrow.user_id)
+                        and str(funding_tx.client_request_id) == str(funding_request_id)
+                        and str(funding_escrow_id) == str(escrow.id)
+                        and funding_metadata.get("settlement_purpose")
+                            == "marketplace_cash_owner_share_funding"
+                        and funding_metadata.get("marketplace_settlement_id")
+                            == str(settlement.id)
+                        and funding_metadata.get("marketplace_invoice_id")
                             == str(invoice.id)
-                        and transaction_metadata.get("service_code") == service_code
-                        and transaction_metadata.get("service_reference") == invoice.service_reference
-                        and transaction_metadata.get("settlement_timing") == invoice.settlement_timing
-                        and transaction_metadata.get("payment_attempt_id") == str(attempt.id)
-                        and transaction_metadata.get("escrow_account_id") == str(escrow.id)
-                        and transaction_metadata.get("escrow_service_type") == service_code
+                        and funding_metadata.get("settlement_line_id")
+                            == str(line.id)
+                        and funding_metadata.get("service_code") == service_code
+                        and funding_metadata.get("service_reference")
+                            == invoice.service_reference
+                        and funding_metadata.get("settlement_line_type")
+                            == "vehicle_owner_earnings"
+                        and line.beneficiary_user_id is not None
+                        and int(line.beneficiary_user_id) == int(to_account.user_id)
+                        and int(details.get("beneficiary_user_id") or 0)
+                            == int(line.beneficiary_user_id)
+                        and line.release_at is not None
+                        and line.release_at <= datetime.now(timezone.utc)
                     ):
-                        allocations_verified = False
-                        break
+                        raise PermissionError(
+                            "Wallet rejected the vehicle-owner payout because the driver's Wallet remittance is not verified."
+                        )
+                else:
+                    canonical_transaction = TransactionModel.query.filter_by(
+                        id=invoice.transaction_id
+                    ).first()
+                    if not cash_owner_share_release:
+                    allocations = MarketplaceAllocation.query.filter_by(
+                        invoice_id=invoice.id
+                    ).all()
+                    successful_attempts = MarketplacePaymentAttempt.query.filter_by(
+                        invoice_id=invoice.id,
+                        status="succeeded",
+                    ).all()
+                    attempts_by_id = {str(item.id): item for item in successful_attempts}
+                    allocated_total = sum(
+                        (Decimal(str(item.amount)) for item in allocations),
+                        Decimal("0"),
+                    ).quantize(Decimal("0.01"))
+                    allocations_verified = bool(allocations)
+                    for allocation in allocations:
+                        allocation_metadata = (
+                            allocation.allocation_metadata
+                            if isinstance(allocation.allocation_metadata, dict) else {}
+                        )
+                        attempt = attempts_by_id.get(
+                            str(allocation_metadata.get("payment_attempt_id") or "")
+                        )
+                        transaction = TransactionModel.query.filter_by(
+                            id=allocation.transaction_id
+                        ).first()
+                        attempt_metadata = (
+                            attempt.attempt_metadata
+                            if attempt is not None and isinstance(attempt.attempt_metadata, dict)
+                            else {}
+                        )
+                        transaction_metadata = (
+                            transaction.tx_metadata
+                            if transaction is not None and isinstance(transaction.tx_metadata, dict)
+                            else {}
+                        )
+                        if not (
+                            attempt is not None
+                            and transaction is not None
+                            and str(getattr(transaction.status, "value", transaction.status)).lower() == "completed"
+                            and str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() == "transfer"
+                            and int(transaction.user_id or 0) == int(invoice.payer_user_id)
+                            and int(transaction.recipient_user_id or 0) == int(escrow.user_id)
+                            and str(transaction.currency).upper() == str(invoice.currency).upper()
+                            and str(allocation.currency).upper() == str(invoice.currency).upper()
+                            and str(attempt.currency).upper() == str(invoice.currency).upper()
+                            and Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
+                                == Decimal(str(allocation.amount)).quantize(Decimal("0.01"))
+                            and Decimal(str(attempt.amount)).quantize(Decimal("0.01"))
+                                == Decimal(str(allocation.amount)).quantize(Decimal("0.01"))
+                            and str(attempt.payment_method or "").lower()
+                                == str(allocation_metadata.get("payment_method") or "").lower()
+                            and str(attempt_metadata.get("canonical_transaction_id") or "")
+                                == str(transaction.id)
+                            and str(transaction_metadata.get("marketplace_invoice_id") or "")
+                                == str(invoice.id)
+                            and transaction_metadata.get("service_code") == service_code
+                            and transaction_metadata.get("service_reference") == invoice.service_reference
+                            and transaction_metadata.get("settlement_timing") == invoice.settlement_timing
+                            and transaction_metadata.get("payment_attempt_id") == str(attempt.id)
+                            and transaction_metadata.get("escrow_account_id") == str(escrow.id)
+                            and transaction_metadata.get("escrow_service_type") == service_code
+                        ):
+                            allocations_verified = False
+                            break
 
-                if (
-                    canonical_transaction is None
-                    or str(getattr(canonical_transaction.status, "value", canonical_transaction.status)).lower() != "completed"
-                    or all(item.transaction_id != canonical_transaction.id for item in allocations)
-                    or not allocations_verified
-                    or allocated_total != Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
-                ):
-                    raise PermissionError(
-                        "Wallet rejected an internal transfer because the source invoice is not fully allocated and reconciled."
-                    )
+                    if (
+                        canonical_transaction is None
+                        or str(getattr(canonical_transaction.status, "value", canonical_transaction.status)).lower() != "completed"
+                        or all(item.transaction_id != canonical_transaction.id for item in allocations)
+                        or not allocations_verified
+                        or allocated_total != Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
+                    ):
+                        raise PermissionError(
+                            "Wallet rejected an internal transfer because the source invoice is not fully allocated and reconciled."
+                        )
 
                 if purpose == "marketplace_commission":
                     if line_type == "platform_commission" and (
@@ -1388,6 +1475,26 @@ class WalletService:
                                 raise PermissionError(
                                     "Wallet rejected a cash-commission recovery that does not match an open cash receivable."
                                 )
+                elif purpose == "marketplace_cash_owner_share_release":
+                    # Driver funds were already collected into the canonical
+                    # Transport escrow and separately verified above. Do not
+                    # block this owner payout on the driver's separate platform
+                    # commission receivable.
+                    line_metadata = (
+                        line.metadata_json if isinstance(line.metadata_json, dict) else {}
+                    )
+                    if (
+                        line_type != "vehicle_owner_earnings"
+                        or not line.beneficiary_user_id
+                        or int(line.beneficiary_user_id) != int(to_account.user_id)
+                        or int(details.get("beneficiary_user_id") or 0)
+                            != int(line.beneficiary_user_id)
+                        or line.release_at is None
+                        or line.release_at > datetime.now(timezone.utc)
+                    ):
+                        raise PermissionError(
+                            "Wallet rejected a cash owner payout before its funded release."
+                        )
                 else:
                     unpaid_commission_lines = MarketplaceSettlementLine.query.filter(
                         MarketplaceSettlementLine.settlement_id == settlement.id,
