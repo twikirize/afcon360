@@ -4142,7 +4142,7 @@ def admin_driver_detail(driver_code):
         current_user, "owner", "super_admin", "admin", "transport_admin"
     )
     can_manage_payout_policy = has_global_role(
-        current_user, "finance", "super_admin", "owner"
+        current_user, "finance", "wallet_finance", "super_admin", "owner"
     )
     if not (can_operate_transport or can_manage_payout_policy):
         abort(403)
@@ -4189,7 +4189,7 @@ def admin_update_driver_payout_policy(driver_code):
     """Finance-controlled payout timing policy for future trips by one driver."""
     from flask import abort
     from app.auth.helpers import has_global_role
-    if not has_global_role(current_user, "finance", "super_admin", "owner"):
+    if not has_global_role(current_user, "finance", "wallet_finance", "super_admin", "owner"):
         abort(403)
 
     driver = (

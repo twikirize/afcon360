@@ -310,3 +310,86 @@ def test_payment_service_validation_delegates_to_wallet_catalogue(monkeypatch):
     booking.currency = Currency.UGX
     with pytest.raises(ValidationError, match="not available for Wallet marketplace settlement"):
         PaymentService._validate_payment_method(booking, "wallet")
+
+def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_cannot(
+    app, client, test_user
+):
+    """Payout timing is a finance control, not a general Transport admin control."""
+    from app.auth.seed_roles import seed_all
+    from app.extensions import db
+    from app.identity.models.roles_permission import Role
+    from app.identity.models.user import User, UserRole
+    from app.transport.models import DriverProfile
+
+    with app.app_context():
+        seed_all(verbose=False)
+        wallet_finance_role = Role.query.filter_by(
+            name="wallet_finance", scope="global"
+        ).one()
+        transport_admin_role = Role.query.filter_by(
+            name="transport_admin", scope="global"
+        ).one()
+
+        finance_user = db.session.merge(test_user)
+        db.session.add(UserRole(user_id=finance_user.id, role_id=wallet_finance_role.id))
+
+        suffix = uuid.uuid4().hex[:10]
+        admin_user = User(
+            username=f"transport_admin_policy_{suffix}",
+            email=f"transport_admin_policy_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        admin_user.set_password("TestPass123!")
+        driver_user = User(
+            username=f"payout_policy_driver_{suffix}",
+            email=f"payout_policy_driver_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        driver_user.set_password("TestPass123!")
+        db.session.add_all([admin_user, driver_user])
+        db.session.flush()
+        db.session.add(UserRole(user_id=admin_user.id, role_id=transport_admin_role.id))
+        driver = DriverProfile(
+            user_id=driver_user.id,
+            driver_code=f"PP-{suffix[:8]}",
+        )
+        db.session.add(driver)
+        db.session.commit()
+        finance_user_id = finance_user.id
+        admin_user_id = admin_user.id
+        driver_code = driver.driver_code
+        driver_profile_id = driver.id
+
+    policy_url = f"/transport/admin/drivers/{driver_code}/payout-policy"
+
+    with client.session_transaction() as session:
+        session.clear()
+        session["_user_id"] = str(finance_user_id)
+        session["_fresh"] = True
+    response = client.post(
+        policy_url,
+        data={"payout_schedule": "daily", "reason": "Finance-approved driver release cadence"},
+    )
+    assert response.status_code == 302
+
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_profile_id)
+        assert driver.driver_metadata["payout_schedule"] == "daily"
+        assert driver.driver_metadata["payout_policy_updated_by"] == finance_user_id
+
+    with client.session_transaction() as session:
+        session.clear()
+        session["_user_id"] = str(admin_user_id)
+        session["_fresh"] = True
+    denied = client.post(
+        policy_url,
+        data={"payout_schedule": "instant", "reason": "Transport admin must not set payout timing"},
+    )
+    assert denied.status_code == 403
+
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_profile_id)
+        assert driver.driver_metadata["payout_schedule"] == "daily"
+\n
