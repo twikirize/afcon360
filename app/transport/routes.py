@@ -3169,10 +3169,16 @@ def driver_pay_cash_vehicle_owner_share(invoice_id):
             driver_user_id=int(current_user.id),
             pin=pin,
         )
-        flash(
-            f"Vehicle-owner share of {result['owner_share_paid']} was transferred to the owner's Wallet.",
-            "success",
-        )
+        if result.get("status") == "paid":
+            flash(
+                f"{result['owner_share_paid']} {result.get('currency', '')} was collected into Pamoja and credited to the vehicle owner's Wallet.",
+                "success",
+            )
+        else:
+            flash(
+                f"{result['owner_share_paid']} {result.get('currency', '')} was collected into Transport escrow. The vehicle owner's Wallet credit is queued; you do not need to hand over cash or pay again.",
+                "info",
+            )
     except MarketplaceSettlementError as exc:
         flash(str(exc), "warning")
     except Exception:
