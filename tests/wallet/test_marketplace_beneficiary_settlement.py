@@ -1386,6 +1386,7 @@ def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_o
 ):
     import uuid
     from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
     from app.wallet.models.marketplace_settlement import (
         MarketplaceSettlement,
         MarketplaceSettlementLine,
@@ -1523,7 +1524,9 @@ def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_o
 def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
     app, test_user, monkeypatch
 ):
+    import uuid
     from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
     from app.wallet.models.marketplace_settlement import (
         MarketplaceSettlement,
         MarketplaceSettlementLine,
@@ -1539,9 +1542,7 @@ def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
     calls = []
 
     def fake_transfer(self, **kwargs):
-        from app.wallet.models.ledger import AccountModel
         from app.wallet.models.transaction import TransactionModel
-        import uuid
 
         request_id = kwargs["client_request_id"]
         existing = TransactionModel.query.filter_by(client_request_id=request_id).first()
@@ -1612,6 +1613,7 @@ def test_cash_owner_auto_debit_without_funds_leaves_receivable_and_clears_lock(
     app, test_user, monkeypatch
 ):
     from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
     from app.wallet.models.marketplace_settlement import (
         MarketplaceSettlement,
         MarketplaceSettlementLine,
