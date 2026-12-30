@@ -35,6 +35,8 @@ import {
   walletClient,
 } from "../../services/api";
 import { userOfflineRepository } from "../../offline/repositories";
+import { dashboardClient } from "../../services/dashboard";
+import type { DashboardFeedItem } from "../../types/dashboard";
 import { homeDesign, radii, spacing } from "../../theme/tokens";
 import { AdventureFeed, HomeSectionHeader, WalletCard } from "../home";
 import { formatTripAmount, formatTripDateTime } from "../ride/utils";
@@ -50,6 +52,7 @@ const GOLD = "#F2B21A";
 
 type ActivityFilter = "all" | "rides" | "events" | "stays" | "tourism";
 type DomainKind = "rides" | "events" | "stays" | "tourism";
+type HomeDomain = "rides" | "events" | "stays" | "wallet";
 
 type ActivityItem = {
   request_id: string;
@@ -255,8 +258,20 @@ export function WorkspaceHomeView() {
   const [refreshing, setRefreshing] = useState(false);
   const [headerQuery, setHeaderQuery] = useState("");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
-  const [showAllActivity, setShowAllActivity] = useState(false);
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
+  const [dashboardOwnerId, setDashboardOwnerId] = useState<string | null>(user?.public_id ?? null);
+  const [domainErrors, setDomainErrors] = useState<Record<HomeDomain, string | null>>({
+    rides: null, stays: null, events: null, wallet: null,
+  });
+  const [domainRetrying, setDomainRetrying] = useState<Record<HomeDomain, boolean>>({
+    rides: false, stays: false, events: false, wallet: false,
+  });
+  const [dashboardNextUp, setDashboardNextUp] = useState<DashboardFeedItem | null>(null);
+  const [nextUpOwnerId, setNextUpOwnerId] = useState<string | null>(user?.public_id ?? null);
+  const [nextUpError, setNextUpError] = useState<string | null>(null);
+  const [nextUpLoading, setNextUpLoading] = useState(true);
+  const activeOwnerRef = useRef<string | null>(user?.public_id ?? null);
+  activeOwnerRef.current = user?.public_id ?? null;
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [stayItems, setStayItems] = useState<AccommodationBooking[]>([]);
   const [eventItems, setEventItems] = useState<NativeEventRegistration[]>([]);
@@ -272,58 +287,136 @@ export function WorkspaceHomeView() {
     return () => clearInterval(interval);
   }, []);
 
+  const refreshDomain = useCallback(async (domain: HomeDomain, ownerId: string) => {
+    if (activeOwnerRef.current !== ownerId) return;
+    setDomainRetrying(previous => ({ ...previous, [domain]: true }));
+    setDomainErrors(previous => ({ ...previous, [domain]: null }));
+    try {
+      if (domain === "rides") {
+        const response = await authClient.request<{
+          success: boolean;
+          data: { items: ActivityItem[] };
+        }>("/api/mobile/v1/activity");
+        if (activeOwnerRef.current !== ownerId) return;
+        const items = response.data?.items ?? [];
+        setActivityItems(items);
+        await userOfflineRepository.saveHomeDomain(ownerId, "rides", items);
+      } else if (domain === "stays") {
+        const response = await accommodationClient.listBookings(10, 0);
+        if (activeOwnerRef.current !== ownerId) return;
+        setStayItems(response.items ?? []);
+        await userOfflineRepository.saveHomeDomain(ownerId, "stays", response.items ?? []);
+      } else if (domain === "events") {
+        const response = await eventClient.listRegistrations(10, 0);
+        if (activeOwnerRef.current !== ownerId) return;
+        setEventItems(response.items ?? []);
+        await userOfflineRepository.saveHomeDomain(ownerId, "events", response.items ?? []);
+      } else {
+        const response = await walletClient.getTransactions(6, 0);
+        if (activeOwnerRef.current !== ownerId) return;
+        setWalletTransactions(response.items ?? []);
+        await userOfflineRepository.saveHomeDomain(ownerId, "wallet", response.items ?? []);
+      }
+    } catch (cause) {
+      if (activeOwnerRef.current === ownerId) {
+        setDomainErrors(previous => ({
+          ...previous,
+          [domain]: cause instanceof Error ? cause.message : "This section could not be refreshed.",
+        }));
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerId) {
+        setDomainRetrying(previous => ({ ...previous, [domain]: false }));
+      }
+    }
+  }, []);
+
+  const refreshNextUp = useCallback(async (ownerId: string) => {
+    setNextUpError(null);
+    try {
+      const response = await dashboardClient.getNextUp();
+      if (activeOwnerRef.current !== ownerId) return;
+      setDashboardNextUp(response.item);
+      setNextUpOwnerId(ownerId);
+      await userOfflineRepository.saveDashboardNextUp(ownerId, response).catch(() => undefined);
+    } catch (cause) {
+      if (activeOwnerRef.current === ownerId) {
+        setNextUpError(cause instanceof Error ? cause.message : "Next Up could not be refreshed.");
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerId) setNextUpLoading(false);
+    }
+  }, []);
+
   const loadDashboard = useCallback(async () => {
-    if (!user) {
+    const ownerId = user?.public_id ?? null;
+    if (!ownerId) {
+      setDashboardOwnerId(null);
+      setNextUpOwnerId(null);
+      setDashboardNextUp(null);
       setActivityItems([]);
       setStayItems([]);
       setEventItems([]);
       setWalletTransactions([]);
-      setActivityError(null);
+      setDomainErrors({ rides: null, stays: null, events: null, wallet: null });
+      setNextUpError(null);
       setActivityLoading(false);
+      setNextUpLoading(false);
       setHasLoadedActivity(true);
       return;
     }
 
+    activeOwnerRef.current = ownerId;
+    if (dashboardOwnerId !== ownerId) {
+      // Never render a previous account's Dashboard data while the next
+      // account's encrypted snapshot is being opened.
+      setActivityItems([]);
+      setStayItems([]);
+      setEventItems([]);
+      setWalletTransactions([]);
+      setDashboardNextUp(null);
+      setNextUpOwnerId(null);
+      setDomainErrors({ rides: null, stays: null, events: null, wallet: null });
+      setNextUpError(null);
+      setHasLoadedActivity(false);
+      setNextUpLoading(true);
+      setDashboardOwnerId(ownerId);
+    }
+
     setActivityLoading(true);
-    const [ridesResult, staysResult, eventsResult, walletTxResult] =
-      await Promise.allSettled([
-        authClient.request<{
-          success: boolean;
-          data: { items: ActivityItem[] };
-        }>("/api/mobile/v1/activity"),
-        accommodationClient.listBookings(10, 0),
-        eventClient.listRegistrations(10, 0),
-        walletClient.getTransactions(6, 0),
-      ]);
+    const [ridesCache, staysCache, eventsCache, walletCache, nextUpCache] = await Promise.all([
+      userOfflineRepository.readHomeDomain<ActivityItem[]>(ownerId, "rides").catch(() => null),
+      userOfflineRepository.readHomeDomain<AccommodationBooking[]>(ownerId, "stays").catch(() => null),
+      userOfflineRepository.readHomeDomain<NativeEventRegistration[]>(ownerId, "events").catch(() => null),
+      userOfflineRepository.readHomeDomain<WalletTransaction[]>(ownerId, "wallet").catch(() => null),
+      userOfflineRepository.readDashboardNextUp(ownerId).catch(() => null),
+    ]);
+    if (activeOwnerRef.current !== ownerId) return;
 
-    const errors: string[] = [];
-
-    if (ridesResult.status === "fulfilled") {
-      setActivityItems(ridesResult.value.data?.items ?? []);
-    } else {
-      errors.push("Rides could not be refreshed.");
-    }
-
-    if (staysResult.status === "fulfilled") {
-      setStayItems(staysResult.value.items ?? []);
-    } else {
-      errors.push("Stays could not be refreshed.");
-    }
-
-    if (eventsResult.status === "fulfilled") {
-      setEventItems(eventsResult.value.items ?? []);
-    } else {
-      errors.push("Events could not be refreshed.");
-    }
-
-    if (walletTxResult.status === "fulfilled") {
-      setWalletTransactions(walletTxResult.value.items ?? []);
-    }
-
-    setActivityError(errors.length > 0 ? errors.join(" ") : null);
-    setActivityLoading(false);
+    setActivityItems(ridesCache?.value ?? []);
+    setStayItems(staysCache?.value ?? []);
+    setEventItems(eventsCache?.value ?? []);
+    setWalletTransactions(walletCache?.value ?? []);
+    setDashboardNextUp(nextUpCache?.value.item ?? null);
+    setNextUpOwnerId(ownerId);
+    setNextUpLoading(!nextUpCache);
+    const cacheTimes = [
+      ridesCache?.storedAt, staysCache?.storedAt, eventsCache?.storedAt,
+      walletCache?.storedAt, nextUpCache?.storedAt,
+    ].filter((value): value is number => typeof value === "number");
+    if (cacheTimes.length) setCachedFeedAt(Math.max(...cacheTimes));
     setHasLoadedActivity(true);
-  }, [user]);
+    setActivityLoading(false);
+
+    await Promise.all([
+      refreshDomain("rides", ownerId),
+      refreshDomain("stays", ownerId),
+      refreshDomain("events", ownerId),
+      refreshDomain("wallet", ownerId),
+      refreshNextUp(ownerId),
+    ]);
+    if (activeOwnerRef.current === ownerId) setActivityLoading(false);
+  }, [dashboardOwnerId, refreshDomain, refreshNextUp, user?.public_id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -338,10 +431,6 @@ export function WorkspaceHomeView() {
     setRefreshing(true);
 
     try {
-      if (user?.public_id) {
-        const cachedEntry = await userOfflineRepository.readHomeFeed(user.public_id);
-        if (cachedEntry) setCachedFeedAt(cachedEntry.storedAt);
-      }
       await loadDashboard();
     } catch {
       // Keep the dashboard usable when the offline cache cannot be read.
@@ -349,7 +438,7 @@ export function WorkspaceHomeView() {
       setRefreshing(false);
       requestInFlight.current = false;
     }
-  }, [loadDashboard, user?.public_id]);
+  }, [loadDashboard]);
 
   const openExplore = useCallback(() => {
     router.push("/(tabs)/explore" as never);
