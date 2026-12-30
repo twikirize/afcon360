@@ -982,7 +982,9 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
     _login_client(admin_client, restricted_admin)
     response = admin_client.get(detail_url)
     assert response.status_code == 200
-    assert b"Wallet Admin authorization required" in response.data
+    assert b"Read-only payout policy." in response.data
+    assert b"Current schedule" in response.data
+    assert b'id="payoutSchedule"' not in response.data
     response = admin_client.post(
         save_url,
         data={
@@ -995,8 +997,8 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
         driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
         assert (driver.driver_metadata or {}).get("payout_schedule") == "deferred"
 
-    # Wallet Admin can manage payout timing but does not gain the
-    # operational online-override control on the shared detail page.
+    # Wallet Admin can inspect the policy but cannot change Transport's
+    # payout timing or use the operational online-override control.
     wallet_admin_user = User(
         username=f"wallet_admin_{uuid.uuid4().hex[:8]}",
         email=f"wallet_admin_{uuid.uuid4().hex[:8]}@example.test",
@@ -1013,23 +1015,26 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
     _login_client(admin_client, wallet_admin_user)
     response = admin_client.get(detail_url)
     assert response.status_code == 200
-    assert b'id="payoutSchedule"' in response.data
+    assert b"Driver Payout Policy" in response.data
+    assert b"Current schedule" in response.data
+    assert b"Deferred" in response.data
+    assert b'id="payoutSchedule"' not in response.data
+    assert b"Save payout policy" not in response.data
     assert b'id="ovToggleBtn"' not in response.data
     response = admin_client.post(
         save_url,
         data={
             "payout_schedule": "weekly",
-            "reason": "Wallet Admin approved weekly settlement",
+            "reason": "Wallet Admin attempted to change Transport payout timing",
         },
-        follow_redirects=True,
     )
-    assert response.status_code == 200
+    assert response.status_code == 403
     with app.app_context():
         driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
-        assert (driver.driver_metadata or {}).get("payout_schedule") == "weekly"
+        assert (driver.driver_metadata or {}).get("payout_schedule") == "deferred"
         assert AuditLogModel.query.filter_by(
             action="transport_driver_payout_policy_updated"
-        ).count() == 2
+        ).count() == 1
 
     _delete(
         app,
