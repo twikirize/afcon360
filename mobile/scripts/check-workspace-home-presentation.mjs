@@ -168,12 +168,32 @@ const checks = [
     "The disposable backend fixture seeds cross-module inbox records and pre-build tests verify list, module/unread filters, single read, mark-all-read, and the empty unread result."
   ],
   [
-    (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
-      journey.includes('def open_workspace_navigation(') &&
-      journey.includes('wait_for_text(\n        "Close navigation"') &&
-      journey.includes("anchor_label=value") &&
-      journey.includes("clickable_descendants >= 2"),
-    "Dashboard checks assert the top scene and lower Activity section across their real scroll positions; drawer navigation waits for the open state and scrolls only a verified menu container."
+    (() => {
+      const observerStart = journey.indexOf("def wait_for_workspace_drawer_state(");
+      const observerEnd = journey.indexOf("\\ndef ", observerStart + 1);
+      const drawerStart = journey.indexOf("def open_workspace_navigation(");
+      const drawerEnd = journey.indexOf("\\ndef ", drawerStart + 1);
+      const observer = observerStart >= 0
+        ? journey.slice(observerStart, observerEnd > observerStart ? observerEnd : undefined)
+        : "";
+      const drawer = drawerStart >= 0
+        ? journey.slice(drawerStart, drawerEnd > drawerStart ? drawerEnd : undefined)
+        : "";
+      return (journey.match(/wait_for_text_scrolling\\(\\s*"Your Activity"/g) || []).length >= 2 &&
+        observer.includes("root = dump_tree(retries=1, command_timeout=command_timeout)") &&
+        observer.includes("deadline = time.monotonic() + timeout") &&
+        observer.includes('if "Close navigation" in current:') &&
+        observer.includes("return current, root") &&
+        drawer.includes("attempts = 2") &&
+        drawer.includes("opened_text, observed_root = wait_for_workspace_drawer_state(observe_budget)") &&
+        drawer.includes('if opened_text and "Close navigation" in opened_text:') &&
+        drawer.includes("trigger_still_available = enabled_trigger(observed_root) is not None") &&
+        drawer.includes("if not trigger_still_available:") &&
+        drawer.includes("raise AssertionError(") &&
+        journey.includes("anchor_label=value") &&
+        journey.includes("clickable_descendants >= 2");
+    })(),
+    "Dashboard checks verify both real scroll positions; drawer opening is confirmed from fresh UI snapshots, retries are bounded and allowed only while the enabled trigger remains visible, and failure stays closed unless Close navigation appears."
   ],
   [
     journey.includes('bell_match = re.search(r"Notifications,\\s+(\\d+)\\s+unread"') &&
