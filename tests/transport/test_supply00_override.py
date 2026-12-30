@@ -1019,7 +1019,7 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
         save_url,
         data={
             "payout_schedule": "weekly",
-            "reason": "Finance approved weekly settlement",
+            "reason": "Wallet Admin approved weekly settlement",
         },
         follow_redirects=True,
     )
