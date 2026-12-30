@@ -1,4 +1,6 @@
-with open(r'C:\Users\OBED\Desktop\afcon360_app\tests\wallet\test_ledger_concurrency.py', 'r') as f:
+from pathlib import Path
+
+with open(Path(__file__).resolve().parent / "tests" / "wallet" / "test_ledger_concurrency.py", 'r') as f:
     content = f.read()
 
 # Fix the test_user_and_org_wallets_separate test
@@ -69,7 +71,7 @@ new = '''    def test_user_and_org_wallets_separate(self, app, test_user):
 
 content = content.replace(old, new)
 
-with open(r'C:\Users\OBED\Desktop\afcon360_app\tests\wallet\test_ledger_concurrency.py', 'w') as f:
+with open(Path(__file__).resolve().parent / "tests" / "wallet" / "test_ledger_concurrency.py", 'w') as f:
     f.write(content)
 
 print('Fixed')
