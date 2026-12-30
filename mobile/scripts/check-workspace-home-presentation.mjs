@@ -170,16 +170,16 @@ const checks = [
   [
     (() => {
       const observerStart = journey.indexOf("def wait_for_workspace_drawer_state(");
-      const observerEnd = journey.indexOf("\\ndef ", observerStart + 1);
+      const observerEnd = journey.indexOf("\ndef ", observerStart + 1);
       const drawerStart = journey.indexOf("def open_workspace_navigation(");
-      const drawerEnd = journey.indexOf("\\ndef ", drawerStart + 1);
+      const drawerEnd = journey.indexOf("\ndef ", drawerStart + 1);
       const observer = observerStart >= 0
         ? journey.slice(observerStart, observerEnd > observerStart ? observerEnd : undefined)
         : "";
       const drawer = drawerStart >= 0
         ? journey.slice(drawerStart, drawerEnd > drawerStart ? drawerEnd : undefined)
         : "";
-      return (journey.match(/wait_for_text_scrolling\\(\\s*"Your Activity"/g) || []).length >= 2 &&
+      return (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
         observer.includes("root = dump_tree(retries=1, command_timeout=command_timeout)") &&
         observer.includes("deadline = time.monotonic() + timeout") &&
         observer.includes('if "Close navigation" in current:') &&
