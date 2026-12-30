@@ -6,7 +6,7 @@ const root = path.resolve(import.meta.dirname, "..");
 // Every external website handoff and intentional native deep link must be reviewed and visibly labelled.
 const approved = [
   ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(PRIVACY_URL)", "Privacy notice"],
-  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(DOWNLOAD_URL)", "Open official downloads"],
+  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(DOWNLOAD_URL)", "OPENS ON PAMOJA WEBSITE"],
   ["apps/user/src/components/workspace/AccountManagementScreen.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Opens on Pamoja website"],
   ["apps/user/app/(service)/verification.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Open secure verification centre"],
   ["apps/driver/app/login.tsx", 'WebBrowser.openBrowserAsync(SITE + "/transport/become-driver")', "Continue driver registration on website"],
