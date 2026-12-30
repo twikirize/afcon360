@@ -1127,15 +1127,29 @@ class WalletService:
                 ):
                     raise PermissionError("Wallet rejected an incomplete internal settlement instruction.")
 
+                source_metadata = (
+                    from_account.extra_data
+                    if isinstance(from_account.extra_data, dict) else {}
+                )
+                destination_metadata = (
+                    to_account.extra_data
+                    if isinstance(to_account.extra_data, dict) else {}
+                )
+                service_code = str(details.get("service_code") or "").strip().lower()
                 source_is_service_escrow = (
                     str(from_account.owner_type).lower() == "platform"
                     and bool(from_account.platform_account)
                     and str(from_account.account_type).lower() == "escrow"
+                    and str(source_metadata.get("service_type") or "").lower() == service_code
                 )
                 destination_is_platform_revenue = (
                     str(to_account.owner_type).lower() == "platform"
                     and bool(to_account.platform_account)
                     and str(to_account.account_type).lower() == "revenue"
+                    and str(destination_metadata.get("purpose") or "").lower()
+                        == "marketplace_commission"
+                    and str(destination_metadata.get("service_type") or "").lower()
+                        == service_code
                 )
                 destination_is_user_wallet = (
                     str(to_account.owner_type).lower() == "user"
@@ -1205,6 +1219,9 @@ class WalletService:
                     "service_code",
                     "service_reference",
                     "settlement_timing",
+                    "payment_attempt_id",
+                    "fare_authorization_id",
+                    "fare_authorized_max_amount",
                     "escrow_account_id",
                     "escrow_service_type",
                     "marketplace_settlement_id",

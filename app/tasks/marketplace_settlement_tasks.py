@@ -9,9 +9,44 @@ logger = logging.getLogger(__name__)
 @shared_task(name="wallet.release_due_marketplace_settlements")
 def release_due_marketplace_settlements(limit=100):
     """Release due provider payable lines from service escrow into beneficiary Wallets."""
+    from app.wallet.models.marketplace_settlement import MarketplaceSettlement
     from app.wallet.services.marketplace_settlement_service import MarketplaceSettlementService
 
-    result = MarketplaceSettlementService.release_due_settlements(limit=limit)
+    max_items = max(1, min(int(limit), 500))
+    settlements = (
+        MarketplaceSettlement.query
+        .filter(
+            MarketplaceSettlement.collection_method != "cash",
+            MarketplaceSettlement.status.in_(("pending", "partially_released")),
+        )
+        .order_by(
+            MarketplaceSettlement.created_at.asc(),
+            MarketplaceSettlement.id.asc(),
+        )
+        .limit(max_items)
+        .all()
+    )
+    commission_retried = 0
+    commission_failed = 0
+    for settlement in settlements:
+        try:
+            MarketplaceSettlementService._post_platform_commission(settlement)
+            commission_retried += 1
+        except Exception:
+            from app.extensions import db
+            db.session.rollback()
+            commission_failed += 1
+            logger.exception(
+                "Marketplace commission transfer retry failed for settlement %s",
+                settlement.id,
+            )
+
+    result = MarketplaceSettlementService.release_due_settlements(limit=max_items)
+    result.update({
+        "commission_settlements_checked": len(settlements),
+        "commission_retried": commission_retried,
+        "commission_failed": commission_failed,
+    })
     logger.info("Marketplace settlement release sweep: %s", result)
     return result
 

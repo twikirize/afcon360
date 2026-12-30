@@ -3017,6 +3017,7 @@ def driver_pay_cash_vehicle_owner_share(invoice_id):
 
 
 @transport_admin_bp.post("/marketplace-settlements/<uuid:line_id>/release")
+@module_enabled_required("transport")
 @login_required
 @transport_admin_required
 def admin_release_manual_marketplace_settlement(line_id):

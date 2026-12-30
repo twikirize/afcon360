@@ -562,8 +562,8 @@ def test_wallet_collection_fails_closed_without_transport_escrow(app, test_user,
             )
 
         monkeypatch.setattr(
-            MarketplaceInvoiceService, "_get_transport_escrow_account",
-            staticmethod(no_escrow),
+            MarketplaceInvoiceService, "_get_service_escrow_account",
+            staticmethod(lambda service_code, currency: no_escrow(currency)),
         )
         transfer_calls = []
         monkeypatch.setattr(
@@ -669,7 +669,14 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         db.session.add(escrow_user)
         db.session.commit()
         escrow = SimpleNamespace(
-            id=uuid.uuid4(), user_id=escrow_user.id, currency="USD",
+            id=uuid.uuid4(),
+            user_id=escrow_user.id,
+            currency="USD",
+            status="active",
+            is_frozen=False,
+            owner_type="platform",
+            platform_account=True,
+            account_type="escrow",
         )
         monkeypatch.setattr(
             AccountRepository,
@@ -677,8 +684,8 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
             lambda self, user_id, currency="USD", for_update=False: account,
         )
         monkeypatch.setattr(
-            MarketplaceInvoiceService, "_get_transport_escrow_account",
-            staticmethod(lambda currency: escrow),
+            MarketplaceInvoiceService, "_get_service_escrow_account",
+            staticmethod(lambda service_code, currency: escrow),
         )
         calls = []
         transaction_id = uuid.uuid4()
@@ -733,24 +740,25 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         db.session.refresh(fare_authorization)
         assert fare_authorization.status == "consumed"
         assert fare_authorization.consumed_at is not None
-        assert calls == [{
-            "from_account_id": str(account.id),
-            "to_account_id": str(escrow.id),
-            "amount": Decimal("25.00"),
-            "currency": "USD",
-            "client_request_id": "MARKETPLACE-INVOICE-" + str(invoice.id),
-            "note": f"Transport marketplace invoice {invoice.service_reference}",
-            "metadata": {
-                "marketplace_invoice_id": str(invoice.id),
-                "service_code": "transport",
-                "service_reference": invoice.service_reference,
-                "settlement_timing": "pay_on_completion",
-                "request_id": "test-wallet-settlement",
-                "escrow_account_id": str(escrow.id),
-                "escrow_service_type": "transport",
-            },
-            "system_initiated": True,
-        }]
+        assert len(calls) == 1
+        transfer = calls[0]
+        assert transfer["from_account_id"] == str(account.id)
+        assert transfer["to_account_id"] == str(escrow.id)
+        assert transfer["amount"] == Decimal("25.00")
+        assert transfer["currency"] == "USD"
+        assert transfer["client_request_id"].startswith("MARKETPLACE-ATTEMPT-")
+        assert transfer["note"] == f"Transport marketplace invoice {invoice.service_reference}"
+        assert transfer["system_initiated"] is True
+        assert transfer["metadata"]["marketplace_invoice_id"] == str(invoice.id)
+        assert transfer["metadata"]["service_code"] == "transport"
+        assert transfer["metadata"]["service_reference"] == invoice.service_reference
+        assert transfer["metadata"]["settlement_timing"] == "pay_on_completion"
+        assert transfer["metadata"]["payment_attempt_id"]
+        assert transfer["metadata"]["escrow_account_id"] == str(escrow.id)
+        assert transfer["metadata"]["fare_authorization_id"] == str(fare_authorization.id)
+        from app.wallet.models.marketplace_invoice import MarketplaceAllocation, MarketplacePaymentAttempt
+        assert MarketplacePaymentAttempt.query.filter_by(invoice_id=invoice.id).count() == 1
+        assert MarketplaceAllocation.query.filter_by(invoice_id=invoice.id).count() == 1
 
         replay = MarketplaceInvoiceService.settle_after_completion(
             invoice_id=invoice.id,
@@ -787,6 +795,7 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
     from app.wallet.models.marketplace_invoice import (
         MarketplaceAllocation,
         MarketplaceInvoiceAuthorization,
+        MarketplacePaymentAttempt,
     )
     from app.wallet.models.transaction import TransactionModel
     from app.wallet.repositories.account_repository import AccountRepository
@@ -879,8 +888,8 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
         )
         monkeypatch.setattr(
             MarketplaceInvoiceService,
-            "_get_transport_escrow_account",
-            staticmethod(lambda currency: escrow),
+            "_get_service_escrow_account",
+            staticmethod(lambda service_code, currency: escrow),
         )
 
         transfers = []
@@ -931,6 +940,11 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
             "_validate_payment_method",
             staticmethod(lambda booking, method: None),
         )
+        monkeypatch.setattr(
+            PaymentService,
+            "_record_transport_beneficiary_settlement",
+            staticmethod(lambda booking, invoice_id: None),
+        )
 
         request_id = "trip-complete:" + booking_reference
         first = PaymentService.process_payment(
@@ -947,8 +961,8 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
         # Transport's public result exposes payment status/reference; the
         # canonical transaction ID remains on the persisted Wallet-linked rows.
         assert len(transfers) == 1
-        assert transfers[0]["client_request_id"] == (
-            "MARKETPLACE-INVOICE-" + str(invoice.id)
+        assert transfers[0]["client_request_id"].startswith(
+            "MARKETPLACE-ATTEMPT-"
         )
 
         replay = PaymentService.process_payment(
@@ -991,8 +1005,11 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
         assert MarketplaceAllocation.query.filter_by(
             invoice_id=invoice.id
         ).count() == 1
+        assert MarketplacePaymentAttempt.query.filter_by(
+            invoice_id=invoice.id
+        ).count() == 1
         assert TransactionModel.query.filter_by(
-            client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+            client_request_id=transfers[0]["client_request_id"]
         ).count() == 1
 
 

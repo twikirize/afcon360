@@ -665,6 +665,7 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
     from app.wallet.models.transaction import TransactionModel
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.wallet_service import WalletService
+    from app.transport.services.payment_service import PaymentService
 
     rider_id = _seed_rider(app, "request_to_wallet_settlement")
     _promote_to_tier2(app, rider_id)
@@ -880,6 +881,14 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             }
 
         monkeypatch.setattr(WalletService, "transfer", fake_wallet_transfer)
+        # This regression isolates deferred rider collection and its
+        # canonical attempt/allocation. Beneficiary distributions have
+        # dedicated Wallet settlement tests.
+        monkeypatch.setattr(
+            PaymentService,
+            "_record_transport_beneficiary_settlement",
+            staticmethod(lambda booking, invoice_id: None),
+        )
 
         # Run the actual driver transition sequence. Fare authorization is
         # required at start; Wallet collection is deferred until completion.
@@ -935,11 +944,11 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             invoice_id=invoice.id
         ).count() == 1
         assert TransactionModel.query.filter_by(
-            client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+            client_request_id=transfers[0]["client_request_id"]
         ).count() == 1
         assert len(transfers) == 1
-        assert transfers[0]["client_request_id"] == (
-            "MARKETPLACE-INVOICE-" + str(invoice.id)
+        assert transfers[0]["client_request_id"].startswith(
+            "MARKETPLACE-ATTEMPT-"
         )
         assert transfers[0]["from_account_id"] == str(wallet_account.id)
         assert transfers[0]["to_account_id"] == str(escrow.id)

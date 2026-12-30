@@ -1634,92 +1634,158 @@ class MarketplaceInvoiceService:
         from app.wallet.models.transaction import TransactionModel
         from app.wallet.services.wallet_service import WalletService
 
-        wallet_service = WalletService()
-        wallet_key = "MARKETPLACE-INVOICE-" + str(invoice.id)
-        existing_transaction = TransactionModel.query.filter_by(
-            client_request_id=wallet_key
-        ).first()
-        fare_authorization = None
-        if existing_transaction is not None:
-            existing_metadata = (
-                existing_transaction.tx_metadata
-                if isinstance(existing_transaction.tx_metadata, dict)
-                else {}
+        collection_amount = Decimal(str(invoice.outstanding_amount)).quantize(
+            _MONEY_QUANTUM
+        )
+        if collection_amount <= Decimal("0"):
+            raise MarketplaceInvoiceError(
+                "invoice_no_outstanding_balance",
+                "This ride invoice has no outstanding amount to collect.",
             )
-            raw_authorization_id = existing_metadata.get("fare_authorization_id")
-            try:
-                parsed_authorization_id = uuid.UUID(str(raw_authorization_id))
-            except (ValueError, TypeError, AttributeError) as exc:
-                raise MarketplaceInvoiceError(
-                    "authorization_attempt_mismatch",
-                    "The existing Wallet transaction is missing its fare authorization reference.",
-                ) from exc
-            fare_authorization = MarketplaceInvoiceAuthorization.query.filter_by(
-                id=parsed_authorization_id,
-                invoice_id=invoice.id,
-                payer_user_id=int(invoice.payer_user_id),
-            ).first()
-            transaction_created = existing_transaction.created_at
-            if transaction_created.tzinfo is None or transaction_created.utcoffset() is None:
-                transaction_created = transaction_created.replace(tzinfo=timezone.utc)
-            if (
-                fare_authorization is None
-                or fare_authorization.authorization_method != "transaction_pin"
-                or str(fare_authorization.currency).upper() != str(invoice.currency).upper()
-                or Decimal(str(fare_authorization.max_amount)).quantize(_MONEY_QUANTUM)
-                    < Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM)
-                or transaction_created < fare_authorization.authorized_at
-                or transaction_created > fare_authorization.expires_at
-                or (
-                    fare_authorization.revoked_at is not None
-                    and fare_authorization.revoked_at <= transaction_created
-                )
-            ):
-                raise MarketplaceInvoiceError(
-                    "authorization_attempt_mismatch",
-                    "The existing Wallet transfer is not backed by a valid rider authorization.",
-                )
-            result = {
-                "status": "success",
-                "transaction_id": str(existing_transaction.id),
-            }
-        else:
-            if str(invoice.settlement_timing).lower() == "pay_on_completion":
-                fare_authorization = cls._require_active_fare_authorization(
+
+        attempt_key = (
+            f"transport-deferred-wallet:{invoice.id}:"
+            f"{format(collection_amount, '.2f')}:{invoice.currency}:v1"
+        )[:255]
+        existing_attempt = MarketplacePaymentAttempt.query.filter_by(
+            invoice_id=invoice.id,
+            idempotency_key=attempt_key,
+        ).first()
+
+        # A legacy direct transfer can have committed before the old code
+        # marked its invoice paid. Never issue a second debit to retrofit that
+        # transaction; keep it in an explicit reconciliation state.
+        legacy_transaction = TransactionModel.query.filter_by(
+            client_request_id="MARKETPLACE-INVOICE-" + str(invoice.id)
+        ).first()
+        if legacy_transaction is not None and existing_attempt is None:
+            raise MarketplaceInvoiceError(
+                "legacy_collection_reconciliation_required",
+                "A previous Wallet transfer exists without the canonical payment attempt and allocation. Reconcile that transaction before any further collection.",
+            )
+
+        if str(invoice.settlement_timing).lower() == "pay_on_completion":
+            if existing_attempt is not None:
+                fare_authorization = cls._authorization_for_attempt(
                     invoice,
-                    invoice.amount,
+                    existing_attempt,
                     required_method="transaction_pin",
                 )
-            account = wallet_service.account_repo.get_by_user_id(
-                invoice.payer_user_id, invoice.currency
-            )
-            if account is None or str(account.currency).upper() != invoice.currency:
-                raise MarketplaceInvoiceError(
-                    "wallet_account_missing",
-                    "No Wallet account exists in the invoice currency.",
+            else:
+                fare_authorization = cls._require_active_fare_authorization(
+                    invoice,
+                    collection_amount,
+                    required_method="transaction_pin",
                 )
-            if (
-                _status_value(account.status) != "active"
-                or bool(account.is_frozen)
-                or _status_value(account.owner_type) != "user"
-            ):
-                raise MarketplaceInvoiceError(
-                    "wallet_account_unavailable",
-                    "The payer Wallet account is not active for this payment.",
-                )
+        else:
+            fare_authorization = None
 
-        # Collection must have a real destination inside Wallet's ledger.
-        # A debit-only withdraw is not marketplace settlement: that would make
-        # the invoice appear paid without holding the fare for later payout.
+        wallet_service = WalletService()
+        account = wallet_service.account_repo.get_by_user_id(
+            invoice.payer_user_id, invoice.currency
+        )
+        if account is None or str(account.currency).upper() != invoice.currency:
+            raise MarketplaceInvoiceError(
+                "wallet_account_missing",
+                "No Wallet account exists in the invoice currency.",
+            )
+        if (
+            _status_value(account.status) != "active"
+            or bool(account.is_frozen)
+            or _status_value(account.owner_type) != "user"
+        ):
+            raise MarketplaceInvoiceError(
+                "wallet_account_unavailable",
+                "The payer Wallet account is not active for this payment.",
+            )
+
         escrow = cls._get_service_escrow_account(
             invoice.service_code, invoice.currency
         )
+        if (
+            _status_value(escrow.status) != "active"
+            or bool(escrow.is_frozen)
+            or str(escrow.currency).upper() != invoice.currency
+            or _status_value(escrow.owner_type) != "platform"
+            or not bool(escrow.platform_account)
+            or _status_value(escrow.account_type) != "escrow"
+        ):
+            raise MarketplaceInvoiceError(
+                "escrow_unavailable",
+                "The configured service escrow is not active for this invoice.",
+            )
+
+        attempt = cls.create_payment_attempt(
+            invoice_id=invoice.id,
+            amount=collection_amount,
+            currency=invoice.currency,
+            payment_method="wallet",
+            provider_name="afcon360",
+            idempotency_key=attempt_key,
+            attempt_metadata={
+                "request_id": request_id,
+                "service_code": invoice.service_code,
+                "service_reference": invoice.service_reference,
+                "escrow_account_id": str(escrow.id),
+                "escrow_service_type": invoice.service_code,
+                "fare_authorization_id": (
+                    str(fare_authorization.id) if fare_authorization else None
+                ),
+                "fare_authorized_max_amount": (
+                    str(fare_authorization.max_amount) if fare_authorization else None
+                ),
+            },
+            commit=True,
+        )
+        if attempt.status == "succeeded":
+            raise MarketplaceInvoiceError(
+                "attempt_invoice_reconciliation_required",
+                "A prior Wallet attempt succeeded but the invoice is not fully settled. Reconcile its canonical allocation before retrying.",
+            )
+        if attempt.status in {"failed", "cancelled", "expired"}:
+            raise MarketplaceInvoiceError(
+                "payment_attempt_terminal",
+                "The previous Wallet collection attempt has a definitive unsuccessful result. An explicit new retry is required.",
+            )
+        if attempt.status not in {"created", "pending", "requires_action"}:
+            raise MarketplaceInvoiceError(
+                "payment_attempt_state_invalid",
+                "The Wallet collection attempt is not in a payable state.",
+            )
+
+        attempt_metadata = (
+            dict(attempt.attempt_metadata)
+            if isinstance(attempt.attempt_metadata, dict)
+            else {}
+        )
+        transfer_request_id = str(
+            attempt_metadata.get("wallet_transfer_request_id")
+            or ("MARKETPLACE-ATTEMPT-" + str(attempt.id))
+        )
+        attempt_metadata.update({
+            "request_id": request_id,
+            "service_code": invoice.service_code,
+            "service_reference": invoice.service_reference,
+            "escrow_account_id": str(escrow.id),
+            "escrow_service_type": invoice.service_code,
+            "wallet_transfer_request_id": transfer_request_id,
+            "fare_authorization_id": (
+                str(fare_authorization.id) if fare_authorization else None
+            ),
+            "fare_authorized_max_amount": (
+                str(fare_authorization.max_amount) if fare_authorization else None
+            ),
+        })
+        attempt.attempt_metadata = attempt_metadata
+        db.session.add(attempt)
+        db.session.commit()
+
         transfer_metadata = {
             "marketplace_invoice_id": str(invoice.id),
             "service_code": invoice.service_code,
             "service_reference": invoice.service_reference,
             "settlement_timing": invoice.settlement_timing,
-            "request_id": request_id,
+            "payment_attempt_id": str(attempt.id),
             "escrow_account_id": str(escrow.id),
             "escrow_service_type": invoice.service_code,
             "fare_authorization_id": (
@@ -1728,47 +1794,73 @@ class MarketplaceInvoiceService:
             "fare_authorized_max_amount": (
                 str(fare_authorization.max_amount) if fare_authorization else None
             ),
+            "request_id": request_id,
         }
+
         try:
-            if existing_transaction is None:
-                result = wallet_service.transfer(
-                    from_account_id=str(account.id),
-                    to_account_id=str(escrow.id),
-                    amount=Decimal(str(invoice.amount)),
-                    currency=invoice.currency,
-                    client_request_id=wallet_key,
-                    note=f"{invoice.service_code.title()} marketplace invoice {invoice.service_reference}",
-                    metadata=transfer_metadata,
-                    system_initiated=True,
-                )
-        except TransactionPINError as exc:
-            # The rider's Wallet authorization is checked before the transfer.
-            # A PIN error here is still fail-closed: no payment is confirmed.
-            raise MarketplaceInvoiceError(
-                "transaction_pin_required",
-                "Wallet requires transaction PIN authorization. This invoice remains due; no payment was confirmed.",
-            ) from exc
+            # The rider authorized the maximum fare at trip start. This is
+            # the one deferred collection; do not request another PIN at drop-off.
+            result = wallet_service.transfer(
+                from_account_id=str(account.id),
+                to_account_id=str(escrow.id),
+                amount=collection_amount,
+                currency=invoice.currency,
+                client_request_id=transfer_request_id,
+                note=f"Transport marketplace invoice {invoice.service_reference}",
+                metadata=transfer_metadata,
+                system_initiated=True,
+            )
         except InsufficientBalanceError as exc:
+            cls.complete_payment_attempt(
+                attempt_id=attempt.id,
+                status="failed",
+                error_code="insufficient_funds",
+                error_message="The rider Wallet balance is insufficient.",
+            )
             raise MarketplaceInvoiceError(
                 "insufficient_funds",
-                "Your Wallet balance is too low. Add funds, then retry payment.",
+                "The rider's Wallet balance is too low to settle this completed ride.",
             ) from exc
         except WalletNotFoundError as exc:
+            cls.complete_payment_attempt(
+                attempt_id=attempt.id,
+                status="failed",
+                error_code="wallet_account_missing",
+                error_message="A payer or Transport escrow Wallet account could not be found.",
+            )
             raise MarketplaceInvoiceError(
                 "wallet_account_missing",
                 "The payer or Transport escrow Wallet account could not be found.",
             ) from exc
-        except Exception as exc:
-            logger.exception("Wallet collection failed for marketplace invoice %s", invoice.id)
+        except TransactionPINError as exc:
+            logger.exception(
+                "Unexpected Wallet PIN rejection for authorized deferred invoice %s",
+                invoice.id,
+            )
             raise MarketplaceInvoiceError(
-                "settlement_unavailable",
-                "Wallet could not complete settlement. The invoice remains due and can be retried.",
+                "deferred_authorization_rejected",
+                "Wallet could not honor the existing rider fare authorization; no new PIN was requested.",
+            ) from exc
+        except Exception as exc:
+            # The transfer may have committed before a lost response. Keep
+            # the same attempt and request ID open for reconciliation.
+            logger.exception(
+                "Deferred Wallet collection is awaiting reconciliation for invoice %s",
+                invoice.id,
+            )
+            raise MarketplaceInvoiceError(
+                "settlement_awaiting_reconciliation",
+                "Wallet could not confirm the result yet. Reconcile this same attempt before retrying.",
             ) from exc
 
-        if not isinstance(result, dict) or result.get("status") != "success" or not result.get("transaction_id"):
+        if (
+            not isinstance(result, dict)
+            or result.get("status") != "success"
+            or not result.get("transaction_id")
+        ):
             raise MarketplaceInvoiceError(
                 "settlement_unverified",
-                "Wallet did not return a completed transaction reference.",
+                "Wallet did not return a completed transaction reference. Keep the same attempt for reconciliation.",
             )
         try:
             transaction_id = uuid.UUID(str(result["transaction_id"]))
@@ -1785,15 +1877,21 @@ class MarketplaceInvoiceService:
             or _status_value(transaction.status) != "completed"
             or _status_value(transaction.tx_type) != "transfer"
             or Decimal(str(transaction.amount)).quantize(_MONEY_QUANTUM)
-            != Decimal(str(invoice.amount)).quantize(_MONEY_QUANTUM)
+                != collection_amount
             or str(transaction.currency).upper() != invoice.currency
             or transaction.user_id is None
             or int(transaction.user_id) != int(invoice.payer_user_id)
             or transaction.recipient_user_id is None
             or int(transaction.recipient_user_id) != int(escrow.user_id)
+            or str(transaction.client_request_id or "") != transfer_request_id
             or not isinstance(tx_metadata, dict)
             or tx_metadata.get("marketplace_invoice_id") != str(invoice.id)
+            or tx_metadata.get("service_code") != invoice.service_code
+            or tx_metadata.get("service_reference") != invoice.service_reference
+            or tx_metadata.get("settlement_timing") != invoice.settlement_timing
+            or tx_metadata.get("payment_attempt_id") != str(attempt.id)
             or tx_metadata.get("escrow_account_id") != str(escrow.id)
+            or tx_metadata.get("escrow_service_type") != invoice.service_code
             or (
                 fare_authorization is not None
                 and tx_metadata.get("fare_authorization_id") != str(fare_authorization.id)
@@ -1801,46 +1899,38 @@ class MarketplaceInvoiceService:
         ):
             raise MarketplaceInvoiceError(
                 "settlement_unverified",
-                "Wallet's canonical transaction does not match this invoice.",
+                "Wallet's canonical transaction does not match this rider, fare authorization, payment attempt and service escrow.",
             )
 
-        # Wallet transfer commits the canonical double-entry transaction before
-        # returning. Re-lock the invoice and mark it paid only after verifying
-        # the transaction, payer, invoice, and configured Transport escrow destination.
-        invoice = cls.get_invoice(invoice.id, for_update=True)
-        if invoice.status == "paid":
-            if invoice.transaction_id != transaction_id:
-                raise MarketplaceInvoiceError(
-                    "invoice_already_paid",
-                    "This invoice has already been settled by a different transaction.",
-                )
-            return {
-                "invoice_id": str(invoice.id),
-                "status": "paid",
-                "transaction_id": str(invoice.transaction_id),
-                "already_processed": True,
-            }
-        if invoice.status != "due":
+        completion = cls.complete_payment_attempt(
+            attempt_id=attempt.id,
+            transaction_id=transaction_id,
+            provider_reference=str(transaction_id),
+            status="succeeded",
+            commit=True,
+        )
+        invoice = cls.get_invoice(invoice.id)
+        if invoice.status != "paid" or invoice.transaction_id != transaction_id:
             raise MarketplaceInvoiceError(
-                "invoice_state_changed",
-                "The Wallet invoice changed state during settlement; reconcile before retrying.",
+                "settlement_allocation_incomplete",
+                "The Wallet attempt was collected but the ride invoice is not fully allocated. Reconcile before fulfilling the ride.",
             )
-        invoice.status = "paid"
-        cls._consume_active_fare_authorization(invoice.id)
-        invoice.transaction_id = transaction_id
-        invoice.provider_reference = str(transaction_id)
-        invoice.paid_at = datetime.now(timezone.utc)
-        invoice.invoice_metadata = {
-            **(invoice.invoice_metadata or {}),
-            "settlement_request_id": request_id,
-        }
+        invoice_metadata = (
+            dict(invoice.invoice_metadata)
+            if isinstance(invoice.invoice_metadata, dict)
+            else {}
+        )
+        invoice_metadata["settlement_request_id"] = request_id
+        invoice.invoice_metadata = invoice_metadata
         db.session.add(invoice)
         db.session.commit()
         return {
             "invoice_id": str(invoice.id),
             "status": "paid",
             "transaction_id": str(transaction_id),
-            "already_processed": False,
+            "attempt_id": str(attempt.id),
+            "attempt_status": completion["status"],
+            "already_processed": bool(result.get("already_processed", False)),
         }
 
     @classmethod
