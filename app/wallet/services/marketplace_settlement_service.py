@@ -1934,17 +1934,6 @@ class MarketplaceSettlementService:
                     if last_rejection else None
                 ),
             })
-            if last_rejection is not None:
-                cash_vehicle_owner_rejected_handover_items.append({
-                    "invoice_id": str(line.settlement.invoice_id),
-                    "service_reference": line.settlement.service_reference,
-                    "handover_id": str(last_rejection.get("handover_id") or ""),
-                    "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
-                    "currency": code,
-                    "reason": str(last_rejection.get("rejection_reason") or ""),
-                    "rejected_at": str(last_rejection.get("rejected_at") or ""),
-                    "driver_user_id": int(line.debtor_user_id or 0),
-                })
             if line.status == "cash_handover_pending":
                 handover = (
                     line.metadata_json.get("cash_handover", {})
@@ -1957,6 +1946,31 @@ class MarketplaceSettlementService:
                     "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
                     "currency": str(line.currency).upper(),
                     "owner_user_id": int(line.beneficiary_user_id or 0),
+                })
+        cash_vehicle_owner_rejected_handover_items = []
+        cash_owner_vehicle_share_lines = user_settlement_lines(
+            MarketplaceSettlementLine.beneficiary_user_id == int(user_id),
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+        )
+        for line in cash_owner_vehicle_share_lines:
+            line_metadata = (
+                line.metadata_json if isinstance(line.metadata_json, dict) else {}
+            )
+            handover_history = line_metadata.get("cash_handover_history")
+            if not isinstance(handover_history, list):
+                continue
+            for rejected in handover_history:
+                if not isinstance(rejected, dict) or rejected.get("state") != "rejected":
+                    continue
+                cash_vehicle_owner_rejected_handover_items.append({
+                    "invoice_id": str(line.settlement.invoice_id),
+                    "service_reference": line.settlement.service_reference,
+                    "handover_id": str(rejected.get("handover_id") or ""),
+                    "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
+                    "currency": str(line.currency).upper(),
+                    "reason": str(rejected.get("rejection_reason") or ""),
+                    "rejected_at": str(rejected.get("rejected_at") or ""),
+                    "driver_user_id": int(line.debtor_user_id or 0),
                 })
         cash_vehicle_owner_received = {}
         cash_owner_received_lines = user_settlement_lines(
