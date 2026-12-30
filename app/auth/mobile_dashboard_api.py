@@ -195,8 +195,8 @@ def _transport_booking_item(booking):
     if not isinstance(booking_metadata, dict):
         booking_metadata = {}
     pickup_mode = (
-        _value(getattr(booking, "pickup_mode", None)).lower()
-        or str(booking_metadata.get("booking_mode") or "").strip().lower()
+        str(booking_metadata.get("booking_mode") or "").strip().lower()
+        or _value(getattr(booking, "pickup_mode", None)).lower()
         or None
     )
     if status in {"driver_en_route", "pickup_arrived", "in_progress"}:
@@ -769,10 +769,7 @@ def _collect_next_up_rows(user):
     now = datetime.now(timezone.utc)
     confirmed_booking_status = Booking.status.in_(("confirmed", "assigned"))
     scheduled_booking = and_(
-        or_(
-            Booking.pickup_mode == "scheduled",
-            Booking.booking_metadata["booking_mode"].astext == "scheduled",
-        ),
+        Booking.booking_metadata["booking_mode"].astext == "scheduled",
         or_(Booking.pickup_time.is_(None), Booking.pickup_time >= now),
     )
     recent_instant_booking = and_(
