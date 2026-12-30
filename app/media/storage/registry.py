@@ -194,17 +194,18 @@ def backfill_legacy_storage_locations(
     media_location_by_public_id: dict[str, str] | None = None,
     verified_media_backend_types: tuple[str, ...] = (),
     upload_session_location_key: str | None = None,
+    upload_session_location_by_public_id: dict[str, str] | None = None,
     property_photo_location_key: str | None = None,
+    property_photo_location_by_id: dict[int, str] | None = None,
 ) -> dict:
     """Backfill only after an operator verifies each historical destination.
 
-    Media rows remember their old backend name, but not their bucket/root.
-    Prefer media_location_by_public_id for per-file historical mappings. The
-    simpler verified_media_backend_types option is safe only when every row of
-    that backend is known to have used the currently loaded historical config.
-    Old upload sessions and accommodation_photos had no provider identity;
-    pass exact registered location keys after reconstructing their locations.
-    Unmapped rows remain untouched rather than being assigned by guesswork.
+    Unified Media rows can be mapped individually by their permanent public ID.
+    The backend-wide shortcut is safe only when every row of that backend is
+    known to have used the same loaded historical configuration. Legacy chunk
+    sessions and accommodation photos accept per-record maps so multiple old
+    roots/buckets can be reconstructed without guessing. Unmapped rows remain
+    untouched.
     """
     from app.media.models import Media, MediaUploadSession
     from app.accommodation.models.property import PropertyPhoto
@@ -264,28 +265,60 @@ def backfill_legacy_storage_locations(
     sessions = db.session.query(MediaUploadSession).filter(
         MediaUploadSession.storage_location_key.is_(None)
     ).all()
-    if sessions and upload_session_location_key:
-        session_location = get_storage_location(upload_session_location_key)
-        for session in sessions:
-            session.storage_location_key = session_location.location_key
-            counts["sessions"] += 1
-            for chunk in session.chunks:
-                if chunk.storage_location_key is None:
-                    chunk.storage_location_key = session_location.location_key
-                    counts["chunks"] += 1
-    else:
-        counts["sessions_unmapped"] = len(sessions)
+    session_map = dict(upload_session_location_by_public_id or {})
+    sessions_by_public_id = {session.public_id: session for session in sessions}
+    unknown_session_ids = set(session_map) - set(sessions_by_public_id)
+    if unknown_session_ids:
+        raise LookupError(
+            "Upload sessions not found for backfill: "
+            + ", ".join(sorted(str(value) for value in unknown_session_ids))
+        )
+    default_session_location = (
+        get_storage_location(upload_session_location_key)
+        if upload_session_location_key
+        else None
+    )
+    for session in sessions:
+        location_key = session_map.get(session.public_id)
+        if location_key is None and default_session_location is not None:
+            location_key = default_session_location.location_key
+        if not location_key:
+            counts["sessions_unmapped"] += 1
+            continue
+        location = get_storage_location(location_key)
+        session.storage_location_key = location.location_key
+        counts["sessions"] += 1
+        for chunk in session.chunks:
+            if chunk.storage_location_key is None:
+                chunk.storage_location_key = location.location_key
+                counts["chunks"] += 1
 
     property_photos = db.session.query(PropertyPhoto).filter(
         PropertyPhoto.storage_location_key.is_(None)
     ).all()
-    if property_photos and property_photo_location_key:
-        photo_location = get_storage_location(property_photo_location_key)
-        for photo in property_photos:
-            photo.storage_location_key = photo_location.location_key
-            counts["property_photos"] += 1
-    else:
-        counts["property_photos_unmapped"] = len(property_photos)
+    property_photo_map = dict(property_photo_location_by_id or {})
+    photos_by_id = {photo.id: photo for photo in property_photos}
+    unknown_photo_ids = set(property_photo_map) - set(photos_by_id)
+    if unknown_photo_ids:
+        raise LookupError(
+            "Accommodation photos not found for backfill: "
+            + ", ".join(sorted(str(value) for value in unknown_photo_ids))
+        )
+    default_photo_location = (
+        get_storage_location(property_photo_location_key)
+        if property_photo_location_key
+        else None
+    )
+    for photo in property_photos:
+        location_key = property_photo_map.get(photo.id)
+        if location_key is None and default_photo_location is not None:
+            location_key = default_photo_location.location_key
+        if not location_key:
+            counts["property_photos_unmapped"] += 1
+            continue
+        location = get_storage_location(location_key)
+        photo.storage_location_key = location.location_key
+        counts["property_photos"] += 1
 
     db.session.commit()
     return counts
