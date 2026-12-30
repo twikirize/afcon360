@@ -181,6 +181,8 @@ export function RidesScreen() {
       setHasMore(false);
       setNextCursor(null);
       setLoadingMore(false);
+      setSearchInput("");
+      setActiveSearch("");
       setError(null);
     }
 
@@ -401,10 +403,7 @@ export function RidesScreen() {
           <Text accessibilityRole="alert" style={styles.errorText}>
             {items.length > 0 ? "Could not refresh your trips. Your last loaded results are still shown." : error}
           </Text>
-          <ActionButton
-            label="Try again"
-            onPress={() => hasMore && nextCursor ? void loadMore() : void load()}
-          />
+          <ActionButton label="Try again" onPress={() => void load()} />
         </Panel>
       ) : null}
 
