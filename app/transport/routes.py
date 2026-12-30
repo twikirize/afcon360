@@ -3213,6 +3213,9 @@ def cash_vehicle_owner_handover_inbox():
             pending_handovers=summary.get(
                 "cash_vehicle_owner_pending_owner_confirmations", []
             ),
+            rejected_handovers=summary.get(
+                "cash_vehicle_owner_rejected_handovers", []
+            ),
             received_by_currency=summary.get("cash_vehicle_owner_received", {}),
         )
     except Exception:
@@ -3225,6 +3228,7 @@ def cash_vehicle_owner_handover_inbox():
         return render_template(
             "transport/cash_owner_handover_inbox.html",
             pending_handovers=[],
+            rejected_handovers=[],
             received_by_currency={},
             load_error=True,
         ), 503
