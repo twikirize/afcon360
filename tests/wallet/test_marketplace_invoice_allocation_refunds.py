@@ -323,6 +323,7 @@ def test_service_financial_outcome_contains_facts_but_hides_payment_rail(monkeyp
 
 
 def test_transport_cash_financial_outcome_includes_safe_driver_receipt(monkeypatch):
+    from datetime import datetime, timezone
     from types import SimpleNamespace
     import uuid
 
