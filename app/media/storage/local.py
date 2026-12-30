@@ -28,10 +28,14 @@ class LocalStorageBackend(StorageBackend):
     _RESERVED_WINDOWS_NAMES = frozenset({"CON", "PRN", "AUX", "NUL"})
     _SAFE_COMPONENT_PATTERN = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}"
 
+    def __init__(self, base_path: str | None = None, url_prefix: str | None = None):
+        self.base_path = base_path
+        self.url_prefix = url_prefix
+
     def _get_base_path(self) -> str:
         from flask import current_app
 
-        configured_path = current_app.config.get(
+        configured_path = self.base_path or current_app.config.get(
             "MEDIA_LOCAL_PATH", "/tmp/afcon360_media"
         )
         media_root = Path(os.path.expanduser(os.fspath(configured_path)))
@@ -346,7 +350,7 @@ class LocalStorageBackend(StorageBackend):
 
         from flask import current_app
 
-        prefix = current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
+        prefix = self.url_prefix or current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
         return f"{prefix}/{'/'.join(components)}"
 
     def delete(self, storage_key: str) -> bool:
@@ -405,7 +409,7 @@ class LocalStorageBackend(StorageBackend):
         components = self._validated_components(storage_key)
         from flask import current_app
 
-        prefix = current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
+        prefix = self.url_prefix or current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
         return f"{prefix}/{'/'.join(components)}"
 
     def exists(self, storage_key: str) -> bool:

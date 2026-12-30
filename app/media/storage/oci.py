@@ -9,19 +9,45 @@ from app.media.storage import StorageBackend
 class OCIStorageBackend(StorageBackend):
     """
     Oracle Cloud Object Storage via S3-compatible API.
-    Uses boto3 with OCI endpoint.
+
+    Bucket, endpoint and region come from an immutable location snapshot.
+    Credentials remain runtime secrets and are never stored in the registry.
     """
+
+    def __init__(self, storage_location=None):
+        self.storage_location = storage_location
+
+    def _location_value(self, attribute: str, config_key: str):
+        from flask import current_app
+
+        if self.storage_location is not None:
+            value = getattr(self.storage_location, attribute, None)
+            if value is not None:
+                return value
+        return current_app.config.get(config_key)
 
     def _get_client(self):
         from flask import current_app
+
         cfg = current_app.config
+        profile_name = self._location_value(
+            "credentials_profile", "MEDIA_STORAGE_CREDENTIAL_PROFILE"
+        ) or "default"
+        profiles = cfg.get("OCI_CREDENTIAL_PROFILES", {}) or {}
+        profile = profiles.get(profile_name, {}) if isinstance(profiles, dict) else {}
+        access_key = profile.get("access_key") or cfg.get("OCI_ACCESS_KEY")
+        secret_key = profile.get("secret_key") or cfg.get("OCI_SECRET_KEY")
+        if not access_key or not secret_key:
+            raise RuntimeError(
+                f"OCI credentials are not configured for media profile {profile_name!r}."
+            )
         return boto3.client(
-            's3',
-            region_name=cfg['OCI_REGION'],
-            endpoint_url=cfg['OCI_ENDPOINT_URL'],
-            aws_access_key_id=cfg['OCI_ACCESS_KEY'],
-            aws_secret_access_key=cfg['OCI_SECRET_KEY'],
-            config=BotoConfig(signature_version='s3')
+            "s3",
+            region_name=self._location_value("oci_region", "OCI_REGION"),
+            endpoint_url=self._location_value("oci_endpoint", "OCI_ENDPOINT_URL"),
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            config=BotoConfig(signature_version="s3"),
         )
 
     @staticmethod
@@ -41,7 +67,7 @@ class OCIStorageBackend(StorageBackend):
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
         from flask import current_app
         client = self._get_client()
-        bucket = current_app.config['OCI_BUCKET_NAME']
+        bucket = self._location_value("oci_bucket", "OCI_BUCKET_NAME")
         acl = self._visibility_acl(storage_key)
         client.upload_fileobj(
             file_obj,
@@ -52,17 +78,17 @@ class OCIStorageBackend(StorageBackend):
                 'ACL': acl,
             }
         )
-        cdn_base = current_app.config.get('CDN_BASE_URL', '')
+        cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
         if cdn_base:
             return f"{cdn_base}/{storage_key}"
-        return f"{current_app.config['OCI_ENDPOINT_URL']}/{bucket}/{storage_key}"
+        return f"{self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")}/{bucket}/{storage_key}"
 
     def promote_upload(self, staging_key: str, final_key: str, content_type: str):
         """Server-side copy a privately staged object after a clean virus scan."""
         from flask import current_app
 
         client = self._get_client()
-        bucket = current_app.config['OCI_BUCKET_NAME']
+        bucket = self._location_value("oci_bucket", "OCI_BUCKET_NAME")
         acl = self._visibility_acl(final_key)
         client.copy_object(
             Bucket=bucket,
@@ -72,16 +98,16 @@ class OCIStorageBackend(StorageBackend):
             MetadataDirective='REPLACE',
             ACL=acl,
         )
-        cdn_base = current_app.config.get('CDN_BASE_URL', '')
+        cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
         if cdn_base:
             return f"{cdn_base}/{final_key}"
-        return f"{current_app.config['OCI_ENDPOINT_URL']}/{bucket}/{final_key}"
+        return f"{self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")}/{bucket}/{final_key}"
 
     def delete(self, storage_key: str) -> bool:
         from flask import current_app
         client = self._get_client()
         client.delete_object(
-            Bucket=current_app.config['OCI_BUCKET_NAME'],
+            Bucket=self._location_value("oci_bucket", "OCI_BUCKET_NAME"),
             Key=storage_key
         )
         return True
@@ -93,12 +119,12 @@ class OCIStorageBackend(StorageBackend):
             client = self._get_client()
             return client.generate_presigned_url(
                 'get_object',
-                Params={'Bucket': current_app.config['OCI_BUCKET_NAME'], 'Key': storage_key},
+                Params={'Bucket': self._location_value("oci_bucket", "OCI_BUCKET_NAME"), 'Key': storage_key},
                 ExpiresIn=expires_in
             )
-        cdn_base = current_app.config.get('CDN_BASE_URL', '')
-        bucket = current_app.config['OCI_BUCKET_NAME']
-        endpoint = current_app.config['OCI_ENDPOINT_URL']
+        cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
+        bucket = self._location_value("oci_bucket", "OCI_BUCKET_NAME")
+        endpoint = self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")
         base = cdn_base if cdn_base else f"{endpoint}/{bucket}"
         return f"{base}/{storage_key}"
 
@@ -107,7 +133,7 @@ class OCIStorageBackend(StorageBackend):
         try:
             client = self._get_client()
             client.head_object(
-                Bucket=current_app.config['OCI_BUCKET_NAME'],
+                Bucket=self._location_value("oci_bucket", "OCI_BUCKET_NAME"),
                 Key=storage_key
             )
             return True
@@ -117,7 +143,7 @@ class OCIStorageBackend(StorageBackend):
     def get_raw(self, storage_key: str):
         from flask import current_app
         client = self._get_client()
-        bucket = current_app.config['OCI_BUCKET_NAME']
+        bucket = self._location_value("oci_bucket", "OCI_BUCKET_NAME")
         obj = client.get_object(Bucket=bucket, Key=storage_key)
         return obj['Body']
 
@@ -126,7 +152,7 @@ class OCIStorageBackend(StorageBackend):
         from flask import current_app
 
         response = self._get_client().head_object(
-            Bucket=current_app.config["OCI_BUCKET_NAME"],
+            Bucket=self._location_value("oci_bucket", "OCI_BUCKET_NAME"),
             Key=storage_key,
         )
         return {
@@ -144,7 +170,7 @@ class OCIStorageBackend(StorageBackend):
     ):
         from flask import current_app
         client = self._get_client()
-        bucket = current_app.config['OCI_BUCKET_NAME']
+        bucket = self._location_value("oci_bucket", "OCI_BUCKET_NAME")
 
         # Every direct upload begins private, including public modules.
         # The signed POST policy binds the exact declared byte length. We do
