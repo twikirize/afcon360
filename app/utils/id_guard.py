@@ -316,11 +316,17 @@ def guard_fk_assignment(f):
         for column in self.__table__.columns:
             should_check = False
 
-            # Check fields ending with '_id' (except 'id' itself)
-            if column.name.endswith('_id') and column.name != 'id':
-                should_check = True
-            # Check additional FK fields
-            elif column.name in IDGuard.ADDITIONAL_FK_FIELDS:
+            # Validate declared foreign keys, not every column whose name
+            # happens to end in "_id". Provider identifiers such as
+            # Media.storage_version_id are opaque object-store tokens, not
+            # database references and are not required to be UUIDs.
+            exception_key = (self.__class__.__name__, column.name)
+            if column.name != "id" and (
+                bool(column.foreign_keys)
+                or exception_key in IDGuard.STRING_FK_EXCEPTIONS
+                or exception_key in IDGuard.UUID_FK_EXCEPTIONS
+                or column.name in IDGuard.ADDITIONAL_FK_FIELDS
+            ):
                 should_check = True
 
             if should_check:

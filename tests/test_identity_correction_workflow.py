@@ -130,14 +130,30 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     user_public_id, _profile_id, _evidence_reference = _attach_verified_profile(app, test_user)
     storage_calls = []
     scanner_calls = []
+    stored_objects = {}
+    stored_content_types = {}
 
     class FakeStorage:
         def save(self, file_obj, storage_key, content_type):
-            storage_calls.append((storage_key, content_type, file_obj.read()))
+            payload = file_obj.read()
+            storage_calls.append((storage_key, content_type, payload))
+            stored_objects[storage_key] = payload
+            stored_content_types[storage_key] = content_type
             return f"/api/media/files/{storage_key}"
 
+        def get_raw(self, storage_key, version_id=None):
+            from io import BytesIO
+            return BytesIO(stored_objects[storage_key])
+
+        def get_metadata(self, storage_key, version_id=None):
+            return {
+                "ContentLength": len(stored_objects[storage_key]),
+                "ContentType": stored_content_types[storage_key],
+                "VersionId": None,
+            }
+
         def get_url(self, storage_key, expires_in=None):
-            return f"https://signed.example.test/{storage_key}?expires={expires_in}"
+            return f"/api/media/files/{storage_key}"
 
     monkeypatch.setattr(
         "app.media.storage.registry.build_storage_backend",
@@ -186,13 +202,18 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
 
     assert response.status_code == 302
     assert scanner_calls == ["identity-evidence.pdf"]
-    assert len(storage_calls) == 1
-    storage_key, mime_type, stored_bytes = storage_calls[0]
+    raw_uploads = [
+        item for item in storage_calls
+        if "/raw/" in item[0] and not item[0].endswith("_original.pdf")
+    ]
+    assert len(raw_uploads) == 1
+    storage_key, mime_type, stored_bytes = raw_uploads[0]
     assert storage_key.startswith(
         f"kyc/{uuid.UUID(user_public_id).hex}/raw/"
     )
     assert mime_type == "application/pdf"
     assert stored_bytes.startswith(b"%PDF-1.4")
+    assert any(key.endswith("_original.pdf") for key in stored_objects)
 
     with app.app_context():
         media = Media.query.filter_by(

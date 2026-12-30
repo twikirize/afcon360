@@ -361,6 +361,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     with app.app_context():
         owner = db.session.merge(test_user)
         owner_public_id = str(owner.public_id)
+        owner_id = int(owner.id)
         other_user = User(
             username=f"media_other_{uuid.uuid4().hex[:8]}",
             email=f"media_other_{uuid.uuid4().hex[:8]}@test.example.com",
@@ -371,6 +372,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
         db.session.add(other_user)
         db.session.commit()
         other_public_id = str(other_user.public_id)
+        other_user_id = int(other_user.id)
 
     storage_key = (
         f"kyc/{uuid.UUID(owner_public_id).hex}/raw/private-identity-document.pdf"
@@ -395,7 +397,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
             public_id=str(uuid.uuid4()),
             module="kyc",
             entity_id=owner_public_id,
-            uploaded_by=owner.id,
+            uploaded_by=owner_id,
             media_type="document",
             storage_key=storage_key,
             storage_backend="local",
@@ -422,14 +424,18 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     # Reuse the fixture-backed client and change only its login identity. This
     # avoids a second manually-created test client whose cookie session was not
     # being restored consistently by this application's test configuration.
-    _login_client(owner_client, other_user)
+    with app.app_context():
+        other_user = db.session.get(User, other_user_id)
+        _login_client(owner_client, other_user)
     assert owner_client.get(
         f"/api/media/entity/kyc/{other_public_id}"
     ).status_code == 200
     assert owner_client.get(url).status_code == 404
 
     # Restore the owner and prove the authorized private download is cache-safe.
-    _login_client(owner_client, test_user)
+    with app.app_context():
+        owner = db.session.get(User, owner_id)
+        _login_client(owner_client, owner)
     response = owner_client.get(url)
     assert response.status_code == 200
     assert response.data == b"private identity evidence"
@@ -1194,29 +1200,21 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
     response = client.get(f"/api/media/status/{media_public_id}")
     assert response.status_code == 404
 
-    class SignedStorage:
-        def get_url(self, key, expires_in=None):
-            assert key.endswith("/raw/private.jpg")
-            assert expires_in == 300
-            return "https://signed.example.test/private.jpg?expires=300"
-
-    monkeypatch.setattr(
-        "app.media.storage.get_storage_backend_for_media",
-        lambda _media: SignedStorage(),
-    )
     _login_client(client, test_user)
     owner_response = client.get(f"/api/media/status/{media_public_id}")
     assert owner_response.status_code == 200
-    signed_urls = {
-        "original": "https://signed.example.test/private.jpg?expires=300"
+    stable_urls = {
+        "original": f"/api/media/{media_public_id}/original"
     }
-    assert owner_response.get_json()["urls"] == signed_urls
+    assert owner_response.get_json()["urls"] == stable_urls
+    assert "private.example.test" not in owner_response.get_data(as_text=True)
 
     owner_listing = client.get(
         f"/api/media/entity/tourism/{owner_public_id}"
     )
     assert owner_listing.status_code == 200
-    assert owner_listing.get_json()[0]["urls"] == signed_urls
+    assert owner_listing.get_json()[0]["urls"] == stable_urls
+    assert "private.example.test" not in owner_listing.get_data(as_text=True)
 
 
 def test_local_file_route_rejects_unknown_media_module(app, local_backend):
@@ -1379,7 +1377,9 @@ class _FakeObjectStorage:
     def exists(self, _key):
         return True
 
-    def get_metadata(self, _key):
+    def get_metadata(self, _key, version_id=None):
+        if version_id is not None:
+            assert version_id == self.version_id
         return {
             "ContentLength": len(self.payload),
             "ContentType": self.content_type,

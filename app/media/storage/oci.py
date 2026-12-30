@@ -161,14 +161,17 @@ class OCIStorageBackend(StorageBackend):
         obj = client.get_object(**params)
         return obj["Body"]
 
-    def get_metadata(self, storage_key: str) -> dict:
-        """Read provider-reported object size and MIME type without downloading bytes."""
-        from flask import current_app
-
-        response = self._get_client().head_object(
-            Bucket=self._location_value("oci_bucket", "OCI_BUCKET_NAME"),
-            Key=storage_key,
-        )
+    def get_metadata(
+        self, storage_key: str, version_id: str | None = None
+    ) -> dict:
+        """Read size, MIME type and version metadata for an exact object version."""
+        params = {
+            "Bucket": self._location_value("oci_bucket", "OCI_BUCKET_NAME"),
+            "Key": storage_key,
+        }
+        if version_id:
+            params["VersionId"] = version_id
+        response = self._get_client().head_object(**params)
         return {
             "ContentLength": response.get("ContentLength"),
             "ContentType": response.get("ContentType"),
