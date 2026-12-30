@@ -12,6 +12,7 @@ Design principles:
 - Single responsibility: routing only - business logic lives in services
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import logging
 import os
 from sqlalchemy.orm import joinedload

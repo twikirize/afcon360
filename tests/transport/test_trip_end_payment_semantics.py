@@ -479,7 +479,7 @@ def test_driver_cash_confirmation_uses_originating_request_wallet_reference(
     def fake_mark_due(**kwargs):
         calls["mark_due"] = kwargs
         invoice.status = "due"
-        return {"status": "due"}
+        return invoice
 
     def fake_confirm(**kwargs):
         calls["confirm"] = kwargs
