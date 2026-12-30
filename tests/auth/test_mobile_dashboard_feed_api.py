@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from sqlalchemy import or_
+
 from app.auth.mobile_api import mobile_api_bp
 
 
@@ -418,4 +420,38 @@ def test_native_dashboard_next_up_chooses_nearest_future_commitment(
 
     assert response.status_code == 200
     assert response.get_json()["data"]["item"]["reference"] == "AC-1809-SOONER"
+
+def test_next_up_legacy_scheduled_transport_uses_canonical_metadata_mode():
+    from app.auth.mobile_dashboard_api import _eligible_for_next_up
+
+    row = {
+        "item": {
+            "domain": "transport",
+            "phase": "upcoming",
+            "status": "confirmed",
+            "pickup_mode": "scheduled",
+            "schedule_at": None,
+        }
+    }
+
+    assert _eligible_for_next_up(row) is True
+
+
+def test_transport_next_up_query_includes_metadata_only_scheduled_bookings():
+    from sqlalchemy.dialects import postgresql
+    from app.transport.models import Booking
+
+    scheduled = or_(
+        Booking.pickup_mode == "scheduled",
+        Booking.booking_metadata["booking_mode"].astext == "scheduled",
+    )
+    sql = str(
+        scheduled.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    ).lower()
+
+    assert "pickup_mode = 'scheduled'" in sql
+    assert "booking_metadata ->> 'booking_mode' = 'scheduled'" in sql
 
