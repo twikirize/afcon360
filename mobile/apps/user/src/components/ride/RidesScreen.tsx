@@ -408,9 +408,16 @@ export function RidesScreen() {
       {error ? (
         <Panel>
           <Text accessibilityRole="alert" style={styles.errorText}>
-            {items.length > 0 ? "Could not refresh your trips. Your last loaded results are still shown." : error}
+            {items.length > 0
+            ? failedRequest === "next-page"
+              ? "Could not load more trips. Your existing trip history is still available."
+              : "Could not refresh your trips. Your last loaded results are still shown."
+            : error}
           </Text>
-          <ActionButton label="Try again" onPress={() => failedRequest === "next-page" ? void loadMore() : void load()} />
+          <ActionButton
+            label={failedRequest === "next-page" ? "Retry loading more" : "Try again"}
+            onPress={() => failedRequest === "next-page" ? void loadMore() : void load()}
+          />
         </Panel>
       ) : null}
 
