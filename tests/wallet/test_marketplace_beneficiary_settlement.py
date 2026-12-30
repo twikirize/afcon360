@@ -93,7 +93,7 @@ def test_manual_marketplace_release_requires_wallet_admin_permission(
         db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
         db.session.commit()
 
-        # Finance authority passes the actor gate before the missing resource
+        # Wallet Admin authority passes the actor gate before the missing resource
         # is rejected, proving the service enforces the dedicated permission.
         with pytest.raises(
             MarketplaceSettlementError,
@@ -122,8 +122,8 @@ def test_wallet_admin_role_can_read_marketplace_payment_certificate(
         ).one()
         suffix = uuid.uuid4().hex[:10]
         wallet_admin_user = User(
-            username=f"wallet_cert_finance_{suffix}",
-            email=f"wallet_cert_finance_{suffix}@example.test",
+            username=f"wallet_cert_admin_{suffix}",
+            email=f"wallet_cert_admin_{suffix}@example.test",
             is_verified=True,
             is_active=True,
         )
