@@ -2368,7 +2368,13 @@ def main() -> None:
                         open_dashboard_account(
                             label="Dashboard Account after wide-screen Activity recreation"
                         )
-                    tap_text("Dashboard", last=True, allow_tab_bar=True)
+                    # At wide widths UserWorkspaceShell hides the bottom tab bar
+                    # and exposes Home in its permanent desktop navigation panel.
+                    print(
+                        "ANDROID_WIDE_WORKSPACE_NAVIGATION: selecting the persistent sidebar Home item.",
+                        flush=True,
+                    )
+                    tap_text("Home", last=True)
 
                 wait_for_text(
                     "Your next ride",
