@@ -109,7 +109,7 @@ export function WorkspaceActivityView() {
       } as never);
       return;
     }
-    router.push("/(tabs)/wallet" as never);
+    router.push("/(workspace)/wallet" as never);
   }, [router]);
 
   const loadFirstPage = useCallback(async (showRefresh = false) => {
