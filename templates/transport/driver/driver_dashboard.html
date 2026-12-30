@@ -1325,7 +1325,7 @@
             the amount remains due and can be cleared by a Wallet payment or recovered from future
             digital ride earnings. This setting applies only to rides started after you authorize it.
           </p>
-          {% if driver_profile.driver_metadata.get('wallet_owner_share_auto_debit_authorized') %}
+          {% if driver_profile.driver_metadata and driver_profile.driver_metadata.get('wallet_owner_share_auto_debit_authorized') %}
             <div class="ws-row" style="align-items:center;">
               <span class="badge badge-success">Automatic recovery enabled</span>
               <form method="POST" action="{{ url_for('transport.driver_set_owner_share_auto_debit') }}">
