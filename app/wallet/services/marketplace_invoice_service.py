@@ -2510,7 +2510,7 @@ class MarketplaceInvoiceService:
     @staticmethod
     def _serialize_user(user_id: int, include_wallet: bool = False) -> Dict[str, Any]:
         from app.identity.models.user import User
-        from app.wallet.models.ledger import AccountModel
+        from app.wallet.models.ledger import AccountModel, AccountOwnerType
         from app.utils.enums import Currency
         
         user = db.session.get(User, user_id)
@@ -2525,7 +2525,10 @@ class MarketplaceInvoiceService:
             "phone": user.phone,
         }
         if include_wallet:
-            accounts = AccountModel.query.filter_by(user_id=user_id, is_deleted=False).all()
+            accounts = AccountModel.query.filter_by(
+                user_id=user_id,
+                owner_type=AccountOwnerType.USER.value,
+            ).all()
             data["wallet_accounts"] = [
                 {"account_id": str(a.id), "currency": str(a.currency), "status": a.status}
                 for a in accounts
