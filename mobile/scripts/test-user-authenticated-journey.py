@@ -683,6 +683,9 @@ class WorkspaceSafeAreaProviderTests(unittest.TestCase):
         workspace_shell = (
             mobile_root / "apps/user/src/components/workspace/UserWorkspaceShell.tsx"
         ).read_text(encoding="utf-8")
+        workspace_home = (
+            mobile_root / "apps/user/src/components/workspace/WorkspaceHomeView.tsx"
+        ).read_text(encoding="utf-8")
 
         self.assertIn(
             'from "react-native-safe-area-context"',
@@ -694,6 +697,11 @@ class WorkspaceSafeAreaProviderTests(unittest.TestCase):
         self.assertLess(root_layout.index("<Stack"), root_layout.index("</SafeAreaProvider>"))
         self.assertIn("const insets = useSafeAreaInsets();", workspace_shell)
         self.assertIn("topInset={insets.top}", workspace_shell)
+        self.assertIn("const insets = useSafeAreaInsets();", workspace_home)
+        self.assertIn("{ paddingTop: insets.top + 10 }", workspace_home)
+        menu_start = workspace_home.index('accessibilityLabel="Open workspace navigation"')
+        menu_pressable = workspace_home[menu_start:menu_start + 240]
+        self.assertIn("hitSlop={10}", menu_pressable)
 
 
 class WorkspaceNavigationRetryTests(unittest.TestCase):
