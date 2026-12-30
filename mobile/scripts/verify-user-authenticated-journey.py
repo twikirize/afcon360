@@ -1000,6 +1000,19 @@ def tap_text(
     )
 
 
+def ui_hierarchy_observation_unavailable(error: BaseException) -> bool:
+    """Distinguish a failed Android snapshot from a fresh tree missing its target."""
+    diagnostic = str(error).casefold()
+    return any(
+        marker in diagnostic
+        for marker in (
+            "uiautomator dump",
+            "fresh android ui hierarchy",
+            "could not produce a fresh ui hierarchy",
+        )
+    )
+
+
 def wait_for_text_scrolling(
     *needles: str,
     timeout: int = 35,
@@ -1133,12 +1146,7 @@ def tap_text_scrolling(
         except AssertionError as error:
             last_error = error
 
-        diagnostic = str(last_error).casefold()
-        snapshot_unavailable = (
-            "uiautomator dump" in diagnostic
-            or "fresh android ui hierarchy" in diagnostic
-            or "could not produce a fresh ui hierarchy" in diagnostic
-        )
+        snapshot_unavailable = ui_hierarchy_observation_unavailable(last_error)
         if snapshot_unavailable:
             print(
                 "ANDROID_UI_TREE_OBSERVATION_RETRY: the fresh hierarchy was "
@@ -1379,10 +1387,11 @@ def tap_search_result(value: str, max_swipes: int = 4) -> None:
     if max_swipes < 0:
         raise ValueError("max_swipes must be zero or greater")
 
+    observation_timeout = 8
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(value, timeout=observation_timeout)
             print(
                 f"PASS: selected GEO suggestion after {attempt} inner-panel scroll(s): {value}",
                 flush=True,
@@ -1390,6 +1399,20 @@ def tap_search_result(value: str, max_swipes: int = 4) -> None:
             return
         except AssertionError as error:
             last_error = error
+
+        # A failed hierarchy snapshot says nothing about whether the suggestion
+        # is visible. Retry the same screen; never swipe away a result that may
+        # already be present and clickable.
+        if ui_hierarchy_observation_unavailable(last_error):
+            print(
+                "ANDROID_UI_TREE_OBSERVATION_RETRY: GEO suggestion hierarchy "
+                "was unavailable; retrying without an inner-panel gesture.",
+                flush=True,
+            )
+            if attempt < max_swipes:
+                time.sleep(0.25)
+                continue
+            break
 
         if attempt >= max_swipes:
             break
@@ -1445,10 +1468,11 @@ def clear_edit_field(label: str, max_chars: int = 120) -> None:
 
 def tap_suggestion_chip(value: str, max_swipes: int = 4) -> None:
     """Tap a personal/area destination chip inside the Rider's search panel."""
+    observation_timeout = 8
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(value, timeout=observation_timeout)
             print(
                 f"PASS: selected destination suggestion chip after {attempt} "
                 f"inner-panel scroll(s): {value}",
@@ -1457,6 +1481,16 @@ def tap_suggestion_chip(value: str, max_swipes: int = 4) -> None:
             return
         except AssertionError as error:
             last_error = error
+        if ui_hierarchy_observation_unavailable(last_error):
+            print(
+                "ANDROID_UI_TREE_OBSERVATION_RETRY: destination chip hierarchy "
+                "was unavailable; retrying without an inner-panel gesture.",
+                flush=True,
+            )
+            if attempt < max_swipes:
+                time.sleep(0.25)
+                continue
+            break
         if attempt >= max_swipes:
             break
         root = dump_tree()
