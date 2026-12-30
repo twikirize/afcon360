@@ -270,6 +270,10 @@ const checks = [
       /label="signed-out Wallet guest page"/.test(journey) &&
       /tap_text\("More", last=True, allow_tab_bar=True\)/.test(journey) &&
       /label="signed-out More app settings"/.test(journey) &&
+      /assert_more_option_selected\("Kiswahili"\)/.test(journey) &&
+      /assert_more_option_selected\("Kenya"\)/.test(journey) &&
+      /01-more-preferences-restored-after-restart/.test(journey) &&
+      /run_adb\("shell", "am", "force-stop", PACKAGE\)/.test(journey) &&
       /tap_text\("Sign in"\)/.test(journey) &&
       /label="standalone sign-in route"/.test(journey) &&
       /<SignInScreen \/>/.test(login) &&
