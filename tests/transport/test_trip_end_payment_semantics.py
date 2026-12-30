@@ -475,6 +475,10 @@ def test_driver_cash_confirmation_uses_originating_request_wallet_reference(
         )
         db.session.add(invoice)
         db.session.flush()
+        # The confirmation endpoint runs in a separate request/app context.
+        # Commit the real Wallet invoice here so the booking-payment FK update
+        # can reference it during the authenticated cash-confirmation request.
+        db.session.commit()
 
     calls = {}
 
