@@ -279,6 +279,7 @@ _PUBLIC_ENDPOINTS = {
     "transport.owner_application_review",
     "transport.cash_vehicle_owner_handover_inbox",
     "transport.cash_vehicle_owner_handover_confirm_page",
+    "transport.cash_vehicle_owner_handover_reject_page",
     "transport.transport_pending_cash_vehicle_owner_handovers",
     "transport.transport_confirm_cash_vehicle_owner_handover",
     # Rider incident reporting — linked from the rider ride page
@@ -3219,6 +3220,46 @@ def cash_vehicle_owner_handover_inbox():
             received_by_currency={},
             load_error=True,
         ), 503
+
+
+@transport_bp.post("/cash-owner-handovers/<uuid:invoice_id>/reject")
+@module_enabled_required("transport")
+@login_required
+def cash_vehicle_owner_handover_reject_page(invoice_id):
+    """Owner reports a declared physical cash handover was not received."""
+    reason = str(request.form.get("reason") or "").strip()
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
+            invoice_id=invoice_id,
+            owner_user_id=int(current_user.id),
+            reason=reason,
+        )
+        flash(
+            (
+                "The cash handover was already marked as not received."
+                if result.get("already_processed")
+                else (
+                    f"The {result['amount']} {result.get('currency', '')} owner share "
+                    "has been returned to the driver's outstanding balance."
+                )
+            ),
+            "warning",
+        )
+    except MarketplaceSettlementError as exc:
+        db.session.rollback()
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Owner cash handover rejection failed for invoice %s",
+            invoice_id,
+        )
+        flash("The cash handover could not be updated.", "danger")
+    return redirect(url_for("transport.cash_vehicle_owner_handover_inbox"))
 
 
 @transport_bp.post("/cash-owner-handovers/<uuid:invoice_id>/confirm")
