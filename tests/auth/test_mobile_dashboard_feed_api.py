@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.auth.mobile_api import mobile_api_bp
@@ -81,8 +81,8 @@ def test_native_dashboard_feed_merges_sources_and_returns_owner_bound_cursor(
     ]
     captured = {}
 
-    def fake_collect(owner, cursor, batch_size=120, include_wallet=True):
-        captured.update(owner=owner, cursor=cursor, batch_size=batch_size, include_wallet=include_wallet)
+    def fake_collect(owner, cursor, limit=20, scope="all", include_wallet=True):
+        captured.update(owner=owner, cursor=cursor, limit=limit, scope=scope, include_wallet=include_wallet)
         return rows, False
 
     monkeypatch.setattr(mobile_dashboard_api, "_collect_source_rows", fake_collect)
@@ -164,11 +164,11 @@ def test_native_dashboard_next_up_prefers_ongoing_and_never_uses_wallet(
     ]
     captured = {}
 
-    def fake_collect(owner, cursor, batch_size=120, include_wallet=True):
-        captured.update(owner=owner, include_wallet=include_wallet)
-        return rows, False
+    def fake_collect(owner):
+        captured["owner"] = owner
+        return rows
 
-    monkeypatch.setattr(mobile_dashboard_api, "_collect_source_rows", fake_collect)
+    monkeypatch.setattr(mobile_dashboard_api, "_collect_next_up_rows", fake_collect)
 
     response = client.get(
         "/api/mobile/v1/dashboard/next-up",
@@ -195,8 +195,8 @@ def test_native_dashboard_next_up_returns_empty_without_active_commitments(
     )
     monkeypatch.setattr(
         mobile_dashboard_api,
-        "_collect_source_rows",
-        lambda *args, **kwargs: ([], False),
+        "_collect_next_up_rows",
+        lambda _owner: [],
     )
 
     response = client.get(
@@ -233,3 +233,100 @@ def test_native_dashboard_next_up_excludes_arrived_and_unpaid_events():
 
     assert _eligible_for_next_up(arrived) is False
     assert _eligible_for_next_up(unpaid_event) is False
+
+def test_native_dashboard_active_search_cycle_requires_live_cycle_status():
+    from sqlalchemy.dialects import postgresql
+    from app.transport.models import RideRequest, SearchCycle
+    from app.auth.mobile_dashboard_api import _has_active_search_cycle
+
+    sql = str(
+        _has_active_search_cycle(RideRequest, SearchCycle).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    ).lower()
+
+    assert "transport_search_cycles.ride_request_id = transport_ride_requests.id" in sql
+    assert "transport_search_cycles.is_deleted is false" in sql
+    assert "transport_search_cycles.status in ('searching', 'converting')" in sql
+
+
+def test_next_up_scheduled_transport_uses_future_authoritative_pickup_time():
+    from app.auth.mobile_dashboard_api import _eligible_for_next_up
+
+    future_pickup = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    row = {
+        "item": {
+            "domain": "transport",
+            "phase": "upcoming",
+            "status": "confirmed",
+            "pickup_mode": "scheduled",
+            "schedule_at": future_pickup,
+        }
+    }
+
+    assert _eligible_for_next_up(row) is True
+
+
+def test_next_up_instant_transport_uses_two_minute_freshness_window():
+    from app.auth.mobile_dashboard_api import _eligible_for_next_up
+
+    recent_pickup = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    stale_pickup = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    recent = {
+        "item": {
+            "domain": "transport",
+            "phase": "upcoming",
+            "status": "confirmed",
+            "pickup_mode": "instant",
+            "schedule_at": recent_pickup,
+        }
+    }
+    stale = {
+        "item": {
+            "domain": "transport",
+            "phase": "upcoming",
+            "status": "confirmed",
+            "pickup_mode": "instant",
+            "schedule_at": stale_pickup,
+        }
+    }
+
+    assert _eligible_for_next_up(recent) is True
+    assert _eligible_for_next_up(stale) is False
+
+
+def test_transport_booking_projection_uses_pickup_time_not_estimate(monkeypatch):
+    from app.transport.services import booking_service
+    from app.auth.mobile_dashboard_api import _transport_booking_item
+
+    pickup_time = datetime(2026, 12, 31, 10, 0, tzinfo=timezone.utc)
+    estimated_time = datetime(2026, 12, 31, 11, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(
+        booking_service,
+        "rider_trip_row",
+        lambda _booking: {
+            "pickup_location": "Kampala",
+            "dropoff_location": "Entebbe",
+        },
+    )
+    booking = SimpleNamespace(
+        booking_reference="TR-BOOKING-SCHEDULED-1",
+        status="confirmed",
+        pickup_time=pickup_time,
+        pickup_estimated_time=estimated_time,
+        pickup_mode="scheduled",
+        pickup_address="Kampala",
+        dropoff_address="Entebbe",
+        created_at=datetime(2026, 12, 30, 8, 0, tzinfo=timezone.utc),
+        final_price="45000.00",
+        total_amount="45000.00",
+        currency="UGX",
+    )
+
+    item = _transport_booking_item(booking)
+
+    assert item["schedule_at"] == pickup_time.isoformat()
+    assert item["pickup_time"] == pickup_time.isoformat()
+    assert item["pickup_mode"] == "scheduled"
+
