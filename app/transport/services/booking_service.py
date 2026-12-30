@@ -2342,13 +2342,37 @@ class BookingService:
                     completed_driver_profile_id = 0
                     receipt_driver_profile_id = 0
                 receipt_number = raw_receipt.get("receipt_number")
+                invoice_id = str(metadata.get("wallet_invoice_id") or "")
+                try:
+                    receipt_amount = Decimal(str(raw_receipt.get("amount"))).quantize(Decimal("0.01"))
+                    booking_amount = Decimal(str(
+                        getattr(booking, "final_price", None)
+                        if getattr(booking, "final_price", None) is not None
+                        else getattr(booking, "total_amount", 0)
+                    )).quantize(Decimal("0.01"))
+                except (InvalidOperation, TypeError, ValueError):
+                    receipt_amount = None
+                    booking_amount = None
+                receipt_currency = str(raw_receipt.get("currency") or "").strip().upper()
+                booking_currency = str(getattr(
+                    getattr(booking, "currency", None), "value", getattr(booking, "currency", None)
+                ) or "").strip().upper()
                 if (
                     completed_driver_profile_id > 0
                     and receipt_driver_profile_id == completed_driver_profile_id
+                    and str(metadata.get("wallet_invoice_status") or "").strip().lower() == "cash_received"
+                    and raw_receipt.get("receipt_type") == "transport_driver_cash_receipt"
                     and raw_receipt.get("collection_channel") == "direct_cash_to_driver"
                     and isinstance(receipt_number, str)
                     and receipt_number.startswith("TRC-")
                     and raw_receipt.get("booking_reference") == booking.booking_reference
+                    and invoice_id
+                    and str(raw_receipt.get("wallet_invoice_id") or "") == invoice_id
+                    and receipt_currency
+                    and receipt_currency == booking_currency
+                    and receipt_amount is not None
+                    and booking_amount is not None
+                    and receipt_amount == booking_amount
                 ):
                     # The driver sees only the verified receipt fields needed
                     # for history; the full Wallet/Booking metadata is not copied.

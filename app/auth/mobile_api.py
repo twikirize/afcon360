@@ -1113,6 +1113,8 @@ def mobile_user_activity():
                         getattr(booking.payment_status, "value", booking.payment_status)
                     ),
                 }
+                if isinstance(row.get("cash_receipt"), dict):
+                    item["cash_receipt"] = row["cash_receipt"]
                 item["rated"] = getattr(booking, "rating", None) is not None
         items.append(item)
 
@@ -1147,7 +1149,7 @@ def mobile_user_activity():
             or (metadata.get("booking_mode") if isinstance(metadata, dict) else None)
         )
         row = rider_trip_row(booking)
-        items.append({
+        feed_item = {
             # Preserve the existing Activity screen identifier contract while
             # keeping the type explicit for status-screen resource routing.
             "request_id": reference,
@@ -1173,7 +1175,10 @@ def mobile_user_activity():
                 "currency": str(currency) if currency is not None else None,
             },
             "rated": getattr(booking, "rating", None) is not None,
-        })
+        }
+        if isinstance(row.get("cash_receipt"), dict):
+            feed_item["cash_receipt"] = row["cash_receipt"]
+        items.append(feed_item)
 
     # Each source is queried newest-first; merge and sort on the server so
     # Activity presents a single consistent rider timeline.
@@ -2923,7 +2928,7 @@ def mobile_driver_trips():
         else:
             schedule = None
 
-        items.append({
+        trip_item = {
             "booking_reference": row.get("booking_reference"),
             "status": str(status_value) if status_value is not None else "unknown",
             "booking_mode": row.get("booking_mode"),
@@ -2944,7 +2949,10 @@ def mobile_driver_trips():
             "can_mark_no_show": bool(row.get("can_mark_no_show", False)),
             "created_at": _iso(row.get("created_at")),
             "completed_at": _iso(row.get("completed_at")),
-        })
+        }
+        if isinstance(row.get("cash_receipt"), dict):
+            trip_item["cash_receipt"] = row["cash_receipt"]
+        items.append(trip_item)
 
     return jsonify({
         "success": True,

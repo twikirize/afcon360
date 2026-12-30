@@ -212,3 +212,16 @@ def test_rider_my_trips_and_driver_all_trips_keep_cash_receipt_accessible():
     assert "service_reference=invoice_reference" in rider_web_route
     assert 'cash_receipt["booking_reference"] = str(booking_model.booking_reference)' in rider_web_route
     assert 'cash_receipt["booking_reference"] = str(booking.booking_reference)' in rider_api_route
+
+
+
+def test_mobile_trip_history_contracts_expose_only_safe_cash_receipt_summaries():
+    mobile_api = _read("app/auth/mobile_api.py")
+    booking_service = _read("app/transport/services/booking_service.py")
+
+    assert 'if isinstance(row.get("cash_receipt"), dict):' in mobile_api
+    assert 'item["cash_receipt"] = row["cash_receipt"]' in mobile_api
+    assert 'trip_item["cash_receipt"] = row["cash_receipt"]' in mobile_api
+    assert 'metadata.get("wallet_invoice_status")' in booking_service
+    assert 'receipt_driver_profile_id == completed_driver_profile_id' in booking_service
+    assert 'raw_receipt.get("wallet_invoice_id") or "") == invoice_id' in booking_service
