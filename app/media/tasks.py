@@ -59,17 +59,18 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
 
     # Do expensive storage/image work outside the claim transaction.
     media = db.session.get(Media, media_id)
-    backend = get_storage_backend_for_media(media)
-    if media.media_type == "photo":
-        result = _process_photo(media, backend)
-    elif media.media_type == "video_url":
+    if media.media_type == "video_url":
         result = _process_video_url(media)
-    elif media.media_type in ("document", "pdf") or (
-        media.mime_type and "pdf" in media.mime_type
-    ):
-        result = _process_document(media, backend)
     else:
-        result = _process_document(media, backend)
+        backend = get_storage_backend_for_media(media)
+        if media.media_type == "photo":
+            result = _process_photo(media, backend)
+        elif media.media_type in ("document", "pdf") or (
+            media.mime_type and "pdf" in media.mime_type
+        ):
+            result = _process_document(media, backend)
+        else:
+            result = _process_document(media, backend)
 
     completed = db.session.execute(
         select(Media).where(Media.id == media_id).with_for_update()

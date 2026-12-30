@@ -81,7 +81,8 @@ class OCIStorageBackend(StorageBackend):
         cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
         if cdn_base:
             return f"{cdn_base}/{storage_key}"
-        return f"{self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")}/{bucket}/{storage_key}"
+        endpoint = self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")
+        return f"{endpoint}/{bucket}/{storage_key}"
 
     def promote_upload(self, staging_key: str, final_key: str, content_type: str):
         """Server-side copy a privately staged object after a clean virus scan."""
@@ -101,7 +102,8 @@ class OCIStorageBackend(StorageBackend):
         cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
         if cdn_base:
             return f"{cdn_base}/{final_key}"
-        return f"{self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")}/{bucket}/{final_key}"
+        endpoint = self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")
+        return f"{endpoint}/{bucket}/{final_key}"
 
     def delete(self, storage_key: str) -> bool:
         from flask import current_app
