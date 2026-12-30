@@ -1625,7 +1625,7 @@ def rides_show(booking_reference):
             )
             expected_service_reference = str(
                 booking_meta.get("ride_request_public_id")
-                or booking.booking_reference
+                or booking_model.booking_reference
             )
             if (
                 wallet_invoice.service_code == "transport"
