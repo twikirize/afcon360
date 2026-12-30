@@ -545,9 +545,19 @@ def serve_local_file(filename: str):
                 abort(404)
             backend = get_storage_backend_for_media(media_record)
         else:
-            # Legacy files without a Media row are resolved explicitly from
-            # the configured legacy local root, never from STORAGE_TYPE.
-            backend = get_storage_backend_for_location(None, backend_type="local")
+            # Legacy accommodation photos are first-class media records too.
+            # Do not infer a local root for an unindexed key: require the exact
+            # location persisted on the owning PropertyPhoto row.
+            from app.accommodation.models.property import PropertyPhoto
+
+            legacy_photo = db.session.query(PropertyPhoto).filter_by(
+                storage_key=storage_key
+            ).first()
+            if legacy_photo is None or not legacy_photo.storage_location_key:
+                abort(404)
+            backend = get_storage_backend_for_location(
+                legacy_photo.storage_location_key
+            )
         stored_file = backend.get_raw(storage_key)
     except (FileNotFoundError, OSError, ValueError, LookupError):
         abort(404)
