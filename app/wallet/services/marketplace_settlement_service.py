@@ -1079,7 +1079,11 @@ class MarketplaceSettlementService:
         if line is None:
             raise MarketplaceSettlementError("This user is not the vehicle-owner beneficiary for the ride.")
         metadata = dict(line.metadata_json or {})
-        handover = metadata.get("cash_handover") if isinstance(metadata.get("cash_handover"), dict) else {}
+        stored_handover = metadata.get("cash_handover")
+        # JSON columns do not reliably detect nested in-place mutations. Work
+        # on a distinct object so owner confirmation is persisted atomically
+        # with the cash_collected status and can be replayed idempotently.
+        handover = dict(stored_handover) if isinstance(stored_handover, dict) else {}
         if line.status == "cash_collected":
             if (
                 handover.get("state") == "owner_confirmed"
