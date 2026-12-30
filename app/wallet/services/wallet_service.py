@@ -1345,7 +1345,6 @@ class WalletService:
                     canonical_transaction = TransactionModel.query.filter_by(
                         id=invoice.transaction_id
                     ).first()
-                    if not cash_owner_share_release:
                     allocations = MarketplaceAllocation.query.filter_by(
                         invoice_id=invoice.id
                     ).all()
