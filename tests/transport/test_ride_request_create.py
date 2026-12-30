@@ -641,8 +641,6 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
     app, client, _seed_current_matchable_supply, monkeypatch
 ):
     """One ride request remains one consented Wallet invoice through settlement."""
-    from types import SimpleNamespace
-
     from app.extensions import db
     from app.identity.models.user import User
     from app.transport.models import (
@@ -665,10 +663,8 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
         MarketplacePaymentAttempt,
     )
     from app.wallet.models.transaction import TransactionModel
-    from app.wallet.repositories.account_repository import AccountRepository
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.wallet_service import WalletService
-    from app.transport.services.payment_service import PaymentService
 
     rider_id = _seed_rider(app, "request_to_wallet_settlement")
     _promote_to_tier2(app, rider_id)
@@ -828,49 +824,20 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             service_reference=request_public_id,
         ).count() == 1
 
-        # The Wallet ledger transfer is kept as the canonical settlement
-        # boundary, with a deterministic completed transaction inserted by
-        # the fake provider/balance transfer. We still execute the real
-        # MarketplaceInvoiceService and Transport payment orchestration.
-        wallet_account = SimpleNamespace(
-            id=uuid.uuid4(),
+        # Keep Wallet's account and escrow resolution real. Only the actual
+        # ledger transfer is deterministic: the fake persists a canonical
+        # TransactionModel using the exact payer and service-escrow identities
+        # selected by Wallet, plus the complete metadata supplied by Wallet.
+        from app.wallet.models.ledger import AccountModel, AccountOwnerType
+        wallet_account = AccountModel.query.filter_by(
+            user_id=rider_id,
+            owner_type=AccountOwnerType.USER.value,
             currency=currency_code,
-            status="active",
-            is_frozen=False,
-            owner_type="user",
+        ).one()
+        escrow = MarketplaceInvoiceService._get_service_escrow_account(
+            "transport", currency_code
         )
-        escrow_user = User(
-            email=f"request-wallet-escrow-{uuid.uuid4().hex[:10]}@example.com",
-            username=f"request_wallet_escrow_{uuid.uuid4().hex[:10]}",
-            password_hash="not-a-real-hash",
-            email_verified=True,
-            phone_verified=True,
-            kyc_level=2,
-            is_active=True,
-        )
-        db.session.add(escrow_user)
-        db.session.commit()
-        escrow = SimpleNamespace(
-            id=uuid.uuid4(),
-            user_id=escrow_user.id,
-            currency=currency_code,
-        )
-        monkeypatch.setattr(
-            AccountRepository,
-            "get_by_user_id",
-            lambda self, user_id, currency=currency_code, for_update=False: wallet_account,
-        )
-        monkeypatch.setattr(
-            MarketplaceInvoiceService,
-            "_get_transport_escrow_account",
-            staticmethod(lambda currency: escrow),
-        )
-        monkeypatch.setattr(
-            PaymentService,
-            "_validate_payment_method",
-            staticmethod(lambda booking, method: None),
-        )
-
+        assert escrow is not None
         transfers = []
         transaction_id = uuid.uuid4()
 
@@ -944,7 +911,7 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             authorization.id,
         )
 
-        assert final_booking.status.value == "completed"
+        assert str(getattr(final_booking.status, "value", final_booking.status)) == "completed"
         assert final_booking.payment_status.value == "captured"
         assert final_booking.wallet_transaction_id == str(transaction_id)
         assert final_payment.wallet_invoice_id == invoice.id
@@ -974,4 +941,6 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
         assert transfers[0]["client_request_id"] == (
             "MARKETPLACE-INVOICE-" + str(invoice.id)
         )
+        assert transfers[0]["from_account_id"] == str(wallet_account.id)
+        assert transfers[0]["to_account_id"] == str(escrow.id)
 
