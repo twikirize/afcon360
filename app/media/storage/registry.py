@@ -291,6 +291,8 @@ def backfill_legacy_storage_locations(
     verified_media_backend_types: tuple[str, ...] = (),
     upload_session_location_key: str | None = None,
     upload_session_location_by_public_id: dict[str, str] | None = None,
+    chunk_location_by_id: dict[int, str] | None = None,
+    assume_legacy_chunks_match_session: bool = False,
     property_photo_location_key: str | None = None,
     property_photo_location_by_id: dict[int, str] | None = None,
 ) -> dict:
@@ -312,6 +314,7 @@ def backfill_legacy_storage_locations(
         "sessions": 0,
         "sessions_unmapped": 0,
         "chunks": 0,
+        "chunks_unmapped": 0,
         "property_photos": 0,
         "property_photos_unmapped": 0,
     }
@@ -358,9 +361,7 @@ def backfill_legacy_storage_locations(
         media.storage_location_key = location.location_key
         counts["media"] += 1
 
-    sessions = db.session.query(MediaUploadSession).filter(
-        MediaUploadSession.storage_location_key.is_(None)
-    ).all()
+    sessions = db.session.query(MediaUploadSession).all()
     session_map = dict(upload_session_location_by_public_id or {})
     sessions_by_public_id = {session.public_id: session for session in sessions}
     unknown_session_ids = set(session_map) - set(sessions_by_public_id)
@@ -369,25 +370,65 @@ def backfill_legacy_storage_locations(
             "Upload sessions not found for backfill: "
             + ", ".join(sorted(str(value) for value in unknown_session_ids))
         )
+
+    chunk_map = dict(chunk_location_by_id or {})
+    chunks = db.session.query(MediaUploadChunk).all()
+    chunks_by_id = {chunk.id: chunk for chunk in chunks}
+    unknown_chunk_ids = set(chunk_map) - set(chunks_by_id)
+    if unknown_chunk_ids:
+        raise LookupError(
+            "Upload chunks not found for backfill: "
+            + ", ".join(sorted(str(value) for value in unknown_chunk_ids))
+        )
+
     default_session_location = (
         get_storage_location(upload_session_location_key)
         if upload_session_location_key
         else None
     )
     for session in sessions:
-        location_key = session_map.get(session.public_id)
-        if location_key is None and default_session_location is not None:
-            location_key = default_session_location.location_key
-        if not location_key:
+        requested_session_key = session_map.get(session.public_id)
+        if requested_session_key is None and default_session_location is not None:
+            requested_session_key = default_session_location.location_key
+
+        if requested_session_key:
+            location = get_storage_location(requested_session_key)
+            if (
+                session.storage_location_key
+                and session.storage_location_key != location.location_key
+            ):
+                raise RuntimeError(
+                    f"Upload session {session.public_id} already has a different immutable location."
+                )
+            if session.storage_location_key is None:
+                session.storage_location_key = location.location_key
+                counts["sessions"] += 1
+        elif session.storage_location_key:
+            location = get_storage_location(session.storage_location_key)
+        else:
+            location = None
             counts["sessions_unmapped"] += 1
-            continue
-        location = get_storage_location(location_key)
-        session.storage_location_key = location.location_key
-        counts["sessions"] += 1
+
         for chunk in session.chunks:
-            if chunk.storage_location_key is None:
-                chunk.storage_location_key = location.location_key
-                counts["chunks"] += 1
+            requested_chunk_key = chunk_map.get(chunk.id)
+            if requested_chunk_key:
+                chunk_location = get_storage_location(requested_chunk_key)
+                if (
+                    chunk.storage_location_key
+                    and chunk.storage_location_key != chunk_location.location_key
+                ):
+                    raise RuntimeError(
+                        f"Upload chunk {chunk.id} already has a different immutable location."
+                    )
+                if chunk.storage_location_key is None:
+                    chunk.storage_location_key = chunk_location.location_key
+                    counts["chunks"] += 1
+            elif chunk.storage_location_key is None:
+                if assume_legacy_chunks_match_session and location is not None:
+                    chunk.storage_location_key = location.location_key
+                    counts["chunks"] += 1
+                else:
+                    counts["chunks_unmapped"] += 1
 
     property_photos = db.session.query(PropertyPhoto).filter(
         PropertyPhoto.storage_location_key.is_(None)
