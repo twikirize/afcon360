@@ -676,6 +676,90 @@ class PageScrollBandTests(unittest.TestCase):
                 journey.swipe_page_body("sideways")
 
 
+class WorkspaceNavigationRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.open_trigger = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'content-desc="Open workspace navigation" clickable="true" '
+            'enabled="true" bounds="[42,89][158,205]" /></hierarchy>'
+        )
+
+    def test_retries_a_missed_tap_only_while_the_real_trigger_remains_openable(self) -> None:
+        with (
+            patch.object(journey, "visible_text", return_value="Open workspace navigation"),
+            patch.object(journey, "dump_tree", return_value=self.open_trigger),
+            patch.object(journey, "tap_text") as tap,
+            patch.object(
+                journey, "wait_for_text",
+                side_effect=[AssertionError("drawer still closed"), "Close navigation"],
+            ) as wait,
+            patch.object(journey.time, "monotonic", return_value=10.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            result = journey.open_workspace_navigation(timeout=15)
+
+        self.assertEqual(result, "Close navigation")
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(
+            tap.call_args_list,
+            [
+                unittest.mock.call("Open workspace navigation", timeout=4),
+                unittest.mock.call("Open workspace navigation", timeout=4),
+            ],
+        )
+        self.assertEqual(wait.call_count, 2)
+        self.assertTrue(
+            all(call.args[0] == "Close navigation" for call in wait.call_args_list),
+            "Every attempt must still wait for the actual open-drawer state.",
+        )
+
+    def test_drawer_still_fails_when_bounded_retries_do_not_open_it(self) -> None:
+        with (
+            patch.object(journey, "visible_text", return_value="Open workspace navigation"),
+            patch.object(journey, "dump_tree", return_value=self.open_trigger),
+            patch.object(journey, "tap_text") as tap,
+            patch.object(
+                journey, "wait_for_text",
+                side_effect=AssertionError("drawer still closed"),
+            ) as wait,
+            patch.object(journey.time, "monotonic", return_value=10.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(AssertionError, "drawer still closed"):
+                journey.open_workspace_navigation(timeout=15)
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(wait.call_count, 3)
+        self.assertTrue(
+            all(call.args[0] == "Close navigation" for call in wait.call_args_list),
+            "Failed taps must never be counted as an opened drawer.",
+        )
+
+
+class RestoredDashboardAccountHeaderTests(unittest.TestCase):
+    def test_waits_for_the_real_account_header_action_before_tapping(self) -> None:
+        with (
+            patch.object(journey, "visible_text", return_value="Home content"),
+            patch.object(journey, "tap_text") as tap,
+            patch.object(
+                journey, "wait_for_text_scrolling_to_top",
+                side_effect=["Open Account\\nTHE WORLD, OPEN TO YOU", "Your account."],
+            ) as wait,
+        ):
+            result = journey.open_dashboard_account(
+                label="restored Dashboard Account after process death"
+            )
+
+        self.assertEqual(result, "Your account.")
+        tap.assert_any_call("Home", last=True, allow_tab_bar=True)
+        tap.assert_any_call("Open Account")
+        self.assertEqual(
+            wait.call_args_list[0].args,
+            ("Open Account", "THE WORLD, OPEN TO YOU", "Make every"),
+            "The header control itself must be visible before the test opens Account.",
+        )
+
+
 class ExploreNormalizationTests(unittest.TestCase):
     def test_return_to_explore_asserts_only_the_page_header(self) -> None:
         # On shorter viewports the Stays card starts below the fold even at page
