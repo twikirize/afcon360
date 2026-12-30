@@ -35,28 +35,30 @@ function stepContains(stepName, expected) {
 }
 
 const staysParityPrBranch = "feat/native-user-accommodation-parity-20261218";
-const staysParityOtaGuard =
-  "if: " + "$" + "{{ github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
-  staysParityPrBranch + "' }}";
-const staysParityForcedBuild =
+const activityPaginationPrBranch = "work/native-user-activity-pagination-20261230";
+const noOtaPrBranches = [staysParityPrBranch, activityPaginationPrBranch];
+const noOtaBranchExpression = noOtaPrBranches
+  .map(branch => "github.event.pull_request.head.ref == '" + branch + "'")
+  .join(" || ");
+const noOtaOtaGuard =
+  "if: " + "$" + "{{ github.event_name != 'pull_request' || (" +
+  noOtaPrBranches
+    .map(branch => "github.event.pull_request.head.ref != '" + branch + "'")
+    .join(" && ") + ") }}";
+const noOtaForcedBuild =
   "FORCE_USER_APK_REBUILD: " + "$" +
-  "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == '" +
-  staysParityPrBranch + "') }}";
-const staysParityOtaStep =
+  "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && (" +
+  noOtaBranchExpression + ")) }}";
+const noOtaE2eStep =
   "Publish current JavaScript bundle to isolated User E2E OTA channel";
 
 const checks = [
   [
-    (
-      workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ inputs.force_apk_rebuild == true }}") ||
-      (
-        workflow.includes(staysParityForcedBuild) &&
-        stepContains(staysParityOtaStep, staysParityOtaGuard) &&
-        workflow.includes("A fresh disposable User APK build was explicitly requested.")
-      )
-    ) &&
-      !workflow.includes("FORCE_USER_APK_REBUILD: " + "$" + "{{ github.event_name == 'pull_request' || inputs.force_apk_rebuild"),
-    "PRs must keep native-fingerprint APK reuse by default; the Stays parity PR may build a disposable source-current APK only because its E2E OTA publisher is explicitly disabled."
+    workflow.includes(noOtaForcedBuild) &&
+      stepContains(noOtaE2eStep, noOtaOtaGuard) &&
+      workflow.includes("A fresh disposable User APK build was explicitly requested.") &&
+      noOtaPrBranches.every(branch => workflow.includes(branch)),
+    "Standard PRs must retain native-fingerprint APK reuse and the isolated E2E OTA lane; explicitly designated no-OTA PRs must build a disposable APK from their source and skip EAS publication."
   ],
   [
     workflow.includes("afcon360-user-e2e-apk-recipe-") &&
@@ -80,7 +82,7 @@ const checks = [
     workflow.includes('--branch "$BRANCH"') &&
       workflow.includes('channel:edit "$CHANNEL" --branch "$BRANCH"') &&
       workflow.includes("AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}"),
-    "Every authenticated journey must publish its exact JS bundle to the PR-isolated branch behind the shared E2E channel."
+    "The isolated E2E channel and branch must remain available for standard PRs; no-OTA exceptions are checked separately and use a source-current disposable APK."
   ],
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
