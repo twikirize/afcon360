@@ -66,7 +66,7 @@ def upgrade():
         sa.PrimaryKeyConstraint("id", name="pk_wallet_marketplace_settlement_lines"),
         sa.UniqueConstraint("settlement_id", "line_key", name="uq_marketplace_settlement_line_key"),
         sa.CheckConstraint("amount > 0", name="ck_marketplace_settlement_line_positive"),
-        sa.CheckConstraint("status IN ('pending', 'paid', 'partially_paid', 'cash_collected', 'receivable', 'cash_due_from_driver', 'review_required')", name="ck_marketplace_settlement_line_status"),
+        sa.CheckConstraint("status IN ('pending', 'paid', 'partially_paid', 'cash_collected', 'receivable', 'cash_due_from_driver', 'cash_handover_pending', 'review_required')", name="ck_marketplace_settlement_line_status"),
     )
     op.create_index("ix_marketplace_settlement_line_due", "wallet_marketplace_settlement_lines", ["status", "release_at"])
     op.create_index("ix_marketplace_settlement_line_beneficiary", "wallet_marketplace_settlement_lines", ["beneficiary_user_id", "status"])

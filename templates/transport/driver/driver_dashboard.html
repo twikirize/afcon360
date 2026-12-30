@@ -1302,11 +1302,21 @@
               <strong>{{ item.service_reference }}</strong>
               <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
             </div>
-            <form method="POST" action="{{ url_for('transport.driver_pay_cash_vehicle_owner_share', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
-              <button type="submit" class="btn btn-primary btn-sm">Pay owner</button>
-            </form>
+            {% if item.status == 'cash_handover_pending' %}
+              <span class="badge badge-warning">Awaiting owner confirmation</span>
+            {% else %}
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <form method="POST" action="{{ url_for('transport.driver_pay_cash_vehicle_owner_share', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
+                  <button type="submit" class="btn btn-primary btn-sm">Pay from Wallet</button>
+                </form>
+                <form method="POST" action="{{ url_for('transport.driver_declare_cash_vehicle_owner_handover', invoice_id=item.invoice_id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Record cash handover</button>
+                </form>
+              </div>
+            {% endif %}
           </div>
           {% endfor %}
         {% endif %}

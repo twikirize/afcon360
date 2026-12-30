@@ -758,3 +758,137 @@ def test_frozen_platform_commission_account_is_not_bypassed_by_new_account(
             AccountModel.currency == "UGX",
             AccountModel.extra_data.contains(marker),
         ).count() == 1
+
+
+def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_credit(
+    app, test_user
+):
+    import uuid
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.audit import AuditLogModel
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementError,
+        MarketplaceSettlementService,
+    )
+
+    seeded = _seed_settlement_invoice(
+        app, test_user, method="cash", status="cash_received"
+    )
+    with app.app_context():
+        suffix = uuid.uuid4().hex[:10]
+        owner = User(
+            username=f"cash_owner_{suffix}",
+            email=f"cash_owner_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        owner.set_password("TestPass123!")
+        db.session.add(owner)
+        db.session.flush()
+
+        invoice = db.session.get(MarketplaceInvoice, seeded["invoice_id"])
+        settlement = MarketplaceSettlement(
+            invoice_id=invoice.id,
+            service_code="transport",
+            service_reference=invoice.service_reference,
+            collection_method="cash",
+            currency="UGX",
+            gross_amount=Decimal("100000.00"),
+            commission_rate=Decimal("15.00"),
+            commission_amount=Decimal("15000.00"),
+            provider_net_amount=Decimal("85000.00"),
+            payout_schedule="weekly",
+            status="cash_owner_share_due",
+            policy_snapshot={
+                "driver_profile_id": seeded["driver_profile_id"],
+                "driver_user_id": seeded["driver_user_id"],
+                "contract": {
+                    "owner_user_id": owner.id,
+                    "contract_type": "revenue_split",
+                },
+            },
+        )
+        db.session.add(settlement)
+        db.session.flush()
+        line = MarketplaceSettlementLine(
+            settlement_id=settlement.id,
+            line_key=f"vehicle-owner:{owner.id}",
+            line_type="vehicle_owner_earnings",
+            beneficiary_user_id=owner.id,
+            debtor_user_id=seeded["driver_user_id"],
+            amount=Decimal("25500.00"),
+            currency="UGX",
+            status="cash_due_from_driver",
+            metadata_json={"cash_collection_method": "physical_handover"},
+        )
+        db.session.add(line)
+        db.session.commit()
+
+        before_transactions = TransactionModel.query.count()
+        declared = MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            driver_user_id=seeded["driver_user_id"],
+        )
+        assert declared["status"] == "cash_handover_pending"
+        assert declared["already_processed"] is False
+
+        replay_declaration = MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            driver_user_id=seeded["driver_user_id"],
+        )
+        assert replay_declaration["already_processed"] is True
+        assert replay_declaration["handover_id"] == declared["handover_id"]
+
+        with pytest.raises(
+            MarketplaceSettlementError,
+            match="not the vehicle-owner beneficiary",
+        ):
+            MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
+                invoice_id=invoice.id,
+                owner_user_id=int(test_user.id),
+            )
+
+        confirmed = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            owner_user_id=owner.id,
+        )
+        assert confirmed["status"] == "cash_collected"
+        assert confirmed["wallet_transaction_id"] is None
+        assert confirmed["already_processed"] is False
+
+        replay_confirmation = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
+            invoice_id=invoice.id,
+            owner_user_id=owner.id,
+        )
+        assert replay_confirmation["already_processed"] is True
+        assert replay_confirmation["handover_id"] == declared["handover_id"]
+
+        db.session.refresh(line)
+        assert line.status == "cash_collected"
+        assert line.wallet_transaction_id is None
+        assert TransactionModel.query.count() == before_transactions
+        assert AuditLogModel.query.filter(
+            AuditLogModel.action.in_([
+                "marketplace_cash_owner_handover_declared",
+                "marketplace_cash_owner_handover_confirmed",
+            ])
+        ).count() == 2
+
+        driver_summary = MarketplaceSettlementService.get_user_summary(
+            seeded["driver_user_id"], service_code="transport"
+        )
+        assert driver_summary["cash_vehicle_owner_due"] == {}
+        assert driver_summary["cash_vehicle_owner_items"] == []
+
+        owner_summary = MarketplaceSettlementService.get_user_summary(
+            owner.id, service_code="transport"
+        )
+        assert owner_summary["cash_vehicle_owner_received"]["UGX"] == "25500.00"
+        assert owner_summary["cash_vehicle_owner_pending_owner_confirmations"] == []

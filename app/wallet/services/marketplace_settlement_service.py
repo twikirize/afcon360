@@ -786,10 +786,12 @@ class MarketplaceSettlementService:
             line_type="platform_commission",
             status="receivable",
         ).count()
-        open_owner_share = MarketplaceSettlementLine.query.filter_by(
-            settlement_id=settlement.id,
-            line_type="vehicle_owner_earnings",
-            status="cash_due_from_driver",
+        open_owner_share = MarketplaceSettlementLine.query.filter(
+            MarketplaceSettlementLine.settlement_id == settlement.id,
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+            MarketplaceSettlementLine.status.in_((
+                "cash_due_from_driver", "cash_handover_pending"
+            )),
         ).count()
         settlement.status = (
             "cash_commission_due" if open_commission else
@@ -959,6 +961,199 @@ class MarketplaceSettlementService:
         db.session.commit()
 
     @classmethod
+    def declare_cash_vehicle_owner_handover(
+        cls, *, invoice_id: Any, driver_user_id: int
+    ) -> Dict[str, Any]:
+        """Record a driver's physical cash handover; owner confirmation is still required."""
+        settlement = (
+            MarketplaceSettlement.query.filter_by(invoice_id=invoice_id)
+            .with_for_update()
+            .first()
+        )
+        if settlement is None or settlement.collection_method != "cash":
+            raise MarketplaceSettlementError("No Transport cash settlement exists for this invoice.")
+
+        line = (
+            MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id,
+                line_type="vehicle_owner_earnings",
+                debtor_user_id=int(driver_user_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if line is None or not line.beneficiary_user_id:
+            raise MarketplaceSettlementError("There is no vehicle-owner cash share for this ride.")
+        metadata = dict(line.metadata_json or {})
+        handover = metadata.get("cash_handover") if isinstance(metadata.get("cash_handover"), dict) else {}
+        if line.status == "cash_handover_pending":
+            if int(handover.get("declared_by_user_id") or 0) != int(driver_user_id):
+                raise MarketplaceSettlementError("The pending cash handover does not belong to this driver.")
+            return {
+                "invoice_id": str(invoice_id),
+                "handover_id": str(handover.get("handover_id") or line.id),
+                "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+                "currency": line.currency,
+                "status": line.status,
+                "already_processed": True,
+            }
+        if line.status != "cash_due_from_driver":
+            raise MarketplaceSettlementError("The vehicle-owner share is not awaiting cash handover.")
+
+        now = datetime.now(timezone.utc)
+        handover_id = str(uuid.uuid4())
+        metadata["cash_handover"] = {
+            "handover_id": handover_id,
+            "state": "declared",
+            "declared_by_user_id": int(driver_user_id),
+            "declared_at": now.isoformat(),
+            "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+            "currency": str(line.currency).upper(),
+            "invoice_id": str(settlement.invoice_id),
+            "service_reference": settlement.service_reference,
+            "owner_user_id": int(line.beneficiary_user_id),
+        }
+        line.metadata_json = metadata
+        line.status = "cash_handover_pending"
+        db.session.add(line)
+
+        from app.wallet.models.audit import AuditLogModel
+        db.session.add(AuditLogModel(
+            actor_id=int(driver_user_id),
+            action="marketplace_cash_owner_handover_declared",
+            description="Driver declared physical handover of the vehicle-owner share; owner confirmation is pending.",
+            before_state={"invoice_id": str(settlement.invoice_id), "line_status": "cash_due_from_driver"},
+            after_state={
+                "invoice_id": str(settlement.invoice_id),
+                "settlement_line_id": str(line.id),
+                "line_status": "cash_handover_pending",
+                "handover_id": handover_id,
+                "owner_user_id": int(line.beneficiary_user_id),
+                "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+                "currency": line.currency,
+            },
+            request_id=settlement.invoice.idempotency_key[:100],
+        ))
+        open_commission = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="platform_commission",
+            status="receivable",
+        ).count()
+        settlement.status = (
+            "cash_commission_due" if open_commission else "cash_owner_share_due"
+        )
+        db.session.add(settlement)
+        db.session.commit()
+        return {
+            "invoice_id": str(invoice_id),
+            "handover_id": handover_id,
+            "owner_user_id": int(line.beneficiary_user_id),
+            "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+            "currency": line.currency,
+            "status": line.status,
+            "already_processed": False,
+        }
+
+    @classmethod
+    def confirm_cash_vehicle_owner_handover(
+        cls, *, invoice_id: Any, owner_user_id: int
+    ) -> Dict[str, Any]:
+        """Owner confirms physical receipt; no Wallet transfer is created."""
+        settlement = (
+            MarketplaceSettlement.query.filter_by(invoice_id=invoice_id)
+            .with_for_update()
+            .first()
+        )
+        if settlement is None or settlement.collection_method != "cash":
+            raise MarketplaceSettlementError("No Transport cash settlement exists for this invoice.")
+
+        line = (
+            MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id,
+                line_type="vehicle_owner_earnings",
+                beneficiary_user_id=int(owner_user_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if line is None:
+            raise MarketplaceSettlementError("This user is not the vehicle-owner beneficiary for the ride.")
+        metadata = dict(line.metadata_json or {})
+        handover = metadata.get("cash_handover") if isinstance(metadata.get("cash_handover"), dict) else {}
+        if line.status == "cash_collected":
+            if (
+                handover.get("state") == "owner_confirmed"
+                and int(handover.get("confirmed_by_user_id") or 0) == int(owner_user_id)
+            ):
+                return {
+                    "invoice_id": str(invoice_id),
+                    "handover_id": str(handover.get("handover_id") or line.id),
+                    "amount_received": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+                    "currency": line.currency,
+                    "status": line.status,
+                    "already_processed": True,
+                    "wallet_transaction_id": None,
+                }
+            raise MarketplaceSettlementError("This cash share has already been confirmed.")
+        if line.status != "cash_handover_pending" or handover.get("state") != "declared":
+            raise MarketplaceSettlementError("There is no declared cash handover awaiting owner confirmation.")
+        if (
+            int(handover.get("owner_user_id") or 0) != int(owner_user_id)
+            or int(handover.get("declared_by_user_id") or 0) != int(line.debtor_user_id or 0)
+            or Decimal(str(handover.get("amount") or 0)).quantize(_CENT)
+                != Decimal(str(line.amount)).quantize(_CENT)
+            or str(handover.get("currency") or "").upper() != str(line.currency).upper()
+        ):
+            raise MarketplaceSettlementError("The declared cash handover does not match the recorded owner share.")
+
+        now = datetime.now(timezone.utc)
+        handover["state"] = "owner_confirmed"
+        handover["confirmed_by_user_id"] = int(owner_user_id)
+        handover["confirmed_at"] = now.isoformat()
+        handover["confirmed_amount"] = format(Decimal(str(line.amount)).quantize(_CENT), "f")
+        metadata["cash_handover"] = handover
+        line.metadata_json = metadata
+        # Cash is acknowledged as physically received, not credited to a
+        # Wallet. wallet_transaction_id intentionally remains NULL.
+        line.status = "cash_collected"
+        db.session.add(line)
+
+        from app.wallet.models.audit import AuditLogModel
+        db.session.add(AuditLogModel(
+            actor_id=int(owner_user_id),
+            action="marketplace_cash_owner_handover_confirmed",
+            description="Vehicle owner confirmed physical receipt of the driver's cash remittance.",
+            before_state={
+                "invoice_id": str(settlement.invoice_id),
+                "line_status": "cash_handover_pending",
+                "handover_id": handover.get("handover_id"),
+            },
+            after_state={
+                "invoice_id": str(settlement.invoice_id),
+                "settlement_line_id": str(line.id),
+                "line_status": "cash_collected",
+                "handover_id": handover.get("handover_id"),
+                "driver_user_id": int(line.debtor_user_id),
+                "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+                "currency": line.currency,
+                "wallet_transaction_id": None,
+            },
+            request_id=settlement.invoice.idempotency_key[:100],
+        ))
+        cls._refresh_cash_status(settlement.id, commit=False)
+        db.session.commit()
+        return {
+            "invoice_id": str(invoice_id),
+            "handover_id": str(handover.get("handover_id") or line.id),
+            "owner_user_id": int(owner_user_id),
+            "amount_received": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
+            "currency": line.currency,
+            "status": line.status,
+            "already_processed": False,
+            "wallet_transaction_id": None,
+        }
+
+    @classmethod
     def pay_cash_vehicle_owner_share(
         cls, *, invoice_id: Any, driver_user_id: int, pin: str
     ) -> Dict[str, Any]:
@@ -1014,10 +1209,12 @@ class MarketplaceSettlementService:
             line_type="platform_commission",
             status="receivable",
         ).count()
-        open_owner_share = MarketplaceSettlementLine.query.filter_by(
-            settlement_id=settlement.id,
-            line_type="vehicle_owner_earnings",
-            status="cash_due_from_driver",
+        open_owner_share = MarketplaceSettlementLine.query.filter(
+            MarketplaceSettlementLine.settlement_id == settlement.id,
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+            MarketplaceSettlementLine.status.in_((
+                "cash_due_from_driver", "cash_handover_pending"
+            )),
         ).count()
         settlement.status = (
             "cash_commission_due" if open_commission else
@@ -1096,10 +1293,12 @@ class MarketplaceSettlementService:
             line_type="platform_commission",
             status="receivable",
         ).count()
-        open_owner_share = MarketplaceSettlementLine.query.filter_by(
-            settlement_id=settlement.id,
-            line_type="vehicle_owner_earnings",
-            status="cash_due_from_driver",
+        open_owner_share = MarketplaceSettlementLine.query.filter(
+            MarketplaceSettlementLine.settlement_id == settlement.id,
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+            MarketplaceSettlementLine.status.in_((
+                "cash_due_from_driver", "cash_handover_pending"
+            )),
         ).count()
         settlement.status = (
             "cash_commission_due" if open_commission else
@@ -1196,9 +1395,12 @@ class MarketplaceSettlementService:
         owner_debt_lines = user_settlement_lines(
             MarketplaceSettlementLine.debtor_user_id == int(user_id),
             MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
-            MarketplaceSettlementLine.status == "cash_due_from_driver",
+            MarketplaceSettlementLine.status.in_((
+                "cash_due_from_driver", "cash_handover_pending"
+            )),
         )
         cash_vehicle_owner_items = []
+        cash_vehicle_owner_handover_pending_items = []
         for line in owner_debt_lines:
             code = str(line.currency).upper()
             owner_cash_due[code] = owner_cash_due.get(code, Decimal("0")) + Decimal(str(line.amount))
@@ -1208,7 +1410,51 @@ class MarketplaceSettlementService:
                 "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
                 "currency": code,
                 "owner_user_id": int(line.beneficiary_user_id or 0),
+                "status": line.status,
             })
+            if line.status == "cash_handover_pending":
+                handover = (
+                    line.metadata_json.get("cash_handover", {})
+                    if isinstance(line.metadata_json, dict) else {}
+                )
+                cash_vehicle_owner_handover_pending_items.append({
+                    "invoice_id": str(line.settlement.invoice_id),
+                    "service_reference": line.settlement.service_reference,
+                    "handover_id": str(handover.get("handover_id") or line.id),
+                    "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
+                    "currency": str(line.currency).upper(),
+                    "owner_user_id": int(line.beneficiary_user_id or 0),
+                })
+        cash_vehicle_owner_received = {}
+        cash_owner_received_lines = user_settlement_lines(
+            MarketplaceSettlementLine.beneficiary_user_id == int(user_id),
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+            MarketplaceSettlementLine.status == "cash_collected",
+        )
+        for line in cash_owner_received_lines:
+            code = str(line.currency).upper()
+            cash_vehicle_owner_received[code] = (
+                cash_vehicle_owner_received.get(code, Decimal("0"))
+                + Decimal(str(line.amount))
+            )
+        cash_vehicle_owner_handover_pending = [
+            {
+                "invoice_id": str(line.settlement.invoice_id),
+                "service_reference": line.settlement.service_reference,
+                "handover_id": str(
+                    (line.metadata_json or {}).get("cash_handover", {}).get("handover_id")
+                    if isinstance(line.metadata_json, dict) else line.id
+                ),
+                "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
+                "currency": str(line.currency).upper(),
+                "driver_user_id": int(line.debtor_user_id or 0),
+            }
+            for line in user_settlement_lines(
+                MarketplaceSettlementLine.beneficiary_user_id == int(user_id),
+                MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+                MarketplaceSettlementLine.status == "cash_handover_pending",
+            )
+        ]
         available_wallet_balance = {}
         for account in cls._user_wallet_read_only(int(user_id)):
             code = str(account.currency).upper()
@@ -1229,6 +1475,11 @@ class MarketplaceSettlementService:
             "cash_commission_items": cash_commission_items,
             "cash_vehicle_owner_due": {k: str(v.quantize(_CENT)) for k, v in owner_cash_due.items()},
             "cash_vehicle_owner_items": cash_vehicle_owner_items,
+            "cash_vehicle_owner_handover_pending_items": cash_vehicle_owner_handover_pending_items,
+            "cash_vehicle_owner_received": {
+                k: str(v.quantize(_CENT)) for k, v in cash_vehicle_owner_received.items()
+            },
+            "cash_vehicle_owner_pending_owner_confirmations": cash_vehicle_owner_handover_pending,
             "withdrawal_source": "the driver's ordinary Wallet balance; withdrawal is a separate Wallet operation",
         }
 

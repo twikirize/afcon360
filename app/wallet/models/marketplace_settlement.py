@@ -88,7 +88,7 @@ class MarketplaceSettlementLine(db.Model):
         CheckConstraint("amount > 0", name="ck_marketplace_settlement_line_positive"),
         CheckConstraint(
             "status IN ('pending', 'paid', 'partially_paid', 'cash_collected', "
-            "'receivable', 'cash_due_from_driver', 'review_required')",
+            "'receivable', 'cash_due_from_driver', 'cash_handover_pending', 'review_required')",
             name="ck_marketplace_settlement_line_status",
         ),
         Index("ix_marketplace_settlement_line_due", "status", "release_at"),

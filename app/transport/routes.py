@@ -3017,6 +3017,101 @@ def driver_pay_cash_vehicle_owner_share(invoice_id):
     return redirect(url_for("transport.driver_dashboard") + "#earnings")
 
 
+@transport_bp.post("/driver/earnings/cash-owner-share/<uuid:invoice_id>/handover")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_declare_cash_vehicle_owner_handover(invoice_id):
+    """Driver records physical cash handed to the fleet owner, pending owner confirmation."""
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
+            invoice_id=invoice_id,
+            driver_user_id=int(current_user.id),
+        )
+        flash(
+            "Cash handover recorded. The vehicle owner must confirm physical receipt.",
+            "success",
+        )
+    except MarketplaceSettlementError as exc:
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Cash vehicle-owner handover declaration failed for driver %s",
+            _uid(),
+        )
+        flash("The cash handover could not be recorded.", "danger")
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
+
+
+@transport_bp.get("/api/earnings/cash-owner-handover/pending")
+@module_enabled_required("transport")
+@login_required
+def transport_pending_cash_vehicle_owner_handovers():
+    """List cash handovers awaiting confirmation by the authenticated owner."""
+    try:
+        from app.wallet.services.marketplace_settlement_service import MarketplaceSettlementService
+        summary = MarketplaceSettlementService.get_user_summary(
+            int(current_user.id),
+            service_code="transport",
+        )
+        return jsonify({
+            "success": True,
+            "data": {
+                "pending_handover_confirmations": summary.get(
+                    "cash_vehicle_owner_pending_owner_confirmations", []
+                ),
+                "cash_received_by_currency": summary.get(
+                    "cash_vehicle_owner_received", {}
+                ),
+            },
+        }), 200
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Transport owner cash-handover inbox failed for user %s",
+            _uid(),
+        )
+        return jsonify({
+            "success": False,
+            "error": "Cash handover confirmations are temporarily unavailable.",
+        }), 503
+
+
+@transport_bp.post("/api/earnings/cash-owner-handover/<uuid:invoice_id>/confirm")
+@module_enabled_required("transport")
+@login_required
+def transport_confirm_cash_vehicle_owner_handover(invoice_id):
+    """Vehicle owner confirms the physical receipt of a driver's cash share."""
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
+            invoice_id=invoice_id,
+            owner_user_id=int(current_user.id),
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except MarketplaceSettlementError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 409
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Transport owner cash-handover confirmation failed for invoice %s",
+            invoice_id,
+        )
+        return jsonify({
+            "success": False,
+            "error": "The cash handover could not be confirmed.",
+        }), 503
+
+
 @transport_admin_bp.post("/marketplace-settlements/<uuid:line_id>/release")
 @module_enabled_required("transport")
 @login_required
