@@ -2665,27 +2665,19 @@ def main() -> None:
     # The Android confirmation action is rendered in uppercase; target that
     # actual dialog button, not its title or the underlying Account action.
     tap_text("SIGN OUT")
-    # Account is protected inside the Dashboard workspace. Local logout
-    # clears the session and the route guard returns to the standalone /login page.
-    wait_for_text(
-        "Sign in securely",
-        "Username or email",
-        "Password",
-        timeout=35,
-        label="signed-out sign-in route after Dashboard Account logout",
-    )
-    save_screen("11-login-after-dashboard-account-signout")
-    mark_stage("logout_completed")
-
-    # The signed-out user can still return to public Home and app-only More.
-    # Android Back returns to the Home route that opened Dashboard Account.
-    run_adb("shell", "input", "keyevent", "4")
+    # Account is protected inside the Dashboard workspace. Once local
+    # credentials are cleared, the route guard returns to the public app tabs.
     wait_for_text_scrolling_to_top(
         "THE WORLD, OPEN TO YOU",
         "Make every",
-        timeout=25,
-        label="public Home remains accessible after sign-out",
+        timeout=35,
+        label="public Home after Dashboard Account logout",
     )
+    save_screen("11-home-after-dashboard-account-signout")
+    mark_stage("logout_completed")
+
+    # The signed-out user can still open app-only More without being asked to
+    # sign in or being shown profile/account-management controls.
     tap_text("More", last=True, allow_tab_bar=True)
     signed_out_more = wait_for_text(
         "Language preference",
