@@ -1321,9 +1321,10 @@
             When you choose this setting, Pamoja may deduct an outstanding vehicle-owner share
             from your Wallet after a cash ride. A deduction is made only when the Wallet has the
             full amount; your balance cannot go below zero. The recovered funds go to Transport
-            escrow first, then Pamoja credits the vehicle owner's Wallet. If funds are insufficient,
-            the amount remains due and can be cleared by a Wallet payment or recovered from future
-            digital ride earnings. This setting applies only to rides started after you authorize it.
+            escrow first, then Pamoja credits the vehicle owner's Wallet. If your balance is
+            insufficient, the amount remains due. When you top up, Pamoja retries automatically;
+            it may also recover the amount from your share of future digital ride earnings. This
+            setting applies only to rides started after you authorize it.
           </p>
           {% if driver_profile.driver_metadata and driver_profile.driver_metadata.get('wallet_owner_share_auto_debit_authorized') %}
             <div class="ws-row" style="align-items:center;">
