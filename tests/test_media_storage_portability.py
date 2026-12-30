@@ -8,7 +8,6 @@ import pytest
 from app.extensions import db
 from app.media.models import Media, MediaStorageLocation
 from app.media.storage import get_storage_backend_for_media
-from app.media.storage.local import LocalStorageBackend
 
 
 class MemoryBackend:
@@ -107,23 +106,74 @@ def test_unknown_storage_location_fails_closed_instead_of_using_active_backend(a
             get_storage_backend_for_media(media)
 
 
-def test_legacy_media_backend_column_is_used_when_location_key_is_missing(
-    app, tmp_path
-):
+def test_media_without_location_fails_closed_until_verified_backfill(app):
     with app.app_context():
-        legacy_root = tmp_path / "historical-local"
         app.config.update(
             STORAGE_TYPE="oci",
-            MEDIA_LOCAL_PATH=str(legacy_root),
+            OCI_BUCKET_NAME="current-bucket",
+            OCI_ENDPOINT_URL="https://object.current.test",
+            OCI_REGION="us-ashburn-1",
         )
         media = SimpleNamespace(
-            storage_backend="local",
+            public_id="historic-media-without-location",
+            storage_backend="oci",
             storage_location_key=None,
         )
+        with pytest.raises(LookupError, match="verified historical location"):
+            get_storage_backend_for_media(media)
 
-        backend = get_storage_backend_for_media(media)
-        assert isinstance(backend, LocalStorageBackend)
-        assert backend._get_base_path() == str(legacy_root.resolve())
+
+def test_legacy_media_can_be_backfilled_by_permanent_media_public_id(
+    app, test_user, monkeypatch
+):
+    from app.media.storage import registry
+
+    backend = MemoryBackend("verified-old-local")
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        location = _location("verified-old-local", "local")
+        db.session.add(location)
+        media = Media(
+            public_id="stable-legacy-media-public-id",
+            module="events",
+            entity_id="11111111-1111-4111-8111-111111111111",
+            uploaded_by=owner.id,
+            media_type="photo",
+            storage_key="events/entity/raw/original.jpg",
+            storage_backend="local",
+            storage_location_key=None,
+            original_filename="original.jpg",
+            file_size=8,
+            mime_type="image/jpeg",
+            status="ready",
+            urls={},
+            is_public=True,
+        )
+        db.session.add(media)
+        db.session.commit()
+
+        summary = registry.backfill_legacy_storage_locations(
+            media_location_by_public_id={
+                media.public_id: location.location_key
+            }
+        )
+        assert summary["media"] == 1
+        assert media.storage_location_key == location.location_key
+
+        monkeypatch.setattr(
+            registry,
+            "build_storage_backend",
+            lambda resolved: backend,
+        )
+        backend.save(
+            BytesIO(b"verified original"),
+            media.storage_key,
+            media.mime_type,
+        )
+        assert get_storage_backend_for_media(media) is backend
+        assert get_storage_backend_for_media(media).get_raw(
+            media.storage_key
+        ).read() == b"verified original"
 
 
 def test_new_local_location_identity_changes_when_physical_root_changes(

@@ -162,23 +162,32 @@ def get_storage_backend_for_location(
 
 
 def get_storage_backend_for_media(media):
-    """Resolve a media object's recorded location, never the current write target."""
-    return get_storage_backend_for_location(
-        getattr(media, "storage_location_key", None),
-        backend_type=getattr(media, "storage_backend", None) or "local",
-    )
+    """Resolve the exact location saved on a Media row, failing closed if absent."""
+    if media is None:
+        raise LookupError("Media record is unavailable; storage cannot be resolved.")
+    location_key = getattr(media, "storage_location_key", None)
+    if not location_key:
+        public_id = getattr(media, "public_id", None) or "<unknown>"
+        raise LookupError(
+            f"Media {public_id} has no recorded storage location. "
+            "Map it to a verified historical location before retrieval."
+        )
+    return get_storage_backend_for_location(location_key)
 
 
 def backfill_legacy_storage_locations(
     *,
+    media_location_by_public_id: dict[str, str] | None = None,
     verified_media_backend_types: tuple[str, ...] = (),
     upload_session_location_key: str | None = None,
     property_photo_location_key: str | None = None,
 ) -> dict:
     """Backfill only after an operator verifies each historical destination.
 
-    Media rows remember their old backend name, but not its bucket/root. Pass
-    backend types only after loading the matching historical configuration.
+    Media rows remember their old backend name, but not their bucket/root.
+    Prefer media_location_by_public_id for per-file historical mappings. The
+    simpler verified_media_backend_types option is safe only when every row of
+    that backend is known to have used the currently loaded historical config.
     Old upload sessions and accommodation_photos had no provider identity;
     pass exact registered location keys after reconstructing their locations.
     Unmapped rows remain untouched rather than being assigned by guesswork.
@@ -200,11 +209,36 @@ def backfill_legacy_storage_locations(
         for value in verified_media_backend_types
         if str(value).strip().lower() in _SUPPORTED_BACKENDS
     }
+    explicit_mapping = dict(media_location_by_public_id or {})
+    explicitly_mapped_ids = set()
+    for media_public_id, location_key in explicit_mapping.items():
+        if not isinstance(media_public_id, str) or not media_public_id.strip():
+            raise ValueError("Explicit media backfill keys must be media_public_id values.")
+        media = db.session.query(Media).filter_by(public_id=media_public_id).first()
+        if media is None:
+            raise LookupError(f"Media record not found for backfill: {media_public_id}")
+        location = get_storage_location(location_key)
+        if location.backend != str(media.storage_backend or "").lower():
+            raise ValueError(
+                f"Storage backend mismatch for media {media_public_id}: "
+                f"row={media.storage_backend!r}, location={location.backend!r}"
+            )
+        if media.storage_location_key and media.storage_location_key != location.location_key:
+            raise RuntimeError(
+                f"Media {media_public_id} already has a different immutable location."
+            )
+        if media.storage_location_key is None:
+            media.storage_location_key = location.location_key
+            counts["media"] += 1
+        explicitly_mapped_ids.add(media_public_id)
+
     media_rows = db.session.query(Media).filter(
         Media.storage_location_key.is_(None),
         Media.storage_backend.in_(("local", "oci")),
     ).all()
     for media in media_rows:
+        if media.public_id in explicitly_mapped_ids:
+            continue
         backend_type = str(media.storage_backend or "").lower()
         if backend_type not in verified_types:
             counts["media_unmapped"] += 1
