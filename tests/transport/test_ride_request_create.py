@@ -679,6 +679,65 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
         booking_mode="instant",
         payment_method="wallet",
     )
+
+    # Wallet's real marketplace catalogue requires both an active payer
+    # account and an active service-specific escrow for the quoted currency.
+    # Seed those prerequisites rather than bypassing Wallet discovery.
+    from app.wallet.models.ledger import (
+        AccountModel,
+        AccountOwnerType,
+        AccountStatus,
+        AccountType,
+    )
+    escrow_owner_id = _seed_rider(app, "request_wallet_escrow_owner")
+    currency = str(payload.get("currency") or "USD").strip().upper()
+    with app.app_context():
+        payer_wallet = AccountModel.query.filter_by(
+            user_id=rider_id,
+            owner_type=AccountOwnerType.USER.value,
+            currency=currency,
+            status=AccountStatus.ACTIVE.value,
+            is_frozen=False,
+        ).first()
+        if payer_wallet is None:
+            db.session.add(AccountModel(
+                user_id=rider_id,
+                owner_type=AccountOwnerType.USER.value,
+                account_type=AccountType.USER_WALLET.value,
+                account_name="Request lifecycle test payer wallet",
+                currency=currency,
+                status=AccountStatus.ACTIVE.value,
+                is_frozen=False,
+            ))
+
+        transport_escrow = AccountModel.query.filter(
+            AccountModel.platform_account.is_(True),
+            AccountModel.owner_type == AccountOwnerType.PLATFORM.value,
+            AccountModel.account_type == AccountType.ESCROW.value,
+            AccountModel.currency == currency,
+            AccountModel.status == AccountStatus.ACTIVE.value,
+            AccountModel.is_frozen.is_(False),
+            AccountModel.extra_data.contains({"service_type": "transport"}),
+        ).first()
+        if transport_escrow is None:
+            db.session.add(AccountModel(
+                user_id=escrow_owner_id,
+                owner_type=AccountOwnerType.PLATFORM.value,
+                platform_account=True,
+                account_type=AccountType.ESCROW.value,
+                account_name="Request lifecycle test Transport escrow",
+                account_description="Test-only Wallet marketplace escrow",
+                currency=currency,
+                status=AccountStatus.ACTIVE.value,
+                is_frozen=False,
+                extra_data={
+                    "service_type": "transport",
+                    "service_display_name": "Transport",
+                    "created_by": rider_id,
+                },
+            ))
+        db.session.commit()
+
     response = client.post(URL, json=payload)
     assert response.status_code == 201, response.get_data(as_text=True)
     request_data = response.get_json()["data"]
