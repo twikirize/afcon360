@@ -685,9 +685,15 @@ export function WorkspaceHomeView() {
           },
         } as never);
       } else if (item.domain === "accommodation") {
-        router.push("/(workspace)/stays" as never);
+        router.push({
+          pathname: "/(workspace)/stays",
+          params: { booking_reference: item.reference },
+        } as never);
       } else if (item.domain === "events") {
-        router.push("/(workspace)/events" as never);
+        router.push({
+          pathname: "/(workspace)/events",
+          params: { registration_reference: item.reference },
+        } as never);
       } else {
         router.push("/(tabs)/wallet" as never);
       }
