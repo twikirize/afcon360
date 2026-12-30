@@ -323,6 +323,170 @@ def _seed_settlement_invoice(
         }
 
 
+
+def _seed_cash_owner_wallet_accounts(app, seeded):
+    import uuid
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.ledger import AccountModel
+
+    with app.app_context():
+        driver = db.session.get(User, int(seeded["driver_user_id"]))
+        driver.set_transaction_pin("4826", session=db.session)
+        owner = User(
+            username=f"transport_owner_{uuid.uuid4().hex[:10]}",
+            email=f"transport_owner_{uuid.uuid4().hex[:10]}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        owner.set_password("TestPass123!")
+        db.session.add(owner)
+        db.session.flush()
+
+        driver_wallet = AccountModel(
+            user_id=driver.id,
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"Driver Wallet {driver.id}",
+            status="active",
+            currency="UGX",
+            is_frozen=False,
+            extra_data={},
+        )
+        owner_wallet = AccountModel(
+            user_id=owner.id,
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"Vehicle Owner Wallet {owner.id}",
+            status="active",
+            currency="UGX",
+            is_frozen=False,
+            extra_data={},
+        )
+        escrow = AccountModel(
+            id=seeded["escrow"].id,
+            user_id=int(seeded["platform_user_id"]),
+            owner_type="platform",
+            platform_account=True,
+            account_type="escrow",
+            account_name="Transport settlement escrow",
+            status="active",
+            currency="UGX",
+            is_frozen=False,
+            extra_data={"service_type": "transport"},
+        )
+        db.session.add_all([driver_wallet, owner_wallet, escrow])
+        db.session.commit()
+        return {
+            "driver_user_id": int(driver.id),
+            "owner_user_id": int(owner.id),
+            "driver_wallet_id": driver_wallet.id,
+            "owner_wallet_id": owner_wallet.id,
+            "escrow_id": escrow.id,
+        }
+
+
+def _transport_owner_share_policy(seeded, owner_user_id, *, auto_debit=False):
+    policy = {
+        "driver_profile_id": int(seeded["driver_profile_id"]),
+        "driver_user_id": int(seeded["driver_user_id"]),
+        "vehicle_id": None,
+        "commission_rate": "15.00",
+        "payout_schedule": "weekly",
+        "payout_delay_days": None,
+        "vehicle_contract": {
+            "contract_id": 91,
+            "contract_type": "revenue_split",
+            "status": "active",
+            "owner_user_id": int(owner_user_id),
+            "driver_revenue_share_pct": "70.00",
+        },
+        "captured_at": "2026-12-30T09:00:00+03:00",
+    }
+    if auto_debit:
+        policy.update({
+            "wallet_owner_share_auto_debit_authorized": True,
+            "wallet_owner_share_auto_debit_accepted_at": "2026-12-30T09:00:00+03:00",
+            "wallet_owner_share_auto_debit_policy_version": "transport-owner-share-wallet-debit-v1",
+        })
+    return policy
+
+
+def _fake_wallet_transfer_with_canonical_transactions(app, calls):
+    import uuid
+    from decimal import Decimal
+    from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.wallet_service import WalletService
+
+    def fake_transfer(self, **kwargs):
+        request_id = kwargs["client_request_id"]
+        with app.app_context():
+            existing = TransactionModel.query.filter_by(
+                client_request_id=request_id
+            ).first()
+            if existing is not None:
+                return {"status": "success", "transaction_id": str(existing.id)}
+            source = db.session.get(
+                AccountModel, uuid.UUID(str(kwargs["from_account_id"]))
+            )
+            target = db.session.get(
+                AccountModel, uuid.UUID(str(kwargs["to_account_id"]))
+            )
+            assert source is not None
+            assert target is not None
+            transaction = TransactionModel(
+                client_request_id=request_id,
+                tx_type="transfer",
+                status="completed",
+                amount=Decimal(str(kwargs["amount"])),
+                currency=str(kwargs["currency"]).upper(),
+                user_id=int(source.user_id),
+                recipient_user_id=int(target.user_id),
+                tx_metadata=dict(kwargs.get("metadata") or {}),
+            )
+            db.session.add(transaction)
+            db.session.commit()
+            calls.append({
+                "from_account_id": str(source.id),
+                "to_account_id": str(target.id),
+                "amount": Decimal(str(kwargs["amount"])),
+                "currency": str(kwargs["currency"]).upper(),
+                "client_request_id": request_id,
+                "metadata": dict(kwargs.get("metadata") or {}),
+                "pin": kwargs.get("pin"),
+                "authorized_user_id": kwargs.get("authorized_user_id"),
+                "system_initiated": bool(kwargs.get("system_initiated")),
+                "internal_settlement": bool(kwargs.get("internal_settlement")),
+                "transaction_id": str(transaction.id),
+            })
+            return {"status": "success", "transaction_id": str(transaction.id)}
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(WalletService, "transfer", fake_transfer)
+    return monkeypatch
+
+
+def _seed_cash_owner_share_settlement(app, seeded, owner_user_id, *, auto_debit=False):
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+
+    policy = _transport_owner_share_policy(
+        seeded, owner_user_id, auto_debit=auto_debit
+    )
+    MarketplaceSettlementService.settle_transport_invoice(
+        invoice_id=seeded["invoice_id"],
+        driver_profile_id=seeded["driver_profile_id"],
+        policy_snapshot=policy,
+    )
+    return policy
+
+
 def test_digital_transport_invoice_creates_platform_and_driver_settlement_lines(
     app, test_user, monkeypatch
 ):
@@ -752,11 +916,6 @@ def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver
                 invoice_id=cash["invoice_id"],
                 driver_user_id=cash["driver_user_id"],
                 pin="4826",
-            )
-        with pytest.raises(MarketplaceSettlementError, match="already reserved"):
-            MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
-                invoice_id=cash["invoice_id"],
-                driver_user_id=cash["driver_user_id"],
             )
 
         owner_share_recovery.release_at = datetime.now(timezone.utc)
@@ -1277,237 +1436,282 @@ def test_frozen_platform_commission_account_is_not_bypassed_by_new_account(
         ).count() == 1
 
 
-def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_credit(
-    app, test_user
+def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_owner_wallet(
+    app, test_user, monkeypatch
 ):
     import uuid
     from app.extensions import db
-    from app.identity.models.user import User
-    from app.wallet.models.audit import AuditLogModel
-    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
     from app.wallet.models.marketplace_settlement import (
         MarketplaceSettlement,
         MarketplaceSettlementLine,
     )
     from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.marketplace_settlement_service import (
-        MarketplaceSettlementError,
         MarketplaceSettlementService,
     )
+    from app.wallet.services.wallet_service import WalletService
 
-    from sqlalchemy import inspect as sa_inspect
-    test_user_id = sa_inspect(test_user).identity[0]
-    seeded = _seed_settlement_invoice(
-        app, test_user, method="cash", status="cash_received"
-    )
-    with app.app_context():
-        suffix = uuid.uuid4().hex[:10]
-        owner = User(
-            username=f"cash_owner_{suffix}",
-            email=f"cash_owner_{suffix}@example.test",
-            is_verified=True,
-            is_active=True,
-        )
-        owner.set_password("TestPass123!")
-        db.session.add(owner)
-        db.session.flush()
+    seeded = _seed_settlement_invoice(app, test_user, method="cash", status="cash_received")
+    wallets = _seed_cash_owner_wallet_accounts(app, seeded)
+    calls = []
 
-        invoice = db.session.get(MarketplaceInvoice, seeded["invoice_id"])
-        settlement = MarketplaceSettlement(
-            invoice_id=invoice.id,
-            service_code="transport",
-            service_reference=invoice.service_reference,
-            collection_method="cash",
-            currency="UGX",
-            gross_amount=Decimal("100000.00"),
-            commission_rate=Decimal("15.00"),
-            commission_amount=Decimal("15000.00"),
-            provider_net_amount=Decimal("85000.00"),
-            payout_schedule="weekly",
-            status="cash_owner_share_due",
-            policy_snapshot={
-                "driver_profile_id": seeded["driver_profile_id"],
-                "driver_user_id": seeded["driver_user_id"],
-                "contract": {
-                    "owner_user_id": owner.id,
-                    "contract_type": "revenue_split",
-                },
-            },
+    def fake_transfer(self, **kwargs):
+        request_id = kwargs["client_request_id"]
+        existing = TransactionModel.query.filter_by(client_request_id=request_id).first()
+        if existing is not None:
+            return {"status": "success", "transaction_id": str(existing.id)}
+        source = db.session.get(
+            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            uuid.UUID(str(kwargs["from_account_id"])),
         )
-        db.session.add(settlement)
-        db.session.flush()
-        line = MarketplaceSettlementLine(
-            settlement_id=settlement.id,
-            line_key=f"vehicle-owner:{owner.id}",
-            line_type="vehicle_owner_earnings",
-            beneficiary_user_id=owner.id,
-            debtor_user_id=seeded["driver_user_id"],
-            amount=Decimal("25500.00"),
-            currency="UGX",
-            status="cash_due_from_driver",
-            metadata_json={"cash_collection_method": "physical_handover"},
+        target = db.session.get(
+            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            uuid.UUID(str(kwargs["to_account_id"])),
         )
-        db.session.add(line)
+        assert source is not None and target is not None
+        transaction = TransactionModel(
+            client_request_id=request_id,
+            tx_type="transfer",
+            status="completed",
+            amount=Decimal(str(kwargs["amount"])),
+            currency=str(kwargs["currency"]).upper(),
+            user_id=int(source.user_id),
+            recipient_user_id=int(target.user_id),
+            tx_metadata=dict(kwargs.get("metadata") or {}),
+        )
+        db.session.add(transaction)
         db.session.commit()
+        calls.append({
+            "from": str(source.id),
+            "to": str(target.id),
+            "amount": Decimal(str(kwargs["amount"])),
+            "metadata": dict(kwargs.get("metadata") or {}),
+            "pin": kwargs.get("pin"),
+            "authorized_user_id": kwargs.get("authorized_user_id"),
+            "system_initiated": bool(kwargs.get("system_initiated")),
+            "internal_settlement": bool(kwargs.get("internal_settlement")),
+            "transaction_id": str(transaction.id),
+        })
+        return {"status": "success", "transaction_id": str(transaction.id)}
 
-        before_transactions = TransactionModel.query.count()
-        declared = MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
+    monkeypatch.setattr(WalletService, "transfer", fake_transfer)
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: db.session.get(
+            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            wallets["escrow_id"],
+        )),
+    )
+
+    with app.app_context():
+        _seed_cash_owner_share_settlement(
+            app, seeded, wallets["owner_user_id"], auto_debit=False
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        owner_line = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+        ).one()
+        assert owner_line.amount == Decimal("25500.00")
+        assert owner_line.status == "cash_due_from_driver"
+
+        result = MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+            invoice_id=seeded["invoice_id"],
             driver_user_id=seeded["driver_user_id"],
+            pin="4826",
         )
-        assert declared["status"] == "cash_handover_pending"
-        assert declared["already_processed"] is False
+        db.session.refresh(owner_line)
+        assert result["status"] == "paid"
+        assert owner_line.status == "paid"
+        assert owner_line.wallet_transaction_id == uuid.UUID(calls[1]["transaction_id"])
+        assert len(calls) == 2
 
-        replay_declaration = MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
-            driver_user_id=seeded["driver_user_id"],
+        # First movement is driver Wallet -> Transport escrow (PIN protected).
+        assert calls[0]["from"] == str(wallets["driver_wallet_id"])
+        assert calls[0]["to"] == str(wallets["escrow_id"])
+        assert calls[0]["amount"] == Decimal("25500.00")
+        assert calls[0]["pin"] == "4826"
+        assert calls[0]["authorized_user_id"] == seeded["driver_user_id"]
+        assert calls[0]["internal_settlement"] is False
+        assert calls[0]["metadata"]["settlement_purpose"] == (
+            "marketplace_cash_owner_share_funding"
         )
-        assert replay_declaration["already_processed"] is True
-        assert replay_declaration["handover_id"] == declared["handover_id"]
 
-        with pytest.raises(
-            MarketplaceSettlementError,
-            match="not the vehicle-owner beneficiary",
-        ):
-            MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
-                invoice_id=invoice.id,
-                owner_user_id=int(test_user_id),
-                handover_id=declared["handover_id"],
+        # Second movement is Pamoja Transport escrow -> vehicle-owner Wallet.
+        assert calls[1]["from"] == str(wallets["escrow_id"])
+        assert calls[1]["to"] == str(wallets["owner_wallet_id"])
+        assert calls[1]["amount"] == Decimal("25500.00")
+        assert calls[1]["system_initiated"] is True
+        assert calls[1]["internal_settlement"] is True
+        assert calls[1]["metadata"]["settlement_purpose"] == (
+            "marketplace_cash_owner_share_release"
+        )
+
+        # No direct driver-Wallet -> owner-Wallet payment is permitted.
+        assert not any(
+            call["from"] == str(wallets["driver_wallet_id"])
+            and call["to"] == str(wallets["owner_wallet_id"])
+            for call in calls
+        )
+        with pytest.raises(MarketplaceSettlementError, match="no outstanding fleet-owner share"):
+            MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+                invoice_id=seeded["invoice_id"],
+                driver_user_id=seeded["driver_user_id"],
+                pin="4826",
             )
-
-        with pytest.raises(
-            MarketplaceSettlementError,
-            match="not the vehicle-owner beneficiary",
-        ):
-            MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
-                invoice_id=invoice.id,
-                owner_user_id=int(test_user_id),
-                handover_id=declared["handover_id"],
-                reason="Not the owner",
-            )
-
-        with pytest.raises(
-            MarketplaceSettlementError,
-            match="reason of 1–300 characters",
-        ):
-            MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
-                invoice_id=invoice.id,
-                owner_user_id=owner.id,
-                handover_id=declared["handover_id"],
-                reason=" ",
-            )
-
-        rejected = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
-            owner_user_id=owner.id,
-            handover_id=declared["handover_id"],
-            reason="The declared cash was not physically received.",
-        )
-        assert rejected["status"] == "cash_due_from_driver"
-        assert rejected["wallet_transaction_id"] is None
-        assert rejected["already_processed"] is False
-
-        db.session.expire(line)
-        db.session.refresh(line)
-        assert line.status == "cash_due_from_driver"
-        assert line.wallet_transaction_id is None
-        assert "cash_handover" not in line.metadata_json
-        handover_history = line.metadata_json["cash_handover_history"]
-        assert handover_history[-1]["state"] == "rejected"
-        assert int(handover_history[-1]["rejected_by_user_id"]) == owner.id
-        assert handover_history[-1]["rejection_reason"] == (
-            "The declared cash was not physically received."
-        )
-
-        driver_summary = MarketplaceSettlementService.get_user_summary(
-            seeded["driver_user_id"],
-            service_code="transport",
-        )
-        assert driver_summary["cash_vehicle_owner_due"]["UGX"] == "25500.00"
-        assert (
-            driver_summary["cash_vehicle_owner_items"][0]["last_handover_rejection"]["reason"]
-            == "The declared cash was not physically received."
-        )
-
-        owner_summary = MarketplaceSettlementService.get_user_summary(
-            owner.id,
-            service_code="transport",
-        )
-        assert len(owner_summary["cash_vehicle_owner_rejected_handovers"]) == 1
-        assert (
-            owner_summary["cash_vehicle_owner_rejected_handovers"][0]["handover_id"]
-            == declared["handover_id"]
-        )
-        assert (
-            owner_summary["cash_vehicle_owner_rejected_handovers"][0]["driver_user_id"]
-            == seeded["driver_user_id"]
-        )
-
-        replay_rejection = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
-            owner_user_id=owner.id,
-            handover_id=declared["handover_id"],
-            reason="The declared cash was not physically received.",
-        )
-        assert replay_rejection["already_processed"] is True
-        assert replay_rejection["handover_id"] == declared["handover_id"]
-
-        # A new physical handover is a new declaration, independent of the rejected one.
-        redeclared = MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
-            driver_user_id=seeded["driver_user_id"],
-        )
-        assert redeclared["already_processed"] is False
-        assert redeclared["handover_id"] != declared["handover_id"]
-
-        confirmed = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
-            owner_user_id=owner.id,
-            handover_id=redeclared["handover_id"],
-        )
-        assert confirmed["status"] == "cash_collected"
-        assert confirmed["wallet_transaction_id"] is None
-        assert confirmed["already_processed"] is False
-
-        # Verify that the confirmation metadata survived a fresh ORM load;
-        # the replay below must be backed by persisted owner confirmation.
-        db.session.expire(line)
-        db.session.refresh(line)
-        persisted_handover = line.metadata_json["cash_handover"]
-        assert persisted_handover["state"] == "owner_confirmed"
-        assert int(persisted_handover["confirmed_by_user_id"]) == owner.id
-
-        replay_confirmation = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
-            invoice_id=invoice.id,
-            owner_user_id=owner.id,
-            handover_id=redeclared["handover_id"],
-        )
-        assert replay_confirmation["already_processed"] is True
-        assert replay_confirmation["handover_id"] == redeclared["handover_id"]
-
-        db.session.refresh(line)
-        assert line.status == "cash_collected"
-        assert line.wallet_transaction_id is None
-        assert TransactionModel.query.count() == before_transactions
-        assert AuditLogModel.query.filter(
-            AuditLogModel.action.in_([
-                "marketplace_cash_owner_handover_declared",
-                "marketplace_cash_owner_handover_rejected",
-                "marketplace_cash_owner_handover_confirmed",
-            ])
-        ).count() == 4
+        assert len(calls) == 2
 
         driver_summary = MarketplaceSettlementService.get_user_summary(
             seeded["driver_user_id"], service_code="transport"
         )
         assert driver_summary["cash_vehicle_owner_due"] == {}
-        assert driver_summary["cash_vehicle_owner_items"] == []
+        assert driver_summary["cash_vehicle_owner_funded_items"][0]["status"] == "paid"
+        assert driver_summary["cash_vehicle_owner_funded_items"][0][
+            "owner_wallet_transaction_id"
+        ] == str(calls[1]["transaction_id"])
 
-        owner_summary = MarketplaceSettlementService.get_user_summary(
-            owner.id, service_code="transport"
+
+def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
+    app, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import MarketplaceSettlementLine
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+    from app.wallet.services.wallet_service import WalletService
+
+    seeded = _seed_settlement_invoice(app, test_user, method="cash", status="cash_received")
+    wallets = _seed_cash_owner_wallet_accounts(app, seeded)
+    calls = []
+
+    def fake_transfer(self, **kwargs):
+        from app.wallet.models.ledger import AccountModel
+        from app.wallet.models.transaction import TransactionModel
+        import uuid
+
+        request_id = kwargs["client_request_id"]
+        existing = TransactionModel.query.filter_by(client_request_id=request_id).first()
+        if existing is not None:
+            return {"status": "success", "transaction_id": str(existing.id)}
+        source = db.session.get(AccountModel, uuid.UUID(str(kwargs["from_account_id"])))
+        target = db.session.get(AccountModel, uuid.UUID(str(kwargs["to_account_id"])))
+        transaction = TransactionModel(
+            client_request_id=request_id,
+            tx_type="transfer",
+            status="completed",
+            amount=Decimal(str(kwargs["amount"])),
+            currency=str(kwargs["currency"]).upper(),
+            user_id=int(source.user_id),
+            recipient_user_id=int(target.user_id),
+            tx_metadata=dict(kwargs.get("metadata") or {}),
         )
-        assert owner_summary["cash_vehicle_owner_received"]["UGX"] == "25500.00"
-        assert owner_summary["cash_vehicle_owner_pending_owner_confirmations"] == []
+        db.session.add(transaction)
+        db.session.commit()
+        calls.append({
+            "from": str(source.id),
+            "to": str(target.id),
+            "amount": Decimal(str(kwargs["amount"])),
+            "metadata": dict(kwargs.get("metadata") or {}),
+            "pin": kwargs.get("pin"),
+            "system_initiated": bool(kwargs.get("system_initiated")),
+            "internal_settlement": bool(kwargs.get("internal_settlement")),
+        })
+        return {"status": "success", "transaction_id": str(transaction.id)}
+
+    monkeypatch.setattr(WalletService, "transfer", fake_transfer)
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: db.session.get(
+            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            wallets["escrow_id"],
+        )),
+    )
+
+    with app.app_context():
+        _seed_cash_owner_share_settlement(
+            app, seeded, wallets["owner_user_id"], auto_debit=True
+        )
+        owner_line = MarketplaceSettlementLine.query.join(
+            __import__("app.wallet.models.marketplace_settlement", fromlist=["MarketplaceSettlement"]).MarketplaceSettlement
+        ).filter(
+            __import__("app.wallet.models.marketplace_settlement", fromlist=["MarketplaceSettlement"]).MarketplaceSettlement.invoice_id
+            == seeded["invoice_id"],
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+        ).one()
+        assert owner_line.status == "paid"
+        assert len(calls) == 2
+        assert calls[0]["from"] == str(wallets["driver_wallet_id"])
+        assert calls[0]["to"] == str(wallets["escrow_id"])
+        assert calls[0]["system_initiated"] is True
+        assert calls[0]["internal_settlement"] is False
+        assert calls[0]["pin"] is None
+        assert calls[0]["metadata"]["wallet_auto_debit"] is True
+        assert calls[1]["from"] == str(wallets["escrow_id"])
+        assert calls[1]["to"] == str(wallets["owner_wallet_id"])
+        assert calls[1]["metadata"]["settlement_purpose"] == (
+            "marketplace_cash_owner_share_release"
+        )
+
+
+def test_cash_owner_auto_debit_without_funds_leaves_receivable_and_clears_lock(
+    app, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.exceptions import InsufficientBalanceError
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+    from app.wallet.services.wallet_service import WalletService
+
+    seeded = _seed_settlement_invoice(app, test_user, method="cash", status="cash_received")
+    wallets = _seed_cash_owner_wallet_accounts(app, seeded)
+
+    def insufficient_transfer(self, **kwargs):
+        raise InsufficientBalanceError(
+            currency=str(kwargs["currency"]),
+            required=float(kwargs["amount"]),
+            available=0.0,
+        )
+
+    monkeypatch.setattr(WalletService, "transfer", insufficient_transfer)
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: db.session.get(
+            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            wallets["escrow_id"],
+        )),
+    )
+    with app.app_context():
+        _seed_cash_owner_share_settlement(
+            app, seeded, wallets["owner_user_id"], auto_debit=True
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        line = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+        ).one()
+        assert line.status == "cash_due_from_driver"
+        assert "cash_owner_share_funding_in_progress" not in line.metadata_json
+        assert not line.metadata_json.get("cash_owner_share_funding_transaction_id")
+        summary = MarketplaceSettlementService.get_user_summary(
+            seeded["driver_user_id"], service_code="transport"
+        )
+        assert summary["cash_vehicle_owner_due"]["UGX"] == "25500.00"
 
 
 def test_wallet_internal_settlement_rejects_metadata_without_a_real_settlement_line(
@@ -1580,14 +1784,19 @@ def test_wallet_internal_settlement_rejects_metadata_without_a_real_settlement_l
         ).count() == 0
 
 
-def test_authenticated_transport_owner_can_open_cash_handover_inbox(
-    app, authenticated_client
-):
-    from flask import url_for
-
-    with app.test_request_context():
-        path = url_for("transport.cash_vehicle_owner_handover_inbox")
-    response = authenticated_client.get(path)
-    assert response.status_code == 200
-    assert b"Cash handover confirmations" in response.data
-    assert b"Awaiting your confirmation" in response.data
+def test_transport_no_longer_exposes_driver_to_owner_cash_handover_routes(app):
+    with app.app_context():
+        endpoint_names = {rule.endpoint for rule in app.url_map.iter_rules()}
+        assert not any("cash_vehicle_owner_handover" in name for name in endpoint_names)
+        assert not hasattr(
+            MarketplaceSettlementService,
+            "declare_cash_vehicle_owner_handover",
+        )
+        assert not hasattr(
+            MarketplaceSettlementService,
+            "confirm_cash_vehicle_owner_handover",
+        )
+        assert not hasattr(
+            MarketplaceSettlementService,
+            "reject_cash_vehicle_owner_handover",
+        )
