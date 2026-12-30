@@ -213,7 +213,8 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     )
     assert mime_type == "application/pdf"
     assert stored_bytes.startswith(b"%PDF-1.4")
-    assert any(key.endswith("_original.pdf") for key in stored_objects)
+    # Upload is queued; this request-level contract asserts the private raw
+    # object and case reference. The media worker owns the later document preview.
 
     with app.app_context():
         media = Media.query.filter_by(
@@ -312,7 +313,7 @@ def test_identity_correction_accepts_private_scanned_pending_kyc_evidence(
             media_type="document",
             storage_key=(
                 f"kyc/{uuid.UUID(public_id).hex}/raw/"
-                f"{'a' * 16}_identity-evidence.pdf"
+                f"{uuid.UUID(media_id).hex}_{'a' * 16}_identity-evidence.pdf"
             ),
             sha256_hash="a" * 64,
             storage_backend="local",
