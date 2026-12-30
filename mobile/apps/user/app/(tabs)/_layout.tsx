@@ -7,13 +7,13 @@ import { PamojaLoader } from '../../src/components/PamojaLoader';
 export default function UserTabs() {
   const { loading } = useAuth();
   if (loading) return <PamojaLoader />;
-  // Signed out still lands on the tabs: Home and Explore are public, and the
-  // Account and Wallet tabs render their own signed-out surfaces. The app is
-  // never forced through /login just to be opened.
+  // Signed out still lands on the tabs: Home, Explore, Wallet and More remain
+  // browsable. More is limited to app/system management; the Home header opens
+  // the standalone /login route when a guest chooses to sign in.
   //
-  // A failed session check is not a dead end. Home and Explore stay open, and
-  // the Account tab mounts the sign-in screen in place, which already carries
-  // the restore notice, the retry action and the preview connection settings.
+  // A failed session check is not a dead end. Home keeps its offline/retry
+  // affordance, and the existing /login form retains session restore, retry,
+  // MFA and preview connection settings.
   // Nothing here clears the saved credentials, so an expired access token or a
   // server outage leaves the app usable and the session recoverable.
   return (
