@@ -284,8 +284,6 @@ def _accommodation_phase(booking, property_row):
         return "past"
     if bool(getattr(booking, "is_checked_out", False)):
         return "past"
-    if status == "checked_in" or bool(getattr(booking, "is_checked_in", False)):
-        return "ongoing"
 
     try:
         local_today = property_row.local_today() if property_row else None
@@ -296,7 +294,15 @@ def _accommodation_phase(booking, property_row):
 
     check_in = booking.check_in
     check_out = booking.check_out
-    if check_in <= local_today < check_out:
+    # The property's own calendar wins over a stale checked-in flag/status:
+    # once checkout day has arrived, the stay is no longer an active commitment.
+    if check_out <= local_today:
+        return "past"
+    if (
+        status == "checked_in"
+        or bool(getattr(booking, "is_checked_in", False))
+        or check_in <= local_today < check_out
+    ):
         return "ongoing"
     if check_in > local_today:
         return "upcoming"
