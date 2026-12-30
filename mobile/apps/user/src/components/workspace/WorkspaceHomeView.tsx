@@ -256,6 +256,7 @@ export function WorkspaceHomeView() {
     retryRestoreSession,
   } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
+  const [adventureImagesReady, setAdventureImagesReady] = useState(false);
   const [headerQuery, setHeaderQuery] = useState("");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
@@ -780,6 +781,12 @@ export function WorkspaceHomeView() {
           colors={[homeDesign.primaryGreen]}
         />
       }
+      onScroll={(event) => {
+        if (!adventureImagesReady && event.nativeEvent.contentOffset.y >= 420) {
+          setAdventureImagesReady(true);
+        }
+      }}
+      scrollEventThrottle={160}
       showsVerticalScrollIndicator={false}
     >
       <StatusBar barStyle="light-content" />
@@ -1544,7 +1551,10 @@ export function WorkspaceHomeView() {
           actionFontFamily={fontsLoaded ? "DMSans" : undefined}
           style={styles.sectionHeader}
         />
-        <AdventureFeed fontFamily={fontsLoaded ? "DMSans" : undefined} />
+        <AdventureFeed
+          fontFamily={fontsLoaded ? "DMSans" : undefined}
+          loadImages={adventureImagesReady}
+        />
       </View>
     </ScrollView>
   );
