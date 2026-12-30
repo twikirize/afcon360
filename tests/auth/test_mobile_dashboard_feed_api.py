@@ -522,3 +522,96 @@ def test_accommodation_next_up_excludes_checkout_day_even_if_checkin_flag_is_sta
 
     assert _accommodation_phase(booking, property_row) == "past"
 
+def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active_cycle(app):
+    import uuid
+
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.transport.models import RideRequest, SearchCycle, ServiceType
+    from app.auth.mobile_dashboard_api import (
+        _collect_next_up_rows,
+        _collect_source_rows,
+    )
+
+    suffix = uuid.uuid4().hex[:10]
+    with app.app_context():
+        user = User(
+            username=f"dashboard_feed_{suffix}",
+            email=f"dashboard_feed_{suffix}@test.example.com",
+            is_active=True,
+        )
+        user.set_password("TestPassword123!")
+        db.session.add(user)
+        db.session.flush()
+
+        expired_request = RideRequest(
+            user_id=user.id,
+            idempotency_key=f"dashboard-expired-{suffix}",
+            pickup_location={"address": "Kampala"},
+            dropoff_location={"address": "Entebbe"},
+            service_type=ServiceType.ON_DEMAND,
+            vehicle_class="comfort",
+            passenger_count=1,
+            status="searching",
+            is_deleted=False,
+        )
+        active_request = RideRequest(
+            user_id=user.id,
+            idempotency_key=f"dashboard-active-{suffix}",
+            pickup_location={"address": "Kampala"},
+            dropoff_location={"address": "Entebbe"},
+            service_type=ServiceType.ON_DEMAND,
+            vehicle_class="comfort",
+            passenger_count=1,
+            status="searching",
+            is_deleted=False,
+        )
+        db.session.add_all([expired_request, active_request])
+        db.session.flush()
+
+        db.session.add_all([
+            SearchCycle(
+                ride_request_id=expired_request.id,
+                cycle_number=1,
+                cycle_key=f"expired-{suffix}",
+                status="expired",
+                terminal_reason="no_supply",
+            ),
+            SearchCycle(
+                ride_request_id=active_request.id,
+                cycle_number=1,
+                cycle_key=f"active-{suffix}",
+                status="searching",
+            ),
+        ])
+        db.session.commit()
+
+        try:
+            feed_rows, _has_more = _collect_source_rows(
+                user, None, limit=20, scope="all", include_wallet=True
+            )
+            request_items = {
+                row["ref"]: row["item"]
+                for row in feed_rows
+                if row["source"] == "transport_request"
+            }
+            next_up_rows = _collect_next_up_rows(user)
+            next_up_refs = {
+                row["ref"]
+                for row in next_up_rows
+                if row["source"] == "transport_request"
+            }
+
+            assert str(expired_request.public_id) in request_items
+            assert request_items[str(expired_request.public_id)]["phase"] == "past"
+            assert request_items[str(expired_request.public_id)]["search_cycle_status"] == "expired"
+            assert str(active_request.public_id) in request_items
+            assert request_items[str(active_request.public_id)]["phase"] == "ongoing"
+            assert str(active_request.public_id) in next_up_refs
+            assert str(expired_request.public_id) not in next_up_refs
+        finally:
+            db.session.delete(expired_request)
+            db.session.delete(active_request)
+            db.session.delete(user)
+            db.session.commit()
+
