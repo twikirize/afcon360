@@ -454,6 +454,54 @@ console.log(
   "Native rider transport contract passed: Dashboard → Rides owns trip/activity history and owner-authenticated ride-rating submission remains aligned."
 );
 
+const dashboardHomeSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/workspace/WorkspaceHomeView.tsx"),
+  "utf8"
+);
+const dashboardActivitySource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/workspace/WorkspaceActivityView.tsx"),
+  "utf8"
+);
+const dashboardActivityRouteSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(workspace)/activity.tsx"),
+  "utf8"
+);
+const dashboardDiscoverySource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/home/AdventureFeed.tsx"),
+  "utf8"
+);
+const dashboardClientSource = fs.readFileSync(
+  path.join(root, "apps/user/src/services/dashboard.ts"),
+  "utf8"
+);
+const dashboardOfflineSource = fs.readFileSync(
+  path.join(root, "apps/user/src/offline/repositories.ts"),
+  "utf8"
+);
+
+const dashboardContracts = [
+  [dashboardHomeSource.includes("dashboardClient.getNextUp()"), "Home Next Up must use the backend commitment selector."],
+  [dashboardHomeSource.includes('router.push("/(workspace)/activity" as never)'), "Home See all must open the full cursor-paginated Activity screen."],
+  [dashboardHomeSource.includes("readHomeDomain<") && dashboardHomeSource.includes("saveHomeDomain("), "Dashboard must hydrate and refresh each domain from its account-scoped snapshot."],
+  [dashboardHomeSource.includes('refreshDomain("rides", ownerId)') && dashboardHomeSource.includes('refreshDomain("stays", ownerId)') && dashboardHomeSource.includes('refreshDomain("events", ownerId)') && dashboardHomeSource.includes('refreshDomain("wallet", ownerId)'), "Rides, Stays, Events and Wallet must refresh independently."],
+  [dashboardHomeSource.includes("domainErrors[domain]") && dashboardHomeSource.includes("retryDomain(domain)"), "Each failed Dashboard domain must expose its own retry action."],
+  [dashboardActivityRouteSource.includes("<WorkspaceActivityView />"), "The Activity history route must render the dedicated paginated view."],
+  [dashboardActivitySource.includes('"/api/mobile/v1/feed') === false && dashboardActivitySource.includes("dashboardClient.getFeed("), "Activity must use the typed backend Dashboard feed client, not hand-build API requests."],
+  [dashboardActivitySource.includes('["all", "ongoing", "upcoming", "past"]') || ["all", "ongoing", "upcoming", "past"].every(value => dashboardActivitySource.includes('key: "' + value + '"')), "Activity must expose the backend lifecycle scopes."],
+  [dashboardActivitySource.includes("nextCursor") && dashboardActivitySource.includes("setHasMore"), "Activity must follow the opaque keyset cursor and server has_more flag."],
+  [dashboardActivitySource.includes("readDashboardFeed") && dashboardActivitySource.includes("saveDashboardFeed"), "Activity must show and persist its account-scoped cached first page."],
+  [dashboardActivitySource.includes("activeOwnerRef.current !== ownerId"), "Activity must discard responses that belong to a previous account."],
+  [!dashboardActivitySource.includes("qr_code") && !dashboardActivitySource.includes("access_pass"), "Activity summaries must not cache ticket QR/access-pass credentials."],
+  [dashboardClientSource.includes('"/api/mobile/v1/dashboard/next-up"') && dashboardClientSource.includes("/api/mobile/v1/feed?"), "The typed Dashboard client must target the backend Next Up and unified feed endpoints."],
+  [dashboardOfflineSource.includes("getOfflineAccountScope") && dashboardOfflineSource.includes("DASHBOARD_FEED_KEY") && dashboardOfflineSource.includes("DASHBOARD_NEXT_UP_KEY"), "Dashboard cache entries must reuse the existing environment-and-owner scoped offline store."],
+  [dashboardDiscoverySource.includes("refreshDiscoverEvents") && dashboardDiscoverySource.includes("refreshDiscoverStays"), "Explore & Discover must use live Events and Accommodation catalogue data."],
+  [!dashboardDiscoverySource.includes("Zanzibar Beach Getaway") && !dashboardDiscoverySource.includes("Nairobi Jazz Fest") && !dashboardDiscoverySource.includes("Maasai Mara Safari"), "Explore & Discover must not ship fabricated sample destinations or event listings."]
+];
+for (const [passed, message] of dashboardContracts) {
+  if (!passed) throw new Error("Native Dashboard contract failed: " + message);
+}
+console.log("Native Dashboard contract passed: backend Next Up, owner-scoped cached-first Activity, cursor paging and live discovery catalogues.");
+
 const workspaceVisualSources = {
   shell: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/UserWorkspaceShell.tsx"), "utf8"),
   header: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/WorkspaceHeaderBand.tsx"), "utf8"),
