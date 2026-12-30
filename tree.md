@@ -3391,5 +3391,5 @@
 │   │   │   test_withdraw_api.py
 │   │   │   __init__.py
 │   │   │
-(.venv) PS C:\Users\OBED\Desktop\afcon360_app>
+(.venv) PS $env:USERPROFILE\Desktop\afcon360_app>
 
