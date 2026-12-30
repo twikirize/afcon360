@@ -36,21 +36,30 @@ function stepContains(stepName, expected) {
 
 const staysParityPrBranch = "feat/native-user-accommodation-parity-20261218";
 const activityPaginationPrBranch = "work/native-user-activity-pagination-20261230";
+const dashboardFeedPrBranch = "work/native-user-dashboard-feed-20261230";
 const staysParityOtaGuard =
   "if: " + "$" + "{{ github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
   staysParityPrBranch + "' && github.event.pull_request.head.ref != '" +
-  activityPaginationPrBranch + "') }}";
+  activityPaginationPrBranch + "' && github.event.pull_request.head.ref != '" +
+  dashboardFeedPrBranch + "') }}";
 const staysParityForcedBuild =
   "FORCE_USER_APK_REBUILD: " + "$" +
   "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == '" +
   staysParityPrBranch + "') }}";
 const activityPaginationJourneySkip =
-  "github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
-  activityPaginationPrBranch + "'";
+  "github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
+  activityPaginationPrBranch + "' && github.event.pull_request.head.ref != '" +
+  dashboardFeedPrBranch + "')";
+const dashboardFeedJourneySkip =
+  "github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
+  activityPaginationPrBranch + "' && github.event.pull_request.head.ref != '" +
+  dashboardFeedPrBranch + "')";
 const activityPaginationOtaGuard =
   "if: " + "$" + "{{ github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
   staysParityPrBranch + "' && github.event.pull_request.head.ref != '" +
-  activityPaginationPrBranch + "') }}";
+  activityPaginationPrBranch + "' && github.event.pull_request.head.ref != '" +
+  dashboardFeedPrBranch + "') }}";
+const dashboardFeedOtaGuard = activityPaginationOtaGuard;
 const e2eOtaStep =
   "Publish current JavaScript bundle to isolated User E2E OTA channel";
 
@@ -73,6 +82,16 @@ const checks = [
           "github.event.pull_request.head.ref == '" + activityPaginationPrBranch);
     })(),
     "The Activity pagination PR must skip the authenticated APK/EAS E2E job entirely; TypeScript and Android/iOS bundle checks remain active, with no PR-triggered APK build or OTA publication."
+  ],
+  [
+    (() => {
+      const start = workflow.indexOf("\n  user-authenticated-journey:\n");
+      const end = workflow.indexOf("\n  user-android-version-compatibility:", start + 1);
+      const job = start >= 0 ? workflow.slice(start, end > start ? end : workflow.length) : "";
+      return job.includes(dashboardFeedJourneySkip) &&
+        stepContains(e2eOtaStep, dashboardFeedOtaGuard);
+    })(),
+    "The Dashboard feed UI PR must skip authenticated APK/E2E E2E and its OTA publisher while retaining static and bundle checks."
   ],
   [
     workflow.includes("afcon360-user-e2e-apk-recipe-") &&

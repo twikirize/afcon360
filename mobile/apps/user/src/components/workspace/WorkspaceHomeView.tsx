@@ -35,6 +35,8 @@ import {
   walletClient,
 } from "../../services/api";
 import { userOfflineRepository } from "../../offline/repositories";
+import { dashboardClient } from "../../services/dashboard";
+import type { DashboardFeedItem } from "../../types/dashboard";
 import { homeDesign, radii, spacing } from "../../theme/tokens";
 import { AdventureFeed, HomeSectionHeader, WalletCard } from "../home";
 import { formatTripAmount, formatTripDateTime } from "../ride/utils";
@@ -50,6 +52,7 @@ const GOLD = "#F2B21A";
 
 type ActivityFilter = "all" | "rides" | "events" | "stays" | "tourism";
 type DomainKind = "rides" | "events" | "stays" | "tourism";
+type HomeDomain = "rides" | "events" | "stays" | "wallet";
 
 type ActivityItem = {
   request_id: string;
@@ -253,17 +256,30 @@ export function WorkspaceHomeView() {
     retryRestoreSession,
   } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
+  const [adventureImagesReady, setAdventureImagesReady] = useState(false);
   const [headerQuery, setHeaderQuery] = useState("");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
-  const [showAllActivity, setShowAllActivity] = useState(false);
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
+  const [dashboardOwnerId, setDashboardOwnerId] = useState<string | null>(user?.public_id ?? null);
+  const dashboardOwnerRef = useRef<string | null>(user?.public_id ?? null);
+  const [domainErrors, setDomainErrors] = useState<Record<HomeDomain, string | null>>({
+    rides: null, stays: null, events: null, wallet: null,
+  });
+  const [domainRetrying, setDomainRetrying] = useState<Record<HomeDomain, boolean>>({
+    rides: false, stays: false, events: false, wallet: false,
+  });
+  const [dashboardNextUp, setDashboardNextUp] = useState<DashboardFeedItem | null>(null);
+  const [nextUpOwnerId, setNextUpOwnerId] = useState<string | null>(user?.public_id ?? null);
+  const [nextUpError, setNextUpError] = useState<string | null>(null);
+  const [nextUpLoading, setNextUpLoading] = useState(true);
+  const activeOwnerRef = useRef<string | null>(user?.public_id ?? null);
+  activeOwnerRef.current = user?.public_id ?? null;
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [stayItems, setStayItems] = useState<AccommodationBooking[]>([]);
   const [eventItems, setEventItems] = useState<NativeEventRegistration[]>([]);
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [activityLoading, setActivityLoading] = useState(true);
   const [hasLoadedActivity, setHasLoadedActivity] = useState(false);
-  const [activityError, setActivityError] = useState<string | null>(null);
   const requestInFlight = useRef(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
 
@@ -272,58 +288,138 @@ export function WorkspaceHomeView() {
     return () => clearInterval(interval);
   }, []);
 
+  const refreshDomain = useCallback(async (domain: HomeDomain, ownerId: string) => {
+    if (activeOwnerRef.current !== ownerId) return;
+    setDomainRetrying(previous => ({ ...previous, [domain]: true }));
+    setDomainErrors(previous => ({ ...previous, [domain]: null }));
+    try {
+      if (domain === "rides") {
+        const response = await authClient.request<{
+          success: boolean;
+          data: { items: ActivityItem[] };
+        }>("/api/mobile/v1/activity");
+        if (activeOwnerRef.current !== ownerId) return;
+        const items = response.data?.items ?? [];
+        setActivityItems(items);
+        await userOfflineRepository.saveHomeDomain(ownerId, "rides", items);
+      } else if (domain === "stays") {
+        const response = await accommodationClient.listBookings(10, 0);
+        if (activeOwnerRef.current !== ownerId) return;
+        setStayItems(response.items ?? []);
+        await userOfflineRepository.saveHomeDomain(ownerId, "stays", response.items ?? []);
+      } else if (domain === "events") {
+        const response = await eventClient.listRegistrations(10, 0);
+        if (activeOwnerRef.current !== ownerId) return;
+        setEventItems(response.items ?? []);
+        await userOfflineRepository.saveHomeDomain(ownerId, "events", response.items ?? []);
+      } else {
+        const response = await walletClient.getTransactions(6, 0);
+        if (activeOwnerRef.current !== ownerId) return;
+        setWalletTransactions(response.items ?? []);
+        await userOfflineRepository.saveHomeDomain(ownerId, "wallet", response.items ?? []);
+      }
+    } catch (cause) {
+      if (activeOwnerRef.current === ownerId) {
+        setDomainErrors(previous => ({
+          ...previous,
+          [domain]: cause instanceof Error ? cause.message : "This section could not be refreshed.",
+        }));
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerId) {
+        setDomainRetrying(previous => ({ ...previous, [domain]: false }));
+      }
+    }
+  }, []);
+
+  const refreshNextUp = useCallback(async (ownerId: string) => {
+    setNextUpError(null);
+    try {
+      const response = await dashboardClient.getNextUp();
+      if (activeOwnerRef.current !== ownerId) return;
+      setDashboardNextUp(response.item);
+      setNextUpOwnerId(ownerId);
+      await userOfflineRepository.saveDashboardNextUp(ownerId, response).catch(() => undefined);
+    } catch (cause) {
+      if (activeOwnerRef.current === ownerId) {
+        setNextUpError(cause instanceof Error ? cause.message : "Next Up could not be refreshed.");
+      }
+    } finally {
+      if (activeOwnerRef.current === ownerId) setNextUpLoading(false);
+    }
+  }, []);
+
   const loadDashboard = useCallback(async () => {
-    if (!user) {
+    const ownerId = user?.public_id ?? null;
+    if (!ownerId) {
+      dashboardOwnerRef.current = null;
+      setDashboardOwnerId(null);
+      setNextUpOwnerId(null);
+      setDashboardNextUp(null);
       setActivityItems([]);
       setStayItems([]);
       setEventItems([]);
       setWalletTransactions([]);
-      setActivityError(null);
+      setDomainErrors({ rides: null, stays: null, events: null, wallet: null });
+      setNextUpError(null);
       setActivityLoading(false);
+      setNextUpLoading(false);
       setHasLoadedActivity(true);
       return;
     }
 
+    activeOwnerRef.current = ownerId;
+    if (dashboardOwnerRef.current !== ownerId) {
+      dashboardOwnerRef.current = ownerId;
+      // Never render a previous account's Dashboard data while the next
+      // account's encrypted snapshot is being opened.
+      setActivityItems([]);
+      setStayItems([]);
+      setEventItems([]);
+      setWalletTransactions([]);
+      setDashboardNextUp(null);
+      setNextUpOwnerId(null);
+      setDomainErrors({ rides: null, stays: null, events: null, wallet: null });
+      setNextUpError(null);
+      setHasLoadedActivity(false);
+      setNextUpLoading(true);
+      setDashboardOwnerId(ownerId);
+    }
+
     setActivityLoading(true);
-    const [ridesResult, staysResult, eventsResult, walletTxResult] =
-      await Promise.allSettled([
-        authClient.request<{
-          success: boolean;
-          data: { items: ActivityItem[] };
-        }>("/api/mobile/v1/activity"),
-        accommodationClient.listBookings(10, 0),
-        eventClient.listRegistrations(10, 0),
-        walletClient.getTransactions(6, 0),
-      ]);
+    const [ridesCache, staysCache, eventsCache, walletCache, nextUpCache] = await Promise.all([
+      userOfflineRepository.readHomeDomain<ActivityItem[]>(ownerId, "rides").catch(() => null),
+      userOfflineRepository.readHomeDomain<AccommodationBooking[]>(ownerId, "stays").catch(() => null),
+      userOfflineRepository.readHomeDomain<NativeEventRegistration[]>(ownerId, "events").catch(() => null),
+      userOfflineRepository.readHomeDomain<WalletTransaction[]>(ownerId, "wallet").catch(() => null),
+      userOfflineRepository.readDashboardNextUp(ownerId).catch(() => null),
+    ]);
+    if (activeOwnerRef.current !== ownerId) return;
 
-    const errors: string[] = [];
-
-    if (ridesResult.status === "fulfilled") {
-      setActivityItems(ridesResult.value.data?.items ?? []);
-    } else {
-      errors.push("Rides could not be refreshed.");
-    }
-
-    if (staysResult.status === "fulfilled") {
-      setStayItems(staysResult.value.items ?? []);
-    } else {
-      errors.push("Stays could not be refreshed.");
-    }
-
-    if (eventsResult.status === "fulfilled") {
-      setEventItems(eventsResult.value.items ?? []);
-    } else {
-      errors.push("Events could not be refreshed.");
-    }
-
-    if (walletTxResult.status === "fulfilled") {
-      setWalletTransactions(walletTxResult.value.items ?? []);
-    }
-
-    setActivityError(errors.length > 0 ? errors.join(" ") : null);
-    setActivityLoading(false);
+    setActivityItems(ridesCache?.value ?? []);
+    setStayItems(staysCache?.value ?? []);
+    setEventItems(eventsCache?.value ?? []);
+    setWalletTransactions(walletCache?.value ?? []);
+    setDashboardNextUp(nextUpCache?.value.item ?? null);
+    setNextUpOwnerId(ownerId);
+    setNextUpLoading(!nextUpCache);
+    const cacheTimes = [
+      ridesCache?.storedAt, staysCache?.storedAt, eventsCache?.storedAt,
+      walletCache?.storedAt, nextUpCache?.storedAt,
+    ].filter((value): value is number => typeof value === "number");
+    if (cacheTimes.length) setCachedFeedAt(Math.max(...cacheTimes));
     setHasLoadedActivity(true);
-  }, [user]);
+    setActivityLoading(false);
+
+    await Promise.all([
+      refreshDomain("rides", ownerId),
+      refreshDomain("stays", ownerId),
+      refreshDomain("events", ownerId),
+      refreshDomain("wallet", ownerId),
+      refreshNextUp(ownerId),
+    ]);
+    if (activeOwnerRef.current === ownerId) setActivityLoading(false);
+  }, [refreshDomain, refreshNextUp, user?.public_id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -338,10 +434,6 @@ export function WorkspaceHomeView() {
     setRefreshing(true);
 
     try {
-      if (user?.public_id) {
-        const cachedEntry = await userOfflineRepository.readHomeFeed(user.public_id);
-        if (cachedEntry) setCachedFeedAt(cachedEntry.storedAt);
-      }
       await loadDashboard();
     } catch {
       // Keep the dashboard usable when the offline cache cannot be read.
@@ -349,7 +441,7 @@ export function WorkspaceHomeView() {
       setRefreshing(false);
       requestInFlight.current = false;
     }
-  }, [loadDashboard, user?.public_id]);
+  }, [loadDashboard]);
 
   const openExplore = useCallback(() => {
     router.push("/(tabs)/explore" as never);
@@ -398,8 +490,14 @@ export function WorkspaceHomeView() {
     }
   }, [headerQuery, router]);
 
+  const dashboardOwnerIsCurrent = dashboardOwnerId === (user?.public_id ?? null);
+  const visibleActivityItems = dashboardOwnerIsCurrent ? activityItems : [];
+  const visibleStayItems = dashboardOwnerIsCurrent ? stayItems : [];
+  const visibleEventItems = dashboardOwnerIsCurrent ? eventItems : [];
+  const visibleWalletTransactions = dashboardOwnerIsCurrent ? walletTransactions : [];
+
   const unifiedPlans = useMemo<UnifiedPlan[]>(() => {
-    const ridePlans: UnifiedPlan[] = activityItems.map((item) => {
+    const ridePlans: UnifiedPlan[] = visibleActivityItems.map((item) => {
       const route = [item.pickup_location, item.dropoff_location]
         .filter((value): value is string => Boolean(value))
         .join(" → ");
@@ -447,7 +545,7 @@ export function WorkspaceHomeView() {
       };
     });
 
-    const stayPlans: UnifiedPlan[] = stayItems.map((item) => {
+    const stayPlans: UnifiedPlan[] = visibleStayItems.map((item) => {
       const occurredAt = item.check_in || item.created_at;
       const ts = occurredAt ? Date.parse(occurredAt) : NaN;
       const checkOutTs = item.check_out ? Date.parse(item.check_out) : NaN;
@@ -486,11 +584,14 @@ export function WorkspaceHomeView() {
         ctaLabel: "View details",
         iconName: "bed-outline",
         dateIso: occurredAt ?? null,
-        onOpen: () => router.push("/(workspace)/stays" as never),
+        onOpen: () => router.push({
+          pathname: "/(workspace)/stays",
+          params: { booking_reference: item.booking_reference },
+        } as never),
       };
     });
 
-    const eventPlans: UnifiedPlan[] = eventItems.map((item) => {
+    const eventPlans: UnifiedPlan[] = visibleEventItems.map((item) => {
       const occurredAt = item.event.start_date || item.created_at;
       const ts = occurredAt ? Date.parse(occurredAt) : NaN;
       const rawStatus = String(item.status ?? "registered").toLowerCase();
@@ -525,11 +626,14 @@ export function WorkspaceHomeView() {
         ctaLabel: "View details",
         iconName: "ticket-outline",
         dateIso: occurredAt ?? null,
-        onOpen: () => router.push("/(workspace)/events" as never),
+        onOpen: () => router.push({
+          pathname: "/(workspace)/events",
+          params: { registration_reference: item.registration_reference },
+        } as never),
       };
     });
 
-    const walletPlans: UnifiedPlan[] = walletTransactions.map((tx) => {
+    const walletPlans: UnifiedPlan[] = visibleWalletTransactions.map((tx) => {
       const occurredAt = tx.created_at;
       const ts = occurredAt ? Date.parse(occurredAt) : NaN;
       const rawStatus = String(tx.status ?? "completed").toLowerCase();
@@ -554,7 +658,7 @@ export function WorkspaceHomeView() {
         ctaLabel: "Open wallet",
         iconName: tx.direction === "received" ? "arrow-down-outline" : "wallet-outline",
         dateIso: occurredAt ?? null,
-        onOpen: () => router.push("/(tabs)/wallet" as never),
+        onOpen: () => router.push("/(workspace)/wallet" as never),
       };
     });
 
@@ -564,12 +668,71 @@ export function WorkspaceHomeView() {
       if (a.lifecycle === "upcoming") return a.sortTs - b.sortTs;
       return b.sortTs - a.sortTs;
     });
-  }, [activityItems, stayItems, eventItems, walletTransactions, openRide, router]);
+  }, [visibleActivityItems, visibleStayItems, visibleEventItems, visibleWalletTransactions, openRide, router]);
 
-  const nextUpPlan = useMemo(
-    () => unifiedPlans.find((plan) => plan.upcoming && plan.domain !== "wallet") ?? null,
-    [unifiedPlans]
-  );
+  const nextUpPlan = useMemo<UnifiedPlan | null>(() => {
+    const item = dashboardOwnerIsCurrent && nextUpOwnerId === user?.public_id
+      ? dashboardNextUp
+      : null;
+    if (!item) return null;
+    const domain: UnifiedPlan["domain"] =
+      item.domain === "transport" ? "rides" :
+      item.domain === "accommodation" ? "stays" :
+      item.domain === "events" ? "events" : "wallet";
+    const lifecycle: ActivityLifecycle = item.phase === "ongoing" ? "ongoing" : "upcoming";
+    const dateIso = item.schedule_at ?? item.created_at ?? null;
+    const onOpen = () => {
+      if (item.domain === "transport") {
+        router.push({
+          pathname: "/(service)/ride-status/[reference]",
+          params: {
+            reference: item.reference,
+            kind: item.detail_endpoint.includes("/bookings/") ? "booking" : "request",
+          },
+        } as never);
+      } else if (item.domain === "accommodation") {
+        router.push({
+          pathname: "/(workspace)/stays",
+          params: { booking_reference: item.reference },
+        } as never);
+      } else if (item.domain === "events") {
+        router.push({
+          pathname: "/(workspace)/events",
+          params: { registration_reference: item.reference },
+        } as never);
+      } else {
+        router.push("/(workspace)/wallet" as never);
+      }
+    };
+    return {
+      id: domain + ":" + item.reference,
+      domain,
+      title: item.title,
+      detail: item.subtitle || item.title,
+      meta: dateIso ? formatTripDateTime(dateIso) : "Schedule pending",
+      statusLabel: formatStatus(item.status),
+      lifecycle,
+      sortTs: dateIso ? Date.parse(dateIso) || 0 : 0,
+      upcoming: true,
+      heroHeading: lifecycle === "ongoing" ? "Your current commitment" : "Your next commitment",
+      eyebrow: lifecycle === "ongoing" ? "ONGOING" : "NEXT UP",
+      ctaLabel: domain === "rides" ? "View ride" : "View details",
+      iconName: domain === "rides" ? "car-outline" : domain === "stays" ? "bed-outline" :
+        domain === "events" ? "ticket-outline" : "wallet-outline",
+      pickupLabel: item.pickup_location ?? null,
+      dropoffLabel: item.dropoff_location ?? null,
+      dateIso,
+      onOpen,
+    };
+  }, [dashboardNextUp, dashboardOwnerIsCurrent, nextUpOwnerId, router, user?.public_id]);
+
+  const retryNextUp = useCallback(() => {
+    if (user?.public_id) void refreshNextUp(user.public_id);
+  }, [refreshNextUp, user?.public_id]);
+
+  const retryDomain = useCallback((domain: HomeDomain) => {
+    if (user?.public_id) void refreshDomain(domain, user.public_id);
+  }, [refreshDomain, user?.public_id]);
 
   const initialLoading = activityLoading && !hasLoadedActivity;
 
@@ -630,6 +793,12 @@ export function WorkspaceHomeView() {
           colors={[homeDesign.primaryGreen]}
         />
       }
+      onScroll={(event) => {
+        if (!adventureImagesReady && event.nativeEvent.contentOffset.y >= 420) {
+          setAdventureImagesReady(true);
+        }
+      }}
+      scrollEventThrottle={160}
       showsVerticalScrollIndicator={false}
     >
       <StatusBar barStyle="light-content" />
@@ -746,7 +915,7 @@ export function WorkspaceHomeView() {
             style={StyleSheet.absoluteFill}
           />
           <View style={styles.nextUpCard}>
-          {initialLoading ? (
+          {initialLoading || nextUpLoading ? (
             <View
               accessible
               accessibilityLabel="Loading your next trip"
@@ -915,7 +1084,7 @@ export function WorkspaceHomeView() {
                 ]}
                 maxFontSizeMultiplier={1.25}
               >
-                No plans yet
+                {nextUpError ? "Next Up unavailable" : "No plans yet"}
               </Text>
               <Text
                 style={[
@@ -924,12 +1093,12 @@ export function WorkspaceHomeView() {
                 ]}
                 maxFontSizeMultiplier={1.25}
               >
-                When you book a ride, stay, event, or tour, it appears here.
+                {nextUpError ?? "When you book a ride, stay, or event, it appears here."}
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Plan a trip"
-                onPress={openExplore}
+                accessibilityLabel={nextUpError ? "Retry Next Up" : "Plan a trip"}
+                onPress={nextUpError ? retryNextUp : openExplore}
                 style={[styles.goldButton, styles.emptyNextUpButton]}
               >
                 <Text
@@ -939,7 +1108,7 @@ export function WorkspaceHomeView() {
                   ]}
                   maxFontSizeMultiplier={1.2}
                 >
-                  Plan a trip
+                  {nextUpError ? "Retry" : "Plan a trip"}
                 </Text>
                 <Ionicons name="arrow-forward" size={15} color="#0F2B20" />
               </Pressable>
@@ -948,6 +1117,17 @@ export function WorkspaceHomeView() {
           </View>
         </View>
       </LinearGradient>
+
+      {nextUpError && nextUpPlan ? (
+        <View style={styles.nextUpErrorRow}>
+          <Text style={[styles.nextUpErrorText, fontsLoaded ? styles.dmSans : undefined]}>
+            Next Up could not be refreshed. Your saved commitment is shown.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={retryNextUp}>
+            <Text style={[styles.domainRetryText, fontsLoaded ? styles.dmSans : undefined]}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {isOffline || offlineStorageError ? (
         <View style={styles.offlineBanner}>
@@ -1051,7 +1231,7 @@ export function WorkspaceHomeView() {
           : activityFilter === "tourism"
             ? []
             : unifiedPlans.filter((plan) => plan.domain === activityFilter);
-        const snippets = showAllActivity ? filteredPlans : filteredPlans.slice(0, 5);
+        const snippets = filteredPlans.slice(0, 5);
         const lead = snippets[0] ?? null;
         const selectedMeta = activityFilter === "all" ? null : DOMAIN_META[activityFilter];
         return (
@@ -1060,28 +1240,21 @@ export function WorkspaceHomeView() {
               <Text style={[styles.sectionTitle, fontsLoaded ? styles.dmSans : undefined]}>
                 Your Activity
               </Text>
-              {filteredPlans.length > 5 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={showAllActivity ? "Show fewer activity items" : "See all activity"}
-                  accessibilityState={{ expanded: showAllActivity }}
-                  onPress={() => setShowAllActivity((current) => !current)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  style={styles.activitySeeAll}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See all activity"
+                onPress={() => router.push("/(workspace)/activity" as never)}
+                hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+                style={styles.activitySeeAll}
+              >
+                <Text
+                  style={[styles.activitySeeAllText, fontsLoaded ? styles.dmSans : undefined]}
+                  maxFontSizeMultiplier={1.2}
                 >
-                  <Text
-                    style={[styles.activitySeeAllText, fontsLoaded ? styles.dmSans : undefined]}
-                    maxFontSizeMultiplier={1.2}
-                  >
-                    {showAllActivity ? "Show less" : "See all"}
-                  </Text>
-                  <Ionicons
-                    name={showAllActivity ? "chevron-up" : "chevron-forward"}
-                    size={14}
-                    color="#0E5B36"
-                  />
-                </Pressable>
-              ) : null}
+                  See all
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color="#0E5B36" />
+              </Pressable>
             </View>
 
             <View style={styles.activityFilterRow} accessibilityRole="tablist">
@@ -1092,10 +1265,7 @@ export function WorkspaceHomeView() {
                     key={tab.key}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      setActivityFilter(tab.key);
-                      setShowAllActivity(false);
-                    }}
+                    onPress={() => setActivityFilter(tab.key)}
                     style={[styles.activityFilterTab, active ? styles.activityFilterTabActive : null]}
                   >
                     <Text
@@ -1360,11 +1530,26 @@ export function WorkspaceHomeView() {
                 </Pressable>
               </View>
             )}
-            {activityError ? (
-              <Text style={[styles.errorNote, fontsLoaded ? styles.dmSans : undefined]}>
-                {activityError}
-              </Text>
-            ) : null}
+            {(["rides", "stays", "events", "wallet"] as HomeDomain[]).map(domain =>
+              domainErrors[domain] ? (
+                <View key={domain} style={styles.domainRetryRow}>
+                  <Text style={[styles.errorNote, styles.domainRetryCopy, fontsLoaded ? styles.dmSans : undefined]}>
+                    {domainErrors[domain]}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retry ${domain} activity`}
+                    disabled={domainRetrying[domain]}
+                    onPress={() => retryDomain(domain)}
+                    style={styles.domainRetryButton}
+                  >
+                    <Text style={[styles.domainRetryText, fontsLoaded ? styles.dmSans : undefined]}>
+                      {domainRetrying[domain] ? "Retrying…" : "Retry"}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null
+            )}
           </View>
         );
       })() : null}
@@ -1378,7 +1563,10 @@ export function WorkspaceHomeView() {
           actionFontFamily={fontsLoaded ? "DMSans" : undefined}
           style={styles.sectionHeader}
         />
-        <AdventureFeed fontFamily={fontsLoaded ? "DMSans" : undefined} />
+        <AdventureFeed
+          fontFamily={fontsLoaded ? "DMSans" : undefined}
+          loadImages={adventureImagesReady}
+        />
       </View>
     </ScrollView>
   );
@@ -1583,6 +1771,15 @@ const styles = StyleSheet.create({
   nextUpCta: {
     marginTop: 14,
   },
+  nextUpErrorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 7,
+  },
+  nextUpErrorText: { color: "#7A6B4D", fontSize: 10.5, flex: 1 },
   emptyNextUpButton: {
     marginTop: 14,
   },
@@ -1830,6 +2027,21 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "700",
   },
+  domainRetryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 4,
+  },
+  domainRetryCopy: { flex: 1 },
+  domainRetryButton: {
+    borderRadius: 12,
+    backgroundColor: "#E8F0E9",
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  domainRetryText: { color: "#0E5B36", fontSize: 11, fontWeight: "800" },
   activitySnippetRow: {
     position: "relative",
     flexDirection: "row",

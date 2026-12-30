@@ -94,11 +94,20 @@ const nativeInternalRoutes = [
   ["apps/user/app/(workspace)/_layout.tsx", '<Redirect href="/login" />'],
   ["apps/user/app/(workspace)/index.tsx", 'import { WorkspaceHomeView } from "../../src/components/workspace/WorkspaceHomeView";'],
   ["apps/user/app/(workspace)/index.tsx", "return <WorkspaceHomeView />;"],
-  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "userOfflineRepository.readHomeFeed(user.public_id)"],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "userOfflineRepository.readHomeDomain<"], 
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "dashboardClient.getNextUp()"],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", 'router.push("/(workspace)/activity" as never)'],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "loadImages={adventureImagesReady}"],
+  ["apps/user/app/(workspace)/activity.tsx", "<WorkspaceActivityView />"],
+  ["apps/user/src/components/workspace/WorkspaceActivityView.tsx", "dashboardClient.getFeed("],
+  ["apps/user/src/components/workspace/WorkspaceActivityView.tsx", "readDashboardFeed"],
+  ["apps/user/src/components/workspace/WorkspaceActivityView.tsx", "setHasMore"],
   ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", '<WalletCard loading={initialLoading} fontFamily={fontsLoaded ? "DMSans" : undefined} />'],
   ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", '"/api/mobile/v1/activity"'],
   ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "formatTripDateTime(occurredAt)"],
-  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", '<AdventureFeed fontFamily={fontsLoaded ? "DMSans" : undefined} />'],
+  ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "<AdventureFeed"],
+  ["apps/user/src/components/home/AdventureFeed.tsx", "refreshDiscoverEvents"],
+  ["apps/user/src/components/home/AdventureFeed.tsx", "refreshDiscoverStays"],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", "<WorkspaceTypographyProvider>"],
   ["apps/user/src/components/workspace/workspaceHeaderConfig.ts", "WORKSPACE_HEADER_IMAGE_URI"],
@@ -453,6 +462,66 @@ if (ridesSource.includes("the native API needs matching pagination before this c
 console.log(
   "Native rider transport contract passed: Dashboard → Rides owns trip/activity history and owner-authenticated ride-rating submission remains aligned."
 );
+
+const dashboardHomeSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/workspace/WorkspaceHomeView.tsx"),
+  "utf8"
+);
+const dashboardActivitySource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/workspace/WorkspaceActivityView.tsx"),
+  "utf8"
+);
+const dashboardActivityRouteSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(workspace)/activity.tsx"),
+  "utf8"
+);
+const dashboardDiscoverySource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/home/AdventureFeed.tsx"),
+  "utf8"
+);
+const dashboardClientSource = fs.readFileSync(
+  path.join(root, "apps/user/src/services/dashboard.ts"),
+  "utf8"
+);
+const dashboardStaysSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(service)/stays.tsx"),
+  "utf8"
+);
+const dashboardEventsSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(service)/events.tsx"),
+  "utf8"
+);
+const dashboardOfflineSource = fs.readFileSync(
+  path.join(root, "apps/user/src/offline/repositories.ts"),
+  "utf8"
+);
+
+const dashboardContracts = [
+  [dashboardHomeSource.includes("dashboardClient.getNextUp()"), "Home Next Up must use the backend commitment selector."],
+  [dashboardHomeSource.includes('params: { booking_reference: item.booking_reference }') && dashboardHomeSource.includes('params: { registration_reference: item.registration_reference }'), "Home Activity preview must open selected Stay and Event details, not only domain overviews."],
+  [dashboardHomeSource.includes('router.push("/(workspace)/activity" as never)'), "Home See all must open the full cursor-paginated Activity screen."],
+  [dashboardHomeSource.includes("readHomeDomain<") && dashboardHomeSource.includes("saveHomeDomain("), "Dashboard must hydrate and refresh each domain from its account-scoped snapshot."],
+  [dashboardHomeSource.includes('refreshDomain("rides", ownerId)') && dashboardHomeSource.includes('refreshDomain("stays", ownerId)') && dashboardHomeSource.includes('refreshDomain("events", ownerId)') && dashboardHomeSource.includes('refreshDomain("wallet", ownerId)'), "Rides, Stays, Events and Wallet must refresh independently."],
+  [dashboardHomeSource.includes("domainErrors[domain]") && dashboardHomeSource.includes("retryDomain(domain)"), "Each failed Dashboard domain must expose its own retry action."],
+  [dashboardActivityRouteSource.includes("<WorkspaceActivityView />"), "The Activity history route must render the dedicated paginated view."],
+  [dashboardActivitySource.includes('"/api/mobile/v1/feed') === false && dashboardActivitySource.includes("dashboardClient.getFeed("), "Activity must use the typed backend Dashboard feed client, not hand-build API requests."],
+  [dashboardActivitySource.includes('["all", "ongoing", "upcoming", "past"]') || ["all", "ongoing", "upcoming", "past"].every(value => dashboardActivitySource.includes('key: "' + value + '"')), "Activity must expose the backend lifecycle scopes."],
+  [dashboardActivitySource.includes("nextCursor") && dashboardActivitySource.includes("setHasMore"), "Activity must follow the opaque keyset cursor and server has_more flag."],
+  [dashboardActivitySource.includes("readDashboardFeed") && dashboardActivitySource.includes("saveDashboardFeed"), "Activity must show and persist its account-scoped cached first page."],
+  [dashboardActivitySource.includes("activeOwnerRef.current !== ownerId"), "Activity must discard responses that belong to a previous account."],
+  [dashboardActivitySource.includes('params: { booking_reference: item.reference }') && dashboardStaysSource.includes("accommodationClient.getBooking(reference)"), "Activity and Next Up Stay links must open their owner-scoped Accommodation booking detail."],
+  [dashboardActivitySource.includes('params: { registration_reference: item.reference }') && dashboardEventsSource.includes("eventClient.getRegistration(reference)"), "Activity and Next Up Event links must open their owner-scoped Event registration detail."],
+  [dashboardActivitySource.includes('router.push("/(workspace)/wallet" as never)') && dashboardHomeSource.includes('router.push("/(workspace)/wallet" as never)'), "Wallet Activity links must remain inside the canonical User workspace."],
+  [!dashboardActivitySource.includes("qr_code") && !dashboardActivitySource.includes("access_pass") && dashboardActivitySource.includes("registration_reference: item.reference"), "Activity summaries do not cache entry QR/access-pass credentials; Event details load separately on selection."],
+  [dashboardClientSource.includes('"/api/mobile/v1/dashboard/next-up"') && dashboardClientSource.includes("/api/mobile/v1/feed?"), "The typed Dashboard client must target the backend Next Up and unified feed endpoints."],
+  [dashboardOfflineSource.includes("getOfflineAccountScope") && dashboardOfflineSource.includes("DASHBOARD_FEED_KEY") && dashboardOfflineSource.includes("DASHBOARD_NEXT_UP_KEY"), "Dashboard cache entries must reuse the existing environment-and-owner scoped offline store."],
+  [dashboardDiscoverySource.includes("refreshDiscoverEvents") && dashboardDiscoverySource.includes("refreshDiscoverStays"), "Explore & Discover must use live Events and Accommodation catalogue data."],
+  [!dashboardDiscoverySource.includes("Zanzibar Beach Getaway") && !dashboardDiscoverySource.includes("Nairobi Jazz Fest") && !dashboardDiscoverySource.includes("Maasai Mara Safari"), "Explore & Discover must not ship fabricated sample destinations or event listings."]
+];
+for (const [passed, message] of dashboardContracts) {
+  if (!passed) throw new Error("Native Dashboard contract failed: " + message);
+}
+console.log("Native Dashboard contract passed: backend Next Up, owner-scoped cached-first Activity, cursor paging and live discovery catalogues.");
 
 const workspaceVisualSources = {
   shell: fs.readFileSync(path.join(root, "apps/user/src/components/workspace/UserWorkspaceShell.tsx"), "utf8"),

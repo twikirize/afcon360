@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useMemo } from "react";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, ActivityIndicator, Pressable, Text, TextInput, View, Image, StyleSheet, ScrollView } from "react-native";
 import { palette as basePalette } from "@afcon360/mobile-ui";
 import {
@@ -101,6 +101,9 @@ function bookingCanCancel(booking: AccommodationBooking): boolean {
 
 export default function Stays({ dashboardMode = false }: { dashboardMode?: boolean } = {}) {
   const router = useRouter();
+  const params = useLocalSearchParams<{ booking_reference?: string }>();
+  const requestedBookingReference =
+    typeof params.booking_reference === "string" ? params.booking_reference : "";
   const { user } = useAuth();
   const [properties, setProperties] = useState<AccommodationProperty[]>([]);
   const [bookings, setBookings] = useState<AccommodationBooking[]>([]);
@@ -123,6 +126,9 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [selectedBookingDetail, setSelectedBookingDetail] = useState<AccommodationBooking | null>(null);
   const [bookingDetailLoading, setBookingDetailLoading] = useState(false);
+  const bookingDetailRequestId = React.useRef(0);
+  const activeBookingDetailOwnerRef = React.useRef<string | null>(user?.public_id ?? null);
+  activeBookingDetailOwnerRef.current = user?.public_id ?? null;
   const [bookingDetailError, setBookingDetailError] = useState<string | null>(null);
   const [propertiesHasMore, setPropertiesHasMore] = useState(false);
   const [loadingMoreProperties, setLoadingMoreProperties] = useState(false);
@@ -302,19 +308,50 @@ export default function Stays({ dashboardMode = false }: { dashboardMode?: boole
     }
   };
 
-  const loadBookingDetail = async (reference: string) => {
+  const loadBookingDetail = useCallback(async (reference: string) => {
+    const ownerId = user?.public_id ?? null;
+    if (!ownerId) return;
+    const requestId = ++bookingDetailRequestId.current;
     setSelectedBookingDetail(null);
     setBookingDetailError(null);
     setBookingDetailLoading(true);
     try {
       const detail = await accommodationClient.getBooking(reference);
-      setSelectedBookingDetail(detail);
+      if (
+        activeBookingDetailOwnerRef.current === ownerId &&
+        bookingDetailRequestId.current === requestId
+      ) {
+        setSelectedBookingDetail(detail);
+      }
     } catch (e) {
-      setBookingDetailError(serviceErrorMessage(e, "Accommodation"));
+      if (
+        activeBookingDetailOwnerRef.current === ownerId &&
+        bookingDetailRequestId.current === requestId
+      ) {
+        setBookingDetailError(serviceErrorMessage(e, "Accommodation"));
+      }
     } finally {
-      setBookingDetailLoading(false);
+      if (
+        activeBookingDetailOwnerRef.current === ownerId &&
+        bookingDetailRequestId.current === requestId
+      ) {
+        setBookingDetailLoading(false);
+      }
     }
-  };
+  }, [user?.public_id]);
+
+  useEffect(() => {
+    if (!requestedBookingReference || !user?.public_id) return;
+    void loadBookingDetail(requestedBookingReference);
+  }, [loadBookingDetail, requestedBookingReference, user?.public_id]);
+
+  useEffect(() => {
+    if (user?.public_id) return;
+    bookingDetailRequestId.current += 1;
+    setSelectedBookingDetail(null);
+    setBookingDetailError(null);
+    setBookingDetailLoading(false);
+  }, [user?.public_id]);
 
   const requestQuote = async () => {
     if (!selectedProperty) return;
