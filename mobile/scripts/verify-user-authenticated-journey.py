@@ -1760,7 +1760,7 @@ def return_to_explore() -> None:
     except AssertionError:
         # If Back leaves us on another tab, explicitly select Explore and repeat
         # the same scroll normalization rather than trusting a preserved offset.
-        tap_text("Explore", last=True, allow_tab_bar=True)
+        tap_text("Explore Pamoja", last=True, allow_tab_bar=True)
         wait_for_text_scrolling_to_top(
             "Make more of the journey.",
             timeout=20,
@@ -2570,7 +2570,7 @@ def main() -> None:
     save_screen("05b-more-restored-after-uninstall-cancel")
     mark_stage("more_restored_after_uninstall_cancel")
 
-    tap_text("Explore", last=True, allow_tab_bar=True)
+    tap_text("Explore Pamoja", last=True, allow_tab_bar=True)
     wait_for_text("Make more of the journey.", "Rides", label="Explore services")
     save_screen("06-explore")
     mark_stage("explore_screen")
