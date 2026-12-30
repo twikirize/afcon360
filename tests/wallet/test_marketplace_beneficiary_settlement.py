@@ -44,7 +44,7 @@ def test_transport_distribution_rejects_invalid_vehicle_shares(share):
         calculate_transport_distribution("100", "15", share)
 
 
-def test_manual_marketplace_release_requires_wallet_finance_permission(
+def test_manual_marketplace_release_requires_wallet_admin_permission(
     app, test_user
 ):
     import uuid
@@ -70,27 +70,27 @@ def test_manual_marketplace_release_requires_wallet_finance_permission(
 
         with pytest.raises(
             MarketplaceSettlementError,
-            match="Wallet Finance authorization is required",
+            match="Wallet Wallet Admin authorization is required",
         ):
             MarketplaceSettlementService.release_manual_settlement(
                 line_id=uuid.uuid4(),
                 actor_user_id=transport_admin.id,
             )
 
-        finance_role = Role.query.filter_by(
-            name="wallet_finance", scope="global"
+        wallet_admin_role = Role.query.filter_by(
+            name="wallet_admin", scope="global"
         ).one()
         suffix = uuid.uuid4().hex[:10]
-        finance_user = User(
-            username=f"wallet_finance_{suffix}",
-            email=f"wallet_finance_{suffix}@example.test",
+        wallet_admin_user = User(
+            username=f"wallet_admin_{suffix}",
+            email=f"wallet_admin_{suffix}@example.test",
             is_verified=True,
             is_active=True,
         )
-        finance_user.set_password("TestPass123!")
-        db.session.add(finance_user)
+        wallet_admin_user.set_password("TestPass123!")
+        db.session.add(wallet_admin_user)
         db.session.flush()
-        db.session.add(UserRole(user_id=finance_user.id, role_id=finance_role.id))
+        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
         db.session.commit()
 
         # Finance authority passes the actor gate before the missing resource
@@ -101,11 +101,11 @@ def test_manual_marketplace_release_requires_wallet_finance_permission(
         ):
             MarketplaceSettlementService.release_manual_settlement(
                 line_id=uuid.uuid4(),
-                actor_user_id=finance_user.id,
+                actor_user_id=wallet_admin_user.id,
             )
 
 
-def test_wallet_finance_role_can_read_marketplace_payment_certificate(
+def test_wallet_admin_role_can_read_marketplace_payment_certificate(
     app, test_user, monkeypatch
 ):
     import uuid
@@ -117,22 +117,22 @@ def test_wallet_finance_role_can_read_marketplace_payment_certificate(
 
     with app.app_context():
         seed_all(verbose=False)
-        finance_role = Role.query.filter_by(
-            name="wallet_finance", scope="global"
+        wallet_admin_role = Role.query.filter_by(
+            name="wallet_admin", scope="global"
         ).one()
         suffix = uuid.uuid4().hex[:10]
-        finance_user = User(
+        wallet_admin_user = User(
             username=f"wallet_cert_finance_{suffix}",
             email=f"wallet_cert_finance_{suffix}@example.test",
             is_verified=True,
             is_active=True,
         )
-        finance_user.set_password("TestPass123!")
-        db.session.add(finance_user)
+        wallet_admin_user.set_password("TestPass123!")
+        db.session.add(wallet_admin_user)
         db.session.flush()
-        db.session.add(UserRole(user_id=finance_user.id, role_id=finance_role.id))
+        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
         db.session.commit()
-        finance_user_id = finance_user.id
+        wallet_admin_user_id = wallet_admin_user.id
 
     seeded = _seed_settlement_invoice(app, test_user, method="wallet", status="paid")
     monkeypatch.setattr(
@@ -153,7 +153,7 @@ def test_wallet_finance_role_can_read_marketplace_payment_certificate(
     with app.app_context(), app.test_request_context():
         certificate = MarketplaceInvoiceService.get_payment_certificate(
             seeded["invoice_id"],
-            requesting_user_id=finance_user_id,
+            requesting_user_id=wallet_admin_user_id,
         )
         assert certificate["success"] is True
         assert (
