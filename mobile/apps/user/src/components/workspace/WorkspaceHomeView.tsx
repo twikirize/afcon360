@@ -695,7 +695,7 @@ export function WorkspaceHomeView() {
           params: { registration_reference: item.reference },
         } as never);
       } else {
-        router.push("/(tabs)/wallet" as never);
+        router.push("/(workspace)/wallet" as never);
       }
     };
     return {
