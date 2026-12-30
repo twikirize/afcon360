@@ -208,6 +208,72 @@ def test_new_local_location_identity_changes_when_physical_root_changes(
         db.session.rollback()
 
 
+def test_oci_bucket_change_registers_new_location_and_keeps_old_readable(
+    app, monkeypatch
+):
+    from app.media.storage import registry
+    from app.media.storage.registry import (
+        get_active_storage_location,
+        get_storage_location,
+    )
+
+    old_bucket = MemoryBackend("oci-bucket-before-change")
+    new_bucket = MemoryBackend("oci-bucket-after-change")
+
+    with app.app_context():
+        app.config.update(
+            STORAGE_TYPE="oci",
+            MEDIA_STORAGE_LOCATION_ID=None,
+            OCI_NAMESPACE="test-namespace",
+            OCI_BUCKET_NAME="pamoja-media-before-change",
+            OCI_ENDPOINT_URL="https://object-storage.old.test",
+            OCI_REGION="eu-frankfurt-1",
+            CDN_BASE_URL=None,
+            MEDIA_STORAGE_CREDENTIAL_PROFILE="test-profile",
+        )
+        old_location = get_active_storage_location()
+        db.session.commit()
+
+        app.config["OCI_BUCKET_NAME"] = "pamoja-media-after-change"
+        new_location = get_active_storage_location()
+        db.session.commit()
+
+        assert old_location.location_key != new_location.location_key
+        assert old_location.oci_bucket == "pamoja-media-before-change"
+        assert new_location.oci_bucket == "pamoja-media-after-change"
+        assert get_storage_location(old_location.location_key).oci_bucket == (
+            "pamoja-media-before-change"
+        )
+
+        monkeypatch.setattr(
+            registry,
+            "build_storage_backend",
+            lambda location: (
+                old_bucket
+                if location.location_key == old_location.location_key
+                else new_bucket
+            ),
+        )
+        old_media = SimpleNamespace(
+            public_id="asset-uploaded-before-bucket-switch",
+            storage_backend="oci",
+            storage_location_key=old_location.location_key,
+            storage_key="events/event-public-id/raw/original.jpg",
+        )
+        old_bucket.save(
+            BytesIO(b"original bytes in old bucket"),
+            old_media.storage_key,
+            "image/jpeg",
+        )
+
+        # The active write destination is now the new bucket, but old media
+        # keeps resolving to the old immutable bucket identity.
+        assert get_storage_backend_for_media(old_media) is old_bucket
+        assert get_storage_backend_for_media(old_media).get_raw(
+            old_media.storage_key
+        ).read() == b"original bytes in old bucket"
+
+
 def test_gallery_delete_soft_deletes_without_purging_retained_original(
     app, test_user, monkeypatch
 ):
