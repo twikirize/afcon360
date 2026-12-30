@@ -611,6 +611,15 @@ class MarketplaceSettlementService:
                 "cash_commission_offsets": cash_commission_offsets,
                 "cash_owner_share_offset_total": format(cash_owner_share_offset_total, "f"),
                 "cash_owner_share_offsets": cash_owner_share_offsets,
+                "wallet_owner_share_auto_debit_authorized": (
+                    trip_policy.get("wallet_owner_share_auto_debit_authorized") is True
+                ),
+                "wallet_owner_share_auto_debit_accepted_at": (
+                    trip_policy.get("wallet_owner_share_auto_debit_accepted_at")
+                ),
+                "wallet_owner_share_auto_debit_policy_version": (
+                    trip_policy.get("wallet_owner_share_auto_debit_policy_version")
+                ),
                 "trip_start_snapshot": trip_policy or None,
                 "rounding": "ROUND_HALF_UP to 0.01; remainder assigned to vehicle owner",
             },
@@ -646,7 +655,6 @@ class MarketplaceSettlementService:
                 or int(original_line.debtor_user_id or 0) != int(profile.user_id)
                 or str(original_line.currency).upper() != str(invoice.currency).upper()
                 or original_metadata.get("cash_recovery_reserved_by_settlement_id")
-                or original_metadata.get("cash_handover")
             ):
                 raise MarketplaceSettlementError(
                     "The cash receivable changed while its digital recovery was being reserved."
@@ -734,6 +742,21 @@ class MarketplaceSettlementService:
         if is_digital:
             cls._post_platform_commission(settlement)
             cls.release_due_settlements(limit=100, settlement_id=settlement.id)
+        elif (
+            is_cash
+            and settlement.policy_snapshot.get("wallet_owner_share_auto_debit_authorized") is True
+        ):
+            try:
+                cls.recover_cash_owner_shares_from_wallet(
+                    driver_user_id=int(profile.user_id),
+                    limit=100,
+                )
+            except Exception:
+                db.session.rollback()
+                logger.exception(
+                    "Automatic cash owner-share recovery failed after receipt for invoice %s",
+                    invoice.id,
+                )
         return cls._serialize(MarketplaceSettlement.query.filter_by(id=settlement.id).first())
 
     @staticmethod
@@ -972,23 +995,34 @@ class MarketplaceSettlementService:
             .with_for_update()
             .first()
         )
+        line_metadata = (
+            line.metadata_json if isinstance(line.metadata_json, dict) else {}
+        )
+        cash_owner_share_funded = (
+            settlement is not None
+            and str(settlement.collection_method or "").lower() == "cash"
+            and line.line_type == "vehicle_owner_earnings"
+            and bool(line_metadata.get("cash_owner_share_funding_transaction_id"))
+            and bool(line_metadata.get("cash_owner_share_funding_request_id"))
+            and bool(line_metadata.get("cash_owner_share_escrow_account_id"))
+        )
         if (
             settlement is None
-            or str(settlement.collection_method or "").lower() == "cash"
+            or (
+                str(settlement.collection_method or "").lower() == "cash"
+                and not cash_owner_share_funded
+            )
             or line.line_type not in {"driver_earnings", "vehicle_owner_earnings"}
             or not line.beneficiary_user_id
         ):
             return False
-        if not cls._commission_lines_posted(settlement.id):
+        if not cash_owner_share_funded and not cls._commission_lines_posted(settlement.id):
             logger.info(
                 "Beneficiary release for settlement %s remains blocked until commission is posted",
                 settlement.id,
             )
             return False
 
-        line_metadata = (
-            line.metadata_json if isinstance(line.metadata_json, dict) else {}
-        )
         owner_recovery_offsets = (
             line_metadata.get("recovered_from_cash_owner_share") or []
             if line.line_type == "vehicle_owner_earnings" else []
@@ -1050,7 +1084,11 @@ class MarketplaceSettlementService:
             "service_reference": settlement.service_reference,
             "settlement_line_id": str(line.id),
             "settlement_line_type": line.line_type,
-            "settlement_purpose": "marketplace_beneficiary_release",
+            "settlement_purpose": (
+                "marketplace_cash_owner_share_release"
+                if cash_owner_share_funded
+                else "marketplace_beneficiary_release"
+            ),
             "beneficiary_user_id": int(beneficiary.user_id),
         }
         if owner_recovery_offsets:
@@ -1331,11 +1369,6 @@ class MarketplaceSettlementService:
             raise MarketplaceSettlementError(
                 "This owner share is already reserved for recovery from future digital ride earnings."
             )
-        if line_metadata.get("cash_handover"):
-            raise MarketplaceSettlementError(
-                "This legacy physical handover requires reconciliation before Wallet payment."
-            )
-
         driver_wallet = cls._user_wallet(int(driver_user_id), line.currency)
         escrow = MarketplaceInvoiceService._get_service_escrow_account(
             "transport", line.currency
@@ -1694,36 +1727,6 @@ class MarketplaceSettlementService:
                     line_metadata.get("cash_recovery_reserved_by_settlement_id")
                 ),
             })
-        cash_vehicle_owner_received = {}
-        cash_owner_received_lines = user_settlement_lines(
-            MarketplaceSettlementLine.beneficiary_user_id == int(user_id),
-            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
-            MarketplaceSettlementLine.status == "cash_collected",
-        )
-        for line in cash_owner_received_lines:
-            code = str(line.currency).upper()
-            cash_vehicle_owner_received[code] = (
-                cash_vehicle_owner_received.get(code, Decimal("0"))
-                + Decimal(str(line.amount))
-            )
-        cash_vehicle_owner_handover_pending = [
-            {
-                "invoice_id": str(line.settlement.invoice_id),
-                "service_reference": line.settlement.service_reference,
-                "handover_id": str(
-                    (line.metadata_json or {}).get("cash_handover", {}).get("handover_id")
-                    if isinstance(line.metadata_json, dict) else line.id
-                ),
-                "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
-                "currency": str(line.currency).upper(),
-                "driver_user_id": int(line.debtor_user_id or 0),
-            }
-            for line in user_settlement_lines(
-                MarketplaceSettlementLine.beneficiary_user_id == int(user_id),
-                MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
-                MarketplaceSettlementLine.status == "cash_handover_pending",
-            )
-        ]
         available_wallet_balance = {}
         for account in cls._user_wallet_read_only(int(user_id)):
             code = str(account.currency).upper()
@@ -1744,11 +1747,6 @@ class MarketplaceSettlementService:
             "cash_commission_items": cash_commission_items,
             "cash_vehicle_owner_due": {k: str(v.quantize(_CENT)) for k, v in owner_cash_due.items()},
             "cash_vehicle_owner_items": cash_vehicle_owner_items,
-            "cash_vehicle_owner_handover_pending_items": cash_vehicle_owner_handover_pending_items,
-            "cash_vehicle_owner_received": {
-                k: str(v.quantize(_CENT)) for k, v in cash_vehicle_owner_received.items()
-            },
-            "cash_vehicle_owner_rejected_handovers": cash_vehicle_owner_rejected_handover_items,
             "withdrawal_source": "the driver's ordinary Wallet balance; withdrawal is a separate Wallet operation",
         }
 
