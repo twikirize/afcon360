@@ -527,7 +527,7 @@ def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active
 
     from app.extensions import db
     from app.identity.models.user import User
-    from app.transport.models import RideRequest, SearchCycle, ServiceType
+    from app.transport.models import Booking, RideRequest, SearchCycle, ServiceType
     from app.auth.mobile_dashboard_api import (
         _collect_next_up_rows,
         _collect_source_rows,
@@ -566,7 +566,25 @@ def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active
             status="searching",
             is_deleted=False,
         )
-        db.session.add_all([expired_request, active_request])
+        scheduled_booking = Booking(
+            booking_reference=f"dashboard-scheduled-{suffix}",
+            user_id=user.id,
+            provider_type="individual_driver",
+            service_type=ServiceType.ON_DEMAND,
+            pickup_location={"latitude": 0.3136, "longitude": 32.5811},
+            dropoff_location={"latitude": 0.0464, "longitude": 32.4435},
+            pickup_time=None,
+            pickup_mode=None,
+            base_price=100.00,
+            subtotal=100.00,
+            total_amount=100.00,
+            final_price=100.00,
+            passenger_count=1,
+            status="confirmed",
+            payment_method="cash",
+            booking_metadata={"booking_mode": "scheduled"},
+        )
+        db.session.add_all([expired_request, active_request, scheduled_booking])
         db.session.flush()
 
         db.session.add_all([
@@ -599,8 +617,18 @@ def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active
             next_up_refs = {
                 row["ref"]
                 for row in next_up_rows
-                if row["source"] == "transport_request"
+                if row["source"] in {"transport_request", "transport_booking"}
             }
+
+            assert str(scheduled_booking.booking_reference) in next_up_refs
+            scheduled_item = next(
+                row["item"]
+                for row in next_up_rows
+                if row["source"] == "transport_booking"
+                and row["ref"] == str(scheduled_booking.booking_reference)
+            )
+            assert scheduled_item["pickup_mode"] == "scheduled"
+            assert scheduled_item["schedule_at"] is None
 
             assert str(expired_request.public_id) in request_items
             assert request_items[str(expired_request.public_id)]["phase"] == "past"
