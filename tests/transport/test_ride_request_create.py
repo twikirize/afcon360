@@ -853,13 +853,18 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             note,
             metadata,
             system_initiated,
+            internal_settlement,
         ):
+            assert system_initiated is True
+            assert internal_settlement is True
             transfers.append({
                 "from_account_id": from_account_id,
                 "to_account_id": to_account_id,
                 "amount": amount,
                 "currency": currency,
                 "client_request_id": client_request_id,
+                "system_initiated": system_initiated,
+                "internal_settlement": internal_settlement,
             })
             db.session.add(TransactionModel(
                 id=transaction_id,
@@ -947,6 +952,8 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             client_request_id=transfers[0]["client_request_id"]
         ).count() == 1
         assert len(transfers) == 1
+        assert transfers[0]["system_initiated"] is True
+        assert transfers[0]["internal_settlement"] is True
         assert transfers[0]["client_request_id"].startswith(
             "MARKETPLACE-ATTEMPT-"
         )
