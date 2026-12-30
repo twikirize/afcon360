@@ -673,7 +673,21 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
             client_request_id=f"MKT-BENEFICIARY-{blocked_driver.id}"
         ).count() == 0
         assert LedgerRepository().get_balance(escrow.id, "UGX") == Decimal("100000.000000")
-        assert LedgerRepository().get_balance(revenue.id, "UGX") == Decimal("0.000000")
+        revenue_before_commission = AccountModel.query.filter(
+            AccountModel.owner_type == "platform",
+            AccountModel.platform_account.is_(True),
+            AccountModel.account_type == "revenue",
+            AccountModel.currency == "UGX",
+            AccountModel.extra_data.contains({
+                "purpose": "marketplace_commission",
+                "service_type": "transport",
+            }),
+        ).first()
+        assert (
+            revenue_before_commission is None
+            or LedgerRepository().get_balance(revenue_before_commission.id, "UGX")
+                == Decimal("0.000000")
+        )
 
         # Restore the real Wallet commission path, then release the same due
         # driver line. The payout can proceed only after the commission line
