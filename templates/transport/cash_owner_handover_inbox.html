@@ -84,10 +84,12 @@
               <span class="cash-handover-amount">{{ item.currency }} {{ item.amount }}</span>
               <form method="POST" action="{{ url_for('transport.cash_vehicle_owner_handover_confirm_page', invoice_id=item.invoice_id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="handover_id" value="{{ item.handover_id }}">
                 <button type="submit">Confirm cash received</button>
               </form>
               <form method="POST" action="{{ url_for('transport.cash_vehicle_owner_handover_reject_page', invoice_id=item.invoice_id) }}" style="display:grid;gap:6px;max-width:320px;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="handover_id" value="{{ item.handover_id }}">
                 <label class="cash-handover-muted" for="cash-handover-reason-{{ item.handover_id }}">
                   Reason cash was not received (required)
                 </label>
