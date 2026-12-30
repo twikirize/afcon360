@@ -385,6 +385,10 @@ const ridesSource = fs.readFileSync(
   path.join(root, "apps/user/src/components/ride/RidesScreen.tsx"),
   "utf8"
 );
+const screenShellSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/PamojaScreen.tsx"),
+  "utf8"
+);
 const ratingSource = fs.readFileSync(
   path.join(root, "apps/user/src/components/ride/RideRating.tsx"),
   "utf8"
@@ -402,7 +406,15 @@ if (!tabBarSource.includes("navigateOnReselect")) {
 }
 
 const riderTransportContracts = [
-  [ridesSource, '"/api/mobile/v1/activity"', "Dashboard Rides must load the authenticated rider feed."],
+  [ridesSource, "/api/mobile/v1/activity?limit=", "Dashboard Rides must request the authenticated rider feed with a bounded page size."],
+  [ridesSource, "response.data.pagination?.next_cursor", "Dashboard Rides must consume the signed server pagination cursor."],
+  [ridesSource, "response.data.pagination?.has_more", "Dashboard Rides must honor the server continuation flag."],
+  [ridesSource, "encodeURIComponent(nextCursor)", "Dashboard Rides must URL-encode the opaque server cursor."],
+  [ridesSource, "appendUniqueTrips", "Dashboard Rides must de-duplicate records when appending a server page."],
+  [ridesSource, "Could not load more trips. Your existing trip history is still available.", "A failed next-page request must not be mislabeled as a failed refresh."],
+  [ridesSource, 'label={failedRequest === "next-page" ? "Retry loading more" : "Try again"}', "A failed next-page request must offer a retry for that page."],
+  [ridesSource, "<RefreshControl", "Dashboard Rides must support swipe-to-refresh."],
+  [screenShellSource, "refreshControl={refreshControl ?? undefined}", "The shared Pamoja screen must forward an optional refresh control without changing other screens."],
   [ridesSource, 'tripCount === 0', "Dashboard Rides must use plain-language empty-state copy instead of displaying a zero count."],
   [ridesSource, 'activeSearch ? "No trips match your search" : "No trips yet"', "Dashboard Rides must distinguish an empty feed from an empty search in plain language."],
   [ridesSource, 'title="My Trips"', "Dashboard Rides must use the PWA My Trips destination title."],
@@ -412,7 +424,7 @@ const riderTransportContracts = [
   [ridesSource, 'label="Book a Ride"', "Dashboard Rides must link to the existing native booking flow."],
   [ridesSource, 'pathname: "/(service)/ride-status/[reference]"', "Dashboard Rides must open the existing ride detail/status route."],
   [ridesSource, 'kind: item.kind || "request"', "Dashboard Rides must preserve request-first versus booking-first resource routing."],
-  [ridesSource, "NATIVE_ACTIVITY_FEED_LIMIT = 30", "Dashboard Rides must disclose the native activity-feed limit instead of claiming complete history."],
+  [ridesSource, "NATIVE_ACTIVITY_FEED_LIMIT = 30", "Dashboard Rides must request a bounded Activity page and use server pagination for older history."],
   [ridesSource, "item.booking_reference || item.request_id", "Dashboard Rides must preserve the public reference when a request converts."],
   [ridesSource, "item.pickup_location", "Dashboard Rides must render the server-owned pickup."],
   [ridesSource, "item.dropoff_location", "Dashboard Rides must render the server-owned destination."],
@@ -434,6 +446,9 @@ const riderTransportContracts = [
 ];
 for (const [source, expectedText, message] of riderTransportContracts) {
   if (!source.includes(expectedText)) throw new Error(message + " Missing: " + expectedText);
+}
+if (ridesSource.includes("the native API needs matching pagination before this can represent your complete trip history")) {
+  throw new Error("Dashboard Rides must not describe server pagination as unavailable after it has been implemented.");
 }
 console.log(
   "Native rider transport contract passed: Dashboard → Rides owns trip/activity history and owner-authenticated ride-rating submission remains aligned."

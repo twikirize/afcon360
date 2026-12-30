@@ -1,8 +1,9 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
@@ -49,8 +50,38 @@ const LIVE_BOOKING_STATUSES = new Set([
   "in_progress",
 ]);
 const LIVE_REQUEST_STATUSES = new Set(["searching", "converting"]);
-const PAST_PAGE_SIZE = 10;
 const NATIVE_ACTIVITY_FEED_LIMIT = 30;
+
+type ActivityPagination = {
+  limit?: number;
+  has_more?: boolean;
+  next_cursor?: string | null;
+};
+
+type ActivityResponse = {
+  success: boolean;
+  data: {
+    items?: RiderTrip[];
+    pagination?: ActivityPagination;
+  };
+};
+
+function activityItemKey(item: RiderTrip): string {
+  return `${item.kind || "request"}:${item.request_id || item.booking_reference || ""}`;
+}
+
+function appendUniqueTrips(existing: RiderTrip[], incoming: RiderTrip[]): RiderTrip[] {
+  const seen = new Set(existing.map(activityItemKey));
+  const merged = [...existing];
+  for (const item of incoming) {
+    const key = activityItemKey(item);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
 
 function tripStatus(item: RiderTrip): string {
   return String(item.booking_status || item.status || "unknown").toLowerCase();
@@ -111,33 +142,94 @@ export function RidesScreen() {
   const [items, setItems] = useState<RiderTrip[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [failedRequest, setFailedRequest] = useState<"first-page" | "next-page" | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [activeSearch, setActiveSearch] = useState("");
-  const [pastPage, setPastPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const ownerId = user?.public_id ?? null;
+  const activeOwnerRef = useRef<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
+  const firstPageRequestIdRef = useRef(0);
+  const loadMoreRequestIdRef = useRef(0);
+  const loadMoreInFlightRef = useRef(false);
 
   const load = useCallback(async () => {
-    if (!user) {
+    if (!ownerId) {
+      activeOwnerRef.current = null;
+      hasLoadedOnceRef.current = false;
+      firstPageRequestIdRef.current += 1;
+      loadMoreRequestIdRef.current += 1;
+      loadMoreInFlightRef.current = false;
       setItems([]);
-      setError(null);
+      setHasMore(false);
+      setNextCursor(null);
       setLoading(false);
+      setRefreshing(false);
+      setLoadingMore(false);
+      setError(null);
+      setFailedRequest(null);
       return;
     }
 
-    setLoading(true);
-    try {
-      const response = await authClient.request<{
-        success: boolean;
-        data: { items: RiderTrip[] };
-      }>("/api/mobile/v1/activity");
-      setItems(response.data.items ?? []);
+    if (activeOwnerRef.current !== ownerId) {
+      activeOwnerRef.current = ownerId;
+      hasLoadedOnceRef.current = false;
+      loadMoreRequestIdRef.current += 1;
+      loadMoreInFlightRef.current = false;
+      setItems([]);
+      setHasMore(false);
+      setNextCursor(null);
+      setLoadingMore(false);
+      setSearchInput("");
+      setActiveSearch("");
       setError(null);
-      setPastPage(1);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Your trips could not be loaded.");
-    } finally {
-      setLoading(false);
+      setFailedRequest(null);
     }
-  }, [user]);
+
+    const requestId = ++firstPageRequestIdRef.current;
+    loadMoreRequestIdRef.current += 1;
+    loadMoreInFlightRef.current = false;
+    setLoadingMore(false);
+    if (hasLoadedOnceRef.current) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+
+    try {
+      const response = await authClient.request<ActivityResponse>(
+        `/api/mobile/v1/activity?limit=${NATIVE_ACTIVITY_FEED_LIMIT}`
+      );
+      if (
+        requestId !== firstPageRequestIdRef.current ||
+        ownerId !== activeOwnerRef.current
+      ) return;
+
+      const pageItems = Array.isArray(response.data.items) ? response.data.items : [];
+      const cursor = typeof response.data.pagination?.next_cursor === "string"
+        ? response.data.pagination.next_cursor
+        : null;
+      setItems(pageItems);
+      setNextCursor(cursor);
+      setHasMore(Boolean(response.data.pagination?.has_more && cursor));
+      setError(null);
+      setFailedRequest(null);
+      hasLoadedOnceRef.current = true;
+    } catch (cause) {
+      if (requestId === firstPageRequestIdRef.current) {
+        setFailedRequest("first-page");
+        setError(cause instanceof Error ? cause.message : "Your trips could not be loaded.");
+      }
+    } finally {
+      if (requestId === firstPageRequestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, [ownerId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -148,6 +240,53 @@ export function RidesScreen() {
       return () => subscription.remove();
     }, [load]),
   );
+
+  const loadMore = useCallback(async () => {
+    if (
+      !ownerId ||
+      !hasMore ||
+      !nextCursor ||
+      loadMoreInFlightRef.current
+    ) return;
+
+    const firstPageRequestId = firstPageRequestIdRef.current;
+    const loadMoreRequestId = ++loadMoreRequestIdRef.current;
+    loadMoreInFlightRef.current = true;
+    setLoadingMore(true);
+    try {
+      const response = await authClient.request<ActivityResponse>(
+        `/api/mobile/v1/activity?limit=${NATIVE_ACTIVITY_FEED_LIMIT}&cursor=${encodeURIComponent(nextCursor)}`
+      );
+      if (
+        firstPageRequestId !== firstPageRequestIdRef.current ||
+        loadMoreRequestId !== loadMoreRequestIdRef.current ||
+        ownerId !== activeOwnerRef.current
+      ) return;
+
+      const pageItems = Array.isArray(response.data.items) ? response.data.items : [];
+      const cursor = typeof response.data.pagination?.next_cursor === "string"
+        ? response.data.pagination.next_cursor
+        : null;
+      setItems(current => appendUniqueTrips(current, pageItems));
+      setNextCursor(cursor);
+      setHasMore(Boolean(response.data.pagination?.has_more && cursor));
+      setError(null);
+      setFailedRequest(null);
+    } catch (cause) {
+      if (
+        firstPageRequestId === firstPageRequestIdRef.current &&
+        loadMoreRequestId === loadMoreRequestIdRef.current
+      ) {
+        setFailedRequest("next-page");
+        setError(cause instanceof Error ? cause.message : "More trips could not be loaded.");
+      }
+    } finally {
+      if (loadMoreRequestId === loadMoreRequestIdRef.current) {
+        loadMoreInFlightRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [hasMore, nextCursor, ownerId]);
 
   const filteredItems = useMemo(() => {
     const query = activeSearch.trim().toLowerCase();
@@ -163,9 +302,6 @@ export function RidesScreen() {
     () => filteredItems.filter((item) => !isUpcomingTrip(item)),
     [filteredItems],
   );
-  const visiblePastTrips = pastTrips.slice(0, pastPage * PAST_PAGE_SIZE);
-  const hasMorePast = visiblePastTrips.length < pastTrips.length;
-
   const openTrip = useCallback((item: RiderTrip) => {
     router.push({
       pathname: "/(service)/ride-status/[reference]",
@@ -178,13 +314,11 @@ export function RidesScreen() {
 
   const submitSearch = useCallback(() => {
     setActiveSearch(searchInput.trim());
-    setPastPage(1);
   }, [searchInput]);
 
   const clearSearch = useCallback(() => {
     setSearchInput("");
     setActiveSearch("");
-    setPastPage(1);
   }, []);
 
   if (!user) return <SignInScreen />;
@@ -195,7 +329,16 @@ export function RidesScreen() {
     : `${tripCount} ${tripCount === 1 ? "trip" : "trips"}${activeSearch ? " matching your search" : ""}`;
 
   return (
-    <AppScreen>
+    <AppScreen
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void load()}
+          tintColor={palette.green}
+          colors={[palette.green]}
+        />
+      }
+    >
       <PageHeader
         eyebrow="Rides"
         title="My Trips"
@@ -213,7 +356,7 @@ export function RidesScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Refresh trips"
-            disabled={loading}
+            disabled={loading || refreshing}
             onPress={() => void load()}
             style={styles.refreshButton}
           >
@@ -265,9 +408,16 @@ export function RidesScreen() {
       {error ? (
         <Panel>
           <Text accessibilityRole="alert" style={styles.errorText}>
-            {items.length > 0 ? "Could not refresh your trips. Your last loaded results are still shown." : error}
+            {items.length > 0
+            ? failedRequest === "next-page"
+              ? "Could not load more trips. Your existing trip history is still available."
+              : "Could not refresh your trips. Your last loaded results are still shown."
+            : error}
           </Text>
-          <ActionButton label="Try again" onPress={() => void load()} />
+          <ActionButton
+            label={failedRequest === "next-page" ? "Retry loading more" : "Try again"}
+            onPress={() => failedRequest === "next-page" ? void loadMore() : void load()}
+          />
         </Panel>
       ) : null}
 
@@ -276,7 +426,9 @@ export function RidesScreen() {
           <EmptyState
             title={activeSearch ? "No matching trips" : "Your ride history starts here"}
             description={activeSearch
-              ? "Try a different route, destination or booking reference."
+              ? hasMore
+                ? "No matches in the trips loaded so far. Load more to search older trips."
+                : "Try a different route, destination or booking reference."
               : "Your ride requests and confirmed bookings will appear here."}
           />
           {activeSearch ? (
@@ -307,35 +459,30 @@ export function RidesScreen() {
 
           <Panel>
             <SectionTitle>Past</SectionTitle>
-            {visiblePastTrips.length === 0 ? (
+            {pastTrips.length === 0 ? (
               <Text style={styles.emptySectionText}>No past trips.</Text>
             ) : (
-              visiblePastTrips.map((item) => (
+              pastTrips.map((item) => (
                 <TripRow key={(item.kind || "request") + ":" + item.request_id} item={item} onOpen={openTrip} />
               ))
             )}
-            {hasMorePast ? (
-              <View style={styles.loadMoreWrap}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setPastPage((page) => page + 1)}
-                  style={styles.loadMoreButton}
-                >
-                  <Text style={styles.loadMoreText}>Load more past trips</Text>
-                </Pressable>
-                <Text style={styles.mutedText}>
-                  Showing {visiblePastTrips.length} of {pastTrips.length} past trips
-                </Text>
-              </View>
-            ) : null}
           </Panel>
         </>
       ) : null}
 
-      {items.length >= NATIVE_ACTIVITY_FEED_LIMIT ? (
-        <Text style={styles.limitNote}>
-          Showing the latest {NATIVE_ACTIVITY_FEED_LIMIT} trips available to the app. The PWA supports a larger server-side search and history window; the native API needs matching pagination before this can represent your complete trip history.
-        </Text>
+      {hasMore || loadingMore ? (
+        <Panel>
+          <ActionButton
+            label={loadingMore ? "Loading more trips…" : activeSearch ? "Load more to search older trips" : "Load more trips"}
+            disabled={loadingMore}
+            onPress={() => void loadMore()}
+          />
+          <Text style={styles.mutedText}>
+            {loadingMore
+              ? "Fetching the next page from your activity history."
+              : `${items.length} trips loaded. More history is available.`}
+          </Text>
+        </Panel>
       ) : null}
     </AppScreen>
   );
@@ -441,20 +588,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
   tripActionText: { color: palette.greenDark, fontSize: 11, fontWeight: "900" },
-  loadMoreWrap: { alignItems: "center", gap: 6, marginTop: 12 },
-  loadMoreButton: {
-    minHeight: 44,
-    width: "100%",
-    maxWidth: 320,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: palette.border,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
-  },
-  loadMoreText: { color: palette.greenDark, fontSize: 12, fontWeight: "900" },
-  limitNote: { color: palette.muted, fontSize: 10, lineHeight: 15, paddingHorizontal: 3, paddingBottom: 8 },
+
 });
 
 export default RidesScreen;
