@@ -544,7 +544,7 @@ def get_marketplace_payment_certificate(invoice_id):
 @require_not_frozen
 def list_marketplace_invoices():
     """
-    List marketplace invoices (Admin/Finance/Owner only).
+    List marketplace invoices for Wallet Admin and higher platform roles; auditors are read-only.
 
     GET /api/wallet/marketplace/invoices?service_code=transport&status=paid&limit=50&offset=0
 
