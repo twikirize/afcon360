@@ -3133,7 +3133,7 @@ def mobile_driver_trips():
         else:
             schedule = None
 
-        items.append({
+        trip_item = {
             "booking_reference": row.get("booking_reference"),
             "status": str(status_value) if status_value is not None else "unknown",
             "booking_mode": row.get("booking_mode"),
@@ -3154,7 +3154,12 @@ def mobile_driver_trips():
             "can_mark_no_show": bool(row.get("can_mark_no_show", False)),
             "created_at": _iso(row.get("created_at")),
             "completed_at": _iso(row.get("completed_at")),
-        })
+        }
+        # BookingService only supplies cash_receipt after verifying the
+        # canonical Wallet receipt and projecting its allow-listed fields.
+        if isinstance(row.get("cash_receipt"), dict):
+            trip_item["cash_receipt"] = row["cash_receipt"]
+        items.append(trip_item)
 
     return jsonify({
         "success": True,

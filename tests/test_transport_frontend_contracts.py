@@ -178,8 +178,16 @@ def test_driver_cash_receipt_and_reserved_arrears_ui_are_explicit():
     # Once an old cash debt is reserved against a future digital ride,
     # the driver must not be offered another manual payment or cash handover.
     assert "{% if item.recovery_reserved %}" in template
-    assert "{% elif item.recovery_reserved %}" in template
+    assert "{% if not item.recovery_reserved %}" in template
     assert "Reserved for recovery from upcoming digital earnings" in template
+    owner_share_ui = template.split(
+        "{% if settlement.get('cash_vehicle_owner_items') %}", 1
+    )[1].split(
+        "{% if settlement.get('cash_vehicle_owner_funded_items') %}", 1
+    )[0]
+    assert owner_share_ui.index("{% if not item.recovery_reserved %}") < owner_share_ui.index(
+        "driver_pay_cash_vehicle_owner_share"
+    )
     assert "do not pay or hand them over again" in template
 
 def test_driver_trip_history_exposes_only_verified_cash_receipt_fields():

@@ -1917,7 +1917,7 @@ def test_wallet_rejects_automatic_cash_owner_debit_without_trip_start_mandate(
         }
         with pytest.raises(
             PermissionError,
-            match="trip-start mandate or cash receivable does not match",
+            match="debit mandate does not match",
         ):
             WalletService().transfer(
                 from_account_id=str(wallets["driver_wallet_id"]),
