@@ -321,6 +321,67 @@ def test_service_financial_outcome_contains_facts_but_hides_payment_rail(monkeyp
     assert "transaction_id" not in outcome
 
 
+
+def test_transport_cash_financial_outcome_includes_safe_driver_receipt(monkeypatch):
+    from types import SimpleNamespace
+    import uuid
+
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    invoice_id = uuid.uuid4()
+    confirmed_at = datetime(2026, 12, 30, 9, 15, tzinfo=timezone.utc)
+    invoice = SimpleNamespace(
+        id=invoice_id,
+        service_code="transport",
+        service_reference="RIDE-CASH-RECEIPT-01",
+        status="cash_received",
+        currency="UGX",
+        amount=Decimal("100000.00"),
+        paid_at=None,
+        cash_received_at=confirmed_at,
+        transaction_id=None,
+        receipt_metadata={
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": "TRC-" + invoice_id.hex.upper(),
+            "receipt_issued_at": confirmed_at.isoformat(),
+            "driver_user_id": 501,
+            "driver_profile_id": 601,
+            "driver_code": "DRV-RECEIPT-01",
+            "confirmed_at": confirmed_at.isoformat(),
+            "collection_channel": "direct_cash_to_driver",
+        },
+        allocations=[],
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "get_invoice",
+        staticmethod(lambda _invoice_id, for_update=False: invoice),
+    )
+
+    outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+        service_code="transport",
+        service_reference=invoice.service_reference,
+        invoice_id=invoice.id,
+    )
+
+    receipt = outcome["cash_receipt"]
+    assert receipt == {
+        "receipt_type": "transport_driver_cash_receipt",
+        "receipt_number": "TRC-" + invoice_id.hex.upper(),
+        "receipt_issued_at": confirmed_at.isoformat(),
+        "booking_reference": invoice.service_reference,
+        "amount": "100000.00",
+        "currency": "UGX",
+        "driver_code": "DRV-RECEIPT-01",
+        "confirmed_at": confirmed_at.isoformat(),
+        "collection_channel": "direct_cash_to_driver",
+        "collected_by": "driver",
+        "paid_to": "driver",
+    }
+    assert "driver_user_id" not in receipt
+    assert "driver_profile_id" not in receipt
+
+
 def test_service_financial_outcome_rejects_an_invoice_from_another_service(monkeypatch):
     import pytest
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceError

@@ -569,6 +569,285 @@ def test_next_digital_ride_recovers_outstanding_cash_commission_before_driver_pa
         assert summary["cash_commission_due"]["UGX"] == "15000.00"
 
 
+def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver_share(
+    app, test_user, monkeypatch
+):
+    import uuid
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementError,
+        MarketplaceSettlementService,
+    )
+    from app.wallet.services.wallet_service import WalletService
+
+    cash = _seed_settlement_invoice(
+        app,
+        test_user,
+        method="cash",
+        status="cash_received",
+    )
+    with app.app_context():
+        cash_invoice = db.session.get(MarketplaceInvoice, cash["invoice_id"])
+        cash_invoice.amount = Decimal("250000.00")
+        cash_invoice.quoted_amount = Decimal("250000.00")
+        owner = User(
+            username=f"cash_recovery_owner_{uuid.uuid4().hex[:10]}",
+            email=f"cash_recovery_owner_{uuid.uuid4().hex[:10]}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        owner.set_password("TestPass123!")
+        db.session.add(owner)
+        db.session.commit()
+        owner_user_id = owner.id
+
+    policy_snapshot = {
+        "driver_profile_id": cash["driver_profile_id"],
+        "driver_user_id": cash["driver_user_id"],
+        "vehicle_id": None,
+        "commission_rate": "15.00",
+        "payout_schedule": "weekly",
+        "payout_delay_days": None,
+        "vehicle_contract": {
+            "contract_id": 91,
+            "contract_type": "revenue_split",
+            "status": "active",
+            "owner_user_id": owner_user_id,
+            "driver_revenue_share_pct": "70.00",
+        },
+        "captured_at": "2026-12-30T09:00:00+03:00",
+    }
+    with app.app_context():
+        MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=cash["invoice_id"],
+            driver_profile_id=cash["driver_profile_id"],
+            policy_snapshot=policy_snapshot,
+        )
+        cash_settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=cash["invoice_id"]
+        ).one()
+        cash_lines = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=cash_settlement.id
+        ).all()
+        cash_commission = next(x for x in cash_lines if x.line_type == "platform_commission")
+        cash_owner_share = next(x for x in cash_lines if x.line_type == "vehicle_owner_earnings")
+        assert cash_commission.amount == Decimal("37500.00")
+        assert cash_owner_share.amount == Decimal("63750.00")
+        assert cash_commission.status == "receivable"
+        assert cash_owner_share.status == "cash_due_from_driver"
+        assert cash_owner_share.wallet_transaction_id is None
+
+    digital = _seed_settlement_invoice(
+        app,
+        test_user,
+        method="wallet",
+        status="paid",
+        existing_driver_user_id=cash["driver_user_id"],
+        existing_driver_profile_id=cash["driver_profile_id"],
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: digital["escrow"]),
+    )
+    monkeypatch.setattr(
+        MarketplaceSettlementService,
+        "_post_platform_commission",
+        classmethod(lambda cls, settlement: None),
+    )
+
+    with app.app_context():
+        result = MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=digital["invoice_id"],
+            driver_profile_id=digital["driver_profile_id"],
+            policy_snapshot=policy_snapshot,
+        )
+        digital_settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=digital["invoice_id"]
+        ).one()
+        digital_lines = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=digital_settlement.id
+        ).all()
+        current_commission = next(
+            x for x in digital_lines
+            if x.line_type == "platform_commission"
+        )
+        cash_commission_recovery = next(
+            x for x in digital_lines
+            if x.line_type == "cash_commission_recovery"
+        )
+        current_owner_share = next(
+            x for x in digital_lines
+            if x.line_type == "vehicle_owner_earnings"
+            and not (x.metadata_json or {}).get("cash_owner_share_recovery")
+        )
+        owner_share_recovery = next(
+            x for x in digital_lines
+            if x.line_type == "vehicle_owner_earnings"
+            and (x.metadata_json or {}).get("cash_owner_share_recovery")
+        )
+        driver_lines = [
+            x for x in digital_lines if x.line_type == "driver_earnings"
+        ]
+
+        # Cash: 250,000 - 15% commission = 212,500 provider net.
+        # Owner gets 30% of provider net = 63,750; driver gets 148,750.
+        # Next digital ride: new 15,000 commission, new 25,500 owner share,
+        # then the driver's 59,500 share recovers 37,500 old commission first
+        # and 22,000 of old owner debt. Nothing is taken from the new owner share.
+        assert current_commission.amount == Decimal("15000.00")
+        assert cash_commission_recovery.amount == Decimal("37500.00")
+        assert current_owner_share.amount == Decimal("25500.00")
+        assert owner_share_recovery.amount == Decimal("22000.00")
+        assert owner_share_recovery.beneficiary_user_id == owner_user_id
+        assert owner_share_recovery.status == "pending"
+        assert driver_lines == []
+        assert result["commission_amount"] == "15000.00"
+        assert result["provider_net_amount"] == "85000.00"
+
+        db.session.refresh(cash_commission)
+        db.session.refresh(cash_owner_share)
+        assert cash_commission.status == "receivable"
+        assert cash_owner_share.status == "cash_due_from_driver"
+        assert cash_commission.metadata_json["cash_recovery_reserved_by_settlement_id"] == str(digital_settlement.id)
+        assert cash_commission.metadata_json["cash_recovery_reserved_amount"] == "37500.00"
+        assert cash_owner_share.metadata_json["cash_recovery_reserved_by_settlement_id"] == str(digital_settlement.id)
+        assert cash_owner_share.metadata_json["cash_recovery_reserved_amount"] == "22000.00"
+
+        summary = MarketplaceSettlementService.get_user_summary(
+            cash["driver_user_id"], service_code="transport"
+        )
+        owner_items = summary["cash_vehicle_owner_items"]
+        assert len(owner_items) == 1
+        assert owner_items[0]["amount"] == "63750.00"
+        assert owner_items[0]["recovery_reserved"] is True
+        commission_items = summary["cash_commission_items"]
+        assert len(commission_items) == 1
+        assert commission_items[0]["amount"] == "37500.00"
+        assert commission_items[0]["recovery_reserved"] is True
+
+        # Once a digital invoice reserves the old cash debts, manual payment
+        # and physical handover must fail closed instead of double-settling them.
+        with pytest.raises(MarketplaceSettlementError, match="already reserved"):
+            MarketplaceSettlementService.pay_cash_commission(
+                invoice_id=cash["invoice_id"],
+                driver_user_id=cash["driver_user_id"],
+                pin="4826",
+            )
+        with pytest.raises(MarketplaceSettlementError, match="already reserved"):
+            MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+                invoice_id=cash["invoice_id"],
+                driver_user_id=cash["driver_user_id"],
+                pin="4826",
+            )
+        with pytest.raises(MarketplaceSettlementError, match="already reserved"):
+            MarketplaceSettlementService.declare_cash_vehicle_owner_handover(
+                invoice_id=cash["invoice_id"],
+                driver_user_id=cash["driver_user_id"],
+            )
+
+        owner_share_recovery.release_at = datetime.now(timezone.utc)
+        db.session.add(owner_share_recovery)
+        db.session.commit()
+
+        # Commission must be posted before any beneficiary line, including a
+        # recovered prior owner share, can move out of Hailing escrow.
+        assert MarketplaceSettlementService._release_line(owner_share_recovery) is False
+        assert owner_share_recovery.wallet_transaction_id is None
+
+        # Focus this assertion on old-debt state transition and canonical Wallet
+        # transaction binding. Real internal Wallet transfer guards are covered
+        # by the request-to-completion and beneficiary payout integration tests.
+        escrow = digital["escrow"]
+        owner_wallet_id = uuid.uuid4()
+        fake_transaction_id = uuid.uuid4()
+        transfers = []
+
+        monkeypatch.setattr(
+            MarketplaceSettlementService,
+            "_commission_lines_posted",
+            classmethod(lambda cls, settlement_id: True),
+        )
+        monkeypatch.setattr(
+            MarketplaceSettlementService,
+            "_user_wallet",
+            classmethod(
+                lambda cls, user_id, currency: SimpleNamespace(
+                    id=owner_wallet_id,
+                    user_id=int(user_id),
+                )
+            ),
+        )
+
+        def fake_wallet_transfer(
+            self,
+            *,
+            from_account_id,
+            to_account_id,
+            amount,
+            currency,
+            client_request_id,
+            note,
+            metadata,
+            system_initiated,
+            internal_settlement=False,
+        ):
+            assert from_account_id == str(escrow.id)
+            assert to_account_id == str(owner_wallet_id)
+            assert system_initiated is True
+            assert internal_settlement is True
+            transfers.append(metadata)
+            db.session.add(TransactionModel(
+                id=fake_transaction_id,
+                client_request_id=client_request_id,
+                tx_type="transfer",
+                status="completed",
+                amount=Decimal(str(amount)),
+                currency=currency,
+                user_id=escrow.user_id,
+                recipient_user_id=owner_user_id,
+                tx_metadata=metadata,
+            ))
+            db.session.flush()
+            return {
+                "status": "success",
+                "transaction_id": str(fake_transaction_id),
+            }
+
+        monkeypatch.setattr(WalletService, "transfer", fake_wallet_transfer)
+        assert MarketplaceSettlementService._release_line(owner_share_recovery) is True
+        assert transfers[0]["recovered_from_cash_owner_share"][0]["line_id"] == str(cash_owner_share.id)
+
+        db.session.expire_all()
+        recovered_old_line = db.session.get(MarketplaceSettlementLine, cash_owner_share.id)
+        assert recovered_old_line.status == "partially_paid"
+        assert recovered_old_line.wallet_transaction_id == fake_transaction_id
+        assert "cash_recovery_reserved_by_settlement_id" not in recovered_old_line.metadata_json
+        assert "cash_recovery_reserved_amount" not in recovered_old_line.metadata_json
+        remainder = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=cash_settlement.id,
+            line_key=f"cash-owner-remainder:{owner_share_recovery.id}:{cash_owner_share.id}",
+        ).one()
+        assert remainder.amount == Decimal("41750.00")
+        assert remainder.status == "cash_due_from_driver"
+        owner_summary = MarketplaceSettlementService.get_user_summary(
+            cash["driver_user_id"], service_code="transport"
+        )
+        assert owner_summary["cash_vehicle_owner_due"]["UGX"] == "41750.00"
+        assert owner_summary["cash_vehicle_owner_items"][0]["recovery_reserved"] is False
+
+
+
 def test_transport_settlement_uses_the_ride_start_commission_snapshot(app, test_user):
     from decimal import Decimal
     from app.wallet.models.marketplace_settlement import MarketplaceSettlement

@@ -399,6 +399,20 @@
           {% endif %}
         </span>
       </div>
+      {% if cash_receipt %}
+      <div class="payment-row" style="align-items:flex-start;flex-direction:column;gap:6px;" data-cash-receipt-number="{{ cash_receipt.receipt_number }}">
+        <strong>Cash receipt issued</strong>
+        <span>{{ cash_receipt.currency }} {{ '%.2f'|format(cash_receipt.amount|float) }} paid directly to the driver.</span>
+        {% if cash_receipt.driver_code %}
+        <span>Collected by driver {{ cash_receipt.driver_code }}.</span>
+        {% endif %}
+        <span>Receipt number: <strong>{{ cash_receipt.receipt_number }}</strong></span>
+        {% if cash_receipt.confirmed_at %}
+        <span>Confirmed: {{ cash_receipt.confirmed_at }}</span>
+        {% endif %}
+        <small>Pamoja recorded the driver's confirmation; Pamoja did not collect or escrow this cash.</small>
+      </div>
+      {% endif %}
       {% if current_status == 'completed'
             and pstatus == 'pending'
             and (booking.payment_method or '')|lower == 'wallet' %}

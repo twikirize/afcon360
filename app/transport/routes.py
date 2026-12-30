@@ -1681,6 +1681,37 @@ def rides_show(booking_reference):
             booking_reference,
         )
 
+    cash_receipt = None
+    booking_meta = (
+        booking_model.booking_metadata
+        if isinstance(booking_model.booking_metadata, dict) else {}
+    )
+    cash_invoice_id = booking_meta.get("wallet_invoice_id")
+    if (
+        status_value == "completed"
+        and str(booking_model.payment_method or "").lower() == "cash"
+        and cash_invoice_id
+    ):
+        try:
+            from app.wallet.services.marketplace_invoice_service import (
+                MarketplaceInvoiceService,
+            )
+            cash_outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+                service_code="transport",
+                service_reference=str(
+                    booking_meta.get("ride_request_public_id")
+                    or booking_model.booking_reference
+                ),
+                invoice_id=cash_invoice_id,
+            )
+            cash_receipt = cash_outcome.get("cash_receipt")
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Could not load verified Transport cash receipt for rider page %s",
+                booking_reference,
+            )
+
     return render_template(
         "transport/rides/show.html",
         booking=booking,
@@ -1690,6 +1721,7 @@ def rides_show(booking_reference):
         can_rate_driver=can_rate_driver,
         existing_rating=existing_rating,
         fare_authorization_context=fare_authorization_context,
+        cash_receipt=cash_receipt,
         # MATCH-01-owned: terminal reason for the no_match branch (None
         # unless status is no_match; read from the model, never from rider
         # input). Also passed explicitly because cached service dicts may

@@ -593,7 +593,7 @@ class MarketplaceInvoiceService:
             Decimal(str(invoice.amount)) - net_collected,
             Decimal("0"),
         )
-        return {
+        outcome = {
             "invoice_id": str(invoice.id),
             "service_code": code,
             "service_reference": reference,
@@ -606,6 +606,34 @@ class MarketplaceInvoiceService:
             "outstanding_amount": str(outstanding),
             "paid_at": invoice.paid_at.isoformat() if invoice.paid_at else None,
         }
+        if code == "transport" and invoice.status == "cash_received":
+            receipt = (
+                invoice.receipt_metadata
+                if isinstance(invoice.receipt_metadata, dict) else {}
+            )
+            if receipt.get("collection_channel") == "direct_cash_to_driver":
+                receipt_number = receipt.get("receipt_number")
+                if not receipt_number:
+                    receipt_number = "TRC-" + uuid.UUID(str(invoice.id)).hex.upper()
+                cash_received_at = getattr(invoice, "cash_received_at", None)
+                confirmed_at = (
+                    receipt.get("confirmed_at")
+                    or (cash_received_at.isoformat() if cash_received_at else None)
+                )
+                outcome["cash_receipt"] = {
+                    "receipt_type": receipt.get("receipt_type") or "transport_driver_cash_receipt",
+                    "receipt_number": str(receipt_number),
+                    "receipt_issued_at": receipt.get("receipt_issued_at") or confirmed_at,
+                    "booking_reference": reference,
+                    "amount": str(invoice.amount),
+                    "currency": str(invoice.currency),
+                    "driver_code": receipt.get("driver_code"),
+                    "confirmed_at": confirmed_at,
+                    "collection_channel": "direct_cash_to_driver",
+                    "collected_by": "driver",
+                    "paid_to": "driver",
+                }
+        return outcome
 
     @staticmethod
     def _immutable_terms_match(

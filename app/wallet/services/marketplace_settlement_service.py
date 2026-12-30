@@ -873,6 +873,8 @@ class MarketplaceSettlementService:
                         or old_line.status != "receivable"
                         or old_line_metadata.get("cash_recovery_reserved_by_settlement_id")
                             != str(settlement.id)
+                        or old_line_metadata.get("cash_recovery_reserved_amount")
+                            != format(offset_amount, "f")
                         or int(old_line.debtor_user_id or 0)
                             != int(settlement.policy_snapshot.get("driver_user_id") or 0)
                         or str(old_line.currency).upper() != str(line.currency).upper()

@@ -303,6 +303,33 @@ class BookingDetailResource(Resource):
             abort(403)
 
         data = booking.to_dict()
+        cash_receipt = None
+        booking_meta = (
+            booking.booking_metadata
+            if isinstance(booking.booking_metadata, dict) else {}
+        )
+        raw_invoice_id = booking_meta.get("wallet_invoice_id")
+        if raw_invoice_id and str(booking.payment_method or "").lower() == "cash":
+            try:
+                from app.wallet.services.marketplace_invoice_service import (
+                    MarketplaceInvoiceService,
+                )
+                cash_outcome = MarketplaceInvoiceService.get_service_financial_outcome(
+                    service_code="transport",
+                    service_reference=str(
+                        booking_meta.get("ride_request_public_id")
+                        or booking.booking_reference
+                    ),
+                    invoice_id=raw_invoice_id,
+                )
+                cash_receipt = cash_outcome.get("cash_receipt")
+            except Exception:
+                logger.exception(
+                    "Could not verify Transport cash receipt for booking %s",
+                    booking_reference,
+                )
+        if cash_receipt is not None:
+            data["cash_receipt"] = cash_receipt
         # Node 3 (dual-ID law): a rider's own rating keeps only the scores,
         # the safety answer, the review text and its timestamp. Internal
         # FKs (booking_id/user_id/provider_id/responded_by) and moderation
@@ -327,8 +354,9 @@ class BookingDetailResource(Resource):
             # The rider template and rider_matching.js both consume this
             # endpoint.
             meta = data.get("booking_metadata")
-            if isinstance(meta, dict) and "offer_attempts" in meta:
+            if isinstance(meta, dict):
                 meta = dict(meta)
+                meta.pop("cash_receipt", None)
                 meta.pop("offer_attempts", None)
                 data["booking_metadata"] = meta
             data.pop("no_match_reason", None)
