@@ -268,6 +268,11 @@ class MediaService:
         except Exception:
             pass
 
+        # Allocate the permanent media identity before writing its object.
+        # New raw keys include this ID so a retained, soft-deleted object's
+        # historical path can never collide with a later re-upload.
+        public_id = str(uuid_lib.uuid4())
+
         # 10. Save raw file to storage
         if storage_location_key:
             location = get_storage_location(storage_location_key)
@@ -280,13 +285,12 @@ class MediaService:
         )
         raw_key = (
             f"{module}/{storage_entity_id}/{private_segment}"
-            f"raw/{sha256[:16]}_{safe_filename}"
+            f"raw/{uuid_lib.UUID(public_id).hex}_{sha256[:16]}_{safe_filename}"
         )
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
 
         # 11. Create Media record
-        public_id = str(uuid_lib.uuid4())
         media = Media(
             public_id=public_id,
             module=module,
@@ -449,7 +453,7 @@ class MediaService:
 
     @classmethod
     def delete(cls, media_public_id: str, requesting_user_id: int) -> bool:
-        """Soft-delete a media record and remove from storage."""
+        """Soft-delete a media record while retaining its objects for recovery."""
         from app.media.models import Media
 
         media = db.session.query(Media).filter(
