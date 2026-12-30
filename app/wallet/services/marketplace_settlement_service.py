@@ -92,37 +92,67 @@ class MarketplaceSettlementService:
 
     @classmethod
     def _platform_revenue_account(cls, currency: str):
+        from sqlalchemy import text
         from app.wallet.services.marketplace_invoice_service import (
             MarketplaceInvoiceService,
         )
 
-        escrow = MarketplaceInvoiceService._get_service_escrow_account("transport", currency)
+        normalized_currency = str(currency).upper()
+        escrow = MarketplaceInvoiceService._get_service_escrow_account(
+            "transport", normalized_currency
+        )
         marker = {"purpose": "marketplace_commission", "service_type": "transport"}
-        account = AccountModel.query.filter(
-            AccountModel.owner_type == "platform",
-            AccountModel.platform_account.is_(True),
-            AccountModel.account_type == "revenue",
-            AccountModel.currency == str(currency).upper(),
-            AccountModel.status == "active",
-            AccountModel.is_frozen.is_(False),
-            AccountModel.extra_data.contains(marker),
-        ).first()
-        if account is None:
-            account = AccountModel(
-                user_id=int(escrow.user_id),
-                owner_type="platform",
-                platform_account=True,
-                account_type="revenue",
-                account_name=f"Transport Commission {str(currency).upper()}",
-                account_description="Wallet-owned Transport marketplace commission revenue subledger.",
-                currency=str(currency).upper(),
-                status="active",
-                is_frozen=False,
-                verified=True,
-                extra_data=marker,
+
+        # Serialize provisioning and inspect held/closed accounts as well.
+        # A finance hold must never be bypassed by silently creating a new
+        # revenue destination for the same service and currency.
+        lock_key = f"wallet-marketplace-revenue:transport:{normalized_currency}"
+        db.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+            {"lock_key": lock_key},
+        )
+        accounts = (
+            AccountModel.query.filter(
+                AccountModel.owner_type == "platform",
+                AccountModel.platform_account.is_(True),
+                AccountModel.account_type == "revenue",
+                AccountModel.currency == normalized_currency,
+                AccountModel.extra_data.contains(marker),
             )
-            db.session.add(account)
-            db.session.commit()
+            .order_by(AccountModel.created_at.asc(), AccountModel.id.asc())
+            .with_for_update()
+            .all()
+        )
+        if len(accounts) > 1:
+            raise MarketplaceSettlementError(
+                "Multiple Transport commission revenue accounts exist for this currency; finance reconciliation is required."
+            )
+        if accounts:
+            account = accounts[0]
+            if (
+                str(getattr(account.status, "value", account.status)).lower() != "active"
+                or bool(account.is_frozen)
+            ):
+                raise MarketplaceSettlementError(
+                    "The Transport commission revenue account is frozen or unavailable; commission remains in escrow."
+                )
+            return account
+
+        account = AccountModel(
+            user_id=int(escrow.user_id),
+            owner_type="platform",
+            platform_account=True,
+            account_type="revenue",
+            account_name=f"Transport Commission {normalized_currency}",
+            account_description="Wallet-owned Transport marketplace commission revenue subledger.",
+            currency=normalized_currency,
+            status="active",
+            is_frozen=False,
+            verified=True,
+            extra_data=marker,
+        )
+        db.session.add(account)
+        db.session.commit()
         return account
 
     @staticmethod
@@ -483,8 +513,14 @@ class MarketplaceSettlementService:
             commission_amount=split["commission_amount"],
             provider_net_amount=split["provider_net_amount"],
             payout_schedule=schedule,
-            status="cash_commission_due" if is_cash and split["commission_amount"] > 0 else (
-                "cash_recorded" if is_cash else "pending"
+            status=(
+                "cash_commission_due"
+                if is_cash and split["commission_amount"] > 0
+                else "cash_owner_share_due"
+                if is_cash and owner_user_id is not None and split["owner_amount"] > 0
+                else "cash_recorded"
+                if is_cash
+                else "pending"
             ),
             policy_snapshot={
                 "driver_profile_id": int(profile.id),

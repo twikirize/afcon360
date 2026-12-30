@@ -1263,7 +1263,7 @@
         {% if settlement.get('cash_collected_by_driver') %}
           {% for currency, amount in settlement.get('cash_collected_by_driver').items() %}
           <div class="ws-row">
-            <span class="ws-k">Your recorded cash earnings</span>
+            <span class="ws-k">Cash fares physically collected (gross)</span>
             <strong class="ws-v">{{ currency }} {{ amount }}</strong>
           </div>
           {% endfor %}

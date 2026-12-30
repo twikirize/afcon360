@@ -49,8 +49,8 @@ on:
       - "tests/transport/test_ride_request_create.py"
       - "tests/transport/test_trip_end_payment_semantics.py"
       - "tests/transport/test_wallet_invoice_boundary.py"
-              tests/wallet/test_marketplace_beneficiary_settlement.py
-              tests/wallet/test_marketplace_invoice_allocation_refunds.py
+      - "tests/wallet/test_marketplace_beneficiary_settlement.py"
+      - "tests/wallet/test_marketplace_invoice_allocation_refunds.py"
       - "tests/wallet/test_marketplace_fare_authorization.py"
       - "tests/transport/test_location_lifecycle_booking_set.py"
       - "tests/transport/test_cancel_fee_scheduled_p1.py"

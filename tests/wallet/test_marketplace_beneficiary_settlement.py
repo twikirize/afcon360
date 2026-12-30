@@ -707,3 +707,53 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         assert TransactionModel.query.filter_by(
             client_request_id=beneficiary_request_id
         ).count() == 1
+
+
+def test_frozen_platform_commission_account_is_not_bypassed_by_new_account(
+    app, test_user, monkeypatch
+):
+    from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    marker = {
+        "purpose": "marketplace_commission",
+        "service_type": "transport",
+    }
+    with app.app_context():
+        user = db.session.merge(test_user)
+        frozen_revenue = AccountModel(
+            user_id=user.id,
+            owner_type="platform",
+            platform_account=True,
+            account_type="revenue",
+            account_name=f"Frozen Transport commission {user.id}",
+            currency="UGX",
+            status="active",
+            is_frozen=True,
+            verified=True,
+            extra_data=marker,
+        )
+        db.session.add(frozen_revenue)
+        db.session.commit()
+
+        monkeypatch.setattr(
+            MarketplaceInvoiceService,
+            "_get_service_escrow_account",
+            staticmethod(lambda service_code, currency: type(
+                "EscrowStub", (), {"user_id": user.id}
+            )()),
+        )
+        with pytest.raises(
+            MarketplaceSettlementError,
+            match="commission revenue account is frozen or unavailable",
+        ):
+            MarketplaceSettlementService._platform_revenue_account("UGX")
+
+        assert AccountModel.query.filter(
+            AccountModel.owner_type == "platform",
+            AccountModel.platform_account.is_(True),
+            AccountModel.account_type == "revenue",
+            AccountModel.currency == "UGX",
+            AccountModel.extra_data.contains(marker),
+        ).count() == 1
