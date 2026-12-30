@@ -105,6 +105,48 @@ def test_manual_marketplace_release_requires_wallet_finance_permission(
             )
 
 
+def test_wallet_finance_role_can_read_marketplace_payment_certificate(
+    app, test_user
+):
+    import uuid
+    from app.auth.seed_roles import seed_all
+    from app.extensions import db
+    from app.identity.models.roles_permission import Role
+    from app.identity.models.user import User, UserRole
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+
+    with app.app_context():
+        seed_all(verbose=False)
+        finance_role = Role.query.filter_by(
+            name="wallet_finance", scope="global"
+        ).one()
+        suffix = uuid.uuid4().hex[:10]
+        finance_user = User(
+            username=f"wallet_cert_finance_{suffix}",
+            email=f"wallet_cert_finance_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        finance_user.set_password("TestPass123!")
+        db.session.add(finance_user)
+        db.session.flush()
+        db.session.add(UserRole(user_id=finance_user.id, role_id=finance_role.id))
+        db.session.commit()
+        finance_user_id = finance_user.id
+
+    seeded = _seed_settlement_invoice(app, test_user, method="wallet", status="paid")
+    with app.app_context(), app.test_request_context():
+        certificate = MarketplaceInvoiceService.get_payment_certificate(
+            seeded["invoice_id"],
+            requesting_user_id=finance_user_id,
+        )
+        assert certificate["success"] is True
+        assert (
+            certificate["data"]["parties"]["platform"]["settlement_channel"]
+            == "service_escrow"
+        )
+
+
 def test_payout_schedule_is_snapshotted_and_bounded():
     from datetime import datetime, timezone, timedelta
 
