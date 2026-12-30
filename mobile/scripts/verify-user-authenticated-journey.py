@@ -1115,10 +1115,15 @@ def tap_text_scrolling(
     """
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
+        # Drawer selections can coincide with a transient UIAutomator bridge
+        # timeout while the drawer itself is still open and the item is visible.
+        # Give that observation a bounded window; a missing hierarchy is not
+        # evidence that the item is off-screen and must never trigger another swipe.
+        observation_timeout = 8 if allow_drawer_navigation else 2
         try:
             tap_text(
                 value,
-                timeout=2,
+                timeout=observation_timeout,
                 allow_bottom_action=allow_bottom_action,
                 allow_drawer_navigation=allow_drawer_navigation,
                 last=last,
@@ -1127,6 +1132,24 @@ def tap_text_scrolling(
             return
         except AssertionError as error:
             last_error = error
+
+        diagnostic = str(last_error).casefold()
+        snapshot_unavailable = (
+            "uiautomator dump" in diagnostic
+            or "fresh android ui hierarchy" in diagnostic
+            or "could not produce a fresh ui hierarchy" in diagnostic
+        )
+        if snapshot_unavailable:
+            print(
+                "ANDROID_UI_TREE_OBSERVATION_RETRY: the fresh hierarchy was "
+                "unavailable; retrying the same screen without a gesture.",
+                flush=True,
+            )
+            if attempt < max_swipes:
+                time.sleep(0.25)
+                continue
+            break
+
         if attempt < max_swipes:
             if allow_drawer_navigation:
                 swipe_drawer_navigation("down", anchor_label=value)
