@@ -382,3 +382,4 @@ def test_gallery_delete_soft_deletes_without_purging_retained_original(
         assert media.storage_key == "accommodation/entity/raw/photo.jpg"
         assert media.storage_location_key == location.location_key
         assert stored.get_raw(media.storage_key).read() == b"retained"
+        assert MediaService.get_original_url(media) is None

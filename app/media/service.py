@@ -78,7 +78,7 @@ class MediaService:
     @classmethod
     def get_original_url(cls, media):
         """Return the best usable URL from current and legacy media records."""
-        if not media:
+        if not media or getattr(media, "is_deleted", False):
             return None
 
         # The persisted object location is authoritative. Do not prefer an old
