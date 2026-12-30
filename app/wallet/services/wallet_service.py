@@ -1602,6 +1602,15 @@ class WalletService:
                         and isinstance(funding_settlement.policy_snapshot, dict)
                         else {}
                     )
+                    funding_line_metadata = (
+                        funding_line.metadata_json
+                        if funding_line is not None and isinstance(funding_line.metadata_json, dict)
+                        else {}
+                    )
+                    expected_request_id = (
+                        f"MKT-CASH-OWNER-SHARE-FUND-{funding_line.id}"
+                        if funding_line is not None else ""
+                    )
                     expected_escrow = MarketplaceInvoiceService._get_service_escrow_account(
                         "transport", str(currency).upper()
                     )
@@ -1627,6 +1636,10 @@ class WalletService:
                             != "vehicle_owner_earnings"
                         or funding_line.line_type != "vehicle_owner_earnings"
                         or funding_line.status != "cash_due_from_driver"
+                        or not funding_line_metadata.get("cash_owner_share_funding_in_progress")
+                        or funding_line_metadata.get("cash_owner_share_funding_request_id")
+                            != expected_request_id
+                        or funding_line_metadata.get("cash_recovery_reserved_by_settlement_id")
                         or int(funding_line.debtor_user_id or 0)
                             != int(from_account.user_id or 0)
                         or int(funding_line.beneficiary_user_id or 0)
@@ -1636,6 +1649,8 @@ class WalletService:
                         or Decimal(str(funding_line.amount)).quantize(Decimal("0.01"))
                             != amount.quantize(Decimal("0.01"))
                         or str(funding_line.currency).upper() != str(currency).upper()
+                        or str(from_account.currency).upper() != str(currency).upper()
+                        or str(to_account.currency).upper() != str(currency).upper()
                         or str(from_account.owner_type).lower() != "user"
                         or str(from_account.account_type).lower() != "user_wallet"
                         or int(from_account.user_id or 0) <= 0
