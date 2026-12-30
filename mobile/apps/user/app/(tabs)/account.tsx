@@ -1,73 +1,76 @@
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Pressable,
+  Share,
   StyleSheet,
   Text,
-  View
+  View,
 } from "react-native";
+import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import { useRouter } from "expo-router";
-import { palette as basePalette } from "@afcon360/mobile-ui";
-import { PamojaScreen as AppScreen, PamojaPageHeader as PageHeader } from "../../src/components/PamojaScreen";
-import { useAuth } from "../../src/auth/AuthProvider";
-import { SignInScreen } from "../../src/auth/SignInScreen";
-import { AuthLink } from "@afcon360/mobile-ui/auth";
-import { createWebsiteHandoffUrl, SERVER_SELECTION_ENABLED } from "../../src/services/api";
+import {
+  PamojaScreen as AppScreen,
+  PamojaPageHeader as PageHeader,
+} from "../../src/components/PamojaScreen";
+import { SERVER_SELECTION_ENABLED } from "../../src/services/api";
 
-const palette = {
-  ...basePalette,
-  canvas: "#F5F6F2",
-  surface: "#FFFFFF",
-  ink: "#122419",
-  muted: "#6C766E",
-  green: "#0E5B36",
-  greenDark: "#093E24",
-  greenSoft: "#E8F4EC",
-  border: "#E6EAE4",
-  warningSoft: "#FFF4D5",
+type LanguageCode = "en" | "fr" | "sw" | "ar";
+type RegionCode = "UG" | "KE" | "TZ" | "RW" | "NG" | "MA" | "EG" | "TN" | "GLOBAL";
+
+type AppPreferences = {
+  language: LanguageCode;
+  region: RegionCode;
 };
 
-const WEBSITE_ACTION_LABEL = "Opens on Pamoja website";
+const APP_PREFERENCES_KEY = "pamoja.user.display-preferences.v1";
+const DEFAULT_PREFERENCES: AppPreferences = { language: "en", region: "GLOBAL" };
+const PRIVACY_URL = "https://www.pamoja.space/apps/privacy";
+const DOWNLOAD_URL = "https://www.pamoja.space/download";
 
-type WebsiteMenuRowProps = {
-  title: string;
-  description: string;
-  symbol: string;
-  onPress: () => void;
-  last?: boolean;
-  external?: boolean;
-};
+const LANGUAGE_OPTIONS: Array<{ value: LanguageCode; label: string }> = [
+  { value: "en", label: "English" },
+  { value: "fr", label: "Français" },
+  { value: "sw", label: "Kiswahili" },
+  { value: "ar", label: "العربية" },
+];
 
-function WebsiteMenuRow({ title, description, symbol, onPress, last = false, external = true }: WebsiteMenuRowProps) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={external ? title + ". " + WEBSITE_ACTION_LABEL : title}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.menuRow,
-        !last && styles.menuRowDivider,
-        pressed && styles.menuRowPressed
-      ]}
-    >
-      <View style={styles.menuIcon}>
-        <Text style={styles.menuIconText}>{symbol}</Text>
-      </View>
-      <View style={styles.menuCopy}>
-        <Text style={styles.menuTitle}>{title}</Text>
-        <Text style={styles.menuDescription}>{description}</Text>
-        {external ? <Text style={styles.menuHint}>{WEBSITE_ACTION_LABEL}</Text> : null}
-      </View>
-      <Text style={styles.menuArrow}>{external ? "↗" : "›"}</Text>
-    </Pressable>
-  );
+const REGION_OPTIONS: Array<{ value: RegionCode; label: string }> = [
+  { value: "UG", label: "Uganda" },
+  { value: "KE", label: "Kenya" },
+  { value: "TZ", label: "Tanzania" },
+  { value: "RW", label: "Rwanda" },
+  { value: "NG", label: "Nigeria" },
+  { value: "MA", label: "Morocco" },
+  { value: "EG", label: "Egypt" },
+  { value: "TN", label: "Tunisia" },
+  { value: "GLOBAL", label: "International" },
+];
+
+function isLanguageCode(value: unknown): value is LanguageCode {
+  return LANGUAGE_OPTIONS.some((option) => option.value === value);
 }
 
-function AccountMenuSection({
+function isRegionCode(value: unknown): value is RegionCode {
+  return REGION_OPTIONS.some((option) => option.value === value);
+}
+
+function normalizePreferences(value: unknown): AppPreferences {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return DEFAULT_PREFERENCES;
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    language: isLanguageCode(record.language) ? record.language : DEFAULT_PREFERENCES.language,
+    region: isRegionCode(record.region) ? record.region : DEFAULT_PREFERENCES.region,
+  };
+}
+
+function MoreSection({
   title,
   description,
-  children
+  children,
 }: {
   title: string;
   description: string;
@@ -76,454 +79,332 @@ function AccountMenuSection({
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeading}>
-        <Text style={styles.sectionTitle}>{title}</Text>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>{title}</Text>
         <Text style={styles.sectionDescription}>{description}</Text>
       </View>
-      <View style={styles.menuCard}>{children}</View>
+      <View style={styles.card}>{children}</View>
     </View>
   );
 }
 
-function accountInitials(value: string): string {
-  const parts = value.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "AF";
-  return parts.slice(0, 2).map(part => part[0]?.toUpperCase() ?? "").join("");
+function MoreMenuRow({
+  title,
+  description,
+  symbol,
+  onPress,
+  external = false,
+  last = false,
+}: {
+  title: string;
+  description: string;
+  symbol: string;
+  onPress: () => void;
+  external?: boolean;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={external ? title + ". Opens on Pamoja website" : title}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.menuRow,
+        !last && styles.rowDivider,
+        pressed && styles.rowPressed,
+      ]}
+    >
+      <View style={styles.menuIcon}>
+        <Text style={styles.menuIconText}>{symbol}</Text>
+      </View>
+      <View style={styles.menuCopy}>
+        <Text style={styles.menuTitle}>{title}</Text>
+        <Text style={styles.menuDescription}>{description}</Text>
+        {external ? <Text style={styles.externalHint}>OPENS ON PAMOJA WEBSITE</Text> : null}
+      </View>
+      <Text style={styles.arrow}>{external ? "↗" : "›"}</Text>
+    </Pressable>
+  );
 }
 
+function PreferenceChoices<T extends string>({
+  label,
+  value,
+  options,
+  disabled,
+  onSelect,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ value: T; label: string }>;
+  disabled: boolean;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={styles.preferenceGroup}>
+      <Text style={styles.preferenceLabel}>{label}</Text>
+      <View style={styles.choiceWrap}>
+        {options.map((option) => {
+          const selected = option.value === value;
+          return (
+            <Pressable
+              key={option.value}
+              accessibilityRole="button"
+              accessibilityState={{ selected, disabled }}
+              disabled={disabled}
+              onPress={() => onSelect(option.value)}
+              style={[
+                styles.choice,
+                selected && styles.choiceSelected,
+                disabled && styles.choiceDisabled,
+              ]}
+            >
+              <Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
 
-
-export default function Account() {
+export default function MoreScreen() {
   const router = useRouter();
-  const { user, logout } = useAuth();
-  const openWebsite = useCallback(async (path: string) => {
-    try {
-      const handoffUrl = await createWebsiteHandoffUrl(path);
-      await WebBrowser.openBrowserAsync(handoffUrl);
-    } catch (error) {
-      Alert.alert(
-        "Website unavailable",
-        error instanceof Error ? error.message : "AFCON360 could not open that account page."
-      );
-    }
+  const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const [loadingPreferences, setLoadingPreferences] = useState(true);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const [preferenceMessage, setPreferenceMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const stored = await SecureStore.getItemAsync(APP_PREFERENCES_KEY);
+        if (!active) return;
+        if (stored) {
+          try {
+            setPreferences(normalizePreferences(JSON.parse(stored)));
+          } catch {
+            setPreferences(DEFAULT_PREFERENCES);
+          }
+        }
+      } catch {
+        if (active) {
+          setPreferenceMessage("Saved preferences could not be read on this device. Default choices are shown.");
+        }
+      } finally {
+        if (active) setLoadingPreferences(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const signOut = async () => {
+  const savePreferences = useCallback(async (next: AppPreferences) => {
+    if (savingPreferences) return;
+    setSavingPreferences(true);
     try {
-      await logout();
+      await SecureStore.setItemAsync(APP_PREFERENCES_KEY, JSON.stringify(next));
+      setPreferences(next);
+      setPreferenceMessage("Preferences saved securely on this device.");
     } catch {
-      // Local credentials are cleared by AuthProvider even if the server is
-      // unreachable. Tell the user that remote revocation could not be proven.
-      Alert.alert(
-        "Server sign-out not confirmed",
-        "This device has been signed out, but AFCON360 could not confirm that the server session was revoked. Connect to the internet and sign in again to refresh your session, and review any other devices where you are signed in."
-      );
+      setPreferenceMessage("Could not save that preference. Your previous saved choice remains unchanged.");
+    } finally {
+      setSavingPreferences(false);
     }
-    // No navigation: signing out turns this tab back into its sign-in form.
+  }, [savingPreferences]);
+
+  const openPrivacyNotice = async () => {
+    try {
+      await WebBrowser.openBrowserAsync(PRIVACY_URL);
+    } catch {
+      Alert.alert("Privacy notice unavailable", "Pamoja could not open the privacy notice. Please try again later.");
+    }
   };
 
-  const displayName = user?.display_name || user?.username || "AFCON360 member";
-  const initials = accountInitials(displayName);
-
-  const tapCountRef = useRef(0);
-  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleAvatarPress = useCallback(() => {
-    if (!__DEV__) return;
-    tapCountRef.current += 1;
-    if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
-    tapTimerRef.current = setTimeout(() => { tapCountRef.current = 0; }, 1500);
-    if (tapCountRef.current >= 5) {
-      tapCountRef.current = 0;
-      router.push("/connection" as never);
+  const openOfficialDownloads = async () => {
+    try {
+      await WebBrowser.openBrowserAsync(DOWNLOAD_URL);
+    } catch {
+      Alert.alert("Downloads unavailable", "Pamoja could not open the official downloads page. Please try again later.");
     }
-  }, [router]);
+  };
 
-  // Signed out, this tab is the app's sign-in surface: the same screen the app
-  // used to open on, mounted here in place. It brings its own screen and scroll
-  // view, so signing out of a long account page never leaves a blank viewport.
-  if (!user) {
-    return <SignInScreen />;
-  }
+  const sharePamoja = async () => {
+    try {
+      await Share.share({
+        message: "Pamoja — official app information and downloads. " + DOWNLOAD_URL,
+        url: DOWNLOAD_URL,
+      });
+    } catch {
+      Alert.alert("Share unavailable", "Open the official Pamoja downloads page: " + DOWNLOAD_URL);
+    }
+  };
 
   return (
     <AppScreen>
       <PageHeader
-        eyebrow="Account"
-        title="Your account."
-        description="Manage your profile, personal settings, preferences and security."
+        eyebrow="Application"
+        title="More."
+        description="Manage this installed Pamoja app, its preferences, updates and connection."
       />
 
-      <View style={styles.profileHero}>
-        <Pressable onPress={handleAvatarPress} style={styles.avatar} accessibilityLabel="AFCON360 avatar">
-          <Text style={styles.avatarText}>{initials}</Text>
-        </Pressable>
-        <View style={styles.profileInfo}>
-          <Text style={styles.profileEyebrow}>YOUR PAMOJA IDENTITY</Text>
-          <Text style={styles.profileName} numberOfLines={2}>{displayName}</Text>
-          <Text style={styles.profileUsername}>@{user?.username ?? "member"}</Text>
-          <Text style={styles.profileEmail} numberOfLines={1}>{user?.email || "No email address on file"}</Text>
-          <View style={styles.statusRow}>
-            <View style={styles.statusPill}>
-              <View style={styles.statusDot} />
-              <Text style={styles.statusText}>SIGNED IN</Text>
-            </View>
-            <View style={[styles.statusPill, user?.email_verified ? styles.verifiedPill : styles.pendingPill]}>
-              <Text style={[styles.statusText, user?.email_verified ? styles.verifiedText : styles.pendingText]}>
-                {user?.email_verified ? "EMAIL VERIFIED" : "EMAIL NOT VERIFIED"}
-              </Text>
-            </View>
-            <View style={[styles.statusPill, user?.mfa_enabled ? styles.verifiedPill : styles.pendingPill]}>
-              <Text style={[styles.statusText, user?.mfa_enabled ? styles.verifiedText : styles.pendingText]}>
-                {user?.mfa_enabled ? "2-STEP ENABLED" : "2-STEP NOT ENABLED"}
-              </Text>
-            </View>
-          </View>
-        </View>
-      </View>
-
-      <AccountMenuSection
-        title="Profile"
-        description="Your public identity and the information other people can see"
+      <MoreSection
+        title="App preferences"
+        description="These choices are stored securely on this device."
       >
-        <WebsiteMenuRow
-          title="Public profile"
-          description="See how your profile appears to other people"
-          symbol="◎"
-          onPress={() => void openWebsite("/profile/me")}
-        />
-        <WebsiteMenuRow
-          title="Edit profile"
-          description="Update your display name, photo, bio and personal details"
-          symbol="✎"
-          onPress={() => void openWebsite("/profile/edit")}
-          last
-        />
-      </AccountMenuSection>
-
-      <AccountMenuSection
-        title="Account overview & security"
-        description="Your account details, password, recovery methods and sign-in protection"
-      >
-        <WebsiteMenuRow
-          title="Account overview"
-          description="Review login credentials, verification, roles, account limits and active sessions"
-          symbol="▤"
-          onPress={() => void openWebsite("/account")}
-        />
-        <WebsiteMenuRow
-          title="Account settings"
-          description="Manage email, phone, account details, security questions and recovery codes"
-          symbol="⚙"
-          onPress={() => void openWebsite("/account/settings")}
-        />
-        <WebsiteMenuRow
-          title="Change password"
-          description="Use your current password to set a new sign-in password"
-          symbol="🔑"
-          onPress={() => void openWebsite("/account/settings#password")}
-        />
-        <WebsiteMenuRow
-          title="Security centre"
-          description="Manage two-step verification, signed-in devices and recent security activity"
-          symbol="⌑"
-          onPress={() => void openWebsite("/account/security")}
-          last
-        />
-      </AccountMenuSection>
-
-      <AccountMenuSection
-        title="Identity & verification"
-        description="Review your account checks and manage identity documents"
-      >
-        <WebsiteMenuRow
-          title="Verification centre"
-          description="Review account checks and manage your submitted identity documents"
-          symbol="✓"
-          onPress={() => router.push("/(service)/verification" as never)}
-          external={false}
-          last
-        />
-      </AccountMenuSection>
-
-      <AccountMenuSection
-        title="Personalise your experience"
-        description="Appearance and fan interests are separate settings"
-      >
-        <WebsiteMenuRow
-          title="Preferences & accessibility"
-          description="Choose your theme, text size, font, contrast, colour-vision and motion settings"
-          symbol="◐"
-          onPress={() => void openWebsite("/preferences")}
-        />
-        <WebsiteMenuRow
-          title="Interests & Fan Profile"
-          description="Activate or manage your Fan Profile, favourite sports and teams, match reminders and tournament updates"
-          symbol="☆"
-          onPress={() => void openWebsite("/settings/interests")}
-          last
-        />
-      </AccountMenuSection>
-
-      {user?.contexts && user.contexts.length > 0 ? (
-        <AccountMenuSection
-          title="Your workspaces"
-          description="Personal and organisation access associated with your AFCON360 identity"
-        >
-          {user.contexts.map((context, index) => (
-            <View
-              key={(context.public_id || context.type) + ":" + context.label}
-              style={[styles.contextRow, index < user.contexts!.length - 1 && styles.contextRowDivider]}
-            >
-              <View style={styles.contextIcon}>
-                <Text style={styles.contextIconText}>{context.type === "individual" ? "◎" : "▦"}</Text>
-              </View>
-              <View style={styles.contextCopy}>
-                <Text style={styles.contextName}>{context.label}</Text>
-                <Text style={styles.contextMeta}>
-                  {context.type === "individual" ? "Personal account" : (context.role || context.type.replace(/_/g, " "))}
-                </Text>
-              </View>
-            </View>
-          ))}
-          <WebsiteMenuRow
-            title="Switch account or workspace"
-            description="Open the Pamoja dashboard to change your active personal or organisation workspace"
-            symbol="⇄"
-            onPress={() => void openWebsite("/dashboard")}
-            last
+        <View style={styles.preferenceContent}>
+          <PreferenceChoices
+            label="Language preference"
+            value={preferences.language}
+            options={LANGUAGE_OPTIONS}
+            disabled={loadingPreferences || savingPreferences}
+            onSelect={(language) => void savePreferences({ ...preferences, language })}
           />
-        </AccountMenuSection>
-      ) : null}
+          <View style={styles.innerDivider} />
+          <PreferenceChoices
+            label="Region preference"
+            value={preferences.region}
+            options={REGION_OPTIONS}
+            disabled={loadingPreferences || savingPreferences}
+            onSelect={(region) => void savePreferences({ ...preferences, region })}
+          />
+          <Text style={styles.preferenceNote}>
+            These are saved preferences only. Full translated app content and Arabic right-to-left layout are not yet implemented. Region does not change wallet or payment currency, exchange rates, or financial calculations.
+          </Text>
+          <Text accessibilityLiveRegion="polite" style={styles.preferenceStatus}>
+            {preferenceMessage ?? (loadingPreferences ? "Loading saved preferences…" : "Preferences are stored on this device only.")}
+          </Text>
+        </View>
+      </MoreSection>
 
-      <AccountMenuSection
-        title="Partner with Pamoja"
-        description="Access opportunities to provide services and grow with the platform"
+      <MoreSection
+        title="App and connection"
+        description="Version, update and development connection controls for this installation."
       >
-        <WebsiteMenuRow
-          title="Become a partner"
-          description="Explore partner onboarding and available service-provider opportunities"
-          symbol="＋"
-          onPress={() => void openWebsite("/onboarding/choose")}
-          last
-        />
-      </AccountMenuSection>
-
-      <AccountMenuSection
-        title="Dashboard"
-        description="Open your AFCON360 activity and available workspaces"
-      >
-        <WebsiteMenuRow
-          title="Open full dashboard"
-          description="Open Home, Events, Wallet, Rides, Stays, Tourism and your account pages in the left-navigation workspace"
-          symbol="▦"
-          onPress={() => router.push("/(workspace)" as never)}
-          external={false}
-          last
-        />
-      </AccountMenuSection>
-
-      <AccountMenuSection
-        title="App settings"
-        description="Settings for this installed AFCON360 app"
-      >
-        <WebsiteMenuRow
-          title="Version & updates"
-          description="View the installed version, check for updates and manage preview connections"
+        <MoreMenuRow
+          title="Version and updates"
+          description="View the installed app version and check for compatible updates."
           symbol="⬆"
           onPress={() => router.push("/(service)/settings" as never)}
-          external={false}
           last={!SERVER_SELECTION_ENABLED}
         />
         {SERVER_SELECTION_ENABLED ? (
-          <WebsiteMenuRow
+          <MoreMenuRow
             title="Connection settings"
-            description="Choose the preview server used by this app"
+            description="Choose the preview server used by this app."
             symbol="⇄"
             onPress={() => router.push("/server-settings" as never)}
-            external={false}
             last
           />
         ) : null}
-      </AccountMenuSection>
+      </MoreSection>
 
-      {__DEV__ && (
-        <AccountMenuSection
-          title="Developer"
-          description="Internal development tools"
+      {__DEV__ ? (
+        <MoreSection
+          title="Developer tools"
+          description="Development-only connection utilities."
         >
-          <WebsiteMenuRow
+          <MoreMenuRow
             title="Metro connection"
-            description="Connect to Metro bundler for Fast Refresh, auto-wake, and manual IP entry"
+            description="Connect this development app to its Metro bundler."
             symbol="⚡"
             onPress={() => router.push("/connection" as never)}
-            external={false}
+            last
           />
-          {SERVER_SELECTION_ENABLED ? (
-            <WebsiteMenuRow
-              title="Connection settings"
-              description="Choose the preview server used by this app"
-              symbol="⇄"
-              onPress={() => router.push("/server-settings" as never)}
-              external={false}
-              last
-            />
-          ) : null}
-        </AccountMenuSection>
-      )}
+        </MoreSection>
+      ) : null}
 
-      <AccountMenuSection
-        title="Privacy"
-        description="How AFCON360 handles your information"
+      <MoreSection
+        title="Pamoja information"
+        description="Official app information and privacy."
       >
-        <WebsiteMenuRow
+        <MoreMenuRow
           title="Privacy notice"
-          description="Read the AFCON360 privacy notice"
+          description="Read how Pamoja handles information. This notice is not represented as legal approval."
           symbol="◇"
-          onPress={() => void WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy")}
+          onPress={() => void openPrivacyNotice()}
+          external
+        />
+        <MoreMenuRow
+          title="Official downloads"
+          description="Open the verified Pamoja app downloads page."
+          symbol="↓"
+          onPress={() => void openOfficialDownloads()}
+          external
+        />
+        <MoreMenuRow
+          title="Share Pamoja"
+          description="Share the official Pamoja app information and downloads link."
+          symbol="↗"
+          onPress={() => void sharePamoja()}
           last
         />
-      </AccountMenuSection>
+      </MoreSection>
 
-      <View style={styles.accountActions}>
-        <Text style={styles.sectionTitle}>Account actions</Text>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push("/(service)/delete-account" as never)}
-          style={styles.deleteAction}
-        >
-          <Text style={styles.deleteActionTitle}>Delete AFCON360 account</Text>
-          <Text style={styles.deleteActionDescription}>Permanently request account deletion from this device</Text>
-          <Text style={styles.deleteActionArrow}>›</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => Alert.alert(
-            "Sign out",
-            "Sign out of AFCON360 on this device?",
-            [
-              { text: "Cancel", style: "cancel" },
-              { text: "Sign out", style: "destructive", onPress: () => { void signOut(); } }
-            ]
-          )}
-          style={styles.signOutAction}
-        >
-          <Text style={styles.signOutText}>Sign out</Text>
-        </Pressable>
-      </View>
-
-      <Text style={styles.footerText}>AFCON360 · Your account, your experience.</Text>
+      <Text style={styles.footer}>Pamoja · Application and device settings</Text>
     </AppScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  profileHero: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    padding: 17,
-    borderRadius: 20,
-    backgroundColor: "#D6EBDD",
-    borderWidth: 1,
-    borderColor: "#E6EAE4",
-    overflow: "hidden"
-  },
-  avatar: {
-    width: 62,
-    height: 62,
-    borderRadius: 21,
-    borderWidth: 2,
-    borderColor: "#FFCC00",
-    backgroundColor: "#0E5B36",
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  avatarText: { color: "#FFCC00", fontSize: 22, fontWeight: "900" },
-  profileInfo: { flex: 1, minWidth: 0, gap: 3 },
-  profileEyebrow: { color: "#1F5C3D", fontSize: 9, fontWeight: "900", letterSpacing: 1.4 },
-  profileName: { color: "#093E24", fontSize: 19, lineHeight: 23, fontWeight: "900" },
-  profileUsername: { color: "#0E5B36", fontSize: 11, fontWeight: "800" },
-  profileEmail: { color: "#53665A", fontSize: 11, marginTop: 2 },
-  statusRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 7 },
-  statusPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    alignSelf: "flex-start",
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 99,
-    backgroundColor: "rgba(14,91,54,0.10)"
-  },
-  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#75D39A" },
-  statusText: { color: "#0E5B36", fontSize: 8, fontWeight: "900", letterSpacing: 0.5 },
-  verifiedPill: { backgroundColor: "#E8F4EC" },
-  pendingPill: { backgroundColor: "#FFF4D5" },
-  verifiedText: { color: "#0E5B36" },
-  pendingText: { color: "#80611A" },
-  contextRow: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 11, paddingHorizontal: 12, paddingVertical: 9 },
-  contextRowDivider: { borderBottomWidth: 1, borderBottomColor: palette.border },
-  contextIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#E7F1E9" },
-  contextIconText: { color: "#175D37", fontSize: 19, fontWeight: "900" },
-  contextCopy: { flex: 1, minWidth: 0, gap: 2 },
-  contextName: { color: palette.ink, fontSize: 12, fontWeight: "900" },
-  contextMeta: { color: palette.muted, fontSize: 10, textTransform: "capitalize" },
   section: { gap: 9 },
   sectionHeading: { gap: 3 },
-  sectionTitle: { color: palette.ink, fontSize: 14, fontWeight: "900", letterSpacing: 0.3 },
-  sectionDescription: { color: palette.muted, fontSize: 11, lineHeight: 16 },
-  menuCard: {
+  sectionTitle: { color: "#122419", fontSize: 14, fontWeight: "900", letterSpacing: 0.25 },
+  sectionDescription: { color: "#6C766E", fontSize: 11, lineHeight: 16 },
+  card: {
     overflow: "hidden",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface
+    borderColor: "#E6EAE4",
+    backgroundColor: "#FFFFFF",
   },
   menuRow: {
-    minHeight: 77,
+    minHeight: 72,
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
     paddingHorizontal: 12,
-    paddingVertical: 11
+    paddingVertical: 11,
   },
-  menuRowDivider: { borderBottomWidth: 1, borderBottomColor: palette.border },
-  menuRowPressed: { backgroundColor: "#F1F6F2" },
+  rowDivider: { borderBottomWidth: 1, borderBottomColor: "#E6EAE4" },
+  rowPressed: { backgroundColor: "#F1F6F2" },
   menuIcon: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#E7F1E9"
+    backgroundColor: "#E7F1E9",
   },
   menuIconText: { color: "#175D37", fontSize: 20, fontWeight: "800" },
   menuCopy: { flex: 1, minWidth: 0, gap: 2 },
-  menuTitle: { color: palette.ink, fontSize: 12, fontWeight: "900" },
-  menuDescription: { color: palette.muted, fontSize: 10, lineHeight: 15 },
-  menuHint: { color: "#477655", fontSize: 8, fontWeight: "900", letterSpacing: 0.5, marginTop: 2 },
-  menuArrow: { color: "#477655", fontSize: 19, fontWeight: "700", paddingHorizontal: 3 },
-  deleteAction: {
-    minHeight: 68,
-    padding: 13,
-    borderRadius: 14,
+  menuTitle: { color: "#122419", fontSize: 12, fontWeight: "900" },
+  menuDescription: { color: "#6C766E", fontSize: 10, lineHeight: 15 },
+  externalHint: { color: "#477655", fontSize: 8, fontWeight: "900", letterSpacing: 0.5, marginTop: 2 },
+  arrow: { color: "#477655", fontSize: 19, fontWeight: "700", paddingHorizontal: 3 },
+  preferenceContent: { padding: 14, gap: 12 },
+  preferenceGroup: { gap: 8 },
+  preferenceLabel: { color: "#122419", fontSize: 12, fontWeight: "900" },
+  choiceWrap: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  choice: {
+    minHeight: 36,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: "#F0D6D4",
-    backgroundColor: "#FFF8F7",
-    justifyContent: "center"
+    borderColor: "#DCE5DD",
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
   },
-  deleteActionTitle: { color: "#9A342D", fontSize: 12, fontWeight: "900" },
-  deleteActionDescription: { color: "#9B6A65", fontSize: 10, marginTop: 3, paddingRight: 20 },
-  deleteActionArrow: { position: "absolute", right: 14, top: 17, color: "#9A342D", fontSize: 20 },
-  signOutAction: {
-    minHeight: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  accountActions: { gap: 9, paddingTop: 2 },
-  footerText: { color: palette.muted, textAlign: "center", fontSize: 10, paddingBottom: 4 },
-  signOutText: { color: palette.ink, fontSize: 12, fontWeight: "900" },
+  choiceSelected: { borderColor: "#0E5B36", backgroundColor: "#E8F4EC" },
+  choiceDisabled: { opacity: 0.55 },
+  choiceText: { color: "#425247", fontSize: 10, fontWeight: "700" },
+  choiceTextSelected: { color: "#0E5B36", fontWeight: "900" },
+  innerDivider: { height: 1, backgroundColor: "#E6EAE4" },
+  preferenceNote: { color: "#6C766E", fontSize: 10, lineHeight: 15 },
+  preferenceStatus: { color: "#477655", fontSize: 10, lineHeight: 15 },
+  footer: { color: "#6C766E", textAlign: "center", fontSize: 10, paddingVertical: 6 },
 });
