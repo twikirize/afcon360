@@ -65,7 +65,7 @@ Use `INSERT ... ON CONFLICT (key) DO UPDATE` for idempotency.
 ## Verification Commands
 ```powershell
 # 1. Confirm table exists
-$env:PYTHONPATH = "C:\Users\OBED\Desktop\afcon360_app"; C:\Users\OBED\Desktop\afcon360_app\.venv\Scripts\python.exe -c "from app import create_app; app = create_app(); from app.extensions import db; from sqlalchemy import text; print(db.session.execute(text(\"SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'system_configs'\")).fetchall())"
+$env:PYTHONPATH = "$env:USERPROFILE\Desktop\afcon360_app"; $env:USERPROFILE\Desktop\afcon360_app\.venv\Scripts\python.exe -c "from app import create_app; app = create_app(); from app.extensions import db; from sqlalchemy import text; print(db.session.execute(text(\"SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'system_configs'\")).fetchall())"
 
 # 2. Test route
 # Visit: http://127.0.0.1:5000/accommodation/admin/settings
