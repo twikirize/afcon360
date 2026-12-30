@@ -1372,6 +1372,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
             MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
                 invoice_id=invoice.id,
                 owner_user_id=int(test_user_id),
+                handover_id=declared["handover_id"],
             )
 
         with pytest.raises(
@@ -1381,6 +1382,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
             MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
                 invoice_id=invoice.id,
                 owner_user_id=int(test_user_id),
+                handover_id=declared["handover_id"],
                 reason="Not the owner",
             )
 
@@ -1391,12 +1393,14 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
             MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
                 invoice_id=invoice.id,
                 owner_user_id=owner.id,
+                handover_id=declared["handover_id"],
                 reason=" ",
             )
 
         rejected = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
             owner_user_id=owner.id,
+            handover_id=declared["handover_id"],
             reason="The declared cash was not physically received.",
         )
         assert rejected["status"] == "cash_due_from_driver"
@@ -1424,6 +1428,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         replay_rejection = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
             owner_user_id=owner.id,
+            handover_id=declared["handover_id"],
             reason="The declared cash was not physically received.",
         )
         assert replay_rejection["already_processed"] is True
@@ -1440,6 +1445,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         confirmed = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
             owner_user_id=owner.id,
+            handover_id=redeclared["handover_id"],
         )
         assert confirmed["status"] == "cash_collected"
         assert confirmed["wallet_transaction_id"] is None
@@ -1456,6 +1462,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         replay_confirmation = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
             owner_user_id=owner.id,
+            handover_id=redeclared["handover_id"],
         )
         assert replay_confirmation["already_processed"] is True
         assert replay_confirmation["handover_id"] == declared["handover_id"]
