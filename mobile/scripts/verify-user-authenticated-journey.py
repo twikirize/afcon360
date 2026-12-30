@@ -962,7 +962,7 @@ def tap_text(
                         "Dashboard tab label is absent; refusing positional fallback because it could tap the legacy Activity tab from a stale embedded bundle"
                     ]
                 else:
-                    tab_order = ["Home", "Dashboard", "Explore", "Wallet", "Account"]
+                    tab_order = ["Home", "Dashboard", "Explore", "Wallet", "More"]
                     if value in tab_order:
                         tab_index = tab_order.index(value)
                         # Each tab is 1/5 of screen width; tap center of tab.
@@ -1914,6 +1914,37 @@ def run_workspace_fixture_command(command: str) -> None:
         )
 
 
+def open_dashboard_account(*, label: str) -> str:
+    """Open the user Account screen through the Dashboard workspace, never the More tab."""
+    current = visible_text()
+    if "Your account." not in current:
+        if "Open your account" in current:
+            tap_text("Open your account")
+        elif "Open Account" in current:
+            tap_text("Open Account")
+        else:
+            # Workspace/app tabs can return to regular app Home. The Home
+            # header then exposes the authenticated Account entry point.
+            tap_text("Home", last=True, allow_tab_bar=True)
+            wait_for_text(
+                "THE WORLD, OPEN TO YOU",
+                "Make every",
+                timeout=35,
+                label="regular app Home before opening Dashboard Account",
+            )
+            if "Open Account" not in visible_text():
+                raise AssertionError(
+                    "The signed-in Home header did not expose its Dashboard Account action."
+                )
+            tap_text("Open Account")
+
+    return wait_for_text_scrolling_to_top(
+        "Your account.",
+        timeout=30,
+        label=label,
+    )
+
+
 def main() -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     PROGRESS.write_text(json.dumps({"completed_stages": []}, indent=2) + "\n", encoding="utf-8")
@@ -1938,8 +1969,7 @@ def main() -> None:
     )
     require_current_dashboard_tab(initial_home_text)
 
-    # A signed-out user can browse the public Wallet page. Authentication is
-    # deliberately requested from the Account tab, not forced at app launch.
+    # A signed-out user can browse public Home, Wallet and the app-only More area.
     tap_text("Wallet", last=True, allow_tab_bar=True)
     wait_for_text(
         "Power Your Payments with Our Wallet",
@@ -1954,9 +1984,34 @@ def main() -> None:
     save_screen("01-wallet-guest")
     mark_stage("signed_out_wallet_guest")
 
-    tap_text("Account", last=True, allow_tab_bar=True)
-    wait_for_text("Sign in securely", "Username or email", label="Account-tab sign-in form")
-    save_screen("01-account-sign-in")
+    tap_text("More", last=True, allow_tab_bar=True)
+    more_text = wait_for_text(
+        "Language preference",
+        "Region preference",
+        timeout=35,
+        label="signed-out More app settings",
+    )
+    if "Sign in securely" in more_text or "Your account." in more_text:
+        raise AssertionError(
+            "More must remain an app/system management screen, not a sign-in or user Account surface."
+        )
+    save_screen("01-more-signed-out")
+    mark_stage("signed_out_more_app_settings")
+
+    tap_text("Home", last=True, allow_tab_bar=True)
+    wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        timeout=35,
+        label="public Home before sign-in",
+    )
+    tap_text("Sign in")
+    wait_for_text(
+        "Sign in securely",
+        "Username or email",
+        label="standalone sign-in route",
+    )
+    save_screen("01-login")
     mark_stage("login_screen")
 
     tap_edit_field("Username or email")
@@ -1975,20 +2030,30 @@ def main() -> None:
     time.sleep(0.5)
     tap_text("Sign in securely", require_enabled=True)
 
-    # SignInForm is intentionally in-place: auth state changes the Account tab
-    # from the guest form to the signed-in profile. It does not redirect Home.
+    # The standalone /login route redirects back to public Home after auth.
+    signed_in_home = wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        "journey matter.",
+        timeout=45,
+        label="authenticated Home after standalone sign-in",
+    )
+    save_screen("02-home-after-sign-in")
+
+    # The Home header is the user Account entry point; More stays app-only.
+    tap_text("Open Account")
     account_text = wait_for_text(
         "Your account.",
         USERNAME,
         EMAIL,
         timeout=45,
-        label="authenticated Account after in-place sign-in",
+        label="authenticated Dashboard Account after Home header sign-in",
     )
     if USERNAME not in account_text or EMAIL not in account_text:
         raise AssertionError(
-            "The in-place sign-in did not reveal the authenticated synthetic user's identity."
+            "The Dashboard Account route did not reveal the authenticated synthetic user's identity."
         )
-    save_screen("02-account-authenticated")
+    save_screen("02-dashboard-account-authenticated")
     mark_stage("authenticated_account")
 
     workspace_visual_audit = (
@@ -2132,8 +2197,7 @@ def main() -> None:
         # invoice or payment transaction, and is removed before backend asserts.
         run_workspace_fixture_command("seed-workspace-next-ride")
         try:
-            tap_text("Account", last=True, allow_tab_bar=True)
-            wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
+            open_dashboard_account(label="Dashboard Account before next-ride workspace re-entry")
             tap_text("Dashboard", last=True, allow_tab_bar=True)
             wait_for_text(
                 "Your next ride",
@@ -2219,11 +2283,8 @@ def main() -> None:
                 resized_screen = visible_text()
                 if "Your next ride" not in resized_screen:
                     if "Your account." not in resized_screen:
-                        tap_text("Account", last=True, allow_tab_bar=True)
-                        wait_for_text(
-                            "Your account.",
-                            timeout=35,
-                            label="authenticated Account after wide-screen Activity recreation",
+                        open_dashboard_account(
+                            label="Dashboard Account after wide-screen Activity recreation"
                         )
                     tap_text("Dashboard", last=True, allow_tab_bar=True)
 
@@ -2304,16 +2365,22 @@ def main() -> None:
     save_screen("04-wallet")
     mark_stage("wallet_screen")
 
-    tap_text("Account", last=True, allow_tab_bar=True)
-    account_text = wait_for_text("Your account.", timeout=25, label="authenticated account")
+    account_text = open_dashboard_account(label="authenticated Dashboard Account")
     if USERNAME not in account_text and os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test") not in account_text:
         raise AssertionError("The authenticated account screen did not display the synthetic user's identity.")
     save_screen("05-account")
     mark_stage("account_screen")
 
-    # Verify an intentional uninstall has an AFCON360 confirmation first.
-    # Cancel the app's prompt; never remove the test APK from the emulator.
-    tap_text_scrolling("Version & updates")
+    # Verify More owns app/device settings while the user Account remains in Dashboard.
+    # Cancel the uninstall prompt; never remove the test APK from the emulator.
+    tap_text("More", last=True, allow_tab_bar=True)
+    wait_for_text(
+        "More.",
+        "Language preference",
+        timeout=25,
+        label="More app/system management",
+    )
+    tap_text_scrolling("Version and updates")
     wait_for_text("App settings.", "Method 1", timeout=25, label="app installation settings")
     tap_text_scrolling("Uninstall AFCON360 from this device")
     wait_for_text("Uninstall AFCON360?", timeout=12, label="AFCON360 uninstall confirmation")
@@ -2331,20 +2398,17 @@ def main() -> None:
     print("PASS: AFCON360 remains installed after cancelling uninstall", flush=True)
     mark_stage("uninstall_confirmation_cancelled")
     run_adb("shell", "input", "keyevent", "4")
-    restored_account_text = wait_for_text_scrolling_to_top(
-        "Your account.",
+    restored_more_text = wait_for_text_scrolling_to_top(
+        "More.",
         timeout=20,
-        label="return to Account after uninstall test",
+        label="return to More after uninstall test",
     )
-    if USERNAME not in restored_account_text and os.environ.get(
-        "AFCON360_E2E_EMAIL", "native-e2e@afcon360.test"
-    ) not in restored_account_text:
+    if "Language preference" not in restored_more_text:
         raise AssertionError(
-            "The Account screen did not restore the authenticated synthetic user's identity "
-            "after cancelling uninstall."
+            "More did not restore its app-preference content after cancelling uninstall."
         )
-    save_screen("05b-account-restored-after-uninstall-cancel")
-    mark_stage("account_restored_after_uninstall_cancel")
+    save_screen("05b-more-restored-after-uninstall-cancel")
+    mark_stage("more_restored_after_uninstall_cancel")
 
     tap_text("Explore Pamoja", last=True, allow_tab_bar=True)
     wait_for_text("Make more of the journey.", "Rides", label="Explore services")
@@ -2586,13 +2650,8 @@ def main() -> None:
     )
     save_screen("10a-restored-home-wallet-card")
 
-    tap_text("Account", last=True, allow_tab_bar=True)
-    restored_identity = wait_for_text_scrolling_to_top(
-        "Your account.",
-        USERNAME,
-        EMAIL,
-        timeout=25,
-        label="restored synthetic account identity after process death",
+    restored_identity = open_dashboard_account(
+        label="restored synthetic Dashboard Account identity after process death"
     )
     if USERNAME not in restored_identity or EMAIL not in restored_identity:
         raise AssertionError("The restored Account screen did not show the synthetic user's identity.")
@@ -2606,20 +2665,37 @@ def main() -> None:
     # The Android confirmation action is rendered in uppercase; target that
     # actual dialog button, not its title or the underlying Account action.
     tap_text("SIGN OUT")
-    # Sign-out keeps the user on Account. The authenticated profile is replaced
-    # by the same in-place SignInForm; it must not redirect to the old /login route.
+    # Account is protected inside the Dashboard workspace. Local logout
+    # clears the session and the route guard returns to the standalone /login page.
     wait_for_text(
         "Sign in securely",
         "Username or email",
         "Password",
         timeout=35,
-        label="signed-out Account-tab form after in-place logout",
+        label="signed-out sign-in route after Dashboard Account logout",
     )
-    save_screen("11-account-signed-out")
+    save_screen("11-login-after-dashboard-account-signout")
     mark_stage("logout_completed")
 
-    # Public tabs remain usable after sign-out; Home and Wallet do not require
-    # an authentication redirect just to browse the app.
+    # The signed-out user can still return to public Home and app-only More.
+    # Android Back returns to the Home route that opened Dashboard Account.
+    run_adb("shell", "input", "keyevent", "4")
+    wait_for_text_scrolling_to_top(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        timeout=25,
+        label="public Home remains accessible after sign-out",
+    )
+    tap_text("More", last=True, allow_tab_bar=True)
+    signed_out_more = wait_for_text(
+        "Language preference",
+        "Region preference",
+        timeout=25,
+        label="signed-out More app settings after logout",
+    )
+    if "Your account." in signed_out_more or "Sign in securely" in signed_out_more:
+        raise AssertionError("More exposed user-account or sign-in UI after logout.")
+    save_screen("12-signed-out-more")
     tap_text("Home", last=True, allow_tab_bar=True)
     wait_for_text_scrolling_to_top(
         "THE WORLD, OPEN TO YOU",
@@ -2627,13 +2703,14 @@ def main() -> None:
         timeout=25,
         label="public Home remains accessible after sign-out",
     )
-    save_screen("12-signed-out-home")
+    save_screen("13-signed-out-home")
     mark_stage("signed_out_home_accessible")
 
     print(
-        "USER_ANDROID_E2E_UI_PASS: signed-out Home and Wallet guest, Account-tab sign-in, "
-        "authenticated Home/Dashboard-Rides/Wallet/Account, Explore, Ride, Stays, Events, "
-        "process-death session restore, in-place logout and public Home after sign-out.",
+        "USER_ANDROID_E2E_UI_PASS: signed-out Home and Wallet guest, More app settings, "
+        "Home-header sign-in, Dashboard Account, authenticated Home/Dashboard-Rides/Wallet, "
+        "Explore, Ride, Stays, Events, process-death session restore, protected-workspace "
+        "logout and public Home/More after sign-out.",
         flush=True,
     )
 
