@@ -1522,6 +1522,133 @@ def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_o
         ] == str(calls[1]["transaction_id"])
 
 
+def test_funded_owner_share_retries_owner_wallet_credit_without_second_driver_debit(
+    app, test_user, monkeypatch
+):
+    import uuid
+    from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+    from app.wallet.services.wallet_service import WalletService
+
+    seeded = _seed_settlement_invoice(
+        app, test_user, method="cash", status="cash_received"
+    )
+    wallets = _seed_cash_owner_wallet_accounts(app, seeded)
+    owner_release_available = False
+    calls = []
+
+    def fake_transfer(self, **kwargs):
+        metadata = dict(kwargs.get("metadata") or {})
+        purpose = metadata.get("settlement_purpose")
+        request_id = kwargs["client_request_id"]
+        existing = TransactionModel.query.filter_by(
+            client_request_id=request_id
+        ).first()
+        if existing is not None:
+            return {"status": "success", "transaction_id": str(existing.id)}
+        calls.append({
+            "purpose": purpose,
+            "request_id": request_id,
+            "from_account_id": str(kwargs["from_account_id"]),
+            "to_account_id": str(kwargs["to_account_id"]),
+        })
+        if (
+            purpose == "marketplace_cash_owner_share_release"
+            and not owner_release_available
+        ):
+            raise RuntimeError("Vehicle owner Wallet is temporarily unavailable.")
+
+        source = db.session.get(
+            AccountModel,
+            uuid.UUID(str(kwargs["from_account_id"])),
+        )
+        target = db.session.get(
+            AccountModel,
+            uuid.UUID(str(kwargs["to_account_id"])),
+        )
+        transaction = TransactionModel(
+            client_request_id=request_id,
+            tx_type="transfer",
+            status="completed",
+            amount=Decimal(str(kwargs["amount"])),
+            currency=str(kwargs["currency"]).upper(),
+            user_id=int(source.user_id),
+            recipient_user_id=int(target.user_id),
+            tx_metadata=metadata,
+        )
+        db.session.add(transaction)
+        db.session.commit()
+        return {"status": "success", "transaction_id": str(transaction.id)}
+
+    monkeypatch.setattr(WalletService, "transfer", fake_transfer)
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: db.session.get(
+            AccountModel,
+            wallets["escrow_id"],
+        )),
+    )
+
+    with app.app_context():
+        _seed_cash_owner_share_settlement(
+            app, seeded, wallets["owner_user_id"], auto_debit=False
+        )
+        first = MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+            invoice_id=seeded["invoice_id"],
+            driver_user_id=seeded["driver_user_id"],
+            pin="4826",
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        line = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id,
+            line_type="vehicle_owner_earnings",
+        ).one()
+        assert first["status"] == "pending"
+        assert line.status == "pending"
+        assert line.metadata_json.get("cash_owner_share_funding_transaction_id")
+        assert not line.wallet_transaction_id
+
+        # The driver retries from the dashboard after the owner Wallet becomes
+        # available. The existing driver funding transaction is reused.
+        owner_release_available = True
+        second = MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+            invoice_id=seeded["invoice_id"],
+            driver_user_id=seeded["driver_user_id"],
+            pin="4826",
+        )
+        db.session.refresh(line)
+        assert second["already_processed"] is True
+        assert second["status"] == "paid"
+        assert line.status == "paid"
+        assert line.wallet_transaction_id is not None
+        funding_calls = [
+            call for call in calls
+            if call["purpose"] == "marketplace_cash_owner_share_funding"
+        ]
+        owner_release_calls = [
+            call for call in calls
+            if call["purpose"] == "marketplace_cash_owner_share_release"
+        ]
+        assert len(funding_calls) == 1
+        assert len(owner_release_calls) == 2
+        assert funding_calls[0]["from_account_id"] == str(wallets["driver_wallet_id"])
+        assert funding_calls[0]["to_account_id"] == str(wallets["escrow_id"])
+        assert owner_release_calls[-1]["from_account_id"] == str(wallets["escrow_id"])
+        assert owner_release_calls[-1]["to_account_id"] == str(wallets["owner_wallet_id"])
+
+
 def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
     app, test_user, monkeypatch
 ):
