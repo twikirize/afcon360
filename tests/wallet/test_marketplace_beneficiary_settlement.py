@@ -44,6 +44,67 @@ def test_transport_distribution_rejects_invalid_vehicle_shares(share):
         calculate_transport_distribution("100", "15", share)
 
 
+def test_manual_marketplace_release_requires_wallet_finance_permission(
+    app, test_user
+):
+    import uuid
+    from app.auth.seed_roles import seed_all
+    from app.extensions import db
+    from app.identity.models.roles_permission import Role
+    from app.identity.models.user import User, UserRole
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementError,
+        MarketplaceSettlementService,
+    )
+
+    with app.app_context():
+        seed_all(verbose=False)
+        transport_admin = db.session.merge(test_user)
+        transport_role = Role.query.filter_by(
+            name="transport_admin", scope="global"
+        ).one()
+        db.session.add(
+            UserRole(user_id=transport_admin.id, role_id=transport_role.id)
+        )
+        db.session.commit()
+
+        with pytest.raises(
+            MarketplaceSettlementError,
+            match="Wallet Finance authorization is required",
+        ):
+            MarketplaceSettlementService.release_manual_settlement(
+                line_id=uuid.uuid4(),
+                actor_user_id=transport_admin.id,
+            )
+
+        finance_role = Role.query.filter_by(
+            name="wallet_finance", scope="global"
+        ).one()
+        suffix = uuid.uuid4().hex[:10]
+        finance_user = User(
+            username=f"wallet_finance_{suffix}",
+            email=f"wallet_finance_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        finance_user.set_password("TestPass123!")
+        db.session.add(finance_user)
+        db.session.flush()
+        db.session.add(UserRole(user_id=finance_user.id, role_id=finance_role.id))
+        db.session.commit()
+
+        # Finance authority passes the actor gate before the missing resource
+        # is rejected, proving the service enforces the dedicated permission.
+        with pytest.raises(
+            MarketplaceSettlementError,
+            match="Settlement line not found",
+        ):
+            MarketplaceSettlementService.release_manual_settlement(
+                line_id=uuid.uuid4(),
+                actor_user_id=finance_user.id,
+            )
+
+
 def test_payout_schedule_is_snapshotted_and_bounded():
     from datetime import datetime, timezone, timedelta
 
