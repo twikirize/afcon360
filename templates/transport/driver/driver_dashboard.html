@@ -1285,11 +1285,15 @@
               <strong>{{ item.service_reference }}</strong>
               <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
             </div>
-            <form method="POST" action="{{ url_for('transport.driver_pay_cash_commission', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
-              <button type="submit" class="btn btn-primary btn-sm">Pay commission</button>
-            </form>
+            {% if item.recovery_reserved %}
+              <span class="badge badge-info">Reserved for recovery from upcoming digital earnings</span>
+            {% else %}
+              <form method="POST" action="{{ url_for('transport.driver_pay_cash_commission', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
+                <button type="submit" class="btn btn-primary btn-sm">Pay commission</button>
+              </form>
+            {% endif %}
           </div>
           {% endfor %}
         {% endif %}
@@ -1304,6 +1308,8 @@
             </div>
             {% if item.status == 'cash_handover_pending' %}
               <span class="badge badge-warning">Awaiting owner confirmation</span>
+            {% elif item.recovery_reserved %}
+              <span class="badge badge-info">Reserved for recovery from upcoming digital earnings</span>
             {% else %}
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <form method="POST" action="{{ url_for('transport.driver_pay_cash_vehicle_owner_share', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -1325,7 +1331,7 @@
           <div class="ws-empty">No outstanding cash-ride commission or vehicle-owner obligations.</div>
         {% endif %}
         <div style="font-size:0.74rem;color:var(--text-muted);margin-top:8px;">
-          Cash already received by you is not deposited into platform escrow or credited to your Wallet a second time. These payment controls settle only the recorded commission or vehicle-owner obligation.
+          Cash already received by you is not deposited into platform escrow or credited to your Wallet a second time. These controls settle only recorded obligations. Items marked as reserved will be recovered from your share of the indicated future digital earnings; do not pay or hand them over again.
         </div>
       </div>
     </div>

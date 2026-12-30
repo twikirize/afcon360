@@ -1786,7 +1786,28 @@
                 try {
                     var response = await request(this.dataset.url, {});
                     if (response.success) {
-                        flashMsg('Cash receipt recorded. Trip remains completed.', true);
+                        var receipt = (
+                            response.data
+                            && response.data.cash_receipt
+                            && typeof response.data.cash_receipt === 'object'
+                        ) ? response.data.cash_receipt : null;
+                        var receiptNumber = receipt && receipt.receipt_number
+                            ? String(receipt.receipt_number)
+                            : null;
+                        var receiptAmount = receipt && receipt.amount !== undefined
+                            ? String(receipt.amount)
+                            : null;
+                        var receiptCurrency = receipt && receipt.currency
+                            ? String(receipt.currency)
+                            : null;
+                        var receiptMessage = receiptNumber
+                            ? 'Cash receipt ' + receiptNumber + ' issued'
+                                + (receiptCurrency && receiptAmount
+                                    ? ' for ' + receiptCurrency + ' ' + receiptAmount
+                                    : '')
+                                + '. Trip remains completed; cash was paid directly to you.'
+                            : 'Cash receipt recorded. Refresh your trips to view its receipt number.';
+                        flashMsg(receiptMessage, true);
                         refreshPanel('trips');
                     } else {
                         flashMsg((response && response.error) || 'Could not record cash receipt', false);

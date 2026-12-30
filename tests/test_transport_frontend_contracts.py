@@ -162,3 +162,22 @@ def test_csrf_refresh_does_not_rotate_session_seed():
     assert 'Cache-Control"] = "private, no-store, max-age=0"' in refresh
     assert 'Vary"] = "Cookie"' in refresh
 
+def test_driver_cash_receipt_and_reserved_arrears_ui_are_explicit():
+    template = _read("templates/transport/driver/driver_dashboard.html")
+    client = _read("static/js/modules/transport/driver-dashboard.js")
+
+    # Driver's explicit post-trip cash confirmation is the only UI action
+    # that asks Wallet to issue the system receipt.
+    assert "Confirm cash received" in template
+    assert "/payment/confirm-cash" in template
+    assert "response.data.cash_receipt" in client
+    assert "receipt.receipt_number" in client
+    assert "Cash receipt ' + receiptNumber + ' issued" in client
+    assert "cash was paid directly to you" in client
+
+    # Once an old cash debt is reserved against a future digital ride,
+    # the driver must not be offered another manual payment or cash handover.
+    assert "{% if item.recovery_reserved %}" in template
+    assert "{% elif item.recovery_reserved %}" in template
+    assert "Reserved for recovery from upcoming digital earnings" in template
+    assert "do not pay or hand them over again" in template
