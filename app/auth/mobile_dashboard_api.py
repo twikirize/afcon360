@@ -626,11 +626,6 @@ def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=
         Booking.query
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(Booking.created_at.is_not(None))
-        .options(
-            joinedload(Booking.driver),
-            joinedload(Booking.vehicle),
-            joinedload(Booking.rating),
-        )
     )
     rows, more = _scan_domain_query(
         booking_base,
@@ -799,11 +794,6 @@ def _collect_next_up_rows(user):
             ),
             Booking.pickup_time.asc().nullslast(),
             Booking.created_at.desc(),
-        )
-        .options(
-            joinedload(Booking.driver),
-            joinedload(Booking.vehicle),
-            joinedload(Booking.rating),
         )
         .limit(50)
         .all()
