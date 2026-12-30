@@ -311,10 +311,10 @@ def test_payment_service_validation_delegates_to_wallet_catalogue(monkeypatch):
     with pytest.raises(ValidationError, match="not available for Wallet marketplace settlement"):
         PaymentService._validate_payment_method(booking, "wallet")
 
-def test_wallet_admin_can_manage_transport_payout_policy_but_transport_admin_cannot(
+def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
     app, client, test_user, monkeypatch
 ):
-    """Payout timing is a Wallet Admin control, not a general Transport admin control."""
+    """Wallet Admin and Transport operators can view, but only Owner/Super Admin can change policy."""
     from app.auth.seed_roles import seed_all
     from app.extensions import db
     from app.identity.models.roles_permission import Role
@@ -326,24 +326,26 @@ def test_wallet_admin_can_manage_transport_payout_policy_but_transport_admin_can
 
     with app.app_context():
         seed_all(verbose=False)
-        wallet_admin_role = Role.query.filter_by(
-            name="wallet_admin", scope="global"
-        ).one()
-        transport_admin_role = Role.query.filter_by(
-            name="transport_admin", scope="global"
-        ).one()
+        roles = {
+            name: Role.query.filter_by(name=name, scope="global").one()
+            for name in ("wallet_admin", "transport_admin", "admin", "super_admin", "owner")
+        }
 
         wallet_admin_user = db.session.merge(test_user)
-        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
+        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=roles["wallet_admin"].id))
 
         suffix = uuid.uuid4().hex[:10]
-        admin_user = User(
-            username=f"transport_admin_policy_{suffix}",
-            email=f"transport_admin_policy_{suffix}@example.test",
-            is_verified=True,
-            is_active=True,
-        )
-        admin_user.set_password("TestPass123!")
+        role_users = {}
+        for role_name in ("transport_admin", "admin", "super_admin", "owner"):
+            user = User(
+                username=f"payout_{role_name}_{suffix}",
+                email=f"payout_{role_name}_{suffix}@example.test",
+                is_verified=True,
+                is_active=True,
+            )
+            user.set_password("TestPass123!")
+            db.session.add(user)
+            role_users[role_name] = user
         driver_user = User(
             username=f"payout_policy_driver_{suffix}",
             email=f"payout_policy_driver_{suffix}@example.test",
@@ -351,49 +353,82 @@ def test_wallet_admin_can_manage_transport_payout_policy_but_transport_admin_can
             is_active=True,
         )
         driver_user.set_password("TestPass123!")
-        db.session.add_all([admin_user, driver_user])
+        db.session.add(driver_user)
         db.session.flush()
-        db.session.add(UserRole(user_id=admin_user.id, role_id=transport_admin_role.id))
+
+        for role_name, user in role_users.items():
+            db.session.add(UserRole(user_id=user.id, role_id=roles[role_name].id))
+
         driver = DriverProfile(
             user_id=driver_user.id,
             driver_code=f"PP-{suffix[:8]}",
+            driver_metadata={"payout_schedule": "weekly"},
         )
         db.session.add(driver)
         db.session.commit()
-        wallet_admin_user_id = wallet_admin_user.id
-        admin_user_id = admin_user.id
+
+        user_ids = {
+            "wallet_admin": wallet_admin_user.id,
+            **{name: user.id for name, user in role_users.items()},
+        }
         driver_code = driver.driver_code
         driver_profile_id = driver.id
 
+    detail_url = f"/transport/admin/drivers/{driver_code}/detail"
     policy_url = f"/transport/admin/drivers/{driver_code}/payout-policy"
 
-    with client.session_transaction() as session:
-        session.clear()
-        session["_user_id"] = str(wallet_admin_user_id)
-        session["_fresh"] = True
-    response = client.post(
-        policy_url,
-        data={"payout_schedule": "daily", "reason": "Wallet Admin-approved driver release cadence"},
-    )
-    assert response.status_code == 302
-    assert response.headers["Location"].endswith(f"/drivers/{driver_code}/detail")
+    def authenticate(user_id):
+        with client.session_transaction() as session:
+            session.clear()
+            session["_user_id"] = str(user_id)
+            session["_fresh"] = True
 
+    # Both top-level authorities can change the policy.
+    authenticate(user_ids["super_admin"])
+    super_admin_update = client.post(
+        policy_url,
+        data={"payout_schedule": "daily", "reason": "Super Admin-approved release cadence"},
+    )
+    assert super_admin_update.status_code == 302
     with app.app_context():
         driver = db.session.get(DriverProfile, driver_profile_id)
         assert driver.driver_metadata["payout_schedule"] == "daily"
-        assert driver.driver_metadata["payout_policy_updated_by"] == wallet_admin_user_id
+        assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["super_admin"]
 
-    with client.session_transaction() as session:
-        session.clear()
-        session["_user_id"] = str(admin_user_id)
-        session["_fresh"] = True
-    denied = client.post(
+    authenticate(user_ids["owner"])
+    owner_update = client.post(
         policy_url,
-        data={"payout_schedule": "instant", "reason": "Transport admin must not set payout timing"},
+        data={"payout_schedule": "weekly", "reason": "Owner-approved release cadence"},
     )
-    assert denied.status_code == 403
-
+    assert owner_update.status_code == 302
     with app.app_context():
         driver = db.session.get(DriverProfile, driver_profile_id)
-        assert driver.driver_metadata["payout_schedule"] == "daily"
+        assert driver.driver_metadata["payout_schedule"] == "weekly"
+        assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["owner"]
 
+    # Wallet Admin, general Admin, and Transport Admin can inspect the policy,
+    # but none may edit it or change the stored value.
+    for role_name in ("wallet_admin", "admin", "transport_admin"):
+        authenticate(user_ids[role_name])
+        view = client.get(detail_url)
+        assert view.status_code == 200
+        html = view.get_data(as_text=True)
+        assert "Driver Payout Policy" in html
+        assert "Current schedule" in html
+        assert "Weekly" in html
+        assert "Save payout policy" not in html
+        assert "only the Super Admin or application owner may change it" in html
+
+        denied = client.post(
+            policy_url,
+            data={
+                "payout_schedule": "instant",
+                "reason": f"{role_name} must not set Transport payout timing",
+            },
+        )
+        assert denied.status_code == 403
+
+        with app.app_context():
+            driver = db.session.get(DriverProfile, driver_profile_id)
+            assert driver.driver_metadata["payout_schedule"] == "weekly"
+            assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["owner"]
