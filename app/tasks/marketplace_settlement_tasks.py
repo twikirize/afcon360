@@ -119,3 +119,17 @@ def reconcile_unsettled_transport_invoices(limit=100):
             db.session.rollback()
             logger.exception("Could not settle Transport invoice %s", invoice.id)
     return {"created": created, "skipped": skipped, "checked": len(invoices)}
+
+@shared_task(name="wallet.recover_transport_cash_owner_shares")
+def recover_transport_cash_owner_shares(limit=100):
+    """Collect trip-start-authorized cash owner shares from funded driver Wallets."""
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementService,
+    )
+
+    result = MarketplaceSettlementService.recover_cash_owner_shares_from_wallet(
+        limit=max(1, min(int(limit), 500))
+    )
+    logger.info("Transport cash vehicle-owner Wallet recovery sweep: %s", result)
+    return result
+
