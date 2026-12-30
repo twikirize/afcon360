@@ -954,11 +954,20 @@ class MarketplaceSettlementService:
             line_type="platform_commission",
             status="receivable",
         ).count()
-        open_owner_share = MarketplaceSettlementLine.query.filter(
+        owner_share_lines = MarketplaceSettlementLine.query.filter(
             MarketplaceSettlementLine.settlement_id == settlement.id,
             MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
-            MarketplaceSettlementLine.status == "cash_due_from_driver",
-        ).count()
+            MarketplaceSettlementLine.status.in_(("cash_due_from_driver", "pending")),
+        ).all()
+        open_owner_share = sum(
+            1
+            for line in owner_share_lines
+            if line.status == "cash_due_from_driver"
+            or (
+                isinstance(line.metadata_json, dict)
+                and bool(line.metadata_json.get("cash_owner_share_funding_transaction_id"))
+            )
+        )
         settlement.status = (
             "cash_commission_due" if open_commission else
             "cash_owner_share_due" if open_owner_share else
@@ -1365,8 +1374,10 @@ class MarketplaceSettlementService:
                 settlement_id=settlement.id,
                 line_type="vehicle_owner_earnings",
                 debtor_user_id=int(driver_user_id),
+                status="cash_due_from_driver",
             )
             .with_for_update()
+            .order_by(MarketplaceSettlementLine.created_at.asc(), MarketplaceSettlementLine.id.asc())
             .first()
         )
         if line is None or not line.beneficiary_user_id:
@@ -1457,20 +1468,19 @@ class MarketplaceSettlementService:
         }
         try:
             result = WalletService().transfer(
-            from_account_id=str(driver_wallet.id),
-            to_account_id=str(escrow.id),
-            amount=Decimal(str(line.amount)),
-            currency=line.currency,
-            client_request_id=request_id,
-            note=f"Vehicle-owner share remittance {settlement.service_reference}",
-            metadata=transfer_metadata,
-            pin=pin,
-            system_initiated=bool(automatic),
-            authorized_user_id=None if automatic else int(driver_user_id),
-            # This is not an escrow-to-beneficiary internal settlement. It is
-            # a bounded system debit from the driver's own Wallet, guarded
-            # above by the trip-start mandate, normal Wallet balance checks,
-            # KYC and fraud controls, and the stable owner-share request ID.
+                from_account_id=str(driver_wallet.id),
+                to_account_id=str(escrow.id),
+                amount=Decimal(str(line.amount)),
+                currency=line.currency,
+                client_request_id=request_id,
+                note=f"Vehicle-owner share remittance {settlement.service_reference}",
+                metadata=transfer_metadata,
+                pin=pin,
+                system_initiated=bool(automatic),
+                authorized_user_id=None if automatic else int(driver_user_id),
+                # This is not an escrow-to-beneficiary internal settlement. It is
+                # a bounded system debit from the driver's own Wallet, guarded
+                # above by the trip-start mandate and normal Wallet balance checks.
                 internal_settlement=False,
             )
         except Exception:
