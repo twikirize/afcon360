@@ -4128,12 +4128,117 @@ def admin_driver_detail(driver_code):
     override = meta.get("admin_online_override") if isinstance(meta, dict) else None
     override_active = bool(isinstance(override, dict) and override.get("enabled"))
 
+    payout_schedule = str(meta.get("payout_schedule") or "weekly").strip().lower()
+    if payout_schedule not in {"instant", "daily", "weekly", "biweekly", "deferred", "manual"}:
+        payout_schedule = "weekly"
+    payout_policy = {
+        "schedule": payout_schedule,
+        "delay_days": meta.get("payout_delay_days"),
+        "updated_at": meta.get("payout_policy_updated_at"),
+        "updated_by": meta.get("payout_policy_updated_by"),
+        "reason": meta.get("payout_policy_reason"),
+    }
+
     return render_template(
         "transport/admin/driver_detail.html",
         driver=driver,
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
+        payout_policy=payout_policy,
     )
+
+
+@transport_admin_bp.post("/drivers/<string:driver_code>/payout-policy")
+@module_enabled_required("transport")
+@login_required
+@transport_admin_required
+def admin_update_driver_payout_policy(driver_code):
+    """Finance/admin payout timing policy for future trips by one driver."""
+    driver = (
+        DriverProfile.query.filter_by(
+            driver_code=driver_code,
+            is_deleted=False,
+        )
+        .with_for_update()
+        .first_or_404()
+    )
+    data = request.get_json(silent=True) if request.is_json else request.form
+    data = data or {}
+    schedule = str(data.get("payout_schedule") or "").strip().lower()
+    reason = str(data.get("reason") or "").strip()
+
+    allowed_schedules = {"instant", "daily", "weekly", "biweekly", "deferred", "manual"}
+    if schedule not in allowed_schedules:
+        flash("Choose a valid driver payout schedule.", "warning")
+        return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
+    if not reason or len(reason) > 300:
+        flash("A reason of 1–300 characters is required for a payout policy change.", "warning")
+        return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
+
+    delay_days = None
+    if schedule == "deferred":
+        try:
+            raw_delay = data.get("payout_delay_days")
+            if isinstance(raw_delay, bool):
+                raise ValueError("boolean is not a number of days")
+            delay_days = int(raw_delay)
+        except (TypeError, ValueError):
+            delay_days = None
+        if delay_days is None or delay_days < 1 or delay_days > 90:
+            flash("Deferred payout must be between 1 and 90 days.", "warning")
+            return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
+
+    before_meta = (
+        dict(driver.driver_metadata)
+        if isinstance(driver.driver_metadata, dict)
+        else {}
+    )
+    before = {
+        "payout_schedule": before_meta.get("payout_schedule", "weekly"),
+        "payout_delay_days": before_meta.get("payout_delay_days"),
+    }
+    now = datetime.now(timezone.utc)
+    after = {
+        "payout_schedule": schedule,
+        "payout_delay_days": delay_days,
+    }
+    updated_meta = dict(before_meta)
+    updated_meta.update(after)
+    updated_meta.update({
+        "payout_policy_updated_at": now.isoformat(),
+        "payout_policy_updated_by": int(current_user.id),
+        "payout_policy_reason": reason,
+    })
+    driver.driver_metadata = updated_meta
+
+    from app.wallet.models.audit import AuditLogModel
+    audit = AuditLogModel(
+        actor_id=int(current_user.id),
+        action="transport_driver_payout_policy_updated",
+        description="Finance/admin changed the payout schedule for future Transport trips.",
+        before_state=before,
+        after_state={
+            **after,
+            "effective_from": "trips_started_after_this_change",
+            "reason": reason,
+        },
+        ip_address=request.remote_addr,
+        user_agent=request.user_agent.string if request.user_agent else None,
+        request_id=(
+            request.headers.get("X-Request-ID")
+            or request.headers.get("X-Correlation-ID")
+            or f"transport-payout-policy:{driver.driver_code}:{now.isoformat()}"
+        )[:100],
+        audit_metadata={"driver_code": driver.driver_code},
+    )
+    db.session.add(audit)
+    db.session.add(driver)
+    db.session.commit()
+    flash(
+        "Payout policy saved. It applies to trips started after this change; existing trip snapshots are unchanged.",
+        "success",
+    )
+    return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
 
 
 # -------------------------------------------------------------------------
