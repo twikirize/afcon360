@@ -109,7 +109,7 @@
 | **H2′ interim fresh-install repair** | **Implemented and committed.** Four previously modified migration files repaired; a full empty-database replay passed on local **PostgreSQL 18.4**, reaching `public.alembic_version = df55cbe3f516`. This is an *interim* repair, not the durable destination. |
 | **Design 2 model-bootstrap path** | **Committed** in `ff5fe53` (implementation + contract suite) and `96636f2` (`%`-placeholder fix + 5 regression tests). Source-level tests pass (33 standard, 38 in the isolated no-connection run). Live PostgreSQL runtime verification PASSED on 2026-10-18 against `afcon360_d2_bootstrap_fix_20261018_test` (217 tables, 47 enums, marker `complete`, no `alembic_version`). Read-only `validate_model_bootstrap()` returns `model_bootstrap_complete`. The pre-fix failure database `afcon360_b0_design2_rt_20261018` is preserved as historical evidence of the `%`-placeholder defect. Not interchangeable with the migration path. |
 | **H3 / N-squash** | **Selected durable destination.** In the owner-reported local checkout, `migrations/versions/h3a20261020_static_baseline.py` is the active single root/head. The normal Flask-Migrate baseline path and a reversible follow-up migration round trip were verified on local PostgreSQL 18.4. Item 12's identified Production census is now complete; H3-B remains unauthorized and blocked by FK/model coupling, existing-database parity, populated-state safety and transition/recovery evidence. The active baseline docstring is stale; see 13c. |
-| **Existing production and test databases** | **Not upgraded and not modified in this work.** `afcon360_prod` and `afcon360_test` remain read-only evidence sources. |
+| **Existing production and test databases** | **Not upgraded and not modified in this work.** `<PRODUCTION_DB_NAME>` and `afcon360_test` remain read-only evidence sources. |
 | **Physical-schema comparison and broader parity** | **Comparison recorded; differences unresolved.** Reference/Prod/Test hashes and diff counts are available (Items 14/32). Model/schema parity is only partially evidenced on H3-A; Prod/Test transition qualification, historical/intermediate upgrades, defaults, model-less tables and FK/model coupling remain open. |
 
 ---
@@ -196,11 +196,11 @@ Local census complete:
 
 | Env | `alembic_version` | Tables | Enum types | State |
 |---|---|---:|---:|---|
-| `afcon360_prod` (local) | `df55cbe3f516` | 224 | 68 | Physically divergent from test |
+| `<PRODUCTION_DB_NAME>` (local) | `df55cbe3f516` | 224 | 68 | Physically divergent from test |
 | `afcon360_test` | `df55cbe3f516` | 224 | 49 | Stale physical schema |
 | Docker / local preflight | — | — | — | `docker` command not found; census not obtained; container state unknown |
 
-Deployment evidence (repo-only): zero tags — no release boundary. Only in-repo migration executor: `docker-entrypoint.sh:47` `flask db upgrade` (web role only). **Update 2026-10-18:** a separate disposable database passed the current H2′ empty-database replay. `afcon360_prod` and `afcon360_test` were not upgraded or modified.
+Deployment evidence (repo-only): zero tags — no release boundary. Only in-repo migration executor: `docker-entrypoint.sh:47` `flask db upgrade` (web role only). **Update 2026-10-18:** a separate disposable database passed the current H2′ empty-database replay. `<PRODUCTION_DB_NAME>` and `afcon360_test` were not upgraded or modified.
 **Next action:** run the Q1–Q4 census from an approved Docker-enabled host or after Docker CLI availability is restored. The local command-not-found result does not establish whether containers are running. Preserve read-only per-environment evidence.
 
 **[NEW] 12a. Deployment evidence ledger.** Recorded. Canonical for future contributors.
@@ -230,7 +230,7 @@ The physical-schema comparison is complete; its conclusion is **divergence**, no
 
 Measured diff sizes: Reference/Prod 2,273 lines (93,910 bytes); Reference/Test 711 lines (35,664 bytes); Prod/Test 2,311 lines (93,240 bytes). The investigation records enum-count differences (68 Prod vs 49 Reference/Test), 29 agent indexes in Prod/Test vs 14 Reference, triggers 2/2/0, live routines 39/2/0, Prod-only `pgcrypto`, 12 timestamp-type differences, 4–6 FK-action differences per pair, and 145 server-default differences.
 
-Same-ID/different-schema hazard is proven: `afcon360_test` at `df55cbe3f516` carries `org_business_category` as a live-used 39-label uppercase enum; `afcon360_prod` at the same revision carries the column as `varchar(40) NULL`, with a separate 4-label lowercase orphan enum. Prod and Test remain distinct transition cases.
+Same-ID/different-schema hazard is proven: `afcon360_test` at `df55cbe3f516` carries `org_business_category` as a live-used 39-label uppercase enum; `<PRODUCTION_DB_NAME>` at the same revision carries the column as `varchar(40) NULL`, with a separate 4-label lowercase orphan enum. Prod and Test remain distinct transition cases.
 
 **Closure boundary:** Item 14 closes the physical-comparison and divergence-recording work. It does not mean Prod/Test align or qualify for an H3 transition. Subordinate 14d's `pgcrypto` dependency/disposition review remains open. Preserve all type representations; no conversion, drop, rename, relabel, normalization, stamp or cutover is authorized by this comparison.
 
@@ -347,7 +347,7 @@ The source audit has already identified concrete populated-state hazards: `71893
 **[ADVANCED] 27. Resolve `df55cbe3f516` and coupled model changes.**
 Advanced by evidence: the revision is **tracked** and reached by the clean H2′ replay; `flask db current` returned `df55cbe3f516 (head)` with exit code 0. The 2026-10-23 source review now independently confirms the duplicated `DriverProfile.user_id` FK cause and corroborates the intended `organisation_types.category_code` RESTRICT semantics. These targeted findings advance the coupling investigation but do not finish all FK/model mappings.
 Not closed: remaining FK/model coupling, physical-parity and transition qualification for Production and Test remain incomplete. No database write or transition is authorized by this record.
-**Next action:** complete source-to-physical mapping and state-specific parity/transition evidence for `afcon360_prod` and `afcon360_test` before closing Item 27.
+**Next action:** complete source-to-physical mapping and state-specific parity/transition evidence for `<PRODUCTION_DB_NAME>` and `afcon360_test` before closing Item 27.
 
 **[ADVANCED] 28. Consolidate schema-creation procedures.**
 Design 2 is committed (`ff5fe53` + `96636f2`). The **percent-placeholder and schema-scope defects have been fixed** and the source-level suite now comprises **38 tests, all passing** in an isolated, database-free run (exit code 0). Live runtime verification on a disposable database has **passed** (item 20): `bootstrap_model_schema()` created 217 tables and 47 enums, marker `complete`, no `alembic_version`; read-only `validate_model_bootstrap()` also passes. The 145 server-default differences (subordinate 28a) remain unresolved.
@@ -368,7 +368,7 @@ The supplied preflight snapshot shows `.opencode/rules/afcon360-constitution.md`
 # Phase 5 — Prove the result and prevent recurrence (items 30–39)
 
 **[CLOSED] 30. Create approved disposable PostgreSQL verification environment.**
-Two environments were authorized and created on local PostgreSQL 18.4 and both are retained: `afcon360_h2p_replay_20261018_test` (H2′ migration replay) and `afcon360_d2_bootstrap_fix_20261018_test` (Design 2 runtime verification post-fix). Neither `afcon360_prod` nor `afcon360_test` was used as a scratch database. The pre-fix failure database `afcon360_b0_design2_rt_20261018` is also retained as historical evidence.
+Two environments were authorized and created on local PostgreSQL 18.4 and both are retained: `afcon360_h2p_replay_20261018_test` (H2′ migration replay) and `afcon360_d2_bootstrap_fix_20261018_test` (Design 2 runtime verification post-fix). Neither `<PRODUCTION_DB_NAME>` nor `afcon360_test` was used as a scratch database. The pre-fix failure database `afcon360_b0_design2_rt_20261018` is also retained as historical evidence.
 **Next action:** preserve all three as evidence — do not reuse, reset, drop or automatically clean them up, and keep the other pre-existing scratch databases in place.
 
 **[CLOSED] 31. Pass clean-install migration test.**
@@ -382,7 +382,7 @@ The Phase 7 extraction and pairwise comparison artifacts now record and compare 
 **Closure boundary:** the completeness/comparison investigation and divergence inventory are complete. The observed physical differences are not resolved; extension/enum/default disposition, FK/model alignment and convergence remain assigned to 14d, 21/24/25/27, 28a, 33e and 37. The three selected agent-column model defaults have committed/pushed regression evidence under 33b (`05163de`; 4/4 focused tests); this does not resolve the broader Prod/Test default differences. This closure does not authorize normalization, rebuild or cutover.
 
 **[ADVANCED] 33. Verify model/schema parity.**
-A focused H3-A parity check passed after the temporary probe field was removed: `flask db check` returned `No new upgrade operations detected.` and exit code `0` with the H3 baseline at current/head. This is model-to-physical parity evidence for the disposable H3-A physical snapshot derived from `df55cbe3f516`, not proof that H3-A matches B0's intended 47-enum fresh target and not proof of parity with `afcon360_prod` or `afcon360_test`. Subordinate 21a's target decision determines what this parity result licenses.
+A focused H3-A parity check passed after the temporary probe field was removed: `flask db check` returned `No new upgrade operations detected.` and exit code `0` with the H3 baseline at current/head. This is model-to-physical parity evidence for the disposable H3-A physical snapshot derived from `df55cbe3f516`, not proof that H3-A matches B0's intended 47-enum fresh target and not proof of parity with `<PRODUCTION_DB_NAME>` or `afcon360_test`. Subordinate 21a's target decision determines what this parity result licenses.
 
 The 145 Prod/Test server-default differences remain unresolved. A read-only audit (2026-10-23) against both `afcon360_h2p_replay_20261018_test` and `afcon360_chain_verify_test` confirmed H3/H2-prime defaults for three agent columns and `accounts.owner_type` as `varchar(20)` with no server default; the two probed `event_transfer_logs` column names were absent. The three matching model `server_default` declarations are committed/pushed in `05163dea2e06d6fde725d9aaf91543845ee32ff0`; focused regression passed 4/4. This closes only those three model-side declarations, not the 145 Prod/Test differences. See subordinate 33b/33d.
 
@@ -528,7 +528,7 @@ The initial verification script incorrectly reported FAIL for the post-fix run b
 4. Historical and intermediate-state upgrades — none verified (items 22 and 23 are closed for the fresh-install chain only).
 5. Full physical-schema parity against an approved expected schema — not proven (item 32).
 6. Model-versus-physical parity — not run (item 33).
-7. Per-database parity artifacts for `afcon360_prod` and `afcon360_test` — not produced (items 14, 27).
+7. Per-database parity artifacts for `<PRODUCTION_DB_NAME>` and `afcon360_test` — not produced (items 14, 27).
 8. 145 server-default differences — unresolved (subordinate 28a).
 9. Three source-declared classes (`server_sessions`, `analytics_page_views`, `activity_logs`) absent from H3-A runtime metadata and physical schema — intended feature/ownership disposition outstanding (33e; blocks Item 37).
 10. FK/model coupling for `df55cbe3f516` — not independently verified (item 27).
@@ -573,7 +573,7 @@ The approved installation path passes a clean PostgreSQL replay **on every suppo
 
 ## Safety
 
-`afcon360_prod` and `afcon360_test` remain protected from further write operations. The intended `c6c0034e7439` H3 workflow round trip was positively target-verified against the disposable `afcon360_chain_verify_test` on local PostgreSQL 18.4: it was upgraded and downgraded, the probe column was confirmed absent afterward, and the database returned to `h3a20261020`. The temporary model probe and generated test migration were removed; final `flask db check` returned exit code 0 with no new operations. **Separate target-attribution caveat:** an earlier transcript in this same investigation showed `flask db upgrade` reporting `h3a20261020 -> be66d9e12e0a` for `system_configs.cycle_probe_note`, before the effective database for that command was recorded. A later read-only diagnostic on `afcon360_chain_verify_test` showed `h3a20261020` and no `cycle_probe_note` column, but that does not identify the earlier command target or prove its disposition. Therefore this register does not claim that the earlier `be66d9e12e0a` attempt did or did not touch any other database; reconcile its target from existing command/configuration evidence before making that assertion, and do not rerun migrations as an investigative shortcut. No database was created, dropped or reset as part of the verified `c6c0034e7439` round trip, and no pytest suite was run as part of it. Existing dirty/untracked work must be preserved; Git status was not checked or changed for this register update, and no commit is claimed. The H2′/Design 2 verification databases and all pre-existing scratch databases remain retained; do not automatically clean them up. `df55cbe3f516` and its coupled changes remain preserved. The original DOCX is retained as reference at `C:\Users\OBED\Desktop\AFCON360_Database_Reliability_Master_To_Do_and_Fix_Register.docx`; this Markdown file is the working register.
+`<PRODUCTION_DB_NAME>` and `afcon360_test` remain protected from further write operations. The intended `c6c0034e7439` H3 workflow round trip was positively target-verified against the disposable `afcon360_chain_verify_test` on local PostgreSQL 18.4: it was upgraded and downgraded, the probe column was confirmed absent afterward, and the database returned to `h3a20261020`. The temporary model probe and generated test migration were removed; final `flask db check` returned exit code 0 with no new operations. **Separate target-attribution caveat:** an earlier transcript in this same investigation showed `flask db upgrade` reporting `h3a20261020 -> be66d9e12e0a` for `system_configs.cycle_probe_note`, before the effective database for that command was recorded. A later read-only diagnostic on `afcon360_chain_verify_test` showed `h3a20261020` and no `cycle_probe_note` column, but that does not identify the earlier command target or prove its disposition. Therefore this register does not claim that the earlier `be66d9e12e0a` attempt did or did not touch any other database; reconcile its target from existing command/configuration evidence before making that assertion, and do not rerun migrations as an investigative shortcut. No database was created, dropped or reset as part of the verified `c6c0034e7439` round trip, and no pytest suite was run as part of it. Existing dirty/untracked work must be preserved; Git status was not checked or changed for this register update, and no commit is claimed. The H2′/Design 2 verification databases and all pre-existing scratch databases remain retained; do not automatically clean them up. `df55cbe3f516` and its coupled changes remain preserved. The original DOCX is retained as reference at `%USERPROFILE%\Desktop\AFCON360_Database_Reliability_Master_To_Do_and_Fix_Register.docx`; this Markdown file is the working register.
 
 ---
 
@@ -591,7 +591,7 @@ The next actions, ordered by dependency:
 4. **Disposition the 145 Prod/Test server-default differences and review the source-to-schema status of `server_sessions`, `analytics_page_views` and `activity_logs**` (28a, 33e). The three selected agent-column model defaults have committed/pushed regression evidence recorded under 33b (`05163de`; 4/4 focused tests passed), but H3-A runtime table-set parity does not excuse an active source path without its table. Then complete fresh-vs-upgraded convergence (37).
 5. **Complete Item 15's state-by-state transition runbook, Item 35 historical-state tests, Item 38 failure recovery and Item 39 expanded regression/integration gates.** Item 34's second-upgrade/head-snapshot criterion is already CLOSED on two runs; it need not be repeated unless source changes invalidate its evidence. Correct the stale H3 baseline docstring recorded by subordinate 13c through the appropriate review process.
 
-Item 13's policy definition is closed. Do not reopen it merely because operational transition gates remain. The H3-A rehearsal does not authorize H3-B, database rebuilding, stamping, or any transition to `afcon360_prod` or `afcon360_test`.
+Item 13's policy definition is closed. Do not reopen it merely because operational transition gates remain. The H3-A rehearsal does not authorize H3-B, database rebuilding, stamping, or any transition to `<PRODUCTION_DB_NAME>` or `afcon360_test`.
 
 ---
 
@@ -640,7 +640,7 @@ Executed 2026-10-18 against `afcon360_d2_bootstrap_fix_20261018_test` (fresh, em
 - Six tables in the migration-built schema lack current SQLAlchemy models; their retain/model/drop disposition remains open.
 - Legacy enum/orphan types, referenced enum/default handling, `organisations.business_category` divergence, and the coupled FK/model parity remain unresolved for existing databases.
 - The full pytest suite, fresh-clone replay, PostgreSQL 15/Docker replay, supported historical-state upgrades, current-head repeat-upgrade comparison, full schema parity, data/constraint behavior, and failure recovery have not yet been verified.
-- `afcon360_prod` and `afcon360_test` were not upgraded or modified during the work described here. Preserve the replay and investigation databases until evidence review; no automated cleanup is authorized by this register update.
+- `<PRODUCTION_DB_NAME>` and `afcon360_test` were not upgraded or modified during the work described here. Preserve the replay and investigation databases until evidence review; no automated cleanup is authorized by this register update.
 
 ---
 
@@ -670,7 +670,7 @@ The local source search reconfirmed that `migrations/env.py` contains the stale 
 
 ### H3 and physical-schema boundary
 
-The local H3 plan describes the N-squash as documentation/review only; the H3 root does not exist yet. The preflight did not connect to `afcon360_prod`, `afcon360_test`, or a disposable database. Existing recorded table/enum/default discrepancies remain prior evidence and were not freshly measured. H3 remains blocked by the supported-starting-state decision, Docker census, coupled FK/model verification, and per-state physical-parity evidence.
+The local H3 plan describes the N-squash as documentation/review only; the H3 root does not exist yet. The preflight did not connect to `<PRODUCTION_DB_NAME>`, `afcon360_test`, or a disposable database. Existing recorded table/enum/default discrepancies remain prior evidence and were not freshly measured. H3 remains blocked by the supported-starting-state decision, Docker census, coupled FK/model verification, and per-state physical-parity evidence.
 
 ### Follow-up review of governance and branch updates (2026-10-20)
 
@@ -841,7 +841,7 @@ The owner explicitly authorized H3-A authoring and disposable verification. The 
 
 **Evidence boundary at this snapshot:** the owner-reported builder run generated a local untracked candidate at `migrations/h3_candidate/versions/h3a20261020_static_baseline.py` with source hash `514b392f9b8a812b95c9e9681f713cfde86c726ee8a9eff36db2750123068825`; its eight builder tests passed, and `py_compile` passed. The newly added apply tests and wrapper have **not yet been reported as executed on the owner's synchronized local checkout**. The candidate has not yet been applied and compared on a fresh disposable database, so H3-A is not PASS and its candidate file must not be committed/promoted yet.
 
-`org_business_category` is recorded separately as subordinate 14c, not as a rule that permits conversion. Neither `afcon360_prod` nor `afcon360_test` was accessed or modified by these repository source changes. H3-B remains unauthorized; per-database parity, populated-state safety, backup/recovery evidence and an explicit later cutover decision are still required. The missing `CONSTITUTION-ARCHIVE.md` reference remains a separate governance discrepancy and was not fabricated or silently resolved in this phase.
+`org_business_category` is recorded separately as subordinate 14c, not as a rule that permits conversion. Neither `<PRODUCTION_DB_NAME>` nor `afcon360_test` was accessed or modified by these repository source changes. H3-B remains unauthorized; per-database parity, populated-state safety, backup/recovery evidence and an explicit later cutover decision are still required. The missing `CONSTITUTION-ARCHIVE.md` reference remains a separate governance discrepancy and was not fabricated or silently resolved in this phase.
 
 ---
 
@@ -917,7 +917,7 @@ The previously recorded SHA-256 hashes and schema metrics remain under Phase 7 a
 4. Disposition the 145 Prod/Test server-default differences (28a) and decide the three source-declared but unregistered table candidates (33e) before fresh-vs-upgraded convergence (37). The three selected agent-column model defaults are committed/pushed with 4/4 focused tests under 33b; this does not resolve the broader default differences. H3-A runtime table-set parity itself has passed; this does not close top-level Item 33.
 5. Extend automated and integration gates as required by Item 39; the existing guarded 90-test source selection is not the full suite or proof of database integration safety.
 
-`afcon360_prod` and `afcon360_test` remain off-limits for writes. No H3-B authorization, rebuild, stamp, production/test upgrade, forced schema normalization, enum conversion, drop, rename, or relabel is granted by this register update. Preserve the protected backups and all disposable/scratch databases; no automatic cleanup is authorized.
+`<PRODUCTION_DB_NAME>` and `afcon360_test` remain off-limits for writes. No H3-B authorization, rebuild, stamp, production/test upgrade, forced schema normalization, enum conversion, drop, rename, or relabel is granted by this register update. Preserve the protected backups and all disposable/scratch databases; no automatic cleanup is authorized.
 
 
 ---
@@ -991,7 +991,7 @@ At the 23 October checkpoint, Items **35, 36, 37 and 38 were recorded NOT STARTE
 | 27 / 27c | **ADVANCED / DB convergence deferred** | Physical states and frozen H3-A baseline still contain both driver-profile FKs. Test category-code CASCADE-vs-RESTRICT divergence remains. No Prod/Test writes; H3-B gates apply. |
 | 28 / 28a | **ADVANCED / defaults open** | 145 Prod/Test default differences: 132 Prod-only, 12 Test-only, 1 Both-differ. Classify intent; do not normalize to force a match. |
 | 29 | **CLOSED** | Owner-confirmed permanent database engineering rules accepted; do not infer migration or cutover authorization from closure. |
-| 30 | **CLOSED** | Approved disposable PostgreSQL verification databases are retained; `afcon360_prod` and `afcon360_test` were not scratch targets. Do not reset/drop evidence environments. |
+| 30 | **CLOSED** | Approved disposable PostgreSQL verification databases are retained; `<PRODUCTION_DB_NAME>` and `afcon360_test` were not scratch targets. Do not reset/drop evidence environments. |
 | 31 | **CLOSED — PostgreSQL 18.4 scope** | H2′ empty-database replay reached `df55cbe3f516` with recorded catalog counts. Fresh-clone and Docker-pinned-version replay remain separate environment gates. |
 | 32 | **CLOSED — comparison evidence only** | Physical-schema extraction/comparison complete within recorded scope; divergences remain unresolved elsewhere. |
 | 33 / 33b | **ADVANCED / selected defaults closed** | Three selected agent onboarding model defaults committed in `05163de`, focused tests 4/4; H3-A runtime metadata/physical table sets match 223-to-223. Broader schema parity remains open. |
@@ -1004,7 +1004,7 @@ At the 23 October checkpoint, Items **35, 36, 37 and 38 were recorded NOT STARTE
 | 38 | **NOT STARTED** | No controlled migration failure and recovery/restore proof. |
 | 39 | **ADVANCED — latest pickup probe blocked overall** | Six behavioral assertions passed; pytest exited 1 on six teardown errors, leaving six probe users and four bookings. Earlier 90-test guarded selection is separate evidence; neither proves full suite/integration safety. |
 
-**Persistent gates:** `afcon360_prod` and `afcon360_test` remain write-protected. No H3-B execution/stamp/rebuild, enum conversion/relabel/drop, physical constraint cleanup, or frozen baseline edit is authorized by this update. Do not stage `afcon360_h3_head_idempotence_check.py` or `scripts/h3/migrations/` without separate disposition.
+**Persistent gates:** `<PRODUCTION_DB_NAME>` and `afcon360_test` remain write-protected. No H3-B execution/stamp/rebuild, enum conversion/relabel/drop, physical constraint cleanup, or frozen baseline edit is authorized by this update. Do not stage `afcon360_h3_head_idempotence_check.py` or `scripts/h3/migrations/` without separate disposition.
 
 ---
 
@@ -1045,14 +1045,14 @@ The resulting **39 parent-item totals** are **24 CLOSED, 10 ADVANCED, 1 PARTIAL,
 - The latest six-case probe reported all six behavioral assertions passing, but pytest exited **1** after six teardown errors because the isolation cleanup attempted to delete users without the required deletion-authorization guard/GUC. Post-run counts reported **six probe users and four probe bookings** still present, with zero orphaned bookings. Do not force-delete these rows or count the run as a clean PASS; the operator's cleanup/disposition decision and the sanctioned test-helper cleanup correction remain separate gates.
 - The test named test_instant_beyond_grace_rejected observed the current five-minute CHECK rejection as expected. That assertion documents current behavior; it does not prove that rejecting an instant booking after an arbitrary processing delay is the desired product behavior. The supplied reviewer classified pickup-time fix status as **OPEN / NOT PROVEN** and the six-test execution/cleanup gate as **BLOCKED overall**.
 - A 25 October application-level design proposal would make instant pickup time server-authoritative: ignore client-supplied pickup_time for instant bookings, resolve pickup_time to confirmed_at when the order transitions to CONFIRMED, and record pickup_actual_time when the driver starts the trip; scheduled bookings would continue using the rider's explicit future time with timezone-aware validation. A constraint-specific scheduled-staleness failure should become a validation response, not a generic service-unavailable response. This proposal has **not been approved or implemented** in the evidence available for this register update.
-- The required decision/test matrix still includes instant-now, realistic processing latency, a stale client timestamp beyond five minutes, client clock/time-zone skew, scheduled future success, scheduled near-past rejection, naive scheduled time interpreted in the configured app timezone, pickup_actual_time on IN_PROGRESS, and a scheduled stale-time response that is not misreported as a 503. The active source/baseline must be reconciled after the behavior is approved; do not hand-edit the frozen H3-A baseline or touch afcon360_prod/afcon360_test.
+- The required decision/test matrix still includes instant-now, realistic processing latency, a stale client timestamp beyond five minutes, client clock/time-zone skew, scheduled future success, scheduled near-past rejection, naive scheduled time interpreted in the configured app timezone, pickup_actual_time on IN_PROGRESS, and a scheduled stale-time response that is not misreported as a 503. The active source/baseline must be reconciled after the behavior is approved; do not hand-edit the frozen H3-A baseline or touch <PRODUCTION_DB_NAME>/afcon360_test.
 - No migration, synchronizer code change, constraint change, cleanup DELETE, or production/test action is authorized by this Phase 14 evidence. The next work is a reviewed decision on instant-vs-scheduled timestamp ownership, followed by a minimal source change and isolated regression run, and separately an authorized cleanup/test-isolation correction.
 
 ### Current constraints and global safety gates
 
 - Items **26 and 35–38** retain their previous acceptance gates except for the narrowly stated Item 36 advancement; no complete populated-state migration/row-preservation test, fresh-vs-upgraded schema comparison, historical/intermediate-state upgrade matrix, or controlled migration recovery/restore proof is recorded here.
 - The 145 Prod/Test server-default differences, the H3-A 49-vs-47 target decision, FK-action differences, extension-dependency disposition, Docker census, full suite, fresh-clone replay and PostgreSQL version coverage remain open to their existing scopes.
-- afcon360_prod and afcon360_test remain protected. No H3-B existing-database transition, stamping, rebuild, forced convergence, enum conversion/relabel/drop, frozen baseline rewrite, or test-row deletion is authorized by this update. Preserve all scratch databases and evidence.
+- <PRODUCTION_DB_NAME> and afcon360_test remain protected. No H3-B existing-database transition, stamping, rebuild, forced convergence, enum conversion/relabel/drop, frozen baseline rewrite, or test-row deletion is authorized by this update. Preserve all scratch databases and evidence.
 
 
 ---
@@ -1070,11 +1070,11 @@ The resulting **39 parent-item totals** are **24 CLOSED, 10 ADVANCED, 1 PARTIAL,
 ### Read-only production evidence captured
 
 - **Observation time:** 28 October 2026 (host UTC output: `2026-10-28 06:40:12`; the Alembic inspection logs were recorded shortly afterward).
-- **Host:** `afcon-360`, Ubuntu `24.04.4 LTS`; production domain `https://pamoja.space`; reported Oracle public IP `150.230.155.121`.
+- **Host:** `afcon-360`, Ubuntu `24.04.4 LTS`; production domain `https://pamoja.space`; reported Oracle public IP `<PRODUCTION_PUBLIC_IP>`.
 - **Deployed checkout:** `8c25246ab5e41d44f0d64ad9ff030819e69e9ff1`, commit date `2026-08-30T17:40:51+03:00`, subject `fix: exempt health endpoint from request rate limiting`.
 - **Checkout working tree:** `git status --short` reported untracked `.env.docker.runtime`, `.env.runtime` and `docker-compose.prod.yml`. Their contents were not displayed or copied. Preserve these deployment-specific files; do not clean or overwrite them as part of this database work.
 - **Docker services:** `afcon360_db` (`postgres:15-alpine`), `afcon360_redis` (`redis:7-alpine`) and `afcon360_web` (`afcon360-web`) were each reported `Up 8 weeks (healthy)`. The web mapping was `127.0.0.1:5000->5000/tcp`. The observed web image ID was `sha256:e85cd474fa0891f58823579f5d40d15500b80240071c45f04701936c532a3136`, created `2026-08-30T14:46:35.589701392Z`.
-- **Database identity:** `afcon360_prod`, role `afcon_prod`, PostgreSQL `15.19`, `transaction_read_only=on`. `inet_server_addr()` and port fields were blank in this connection, consistent with the local Unix-socket connection used by `psql` inside the database container.
+- **Database identity:** `<PRODUCTION_DB_NAME>`, role `<PRODUCTION_DB_ROLE>`, PostgreSQL `15.19`, `transaction_read_only=on`. `inet_server_addr()` and port fields were blank in this connection, consistent with the local Unix-socket connection used by `psql` inside the database container.
 - **Revision agreement:** the database's `public.alembic_version` contained `f91075478868`. The running application reported `flask db current = f91075478868 (head)` and `flask db heads = f91075478868 (head)`.
 - **Deployed migration chain:** exactly three tracked Python migration files were listed, with the following linear parent chain:
   1. `8a0deccce6f6_initial_full_schema_baseline.py` — revision `8a0deccce6f6`, no parent.
