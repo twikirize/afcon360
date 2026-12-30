@@ -103,6 +103,13 @@ def test_native_dashboard_feed_merges_sources_and_returns_owner_bound_cursor(
     assert captured["owner"] is user
     assert captured["include_wallet"] is True
 
+    cross_scope = client.get(
+        "/api/mobile/v1/feed?scope=upcoming&limit=2&cursor=" + data["pagination"]["next_cursor"],
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+    assert cross_scope.status_code == 400
+    assert cross_scope.get_json()["code"] == "pagination_cursor_invalid"
+
     _authenticated_mobile_user(monkeypatch, SimpleNamespace(id=1803, public_id="dashboard-user-1803"))
     foreign = client.get(
         "/api/mobile/v1/feed?scope=all&limit=2&cursor=" + data["pagination"]["next_cursor"],
