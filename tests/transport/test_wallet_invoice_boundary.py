@@ -1093,6 +1093,7 @@ def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms
         ride_request = SimpleNamespace(
             id=7001,
             public_id=ride_request_reference,
+            user_id=payer_id,
             request_metadata={"wallet_invoice_id": str(invoice.id)},
             fare_estimate_amount=Decimal("25.00"),
             currency_code="USD",
@@ -1162,6 +1163,7 @@ def test_transport_rejects_wallet_invoice_not_linked_to_originating_ride_request
         ride_request = SimpleNamespace(
             id=7002,
             public_id="different-request-" + uuid.uuid4().hex,
+            user_id=payer_id,
             request_metadata={"wallet_invoice_id": str(invoice.id)},
             fare_estimate_amount=Decimal("25.00"),
             currency_code="USD",
