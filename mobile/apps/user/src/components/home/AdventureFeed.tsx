@@ -37,12 +37,7 @@ type DiscoveryItem = {
 
 function safeImageUrl(value: string | null | undefined): string | null {
   if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? value : null;
-  } catch {
-    return null;
-  }
+  return /^https?:\/\//i.test(value) ? value : null;
 }
 
 function eventDate(value: string | null): string {
