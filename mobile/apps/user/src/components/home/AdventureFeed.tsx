@@ -26,6 +26,7 @@ type DiscoveryItem = {
   id: string;
   title: string;
   image: string | null;
+  imageFallbackColor: string;
   badge: string;
   location: string;
   meta: string;
@@ -144,6 +145,7 @@ export const AdventureFeed = ({
       id: "event:" + event.public_id,
       title: event.name,
       image: safeImageUrl(event.image_url),
+      imageFallbackColor: "#E8EFE7",
       badge: event.featured ? "Featured event" : "Event",
       location: [event.city, event.country].filter(Boolean).join(", ") || "Location to be confirmed",
       meta: eventDate(event.start_date),
@@ -156,6 +158,7 @@ export const AdventureFeed = ({
       id: "stay:" + property.public_id,
       title: property.title,
       image: safeImageUrl(property.main_image),
+      imageFallbackColor: "#E9ECE1",
       badge: property.verified ? "Verified stay" : "Accommodation",
       location: [property.city, property.country].filter(Boolean).join(", "),
       meta: `${property.currency} ${property.starting_price} · per night`,
@@ -179,7 +182,7 @@ export const AdventureFeed = ({
           accessibilityLabel={`${item.title}, ${item.location}`}
           onPress={() => open(item.actionRoute)}
         >
-          <View style={styles.imageFrame}>
+          <View style={[styles.imageFrame, { backgroundColor: item.imageFallbackColor }]}>
             {loadImages && item.image ? (
               <Image source={{ uri: item.image }} style={styles.image} resizeMode="cover" />
             ) : (
