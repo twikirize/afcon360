@@ -1133,12 +1133,15 @@ def tap_text_scrolling(
 
 
 def open_workspace_navigation(timeout: int = 15) -> str:
-    """Open the workspace drawer and wait until its open state is observable.
+    """Open the drawer using a verified trigger, retrying a missed Android tap.
 
-    A successful tap is not proof that the drawer transition completed. This
-    explicit state check avoids querying/scrolling a closed drawer on slower
-    Android emulators and keeps subsequent menu selection scoped to the overlay.
+    API 26 evidence showed the enabled trigger remained visible after a tap but
+    the drawer did not enter its open state. API 27 accepted the same target.
+    Re-measure the live hierarchy before a bounded retry rather than assuming a
+    tap succeeded. The drawer's Close navigation control remains mandatory: no
+    retry, tap, or visible trigger is treated as proof that the drawer opened.
     """
+    deadline = time.monotonic() + timeout
     current = visible_text()
     if "Close navigation" in current:
         return current
@@ -1150,10 +1153,77 @@ def open_workspace_navigation(timeout: int = 15) -> str:
             label="workspace navigation trigger",
         )
 
-    tap_text("Open workspace navigation", timeout=timeout)
+    attempts = 2
+    for attempt in range(1, attempts + 1):
+        root = dump_tree()
+        current = tree_text(root)
+        if "Close navigation" in current:
+            return current
+
+        trigger = next(
+            (
+                node for node in root.iter("node")
+                if node.attrib.get("content-desc", "").strip() == "Open workspace navigation"
+                and node.attrib.get("clickable") == "true"
+                and node.attrib.get("enabled") == "true"
+                and bounds_center(node.attrib.get("bounds", "")) is not None
+            ),
+            None,
+        )
+        if trigger is None:
+            break
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+
+        print(
+            "ANDROID_WORKSPACE_DRAWER_OPEN_ATTEMPT: "
+            f"{attempt}/{attempts}; "
+            f"bounds={trigger.attrib.get('bounds', '')}",
+            flush=True,
+        )
+        tap_text("Open workspace navigation", timeout=min(4, max(1, int(remaining))))
+
+        # Check the actual open-state control before considering another tap.
+        # If the first physical input was dropped, the original trigger must
+        # still be present and enabled in a fresh tree before retrying it.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            return wait_for_text(
+                "Close navigation",
+                timeout=min(4, max(1, int(remaining))),
+                label="workspace navigation drawer opened",
+            )
+        except AssertionError:
+            fresh = dump_tree()
+            fresh_text = tree_text(fresh)
+            if "Close navigation" in fresh_text:
+                return fresh_text
+            trigger_still_available = any(
+                node.attrib.get("content-desc", "").strip() == "Open workspace navigation"
+                and node.attrib.get("clickable") == "true"
+                and node.attrib.get("enabled") == "true"
+                and bounds_center(node.attrib.get("bounds", "")) is not None
+                for node in fresh.iter("node")
+            )
+            if not trigger_still_available:
+                break
+            if attempt < attempts:
+                print(
+                    "ANDROID_WORKSPACE_DRAWER_OPEN_RETRY: the drawer is still closed "
+                    "and its enabled trigger remains visible; retrying the real action.",
+                    flush=True,
+                )
+                time.sleep(0.5)
+
+    # Preserve the original fail-closed condition after bounded retries.
+    remaining = max(1, int(deadline - time.monotonic()))
     return wait_for_text(
         "Close navigation",
-        timeout=timeout,
+        timeout=remaining,
         label="workspace navigation drawer opened",
     )
 
@@ -1957,16 +2027,18 @@ def open_dashboard_account(*, label: str) -> str:
             # Workspace/app tabs can return to regular app Home. The Home
             # header then exposes the authenticated Account entry point.
             tap_text("Home", last=True, allow_tab_bar=True)
+            # HomeHeader scrolls with the Home feed. Reaching the hero heading
+            # does not prove the viewport is back at scroll offset zero: the
+            # signed-in Account action can still be above the viewport. Wait
+            # for the actual authenticated header control as well as the hero
+            # content before attempting the Account navigation.
             wait_for_text_scrolling_to_top(
+                "Open Account",
                 "THE WORLD, OPEN TO YOU",
                 "Make every",
                 timeout=35,
-                label="regular app Home before opening Dashboard Account",
+                label="regular app Home header before opening Dashboard Account",
             )
-            if "Open Account" not in visible_text():
-                raise AssertionError(
-                    "The signed-in Home header did not expose its Dashboard Account action."
-                )
             tap_text("Open Account")
 
     return wait_for_text_scrolling_to_top(
