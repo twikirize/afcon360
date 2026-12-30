@@ -1,7 +1,14 @@
 import type {
+  AccommodationPropertyList,
+  NativeEventList,
   NativeEventRegistrationList,
 } from "@afcon360/mobile-core";
-import { authClient, eventClient, getSelectedApiBaseUrl } from "../services/api";
+import { accommodationClient, authClient, eventClient, getSelectedApiBaseUrl } from "../services/api";
+import type {
+  DashboardFeedPage,
+  DashboardNextUp,
+  DashboardScope,
+} from "../types/dashboard";
 import type { FeedResponse } from "../types/feed";
 import {
   getOfflineAccountScope,
@@ -44,9 +51,15 @@ async function saveBestEffort<T>(
 }
 
 const HOME_FEED_KEY = "home.feed.page1.v1";
+const DASHBOARD_FEED_KEY = (scope: DashboardScope) => `dashboard.feed.${scope}.v1`;
+const DASHBOARD_NEXT_UP_KEY = "dashboard.next-up.v1";
+const DISCOVER_EVENTS_KEY = "dashboard.discover.events.v1";
+const DISCOVER_STAYS_KEY = "dashboard.discover.stays.v1";
 const EVENT_REGISTRATIONS_KEY = "events.registrations.summary.v1";
 const WISHLIST_KEY = "stays.wishlist.v1";
 const HOME_FEED_TTL_MS = 15 * 60 * 1000;
+const DASHBOARD_TTL_MS = 5 * 60 * 1000;
+const DISCOVER_TTL_MS = 10 * 60 * 1000;
 const EVENT_REGISTRATIONS_TTL_MS = 5 * 60 * 1000;
 const WISHLIST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_STALE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -68,6 +81,93 @@ export type WishlistData = {
 };
 
 export const userOfflineRepository = {
+  async readDashboardFeed(
+    userPublicId: string,
+    scope: DashboardScope = "all"
+  ): Promise<CachedSnapshot<DashboardFeedPage> | null> {
+    return snapshot(await readOfflineCache<DashboardFeedPage>(
+      await scopeFor(userPublicId),
+      DASHBOARD_FEED_KEY(scope),
+      MAX_STALE_MS
+    ));
+  },
+
+  async saveDashboardFeed(
+    userPublicId: string,
+    page: DashboardFeedPage
+  ): Promise<void> {
+    await saveBestEffort(
+      await scopeFor(userPublicId),
+      DASHBOARD_FEED_KEY(page.scope),
+      page,
+      DASHBOARD_TTL_MS
+    );
+  },
+
+  async readDashboardNextUp(
+    userPublicId: string
+  ): Promise<CachedSnapshot<DashboardNextUp> | null> {
+    return snapshot(await readOfflineCache<DashboardNextUp>(
+      await scopeFor(userPublicId),
+      DASHBOARD_NEXT_UP_KEY,
+      MAX_STALE_MS
+    ));
+  },
+
+  async saveDashboardNextUp(
+    userPublicId: string,
+    result: DashboardNextUp
+  ): Promise<void> {
+    await saveBestEffort(
+      await scopeFor(userPublicId),
+      DASHBOARD_NEXT_UP_KEY,
+      result,
+      DASHBOARD_TTL_MS
+    );
+  },
+
+  async readDiscoverEvents(
+    userPublicId: string
+  ): Promise<CachedSnapshot<NativeEventList> | null> {
+    return snapshot(await readOfflineCache<NativeEventList>(
+      await scopeFor(userPublicId),
+      DISCOVER_EVENTS_KEY,
+      MAX_STALE_MS
+    ));
+  },
+
+  async refreshDiscoverEvents(userPublicId: string): Promise<NativeEventList> {
+    const response = await eventClient.listEvents({ limit: 6, offset: 0 });
+    await saveBestEffort(
+      await scopeFor(userPublicId),
+      DISCOVER_EVENTS_KEY,
+      response,
+      DISCOVER_TTL_MS
+    );
+    return response;
+  },
+
+  async readDiscoverStays(
+    userPublicId: string
+  ): Promise<CachedSnapshot<AccommodationPropertyList> | null> {
+    return snapshot(await readOfflineCache<AccommodationPropertyList>(
+      await scopeFor(userPublicId),
+      DISCOVER_STAYS_KEY,
+      MAX_STALE_MS
+    ));
+  },
+
+  async refreshDiscoverStays(userPublicId: string): Promise<AccommodationPropertyList> {
+    const response = await accommodationClient.listProperties({ limit: 6, offset: 0 });
+    await saveBestEffort(
+      await scopeFor(userPublicId),
+      DISCOVER_STAYS_KEY,
+      response,
+      DISCOVER_TTL_MS
+    );
+    return response;
+  },
+
   async readHomeFeed(userPublicId: string): Promise<CachedSnapshot<FeedResponse> | null> {
     return snapshot(await readOfflineCache<FeedResponse>(
       await scopeFor(userPublicId),
