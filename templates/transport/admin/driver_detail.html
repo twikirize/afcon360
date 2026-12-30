@@ -142,6 +142,7 @@
           Last updated {{ payout_policy.updated_at }}{% if payout_policy.reason %}<br>Reason: {{ payout_policy.reason }}{% endif %}
         </div>
         {% endif %}
+        {% if can_manage_payout_policy %}
         <form method="POST" action="{{ url_for('transport_admin.admin_update_driver_payout_policy', driver_code=driver.driver_code) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label class="form-label" for="payoutSchedule">Payout schedule</label>
@@ -167,6 +168,12 @@
             <i class="fa-solid fa-floppy-disk"></i> Save payout policy
           </button>
         </form>
+        {% else %}
+        <div class="alert alert-warning" role="status" style="margin:12px 0 0;">
+          <strong>Finance authorization required.</strong>
+          You can view this payout policy, but only Finance, Super Admin, or the application owner may change it.
+        </div>
+        {% endif %}
         <p style="font-size:.78rem;color:var(--text-muted);margin:12px 0 0;">
           The policy is snapshotted when each trip starts. Changes never alter an existing trip or an already-recorded release date. Instant payout is still blocked until platform commission and cash-recovery obligations are paid. Manual release is not selectable until its dedicated finance release workflow is available.
         </p>
