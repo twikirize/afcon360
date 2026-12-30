@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from flask import current_app, g, jsonify, request
 from itsdangerous import BadSignature, URLSafeTimedSerializer
-from sqlalchemy import and_, cast, exists, or_, String
+from sqlalchemy import and_, case, cast, exists, or_, String
 from sqlalchemy.orm import joinedload
 
 from app.auth.mobile_api import _bearer_required, _error, mobile_api_bp
@@ -784,7 +784,14 @@ def _collect_next_up_rows(user):
             and_(confirmed_booking_status, scheduled_booking),
             and_(confirmed_booking_status, recent_instant_booking),
         ))
-        .order_by(Booking.pickup_time.asc().nullslast(), Booking.created_at.desc())
+        .order_by(
+            case(
+                (Booking.status.in_(("driver_en_route", "in_progress")), 0),
+                else_=1,
+            ),
+            Booking.pickup_time.asc().nullslast(),
+            Booking.created_at.desc(),
+        )
         .options(
             joinedload(Booking.driver),
             joinedload(Booking.vehicle),
@@ -820,7 +827,20 @@ def _collect_next_up_rows(user):
             ),
         )
         .options(joinedload(AccommodationBooking.accommodation_property))
-        .order_by(AccommodationBooking.check_in.asc(), AccommodationBooking.created_at.desc())
+        .order_by(
+            case(
+                (
+                    or_(
+                        AccommodationBooking.status == "checked_in",
+                        AccommodationBooking.is_checked_in.is_(True),
+                    ),
+                    0,
+                ),
+                else_=1,
+            ),
+            AccommodationBooking.check_in.asc(),
+            AccommodationBooking.created_at.desc(),
+        )
         .limit(50)
         .all()
     )
