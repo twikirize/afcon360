@@ -9,6 +9,7 @@ on:
     paths:
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/auth/mobile_dashboard_api.py"
       - "app/profile/routes.py"
       - "app/profile/services/identity_correction_service.py"
       - "app/media/service.py"
@@ -90,6 +91,7 @@ on:
       - "app/transport/services/driver_demand_service.py"
       - "app/transport/routes.py"
       - "tests/auth/test_mobile_wallet_api.py"
+      - "tests/auth/test_mobile_dashboard_feed_api.py"
       - "tests/auth/test_mobile_wallet_marketplace_checkout.py"
       - "tests/wallet/test_marketplace_invoice_allocation_refunds.py"
       - "tests/auth/test_postgresql_row_lock_regression.py"
@@ -117,6 +119,8 @@ on:
       - "tests/test_identity_correction_workflow.py"
       - "app/__init__.py"
       - "app/auth/mobile_api.py"
+      - "app/auth/mobile_dashboard_api.py"
+      - "tests/auth/test_mobile_dashboard_feed_api.py"
       - "app/kyc/native_api.py"
       - "app/kyc/services.py"
       - "tests/auth/test_mobile_kyc_api.py"
@@ -274,6 +278,7 @@ jobs:
           python -m py_compile \
             app/__init__.py \
             app/auth/mobile_api.py \
+            app/auth/mobile_dashboard_api.py \
             app/profile/routes.py \
             app/profile/services/identity_correction_service.py \
             app/media/service.py \
@@ -369,6 +374,7 @@ jobs:
           tests/auth/test_mobile_driver_trip_history_api.py
           tests/auth/test_mobile_driver_demand_api.py
           tests/auth/test_mobile_wallet_api.py
+          tests/auth/test_mobile_dashboard_feed_api.py
           tests/auth/test_mobile_kyc_api.py
           tests/test_kyc_reupload.py
           tests/auth/test_mobile_wallet_marketplace_checkout.py
@@ -504,6 +510,11 @@ jobs:
         run: >-
           python -m pytest -q --timeout=120
           tests/auth/test_postgresql_row_lock_regression.py
+
+      - name: Run Dashboard feed and Next Up contracts on PostgreSQL 15/18
+        run: >-
+          python -m pytest -q --timeout=120
+          tests/auth/test_mobile_dashboard_feed_api.py
 
       - name: Run audited identity-correction workflow tests
         run: >-
