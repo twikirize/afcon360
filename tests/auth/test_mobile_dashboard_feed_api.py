@@ -147,7 +147,7 @@ def test_native_dashboard_feed_scope_excludes_nonmatching_items(client, monkeypa
     assert [item["reference"] for item in response.get_json()["data"]["items"]] == ["ER-1804-B"]
 
 
-def test_native_dashboard_next_up_prefers_ongoing_and_never_uses_wallet(
+def test_native_dashboard_next_up_prefers_ongoing_and_never_selects_wallet(
     client, monkeypatch
 ):
     from app.auth import mobile_dashboard_api
@@ -173,7 +173,6 @@ def test_native_dashboard_next_up_prefers_ongoing_and_never_uses_wallet(
 
     def fake_collect(owner):
         captured["owner"] = owner
-        captured["domains"] = [row["item"]["domain"] for row in rows]
         return rows
 
     monkeypatch.setattr(mobile_dashboard_api, "_collect_next_up_rows", fake_collect)
@@ -189,7 +188,7 @@ def test_native_dashboard_next_up_prefers_ongoing_and_never_uses_wallet(
     assert data["item"]["reference"] == "TR-1805-ACTIVE"
     assert data["item"]["domain"] == "transport"
     assert captured["owner"] is user
-    assert "wallet" not in captured["domains"]
+    assert _eligible_for_next_up(rows[2]) is False
 
 
 def test_native_dashboard_next_up_returns_empty_without_active_commitments(
