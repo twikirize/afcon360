@@ -28,6 +28,46 @@ class PaymentService:
     """Service for handling transport payments"""
 
     @staticmethod
+    def _record_transport_beneficiary_settlement(booking, invoice_id):
+        """Wallet distributes a completed ride after canonical collection/receipt."""
+        if not invoice_id:
+            return
+        metadata = booking.booking_metadata if isinstance(booking.booking_metadata, dict) else {}
+        driver_profile_id = metadata.get("completed_by_driver_profile_id")
+        if not driver_profile_id:
+            driver_profile_id = booking.assigned_driver_id
+        if not driver_profile_id:
+            current_app.logger.warning(
+                "Transport invoice %s has no immutable completing-driver reference; settlement left for reconciliation",
+                invoice_id,
+            )
+            return
+        vehicle_id = metadata.get("completed_vehicle_id") or booking.assigned_vehicle_id
+        try:
+            from app.wallet.services.marketplace_settlement_service import (
+                MarketplaceSettlementService,
+            )
+            result = MarketplaceSettlementService.settle_transport_invoice(
+                invoice_id=invoice_id,
+                driver_profile_id=int(driver_profile_id),
+                vehicle_id=int(vehicle_id) if vehicle_id else None,
+            )
+            current_app.logger.info(
+                "Transport beneficiary settlement recorded for invoice %s: %s",
+                invoice_id,
+                result.get("status"),
+            )
+        except Exception:
+            # Collection/cash receipt is already committed. Never report it as
+            # unpaid because beneficiary allocation failed; the Wallet
+            # reconciliation task retries missing settlement records safely.
+            db.session.rollback()
+            current_app.logger.exception(
+                "Transport beneficiary settlement failed after collection for invoice %s",
+                invoice_id,
+            )
+
+    @staticmethod
     @monitor_endpoint("process_payment")
     def process_payment(booking_id: int, payment_data: Dict[str, Any],
                         request_id: Optional[str] = None) -> Dict[str, Any]:
@@ -89,6 +129,8 @@ class PaymentService:
                     booking.wallet_transaction_id or payment_record.wallet_txn_id
                 )
                 db.session.commit()
+                replay_invoice_id = payment_record.wallet_invoice_id or (booking.booking_metadata or {}).get("wallet_invoice_id")
+                PaymentService._record_transport_beneficiary_settlement(booking, replay_invoice_id)
                 return {
                     "success": True,
                     "message": "Payment is already settled",
@@ -374,6 +416,8 @@ class PaymentService:
             # stays completed; the booking summary, payment ledger and audit row
             # commit together. Wallet retries reuse the stable booking key.
             db.session.commit()
+            if payment_processed and payment_method == "wallet":
+                PaymentService._record_transport_beneficiary_settlement(booking, invoice.id)
 
             # Observability must not turn a committed payment into a reported
             # failure. The financial state and audit record are authoritative.

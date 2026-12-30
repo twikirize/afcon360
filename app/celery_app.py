@@ -90,6 +90,7 @@ def make_celery(app=None):
             "app.tasks.transport_expiry",
             "app.tasks.transport_permission_purge",
             "app.tasks.account_closure",
+            "app.tasks.marketplace_settlement_tasks",
             # add future task modules here
         ],
     )
@@ -110,6 +111,14 @@ def make_celery(app=None):
         "process-webhook-events": {
             "task": "wallet.process_webhook_events",
             "schedule": 60.0,  # every 60 seconds
+        },
+        "wallet-release-marketplace-beneficiaries": {
+            "task": "wallet.release_due_marketplace_settlements",
+            "schedule": 60.0,
+        },
+        "wallet-reconcile-transport-settlements": {
+            "task": "wallet.reconcile_unsettled_transport_invoices",
+            "schedule": 60.0,
         },
         "cleanup-expired-holds": {
             "task": "accommodation.cleanup_expired_holds",

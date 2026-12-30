@@ -4891,7 +4891,44 @@ def mobile_driver_earnings():
             "driver_earnings": str(net_amount),
             "platform_commission_rate": str(rate_pct),
         })
-    return jsonify({"success": True, "data": {"by_currency": earnings}}), 200
+    try:
+        from app.wallet.services.marketplace_settlement_service import MarketplaceSettlementService
+        settlement_summary = MarketplaceSettlementService.get_user_summary(int(profile.user_id))
+    except Exception:
+        logger.exception("Could not load driver marketplace settlement summary")
+        settlement_summary = None
+    return jsonify({
+        "success": True,
+        "data": {"by_currency": earnings, "settlement": settlement_summary},
+    }), 200
+
+
+@mobile_api_bp.post("/driver/earnings/cash-commission/<string:invoice_id>/pay")
+@_bearer_required("driver")
+def mobile_driver_pay_cash_commission(invoice_id):
+    """Pay a recorded cash-ride commission debt from the driver's Wallet."""
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementError,
+        MarketplaceSettlementService,
+    )
+    profile, error, status = _current_driver()
+    if error:
+        return jsonify(error), status
+    data = request.get_json(silent=True) or {}
+    pin = data.get("pin")
+    if not isinstance(pin, str) or not pin.strip():
+        return _error("transaction_pin_required", "A Wallet transaction PIN is required.", 400)
+    try:
+        result = MarketplaceSettlementService.pay_cash_commission(
+            invoice_id=invoice_id, driver_user_id=int(profile.user_id), pin=pin
+        )
+        return jsonify({"success": True, "data": result}), 200
+    except MarketplaceSettlementError as exc:
+        return _error("cash_commission_payment_failed", str(exc), 409)
+    except Exception:
+        db.session.rollback()
+        logger.exception("Driver cash commission payment failed")
+        return _error("cash_commission_payment_unavailable", "Cash commission payment could not be completed.", 503)
 
 # Native User KYC endpoints are kept in the KYC domain module.
 from app.kyc.native_api import register_mobile_kyc_routes as _register_mobile_kyc_routes

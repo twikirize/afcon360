@@ -39,6 +39,7 @@ from .marketplace_invoice import (
     MarketplaceInvoiceAuthorization,
     MarketplaceInvoiceRevision,
 )
+from .marketplace_settlement import MarketplaceSettlement, MarketplaceSettlementLine
 from .audit import AuditLogModel
 from .fx import FXRateModel, FXTransactionModel
 from .commission import AgentCommission
@@ -62,6 +63,8 @@ __all__ = [
     'MarketplaceInvoice',
     'MarketplaceInvoiceAuthorization',
     'MarketplaceInvoiceRevision',
+    'MarketplaceSettlement',
+    'MarketplaceSettlementLine',
     'AuditLogModel',
     'FXRateModel',
     'FXTransactionModel',

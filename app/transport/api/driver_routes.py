@@ -1238,6 +1238,8 @@ def _execute_driver_trip_action(booking, profile, action, actor):
             completion_meta["completed_by_driver_profile_id"] = int(profile.id)
             completion_meta["completed_by_driver_code"] = profile.driver_code
             completion_meta["completed_by_user_id"] = int(profile.user_id)
+            if booking.assigned_vehicle_id is not None:
+                completion_meta["completed_vehicle_id"] = int(booking.assigned_vehicle_id)
             booking.booking_metadata = completion_meta
             if actual_col:
                 setattr(booking, actual_col, now)
@@ -1470,6 +1472,10 @@ class DriverTripPaymentResource(Resource):
         receipt = metadata.get("cash_receipt") or {}
         if booking.payment_status == PaymentStatus.CAPTURED:
             if receipt.get("confirmed_by_driver_profile_id") == int(profile.id):
+                from app.transport.services.payment_service import PaymentService
+                PaymentService._record_transport_beneficiary_settlement(
+                    booking, (booking.booking_metadata or {}).get("wallet_invoice_id")
+                )
                 return {
                     "success": True,
                     "data": {
@@ -1635,6 +1641,11 @@ class DriverTripPaymentResource(Resource):
             db.session.rollback()
             logger.exception("Cash receipt confirmation failed for %s", booking_reference)
             return {"success": False, "error": "Could not record cash receipt"}, 503
+
+        from app.transport.services.payment_service import PaymentService
+        PaymentService._record_transport_beneficiary_settlement(
+            booking, (booking.booking_metadata or {}).get("wallet_invoice_id")
+        )
 
         try:
             from app.transport.services.booking_service import get_booking_service
