@@ -268,6 +268,7 @@ _PUBLIC_ENDPOINTS = {
     "transport.vehicle_dashboard",
     "transport.driver_dashboard",
     "transport.driver_dashboard_slash",
+    "transport.driver_set_owner_share_auto_debit",
     "transport.driver_demand_cells",
     "transport.transport_service_worker",
     "transport.vehicle_marketplace",
@@ -3017,6 +3018,100 @@ def driver_dashboard():
         notification_unread=notification_unread,
     )
 
+
+
+@transport_bp.post("/driver/earnings/owner-share-auto-debit")
+@module_enabled_required("transport")
+@login_required
+@active_context_required(ContextType.DRIVER)
+def driver_set_owner_share_auto_debit():
+    """Record or revoke a driver's standing mandate for future cash-owner obligations."""
+    from app.transport.models import DriverProfile
+    from app.wallet.models.audit import AuditLogModel
+
+    data = request.get_json(silent=True) if request.is_json else request.form
+    raw_value = data.get("authorize") if data else None
+    if isinstance(raw_value, bool):
+        authorize = raw_value
+    else:
+        authorize = str(raw_value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+    profile = (
+        DriverProfile.query.filter_by(
+            user_id=int(current_user.id),
+            is_deleted=False,
+        )
+        .with_for_update()
+        .first()
+    )
+    if profile is None:
+        return jsonify({
+            "success": False,
+            "error": "An active driver profile is required.",
+        }), 403
+
+    metadata = dict(profile.driver_metadata or {}) if isinstance(
+        profile.driver_metadata, dict
+    ) else {}
+    previous = metadata.get("wallet_owner_share_auto_debit_authorized") is True
+    now = datetime.now(timezone.utc)
+    if authorize:
+        metadata["wallet_owner_share_auto_debit_authorized"] = True
+        metadata["wallet_owner_share_auto_debit_accepted_at"] = now.isoformat()
+        metadata["wallet_owner_share_auto_debit_policy_version"] = (
+            "transport-owner-share-wallet-debit-v1"
+        )
+    else:
+        metadata["wallet_owner_share_auto_debit_authorized"] = False
+        metadata["wallet_owner_share_auto_debit_revoked_at"] = now.isoformat()
+    profile.driver_metadata = metadata
+    db.session.add(profile)
+    db.session.add(AuditLogModel(
+        actor_id=int(current_user.id),
+        action=(
+            "transport_owner_share_wallet_auto_debit_authorized"
+            if authorize else
+            "transport_owner_share_wallet_auto_debit_revoked"
+        ),
+        description=(
+            "Driver authorized automatic Wallet recovery of recorded vehicle-owner cash-share obligations for trips started after this consent."
+            if authorize else
+            "Driver revoked automatic Wallet recovery for trips started after this revocation; existing trip-start mandates remain unchanged."
+        ),
+        before_state={
+            "wallet_owner_share_auto_debit_authorized": previous,
+        },
+        after_state={
+            "wallet_owner_share_auto_debit_authorized": authorize,
+            "policy_version": (
+                "transport-owner-share-wallet-debit-v1" if authorize else None
+            ),
+            "effective_scope": "future_trip_start_snapshots_only",
+        },
+        request_id=f"transport-owner-share-auto-debit:{profile.id}:{int(now.timestamp())}",
+    ))
+    db.session.commit()
+
+    if request.is_json:
+        return jsonify({
+            "success": True,
+            "data": {
+                "wallet_owner_share_auto_debit_authorized": authorize,
+                "policy_version": (
+                    "transport-owner-share-wallet-debit-v1" if authorize else None
+                ),
+                "effective_scope": "future_trip_start_snapshots_only",
+            },
+        }), 200
+    flash(
+        (
+            "Automatic Wallet recovery is enabled for future revenue-share rides."
+            if authorize else
+            "Automatic Wallet recovery is disabled for future rides. Existing ride obligations remain payable."
+        ),
+        "success",
+    )
+    return redirect(url_for("transport.driver_dashboard") + "#earnings")
 
 
 @transport_bp.post("/driver/earnings/cash-commission/<uuid:invoice_id>/pay")
