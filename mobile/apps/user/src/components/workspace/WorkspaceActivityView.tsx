@@ -184,6 +184,9 @@ export function WorkspaceActivityView() {
     setHasMore(false);
     setStoredAt(null);
     setError(null);
+    setLoading(true);
+    setRefreshing(false);
+    setLoadingMore(false);
   }, [user?.public_id]);
 
   const loadMore = useCallback(async () => {
