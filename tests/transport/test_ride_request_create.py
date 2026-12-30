@@ -662,7 +662,17 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
         MarketplaceInvoiceAuthorization,
         MarketplacePaymentAttempt,
     )
-    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.models.transaction import (
+        TransactionModel,
+        TransactionType,
+        TransactionStatus,
+    )
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.models.ledger import LedgerEntryModel, EntryType
+    from app.wallet.repositories.ledger_repository import LedgerRepository
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.wallet_service import WalletService
     from app.transport.services.payment_service import PaymentService
@@ -839,8 +849,40 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             "transport", currency_code
         )
         assert escrow is not None
+
+        # Fund the rider account through the ledger so the subsequent internal
+        # escrow -> revenue / beneficiary transfers can use the real Wallet
+        # transfer implementation and its balance checks.
+        funding_transaction = TransactionModel(
+            id=uuid.uuid4(),
+            client_request_id=f"request-lifecycle-funding:{uuid.uuid4()}",
+            tx_type=TransactionType.DEPOSIT.value,
+            status=TransactionStatus.COMPLETED.value,
+            amount=(quoted_amount * Decimal("2")).quantize(Decimal("0.01")),
+            currency=currency_code,
+            user_id=rider_id,
+        )
+        db.session.add(funding_transaction)
+        db.session.flush()
+        db.session.add(LedgerEntryModel(
+            transaction_id=funding_transaction.id,
+            account_id=wallet_account.id,
+            entry_type=EntryType.CREDIT.value,
+            amount=funding_transaction.amount,
+            currency=currency_code,
+        ))
+        driver_profile.driver_metadata = {
+            **(
+                driver_profile.driver_metadata
+                if isinstance(driver_profile.driver_metadata, dict)
+                else {}
+            ),
+            "payout_schedule": "instant",
+        }
+        db.session.commit()
+
         transfers = []
-        transaction_id = uuid.uuid4()
+        original_wallet_transfer = WalletService.transfer
 
         def fake_wallet_transfer(
             self,
@@ -864,35 +906,66 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
                 "client_request_id": client_request_id,
                 "system_initiated": system_initiated,
                 "internal_settlement": internal_settlement,
+                "metadata": metadata,
             })
-            db.session.add(TransactionModel(
-                id=transaction_id,
+
+            if internal_settlement:
+                # Use Wallet's real escrow/revenue and escrow/beneficiary guards
+                # for the downstream settlement transfers.
+                return original_wallet_transfer(
+                    self,
+                    from_account_id=from_account_id,
+                    to_account_id=to_account_id,
+                    amount=amount,
+                    currency=currency,
+                    client_request_id=client_request_id,
+                    note=note,
+                    metadata=metadata,
+                    system_initiated=system_initiated,
+                    internal_settlement=internal_settlement,
+                )
+
+            assert str(from_account_id) == str(wallet_account.id)
+            assert str(to_account_id) == str(escrow.id)
+            transfer_transaction_id = uuid.uuid4()
+            transfer_transaction = TransactionModel(
+                id=transfer_transaction_id,
                 client_request_id=client_request_id,
-                tx_type="transfer",
-                status="completed",
+                tx_type=TransactionType.TRANSFER.value,
+                status=TransactionStatus.COMPLETED.value,
                 amount=Decimal(str(amount)),
                 currency=currency,
                 user_id=rider_id,
                 recipient_user_id=escrow.user_id,
                 tx_metadata=metadata,
-            ))
+            )
+            db.session.add(transfer_transaction)
+            db.session.flush()
+            db.session.add_all([
+                LedgerEntryModel(
+                    transaction_id=transfer_transaction_id,
+                    account_id=uuid.UUID(str(from_account_id)),
+                    entry_type=EntryType.DEBIT.value,
+                    amount=Decimal(str(amount)),
+                    currency=currency,
+                ),
+                LedgerEntryModel(
+                    transaction_id=transfer_transaction_id,
+                    account_id=uuid.UUID(str(to_account_id)),
+                    entry_type=EntryType.CREDIT.value,
+                    amount=Decimal(str(amount)),
+                    currency=currency,
+                ),
+            ])
             db.session.commit()
             return {
                 "status": "success",
-                "transaction_id": str(transaction_id),
+                "transaction_id": str(transfer_transaction_id),
                 "amount": str(amount),
                 "currency": currency,
             }
 
         monkeypatch.setattr(WalletService, "transfer", fake_wallet_transfer)
-        # This regression isolates deferred rider collection and its
-        # canonical attempt/allocation. Beneficiary distributions have
-        # dedicated Wallet settlement tests.
-        monkeypatch.setattr(
-            PaymentService,
-            "_record_transport_beneficiary_settlement",
-            staticmethod(lambda booking, invoice_id: None),
-        )
 
         # Run the actual driver transition sequence. Fare authorization is
         # required at start; Wallet collection is deferred until completion.
@@ -947,15 +1020,58 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
         assert MarketplaceAllocation.query.filter_by(
             invoice_id=invoice.id
         ).count() == 1
+        collection_transfers = [
+            transfer for transfer in transfers
+            if not transfer["internal_settlement"]
+        ]
+        internal_transfers = [
+            transfer for transfer in transfers
+            if transfer["internal_settlement"]
+        ]
+        assert len(collection_transfers) == 1
+        collection_transfer = collection_transfers[0]
         assert TransactionModel.query.filter_by(
-            client_request_id=transfers[0]["client_request_id"]
+            client_request_id=collection_transfer["client_request_id"]
         ).count() == 1
-        assert len(transfers) == 1
-        assert transfers[0]["system_initiated"] is True
-        assert transfers[0]["internal_settlement"] is False
-        assert transfers[0]["client_request_id"].startswith(
+        assert collection_transfer["system_initiated"] is True
+        assert collection_transfer["client_request_id"].startswith(
             "MARKETPLACE-ATTEMPT-"
         )
-        assert transfers[0]["from_account_id"] == str(wallet_account.id)
-        assert transfers[0]["to_account_id"] == str(escrow.id)
+        assert collection_transfer["from_account_id"] == str(wallet_account.id)
+        assert collection_transfer["to_account_id"] == str(escrow.id)
+
+        # The completion hook must create the beneficiary settlement and Wallet
+        # must move the platform commission plus immediately releasable driver
+        # earnings through its real internal-settlement validation path.
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=invoice.id
+        ).one()
+        assert settlement.collection_method == "wallet"
+        assert settlement.status == "released"
+        settlement_lines = {
+            line.line_type: line
+            for line in MarketplaceSettlementLine.query.filter_by(
+                settlement_id=settlement.id
+            ).all()
+        }
+        assert settlement_lines["platform_commission"].status == "paid"
+        assert settlement_lines["driver_earnings"].status == "paid"
+        assert settlement_lines["platform_commission"].wallet_transaction_id is not None
+        assert settlement_lines["driver_earnings"].wallet_transaction_id is not None
+
+        driver_wallet = AccountModel.query.filter_by(
+            user_id=driver_profile.user_id,
+            owner_type=AccountOwnerType.USER.value,
+            currency=currency_code,
+            account_type=AccountType.USER_WALLET.value,
+            status=AccountStatus.ACTIVE.value,
+            is_frozen=False,
+        ).one()
+        assert LedgerRepository().get_balance(
+            driver_wallet.id, currency_code
+        ) == Decimal(str(settlement_lines["driver_earnings"].amount)).quantize(
+            Decimal("0.01")
+        )
+        assert len(internal_transfers) >= 2
+        assert all(transfer["system_initiated"] is True for transfer in internal_transfers)
 
