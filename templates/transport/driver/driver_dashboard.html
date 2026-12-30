@@ -1315,36 +1315,51 @@
           {% endfor %}
         {% endif %}
 
+        <div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px;">
+          <strong style="display:block;margin-bottom:5px;">Automatic vehicle-owner share recovery</strong>
+          <p class="ws-muted" style="font-size:0.78rem;margin:0 0 10px;">
+            When you choose this setting, Pamoja may deduct an outstanding vehicle-owner share
+            from your Wallet after a cash ride. A deduction is made only when the Wallet has the
+            full amount; your balance cannot go below zero. The recovered funds go to Transport
+            escrow first, then Pamoja credits the vehicle owner's Wallet. If funds are insufficient,
+            the amount remains due and can be cleared by a Wallet payment or recovered from future
+            digital ride earnings. This setting applies only to rides started after you authorize it.
+          </p>
+          {% if driver_profile.driver_metadata.get('wallet_owner_share_auto_debit_authorized') %}
+            <div class="ws-row" style="align-items:center;">
+              <span class="badge badge-success">Automatic recovery enabled</span>
+              <form method="POST" action="{{ url_for('transport.driver_set_owner_share_auto_debit') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="authorize" value="false">
+                <button type="submit" class="btn btn-secondary btn-sm">Turn off for future rides</button>
+              </form>
+            </div>
+          {% else %}
+            <form method="POST" action="{{ url_for('transport.driver_set_owner_share_auto_debit') }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="authorize" value="true">
+              <button type="submit" class="btn btn-primary btn-sm">Authorize automatic Wallet recovery</button>
+            </form>
+          {% endif %}
+        </div>
+
         {% if settlement.get('cash_vehicle_owner_items') %}
-          <h4 style="font-size:0.88rem;margin:16px 0 8px;">Vehicle-owner share to remit</h4>
+          <h4 style="font-size:0.88rem;margin:16px 0 8px;">Vehicle-owner shares owed through Pamoja Wallet</h4>
           {% for item in settlement.get('cash_vehicle_owner_items') %}
           <div class="ws-row" style="align-items:flex-start;">
             <div style="flex:1;min-width:0;">
               <strong>{{ item.service_reference }}</strong>
               <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
-              {% if item.last_handover_rejection %}
-                <div class="ws-muted" style="font-size:0.75rem;color:var(--danger,#b42318);margin-top:5px;">
-                  Owner reported the previous cash handover as not received:
-                  {{ item.last_handover_rejection.reason }}
-                </div>
+              {% if item.recovery_reserved %}
+                <span class="badge badge-info">Reserved for recovery from upcoming digital earnings</span>
               {% endif %}
             </div>
-            {% if item.status == 'cash_handover_pending' %}
-              <span class="badge badge-warning">Awaiting owner confirmation</span>
-            {% elif item.recovery_reserved %}
-              <span class="badge badge-info">Reserved for recovery from upcoming digital earnings</span>
-            {% else %}
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <form method="POST" action="{{ url_for('transport.driver_pay_cash_vehicle_owner_share', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
-                  <button type="submit" class="btn btn-primary btn-sm">Pay from Wallet</button>
-                </form>
-                <form method="POST" action="{{ url_for('transport.driver_declare_cash_vehicle_owner_handover', invoice_id=item.invoice_id) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="btn btn-secondary btn-sm">Record cash handover</button>
-                </form>
-              </div>
+            {% if not item.recovery_reserved %}
+              <form method="POST" action="{{ url_for('transport.driver_pay_cash_vehicle_owner_share', invoice_id=item.invoice_id) }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="password" name="pin" inputmode="numeric" autocomplete="current-password" required placeholder="Wallet PIN" aria-label="Wallet transaction PIN" style="width:112px;">
+                <button type="submit" class="btn btn-primary btn-sm">Pay through Pamoja</button>
+              </form>
             {% endif %}
           </div>
           {% endfor %}
@@ -1354,7 +1369,7 @@
           <div class="ws-empty">No outstanding cash-ride commission or vehicle-owner obligations.</div>
         {% endif %}
         <div style="font-size:0.74rem;color:var(--text-muted);margin-top:8px;">
-          Cash already received by you is not deposited into platform escrow or credited to your Wallet a second time. These controls settle only recorded obligations. Items marked as reserved will be recovered from your share of the indicated future digital earnings; do not pay or hand them over again.
+          Passengers may still pay you directly in cash. Vehicle-owner shares are never handed over in cash: they must be funded through your Wallet into Pamoja and then credited to the owner's Wallet. You do not pay the owner directly, and the same share is never collected twice.
         </div>
       </div>
     </div>
