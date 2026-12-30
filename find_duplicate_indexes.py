@@ -6,7 +6,7 @@ This handles multi-line Column definitions properly.
 import ast
 from pathlib import Path
 
-APP_DIR = Path(r"C:\Users\OBED\Desktop\afcon360_app\app")
+APP_DIR = Path(__file__).resolve().parent / "app"
 
 def find_duplicate_indexes(file_path: Path):
     """Find models where a column has index=True and there's also an explicit Index() in __table_args__."""
