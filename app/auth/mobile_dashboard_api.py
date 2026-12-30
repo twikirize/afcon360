@@ -931,7 +931,7 @@ def mobile_dashboard_feed():
         return _error("pagination_cursor_invalid", "The Dashboard cursor is invalid or expired.", 400)
 
     try:
-        rows, source_more = _collect_source_rows(
+        rows, _source_more = _collect_source_rows(
             user,
             cursor,
             limit=limit,
