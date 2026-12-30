@@ -657,7 +657,7 @@ def test_marketplace_payout_refuses_to_bypass_a_frozen_wallet(app, test_user):
         ).count() == 1
 
 
-def test_verified_digital_transport_collection_posts_commission_and_driver_wallet_once(
+def test_verified_digital_transport_collection_posts_commission_and_driver_and_owner_wallet_once(
     app, test_user, monkeypatch
 ):
     import uuid
@@ -682,6 +682,18 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         app, test_user, method="wallet", status="paid"
     )
     with app.app_context():
+        owner_suffix = uuid.uuid4().hex[:10]
+        owner_user = User(
+            username=f"settlement_owner_{owner_suffix}",
+            email=f"settlement_owner_{owner_suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        owner_user.set_password("TestPass123!")
+        db.session.add(owner_user)
+        db.session.flush()
+        owner_user_id = owner_user.id
+
         payer = db.session.get(User, payer_user_id)
         payer_wallet = AccountModel.query.filter_by(
             user_id=payer.id,
@@ -762,6 +774,25 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         ])
         db.session.commit()
 
+        # Snapshot a fleet revenue-share contract as it was at trip start:
+        # platform commission is taken first, then provider net is split 70/30.
+        policy_snapshot = {
+            "driver_profile_id": seeded["driver_profile_id"],
+            "driver_user_id": seeded["driver_user_id"],
+            "vehicle_id": None,
+            "commission_rate": "15.00",
+            "payout_schedule": "instant",
+            "payout_delay_days": None,
+            "vehicle_contract": {
+                "contract_id": 77,
+                "contract_type": "revenue_split",
+                "status": "active",
+                "owner_user_id": owner_user_id,
+                "driver_revenue_share_pct": "70.00",
+            },
+            "captured_at": "2026-12-30T09:00:00+03:00",
+        }
+
         # Simulate a recoverable commission-posting outage. Wallet itself
         # must reject an otherwise-due beneficiary line until the platform
         # commission line has been posted successfully.
@@ -775,6 +806,7 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
             invoice_id=seeded["invoice_id"],
             driver_profile_id=seeded["driver_profile_id"],
             payout_schedule="instant",
+            policy_snapshot=policy_snapshot,
         )
         settlement = MarketplaceSettlement.query.filter_by(
             invoice_id=seeded["invoice_id"]
@@ -788,11 +820,19 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         blocked_driver = next(
             line for line in blocked_lines if line.line_type == "driver_earnings"
         )
+        blocked_owner = next(
+            line for line in blocked_lines if line.line_type == "vehicle_owner_earnings"
+        )
         assert blocked_commission.status == "pending"
         assert blocked_driver.status == "pending"
+        assert blocked_owner.status == "pending"
         assert blocked_driver.wallet_transaction_id is None
+        assert blocked_owner.wallet_transaction_id is None
         assert TransactionModel.query.filter_by(
             client_request_id=f"MKT-BENEFICIARY-{blocked_driver.id}"
+        ).count() == 0
+        assert TransactionModel.query.filter_by(
+            client_request_id=f"MKT-BENEFICIARY-{blocked_owner.id}"
         ).count() == 0
         assert LedgerRepository().get_balance(escrow.id, "UGX") == Decimal("100000.000000")
         revenue_before_commission = AccountModel.query.filter(
@@ -824,6 +864,9 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         ).all()
         commission_line = next(line for line in lines if line.line_type == "platform_commission")
         driver_line = next(line for line in lines if line.line_type == "driver_earnings")
+        owner_line = next(
+            line for line in lines if line.line_type == "vehicle_owner_earnings"
+        )
 
         revenue = AccountModel.query.filter(
             AccountModel.owner_type == "platform",
@@ -842,42 +885,63 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
             currency="UGX",
             status="active",
         ).first()
+        owner_wallet = AccountModel.query.filter_by(
+            user_id=owner_user_id,
+            owner_type="user",
+            account_type="user_wallet",
+            currency="UGX",
+            status="active",
+        ).first()
 
         ledger = LedgerRepository()
         assert ledger.get_balance(escrow.id, "UGX") == Decimal("0.000000")
         assert ledger.get_balance(revenue.id, "UGX") == Decimal("15000.000000")
         assert driver_wallet is not None
-        assert ledger.get_balance(driver_wallet.id, "UGX") == Decimal("85000.000000")
+        assert owner_wallet is not None
+        assert ledger.get_balance(driver_wallet.id, "UGX") == Decimal("59500.000000")
+        assert ledger.get_balance(owner_wallet.id, "UGX") == Decimal("25500.000000")
         assert commission_line.status == "paid"
         assert driver_line.status == "paid"
+        assert owner_line.status == "paid"
         assert settlement.status == "released"
         assert result["commission_amount"] == "15000.00"
         assert result["provider_net_amount"] == "85000.00"
+        assert settlement.policy_snapshot["contract"]["owner_user_id"] == owner_user_id
+        assert settlement.policy_snapshot["contract"]["driver_revenue_share_pct"] == "70.00"
 
         commission_request_id = f"MKT-COMMISSION-{commission_line.id}"
         beneficiary_request_id = f"MKT-BENEFICIARY-{driver_line.id}"
+        owner_request_id = f"MKT-BENEFICIARY-{owner_line.id}"
         assert TransactionModel.query.filter_by(
             client_request_id=commission_request_id
         ).count() == 1
         assert TransactionModel.query.filter_by(
             client_request_id=beneficiary_request_id
         ).count() == 1
+        assert TransactionModel.query.filter_by(
+            client_request_id=owner_request_id
+        ).count() == 1
 
-        # A settlement replay cannot move commission or earnings twice.
+        # A settlement replay cannot move commission or either beneficiary twice.
         replay = MarketplaceSettlementService.settle_transport_invoice(
             invoice_id=seeded["invoice_id"],
             driver_profile_id=seeded["driver_profile_id"],
             payout_schedule="instant",
+            policy_snapshot=policy_snapshot,
         )
         assert replay["settlement_id"] == str(settlement.id)
         assert ledger.get_balance(escrow.id, "UGX") == Decimal("0.000000")
         assert ledger.get_balance(revenue.id, "UGX") == Decimal("15000.000000")
-        assert ledger.get_balance(driver_wallet.id, "UGX") == Decimal("85000.000000")
+        assert ledger.get_balance(driver_wallet.id, "UGX") == Decimal("59500.000000")
+        assert ledger.get_balance(owner_wallet.id, "UGX") == Decimal("25500.000000")
         assert TransactionModel.query.filter_by(
             client_request_id=commission_request_id
         ).count() == 1
         assert TransactionModel.query.filter_by(
             client_request_id=beneficiary_request_id
+        ).count() == 1
+        assert TransactionModel.query.filter_by(
+            client_request_id=owner_request_id
         ).count() == 1
 
 
