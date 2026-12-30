@@ -538,7 +538,7 @@ def test_marketplace_payout_refuses_to_bypass_a_frozen_wallet(app, test_user):
 
 
 def test_verified_digital_transport_collection_posts_commission_and_driver_wallet_once(
-    app, test_user
+    app, test_user, monkeypatch
 ):
     import uuid
     from app.extensions import db
@@ -640,6 +640,15 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         ])
         db.session.commit()
 
+        # Simulate a recoverable commission-posting outage. Wallet itself
+        # must reject an otherwise-due beneficiary line until the platform
+        # commission line has been posted successfully.
+        original_post_commission = MarketplaceSettlementService._post_platform_commission
+        monkeypatch.setattr(
+            MarketplaceSettlementService,
+            "_post_platform_commission",
+            classmethod(lambda cls, _settlement: None),
+        )
         result = MarketplaceSettlementService.settle_transport_invoice(
             invoice_id=seeded["invoice_id"],
             driver_profile_id=seeded["driver_profile_id"],
@@ -648,6 +657,32 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
         settlement = MarketplaceSettlement.query.filter_by(
             invoice_id=seeded["invoice_id"]
         ).one()
+        blocked_lines = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id
+        ).all()
+        blocked_commission = next(
+            line for line in blocked_lines if line.line_type == "platform_commission"
+        )
+        blocked_driver = next(
+            line for line in blocked_lines if line.line_type == "driver_earnings"
+        )
+        assert blocked_commission.status == "pending"
+        assert blocked_driver.status == "pending"
+        assert blocked_driver.wallet_transaction_id is None
+        assert TransactionModel.query.filter_by(
+            client_request_id=f"MKT-BENEFICIARY-{blocked_driver.id}"
+        ).count() == 0
+        assert LedgerRepository().get_balance(escrow.id, "UGX") == Decimal("100000.000000")
+        assert LedgerRepository().get_balance(revenue.id, "UGX") == Decimal("0.000000")
+
+        # Restore the real Wallet commission path, then release the same due
+        # driver line. The payout can proceed only after the commission line
+        # has a verified canonical Wallet transfer.
+        monkeypatch.undo()
+        original_post_commission(settlement)
+        MarketplaceSettlementService.release_due_settlements(
+            limit=100, settlement_id=settlement.id
+        )
         lines = MarketplaceSettlementLine.query.filter_by(
             settlement_id=settlement.id
         ).all()

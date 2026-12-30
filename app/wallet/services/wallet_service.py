@@ -1389,6 +1389,17 @@ class WalletService:
                                     "Wallet rejected a cash-commission recovery that does not match an open cash receivable."
                                 )
                 else:
+                    unpaid_commission_lines = MarketplaceSettlementLine.query.filter(
+                        MarketplaceSettlementLine.settlement_id == settlement.id,
+                        MarketplaceSettlementLine.line_type.in_(
+                            ("platform_commission", "cash_commission_recovery")
+                        ),
+                        MarketplaceSettlementLine.status != "paid",
+                    ).count()
+                    if unpaid_commission_lines:
+                        raise PermissionError(
+                            "Wallet rejected beneficiary payout before all platform commission and cash-recovery obligations were paid."
+                        )
                     line_metadata = (
                         line.metadata_json if isinstance(line.metadata_json, dict) else {}
                     )
