@@ -63,33 +63,35 @@ const checks = [
   [
     (feed.match(/imageFallbackColor:/g) || []).length >= 3 &&
       feed.includes("styles.imageFrame") &&
-      feed.includes("backgroundColor: item.imageFallbackColor"),
-    "Every discovery tile has a visible colour fallback behind its remote photo."
+      feed.includes("backgroundColor: item.imageFallbackColor") &&
+      feed.includes("loadImages && item.image"),
+    "Live discovery cards retain a visible fallback colour while remote event/stay photos are deferred until scroll."
   ],
   [
     home.includes("activityLoading && !hasLoadedActivity") &&
       home.includes("sceneSkeletonButton") &&
       home.includes("skeletonEventHeading") &&
       home.includes("WalletCard loading={initialLoading}") &&
+      home.includes("contentOffset.y >= 420") &&
+      home.includes("loadImages={adventureImagesReady}") &&
       wallet.includes("if (loading)") &&
       wallet.includes("styles.loadingBanner"),
     "The scene, wallet tile, and Latest list reserve their layout while initial Home data loads."
   ],
   [
-    home.includes('unifiedPlans.find((plan) => plan.upcoming && plan.domain !== "wallet")') &&
+    home.includes("dashboardClient.getNextUp()") &&
+      home.includes("dashboardNextUp") &&
       home.includes('nextUpPlan.domain === "rides"') &&
       home.includes('"Your next ride"') &&
       home.includes('formatTripDateTime(nextUpPlan.dateIso)') &&
-      home.includes("onOpen: () => openRide(item)") &&
       home.includes("onPress={nextUpPlan.onOpen}") &&
       home.includes("No plans yet") &&
-      home.includes("onPress={openExplore}") &&
-      home.includes("const snippets = showAllActivity ? filteredPlans : filteredPlans.slice(0, 5);") &&
-      home.includes("filteredPlans.length > 5 ?") &&
-      home.includes("setShowAllActivity((current) => !current)") &&
-      home.includes('showAllActivity ? "Show less" : "See all"') &&
-      !home.includes('router.push("/(tabs)/activity"'),
-    "The cross-domain Next Up scene prioritizes upcoming non-wallet plans; the Activity list can expand all loaded items in place, hides the expand action when five or fewer items exist, and keeps the no-plan state."
+      home.includes("onPress={nextUpError ? retryNextUp : openExplore}") &&
+      home.includes("const snippets = filteredPlans.slice(0, 5);") &&
+      home.includes('router.push("/(workspace)/activity" as never)') &&
+      !home.includes("showAllActivity") &&
+      !home.includes('unifiedPlans.find((plan) => plan.upcoming && plan.domain !== "wallet")'),
+    "The Home Next Up scene uses the backend's commitment selector; the Activity preview links to a separate cursor-paginated history screen and preserves the no-plan/retry state."
   ],
   [
     shell.includes('{ label: "Public Profile"') &&
