@@ -645,6 +645,8 @@ def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver
         assert cash_commission.status == "receivable"
         assert cash_owner_share.status == "cash_due_from_driver"
         assert cash_owner_share.wallet_transaction_id is None
+        cash_commission_id = cash_commission.id
+        cash_owner_share_id = cash_owner_share.id
 
     digital = _seed_settlement_invoice(
         app,
@@ -714,8 +716,10 @@ def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver
         assert result["commission_amount"] == "15000.00"
         assert result["provider_net_amount"] == "85000.00"
 
-        db.session.refresh(cash_commission)
-        db.session.refresh(cash_owner_share)
+        cash_commission = db.session.get(MarketplaceSettlementLine, cash_commission_id)
+        cash_owner_share = db.session.get(MarketplaceSettlementLine, cash_owner_share_id)
+        assert cash_commission is not None
+        assert cash_owner_share is not None
         assert cash_commission.status == "receivable"
         assert cash_owner_share.status == "cash_due_from_driver"
         assert cash_commission.metadata_json["cash_recovery_reserved_by_settlement_id"] == str(digital_settlement.id)

@@ -477,7 +477,7 @@ def test_wallet_payment_certificate_checksum_covers_cash_receipt_facts():
 
 
 def test_wallet_admin_marketplace_invoice_list_exposes_cash_receipt_identity(
-    authenticated_client, test_user, monkeypatch
+    app, authenticated_client, test_user, monkeypatch
 ):
     from datetime import datetime, timezone
     from app.identity.models.user import User
@@ -533,7 +533,8 @@ def test_wallet_admin_marketplace_invoice_list_exposes_cash_receipt_identity(
         def all(self):
             return [invoice]
 
-    monkeypatch.setattr(MarketplaceInvoice, "query", _InvoiceQuery())
+    with app.app_context():
+        monkeypatch.setattr(MarketplaceInvoice, "query", _InvoiceQuery())
 
     response = authenticated_client.get(
         "/api/wallet/marketplace/invoices?service_code=transport&status=cash_received"

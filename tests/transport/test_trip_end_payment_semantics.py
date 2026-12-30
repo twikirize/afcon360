@@ -435,6 +435,7 @@ def test_driver_cash_confirmation_uses_originating_request_wallet_reference(
 ):
     from types import SimpleNamespace
     from app.transport.api import driver_routes
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
 
     request_reference = "RR-CASH-REQUEST-REFERENCE"
@@ -458,34 +459,47 @@ def test_driver_cash_confirmation_uses_originating_request_wallet_reference(
     driver_profile = SimpleNamespace(
         id=778899, user_id=rider_id, driver_code="CASH-REQUEST-DRIVER"
     )
-    invoice = SimpleNamespace(
-        id=invoice_id,
-        service_code="transport",
-        service_reference=request_reference,
-        payer_user_id=rider_id,
-        payment_method="cash",
-        status="pending",
-        receipt_metadata={},
-        amount=Decimal("25.00"),
-        currency="USD",
-        cash_received_at=None,
-    )
+    with app.app_context():
+        invoice = MarketplaceInvoice(
+            id=invoice_id,
+            idempotency_key=f"transport-cash-confirm-test-{invoice_id.hex}",
+            service_code="transport",
+            service_reference=request_reference,
+            payer_user_id=rider_id,
+            quoted_amount=Decimal("25.00"),
+            amount=Decimal("25.00"),
+            currency="USD",
+            payment_method="cash",
+            settlement_timing="pay_on_completion",
+            status="pending",
+        )
+        db.session.add(invoice)
+        db.session.flush()
+
     calls = {}
+
+    def _load_invoice():
+        row = db.session.get(MarketplaceInvoice, invoice_id)
+        assert row is not None, "the test must use a persisted Wallet invoice"
+        return row
 
     def fake_get_invoice(_invoice_id, for_update=False):
         assert str(_invoice_id) == str(invoice_id)
-        return invoice
+        return _load_invoice()
 
     def fake_mark_due(**kwargs):
         calls["mark_due"] = kwargs
+        invoice = _load_invoice()
         invoice.status = "due"
         return invoice
 
     def fake_confirm(**kwargs):
         calls["confirm"] = kwargs
+        invoice = _load_invoice()
         now = datetime.now(timezone.utc)
         invoice.status = "cash_received"
         invoice.cash_received_at = now
+        invoice.cash_received_by_user_id = driver_profile.user_id
         invoice.receipt_metadata = {
             "receipt_type": "transport_driver_cash_receipt",
             "receipt_number": receipt_number,

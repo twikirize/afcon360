@@ -385,6 +385,7 @@ def rider_trip_row(booking) -> Dict[str, Any]:
             # detail re-reads and verifies the canonical receipt from Wallet.
             cash_receipt = {
                 "receipt_number": receipt_number,
+                "booking_reference": booking_reference,
                 "receipt_type": "transport_driver_cash_receipt",
                 "amount": str(receipt_amount),
                 "currency": receipt_currency,
