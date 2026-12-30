@@ -1162,7 +1162,7 @@ class MarketplaceSettlementService:
 
     @classmethod
     def release_manual_settlement(cls, *, line_id: Any, actor_user_id: int):
-        """Release a manually held beneficiary amount after Wallet Finance authorization."""
+        """Release a manually held beneficiary amount after Wallet Admin authorization."""
         from app.auth.policy import can_release_marketplace_settlements
         from app.identity.models.user import User
 
@@ -1173,7 +1173,7 @@ class MarketplaceSettlementService:
             or not can_release_marketplace_settlements(actor)
         ):
             raise MarketplaceSettlementError(
-                "Wallet Finance authorization is required to release marketplace settlements."
+                "Wallet Admin authorization is required to release marketplace settlements."
             )
 
         line = MarketplaceSettlementLine.query.filter_by(
