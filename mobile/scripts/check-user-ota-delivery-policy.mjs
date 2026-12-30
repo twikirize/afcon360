@@ -47,8 +47,9 @@ const staysParityForcedBuild =
   "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == '" +
   staysParityPrBranch + "') }}";
 const activityPaginationJourneySkip =
-  "github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
-  activityPaginationPrBranch + "'";
+  "github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
+  activityPaginationPrBranch + "' && github.event.pull_request.head.ref != '" +
+  dashboardFeedPrBranch + "')";
 const dashboardFeedJourneySkip =
   "github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
   activityPaginationPrBranch + "' && github.event.pull_request.head.ref != '" +
