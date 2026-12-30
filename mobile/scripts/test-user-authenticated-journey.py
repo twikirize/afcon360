@@ -560,6 +560,56 @@ class DrawerNavigationScrollTests(unittest.TestCase):
         )
 
 
+class TapTextScrollingRecoveryTests(unittest.TestCase):
+    def test_transient_drawer_ui_tree_timeout_retries_without_swiping(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: 'Events'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 1s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "swipe_drawer_navigation") as swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling(
+                "Events",
+                allow_drawer_navigation=True,
+                max_swipes=4,
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        swipe.assert_not_called()
+
+    def test_drawer_scrolls_only_after_a_fresh_hierarchy_misses_target(self) -> None:
+        missing_target = AssertionError(
+            "Could not find tappable Android UI text: 'Events'."
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[missing_target, None],
+            ) as tap,
+            patch.object(journey, "swipe_drawer_navigation") as swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling(
+                "Events",
+                allow_drawer_navigation=True,
+                max_swipes=1,
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        swipe.assert_called_once_with("down", anchor_label="Events")
+
+
 class PageScrollBandTests(unittest.TestCase):
     """Reveal gestures must be measured from the live hierarchy.
 
