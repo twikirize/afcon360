@@ -335,7 +335,7 @@ def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
         db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=roles["wallet_admin"].id))
 
         suffix = uuid.uuid4().hex[:10]
-        role_users = {}
+        role_users = {"wallet_admin": wallet_admin_user}
         for role_name in ("transport_admin", "admin", "super_admin", "owner"):
             user = User(
                 username=f"payout_{role_name}_{suffix}",
@@ -367,24 +367,20 @@ def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
         db.session.add(driver)
         db.session.commit()
 
-        user_ids = {
-            "wallet_admin": wallet_admin_user.id,
-            **{name: user.id for name, user in role_users.items()},
-        }
+        user_ids = {name: user.id for name, user in role_users.items()}
         driver_code = driver.driver_code
         driver_profile_id = driver.id
 
     detail_url = f"/transport/admin/drivers/{driver_code}/detail"
     policy_url = f"/transport/admin/drivers/{driver_code}/payout-policy"
 
-    def authenticate(user_id):
-        with client.session_transaction() as session:
-            session.clear()
-            session["_user_id"] = str(user_id)
-            session["_fresh"] = True
+    from tests.conftest import _login_client
+
+    def authenticate(user):
+        _login_client(client, user)
 
     # Both top-level authorities can change the policy.
-    authenticate(user_ids["super_admin"])
+    authenticate(role_users["super_admin"])
     super_admin_update = client.post(
         policy_url,
         data={"payout_schedule": "daily", "reason": "Super Admin-approved release cadence"},
@@ -395,7 +391,7 @@ def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
         assert driver.driver_metadata["payout_schedule"] == "daily"
         assert driver.driver_metadata["payout_policy_updated_by"] == user_ids["super_admin"]
 
-    authenticate(user_ids["owner"])
+    authenticate(role_users["owner"])
     owner_update = client.post(
         policy_url,
         data={"payout_schedule": "weekly", "reason": "Owner-approved release cadence"},
@@ -409,7 +405,7 @@ def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
     # Wallet Admin, general Admin, and Transport Admin can inspect the policy,
     # but none may edit it or change the stored value.
     for role_name in ("wallet_admin", "admin", "transport_admin"):
-        authenticate(user_ids[role_name])
+        authenticate(role_users[role_name])
         view = client.get(detail_url)
         assert view.status_code == 200
         html = view.get_data(as_text=True)
