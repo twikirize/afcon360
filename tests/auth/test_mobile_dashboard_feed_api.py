@@ -544,6 +544,7 @@ def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active
             username=f"dashboard_feed_{suffix}",
             email=f"dashboard_feed_{suffix}@test.example.com",
             is_active=True,
+            is_verified=True,
         )
         user.set_password("TestPassword123!")
         db.session.add(user)
