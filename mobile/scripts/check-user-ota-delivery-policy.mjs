@@ -61,8 +61,8 @@ const checks = [
   ],
   [
     (() => {
-      const start = workflow.indexOf("\\n  user-authenticated-journey:\\n");
-      const end = workflow.indexOf("\\n  user-android-version-compatibility:", start + 1);
+      const start = workflow.indexOf("\n  user-authenticated-journey:\n");
+      const end = workflow.indexOf("\n  user-android-version-compatibility:", start + 1);
       const job = start >= 0 ? workflow.slice(start, end > start ? end : workflow.length) : "";
       return job.includes(activityPaginationJourneySkip) &&
         stepContains(e2eOtaStep, activityPaginationOtaGuard) &&
