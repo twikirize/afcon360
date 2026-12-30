@@ -207,7 +207,7 @@ def test_digital_transport_invoice_creates_platform_and_driver_settlement_lines(
         assert lines["driver_earnings"].status == "pending"
         assert lines["driver_earnings"].release_at is not None
         summary = MarketplaceSettlementService.get_user_summary(
-            seeded["driver_user_id"]
+            seeded["driver_user_id"], service_code="transport"
         )
         assert summary["pending_settlement"]["UGX"] == "85000.00"
 
@@ -396,7 +396,7 @@ def test_next_digital_ride_recovers_outstanding_cash_commission_before_driver_pa
         assert old_commission.status == "receivable"
         assert old_commission.amount == Decimal("15000.00")
         summary = MarketplaceSettlementService.get_user_summary(
-            digital["driver_user_id"]
+            digital["driver_user_id"], service_code="transport"
         )
         assert summary["pending_settlement"]["UGX"] == "70000.00"
         assert summary["cash_commission_due"]["UGX"] == "15000.00"
@@ -451,3 +451,40 @@ def test_internal_settlement_cannot_be_requested_without_wallet_system_authority
                 client_request_id="untrusted-internal-settlement",
                 internal_settlement=True,
             )
+
+
+def test_marketplace_payout_refuses_to_bypass_a_frozen_wallet(app, test_user):
+    from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.services.marketplace_settlement_service import (
+        MarketplaceSettlementError,
+        MarketplaceSettlementService,
+    )
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        frozen = AccountModel(
+            user_id=user.id,
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"Frozen UGX wallet {user.id}",
+            status="frozen",
+            currency="UGX",
+            is_frozen=True,
+            daily_volume=Decimal("0"),
+            monthly_volume=Decimal("0"),
+            verified=True,
+        )
+        db.session.add(frozen)
+        db.session.commit()
+
+        with pytest.raises(MarketplaceSettlementError, match="frozen or unavailable"):
+            MarketplaceSettlementService._user_wallet(user.id, "UGX")
+
+        assert AccountModel.query.filter_by(
+            user_id=user.id,
+            owner_type="user",
+            currency="UGX",
+            account_type="user_wallet",
+        ).count() == 1

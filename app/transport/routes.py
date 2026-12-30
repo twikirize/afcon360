@@ -2691,7 +2691,8 @@ def driver_dashboard():
                 MarketplaceSettlementService,
             )
             settlement_summary = MarketplaceSettlementService.get_user_summary(
-                int(current_user.id)
+                int(current_user.id),
+                service_code="transport",
             )
             driver_metadata = (
                 profile.driver_metadata

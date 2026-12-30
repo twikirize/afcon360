@@ -123,29 +123,48 @@ class MarketplaceSettlementService:
 
     @staticmethod
     def _user_wallet(user_id: int, currency: str):
-        account = AccountModel.query.filter_by(
-            user_id=int(user_id),
-            owner_type="user",
-            currency=str(currency).upper(),
-            account_type="user_wallet",
-        ).filter(
-            AccountModel.status == "active",
-            AccountModel.is_frozen.is_(False),
-        ).first()
-        if account is None:
-            account = AccountModel(
+        normalized_currency = str(currency).upper()
+        existing_accounts = (
+            AccountModel.query.filter_by(
                 user_id=int(user_id),
                 owner_type="user",
-                platform_account=False,
+                currency=normalized_currency,
                 account_type="user_wallet",
-                account_name=f"Wallet {str(currency).upper()} {int(user_id)}",
-                currency=str(currency).upper(),
-                status="active",
-                is_frozen=False,
-                extra_data={"created_for_marketplace_payout": True},
             )
-            db.session.add(account)
-            db.session.commit()
+            .order_by(AccountModel.created_at.asc(), AccountModel.id.asc())
+            .with_for_update()
+            .all()
+        )
+        if len(existing_accounts) > 1:
+            raise MarketplaceSettlementError(
+                "The beneficiary has multiple Wallet accounts for this currency; payout requires reconciliation."
+            )
+        if existing_accounts:
+            account = existing_accounts[0]
+            if (
+                str(getattr(account.status, "value", account.status)).lower() != "active"
+                or bool(account.is_frozen)
+            ):
+                raise MarketplaceSettlementError(
+                    "The beneficiary Wallet is frozen or unavailable; earnings remain in escrow."
+                )
+            return account
+
+        # A missing Wallet may be provisioned for future beneficiary credits,
+        # but a frozen/closed account is never bypassed with a fresh account.
+        account = AccountModel(
+            user_id=int(user_id),
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"Wallet {normalized_currency} {int(user_id)}",
+            currency=normalized_currency,
+            status="active",
+            is_frozen=False,
+            extra_data={"created_for_marketplace_payout": True},
+        )
+        db.session.add(account)
+        db.session.commit()
         return account
 
     @classmethod
@@ -1000,11 +1019,31 @@ class MarketplaceSettlementService:
         }
 
     @classmethod
-    def get_user_summary(cls, user_id: int) -> Dict[str, Any]:
-        """Read-only earnings and commission position; Celery performs releases."""
-        lines = MarketplaceSettlementLine.query.filter(
+    def get_user_summary(
+        cls, user_id: int, service_code: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Read-only earnings and commission position; Celery performs releases.
+
+        When a service code is supplied, every settlement/receivable total is
+        scoped to that service. Wallet balance remains the user's full
+        currency-specific balance because funds are fungible after release.
+        """
+        normalized_service = (
+            str(service_code).strip().lower() if service_code else None
+        )
+
+        def user_settlement_lines(*criteria):
+            query = MarketplaceSettlementLine.query.filter(*criteria)
+            if normalized_service:
+                query = query.join(
+                    MarketplaceSettlement,
+                    MarketplaceSettlement.id == MarketplaceSettlementLine.settlement_id,
+                ).filter(MarketplaceSettlement.service_code == normalized_service)
+            return query.all()
+
+        lines = user_settlement_lines(
             MarketplaceSettlementLine.beneficiary_user_id == int(user_id)
-        ).all()
+        )
         pending = {}
         released = {}
         for line in lines:
@@ -1020,10 +1059,15 @@ class MarketplaceSettlementService:
         # Physical cash is the gross fare the driver confirmed, not the
         # driver's net contract entitlement line after commission/owner share.
         cash_collected = {}
-        cash_settlements = MarketplaceSettlement.query.filter(
+        cash_query = MarketplaceSettlement.query.filter(
             MarketplaceSettlement.collection_method == "cash",
             MarketplaceSettlement.policy_snapshot["driver_user_id"].astext == str(int(user_id)),
-        ).all()
+        )
+        if normalized_service:
+            cash_query = cash_query.filter(
+                MarketplaceSettlement.service_code == normalized_service
+            )
+        cash_settlements = cash_query.all()
         for cash_settlement in cash_settlements:
             code = str(cash_settlement.currency).upper()
             cash_collected[code] = (
@@ -1031,11 +1075,11 @@ class MarketplaceSettlementService:
                 + Decimal(str(cash_settlement.gross_amount))
             )
         commission_due = {}
-        due_lines = MarketplaceSettlementLine.query.filter(
+        due_lines = user_settlement_lines(
             MarketplaceSettlementLine.debtor_user_id == int(user_id),
             MarketplaceSettlementLine.line_type == "platform_commission",
             MarketplaceSettlementLine.status == "receivable",
-        ).all()
+        )
         cash_commission_items = []
         for line in due_lines:
             code = str(line.currency).upper()
@@ -1047,11 +1091,11 @@ class MarketplaceSettlementService:
                 "currency": code,
             })
         owner_cash_due = {}
-        owner_debt_lines = MarketplaceSettlementLine.query.filter(
+        owner_debt_lines = user_settlement_lines(
             MarketplaceSettlementLine.debtor_user_id == int(user_id),
             MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
             MarketplaceSettlementLine.status == "cash_due_from_driver",
-        ).all()
+        )
         cash_vehicle_owner_items = []
         for line in owner_debt_lines:
             code = str(line.currency).upper()
