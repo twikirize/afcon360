@@ -117,7 +117,7 @@ def _after_cursor(query, created_column, reference_column, source, cursor):
     )
 
 
-def _parse_cursor(token, user_id):
+def _parse_cursor(token, user_id, scope):
     if not token:
         return None
     if len(token) > 4096:
@@ -133,6 +133,7 @@ def _parse_cursor(token, user_id):
             not isinstance(payload, dict)
             or payload.get("v") != 1
             or payload.get("owner") != _owner_binding(user_id)
+            or payload.get("scope") != scope
             or payload.get("source") not in _SOURCE_RANK
             or not isinstance(payload.get("ref"), str)
             or not payload["ref"]
@@ -152,13 +153,14 @@ def _parse_cursor(token, user_id):
         raise ValueError("cursor_invalid") from exc
 
 
-def _make_cursor(row, user_id):
+def _make_cursor(row, user_id, scope):
     serializer = _serializer()
     if serializer is None:
         raise RuntimeError("cursor_signing_unavailable")
     return serializer.dumps({
         "v": 1,
         "owner": _owner_binding(user_id),
+        "scope": scope,
         "created_at": _normal_datetime(row["created_at"]).isoformat(),
         "source": row["source"],
         "ref": row["ref"],
@@ -922,7 +924,7 @@ def mobile_dashboard_feed():
         return _error("feed_scope_invalid", "Use all, ongoing, upcoming or past.", 400)
 
     try:
-        cursor = _parse_cursor(str(request.args.get("cursor") or "").strip(), user.id)
+        cursor = _parse_cursor(str(request.args.get("cursor") or "").strip(), user.id, scope)
     except RuntimeError:
         return _error("feed_unavailable", "The Dashboard feed is temporarily unavailable.", 503)
     except ValueError:
@@ -945,7 +947,7 @@ def mobile_dashboard_feed():
     has_more = len(rows) > limit
     cursor_row = page[-1] if has_more and page else None
 
-    next_cursor = _make_cursor(cursor_row, user.id) if cursor_row else None
+    next_cursor = _make_cursor(cursor_row, user.id, scope) if cursor_row else None
     if has_more and next_cursor is None:
         return _error("feed_unavailable", "The Dashboard cursor could not be prepared.", 503)
 
