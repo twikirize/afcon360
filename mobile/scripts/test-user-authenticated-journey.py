@@ -380,8 +380,8 @@ class RiderSearchSuggestionTests(unittest.TestCase):
         self.assertEqual(tap.call_count, 2)
         self.assertEqual(tap.call_args_list[0].args, (label,))
         self.assertEqual(tap.call_args_list[1].args, (label,))
-        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 2})
-        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 2})
+        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 8})
+        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 8})
         # [100,300][980,780] is the smallest ScrollView containing Pickup.
         # Do not use a full-screen swipe or coordinates from clipped bounds.
         adb.assert_called_once_with(
@@ -409,7 +409,7 @@ class RiderSearchSuggestionTests(unittest.TestCase):
             ):
                 journey.tap_search_result(label, max_swipes=2)
 
-        tap.assert_called_once_with(label, timeout=2)
+        tap.assert_called_once_with(label, timeout=8)
         adb.assert_not_called()
 
 
