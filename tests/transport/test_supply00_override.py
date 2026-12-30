@@ -982,7 +982,7 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
     _login_client(admin_client, restricted_admin)
     response = admin_client.get(detail_url)
     assert response.status_code == 200
-    assert b"Finance authorization required" in response.data
+    assert b"Wallet Admin authorization required" in response.data
     response = admin_client.post(
         save_url,
         data={
@@ -995,22 +995,22 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
         driver = DriverProfile.query.filter_by(driver_code=driver_code).one()
         assert (driver.driver_metadata or {}).get("payout_schedule") == "deferred"
 
-    # Finance-only role can manage payout timing but does not gain the
+    # Wallet Admin can manage payout timing but does not gain the
     # operational online-override control on the shared detail page.
-    finance_user = User(
-        username=f"wallet_finance_{uuid.uuid4().hex[:8]}",
-        email=f"wallet_finance_{uuid.uuid4().hex[:8]}@example.test",
+    wallet_admin_user = User(
+        username=f"wallet_admin_{uuid.uuid4().hex[:8]}",
+        email=f"wallet_admin_{uuid.uuid4().hex[:8]}@example.test",
         is_verified=True,
         is_active=True,
     )
-    finance_user.set_password("TestPass123!")
+    wallet_admin_user.set_password("TestPass123!")
     with app.app_context():
-        db.session.add(finance_user)
+        db.session.add(wallet_admin_user)
         db.session.flush()
-        finance_role = get_or_create_role("finance")
-        db.session.add(UserRole(user_id=finance_user.id, role_id=finance_role.id))
+        wallet_admin_role = get_or_create_role("wallet_admin")
+        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=wallet_admin_role.id))
         db.session.commit()
-    _login_client(admin_client, finance_user)
+    _login_client(admin_client, wallet_admin_user)
     response = admin_client.get(detail_url)
     assert response.status_code == 200
     assert b'id="payoutSchedule"' in response.data
