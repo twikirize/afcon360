@@ -622,3 +622,41 @@ def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active
             db.session.delete(user)
             db.session.commit()
 
+def test_native_dashboard_feed_fails_closed_when_cursor_signing_is_unavailable(
+    app, client, monkeypatch
+):
+    from app.auth import mobile_dashboard_api
+
+    _authenticated_mobile_user(
+        monkeypatch,
+        SimpleNamespace(id=1810, public_id="dashboard-user-1810"),
+    )
+    now = datetime.now(timezone.utc)
+    rows = [
+        _feed_row(
+            "transport_booking", "TR-1810-A", now,
+            domain="transport", kind="ride", phase="ongoing", status="in_progress",
+        ),
+        _feed_row(
+            "event", "ER-1810-B", now - timedelta(minutes=1),
+            domain="events", kind="event", phase="past", status="confirmed",
+        ),
+    ]
+    monkeypatch.setattr(
+        mobile_dashboard_api,
+        "_collect_source_rows",
+        lambda *args, **kwargs: (rows, True),
+    )
+    original_secret = app.secret_key
+    app.secret_key = None
+    try:
+        response = client.get(
+            "/api/mobile/v1/feed?limit=1",
+            headers={"Authorization": "Bearer native-test-token"},
+        )
+    finally:
+        app.secret_key = original_secret
+
+    assert response.status_code == 503
+    assert response.get_json()["code"] == "feed_unavailable"
+
