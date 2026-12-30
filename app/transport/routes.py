@@ -4124,8 +4124,12 @@ def admin_driver_detail(driver_code):
         is_deleted=False,
     ).first_or_404()
 
-    meta = driver.driver_metadata or {}
-    override = meta.get("admin_online_override") if isinstance(meta, dict) else None
+    meta = (
+        driver.driver_metadata
+        if isinstance(driver.driver_metadata, dict)
+        else {}
+    )
+    override = meta.get("admin_online_override")
     override_active = bool(isinstance(override, dict) and override.get("enabled"))
 
     payout_schedule = str(meta.get("payout_schedule") or "weekly").strip().lower()

@@ -1374,9 +1374,12 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                     "commission_rate": str(commission_rate),
                     "payout_schedule": payout_schedule,
                     "payout_delay_days": payout_delay_days,
+                    "payout_policy_updated_at": profile_metadata.get("payout_policy_updated_at"),
+                    "payout_policy_updated_by": profile_metadata.get("payout_policy_updated_by"),
+                    "payout_policy_reason": profile_metadata.get("payout_policy_reason"),
                     "vehicle_contract": contract_snapshot,
                     "captured_at": now.isoformat(),
-                    "policy_source": "driver_profile_and_active_vehicle_contract_at_trip_start",
+                    "policy_source": "finance_managed_driver_payout_policy_and_active_vehicle_contract_at_trip_start",
                 }
                 values["booking_metadata"] = booking_metadata
             res = db.session.execute(
