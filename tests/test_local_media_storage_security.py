@@ -659,6 +659,8 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
     with authenticated_client.application.app_context():
         owner = db.session.merge(test_user)
         upload_id = str(uuid.uuid4())
+        from app.media.storage.registry import get_active_storage_location
+        upload_location = get_active_storage_location()
         upload_session = MediaUploadSession(
             public_id=upload_id,
             module="kyc",
@@ -670,6 +672,7 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
             uploaded_by=owner.id,
             status="uploading",
             expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            storage_location_key=upload_location.location_key,
         )
         db.session.add(upload_session)
         db.session.flush()
@@ -686,6 +689,7 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
             storage_key=storage_key,
             file_size=len(chunk_payload),
             sha256_hash=sha256(chunk_payload).hexdigest(),
+            storage_location_key=upload_location.location_key,
         ))
         db.session.commit()
 
