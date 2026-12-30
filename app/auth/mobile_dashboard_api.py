@@ -189,7 +189,14 @@ def _transport_booking_item(booking):
     # pickup_time is the domain-authoritative schedule. An estimate must
     # never replace a missing or stale confirmed pickup time.
     pickup_time = getattr(booking, "pickup_time", None)
-    pickup_mode = _value(getattr(booking, "pickup_mode", None)).lower() or None
+    booking_metadata = getattr(booking, "booking_metadata", None)
+    if not isinstance(booking_metadata, dict):
+        booking_metadata = {}
+    pickup_mode = (
+        _value(getattr(booking, "pickup_mode", None)).lower()
+        or str(booking_metadata.get("booking_mode") or "").strip().lower()
+        or None
+    )
     if status in {"driver_en_route", "pickup_arrived", "in_progress"}:
         phase = "ongoing"
     elif status in {"confirmed", "assigned", "pending_payment"}:
@@ -750,26 +757,24 @@ def _collect_next_up_rows(user):
 
     now = datetime.now(timezone.utc)
     confirmed_booking_status = Booking.status.in_(("confirmed", "assigned"))
+    scheduled_booking = or_(
+        Booking.pickup_mode == "scheduled",
+        Booking.booking_metadata["booking_mode"].astext == "scheduled",
+    )
+    recent_instant_booking = and_(
+        Booking.pickup_time >= now - timedelta(minutes=2),
+        or_(
+            Booking.pickup_mode == "instant",
+            Booking.pickup_mode.is_(None),
+        ),
+    )
     booking_rows = (
         Booking.query
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(or_(
             Booking.status.in_(("driver_en_route", "in_progress")),
-            and_(
-                confirmed_booking_status,
-                Booking.pickup_mode == "scheduled",
-                Booking.pickup_time >= now,
-            ),
-            and_(
-                confirmed_booking_status,
-                Booking.pickup_mode == "instant",
-                Booking.pickup_time >= now - timedelta(minutes=2),
-            ),
-            and_(
-                confirmed_booking_status,
-                Booking.pickup_mode.is_(None),
-                Booking.pickup_time >= now,
-            ),
+            and_(confirmed_booking_status, scheduled_booking),
+            and_(confirmed_booking_status, recent_instant_booking),
         ))
         .order_by(Booking.pickup_time.asc().nullslast(), Booking.created_at.desc())
         .options(
@@ -965,17 +970,18 @@ def _eligible_for_next_up(row):
                 pickup_at = _normal_datetime(datetime.fromisoformat(str(schedule)))
             except (TypeError, ValueError):
                 pickup_at = None
-            if pickup_at is None:
-                return False
             now = datetime.now(timezone.utc)
             pickup_mode = str(item.get("pickup_mode") or "").strip().lower()
-            if pickup_mode == "instant":
-                # The Transport live-booking contract allows a small
-                # two-minute pickup-time freshness window for instant rides.
-                return pickup_at >= now - timedelta(minutes=2)
-            # Scheduled rides require their authoritative pickup time to
-            # remain in the future. Legacy rows without a mode fail safely.
-            return pickup_at >= now
+            if pickup_mode == "scheduled":
+                # Transport's canonical Booking.is_upcoming treats a valid
+                # scheduled mode as a commitment even when pickup_time has
+                # not yet been released/populated.
+                return True
+            if pickup_at is None:
+                return False
+            # Instant and legacy mode-less rows use Transport's two-minute
+            # pickup-time freshness window.
+            return pickup_at >= now - timedelta(minutes=2)
         return status in {
             "searching", "converting", "driver_en_route", "in_progress",
         }
