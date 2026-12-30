@@ -1758,6 +1758,9 @@ def test_base_model_setattr_uses_declared_id_kinds_for_real_assignments(app):
         media = Media()
         media.storage_version_id = "test-oci-version-42"
         media.entity_id = "opaque-module-entity-reference"
+        media.storage_version_id = ""  # Empty external tokens remain strings, not UUIDs.
+        assert media.storage_version_id == ""
+        media.storage_version_id = "test-oci-version-42"
         assert media.storage_version_id == "test-oci-version-42"
         assert media.entity_id == "opaque-module-entity-reference"
 

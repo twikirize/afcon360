@@ -152,7 +152,7 @@ class IDGuard:
         """Validate an opaque provider/external reference without UUID coercion."""
         if not cls._enabled:
             return True
-        if not isinstance(value, str) or not value or len(value) > 512:
+        if not isinstance(value, str) or len(value) > 512:
             cls._log_violation(
                 f"Invalid external reference assigned: {value!r}",
                 "Expected a non-empty string no longer than 512 characters",

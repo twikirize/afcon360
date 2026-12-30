@@ -276,7 +276,7 @@ def status(media_public_id: str):
     if not media:
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to view this media status'}), 403
+        abort(404)
     return jsonify({
         'media_id': media.public_id,
         'status': media.status,
