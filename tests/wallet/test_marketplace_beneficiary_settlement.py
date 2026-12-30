@@ -1503,12 +1503,13 @@ def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_o
             and call["to"] == str(wallets["owner_wallet_id"])
             for call in calls
         )
-        with pytest.raises(MarketplaceSettlementError, match="no outstanding fleet-owner share"):
-            MarketplaceSettlementService.pay_cash_vehicle_owner_share(
-                invoice_id=seeded["invoice_id"],
-                driver_user_id=seeded["driver_user_id"],
-                pin="4826",
-            )
+        replay = MarketplaceSettlementService.pay_cash_vehicle_owner_share(
+            invoice_id=seeded["invoice_id"],
+            driver_user_id=seeded["driver_user_id"],
+            pin="4826",
+        )
+        assert replay["already_processed"] is True
+        assert replay["status"] == "paid"
         assert len(calls) == 2
 
         driver_summary = MarketplaceSettlementService.get_user_summary(
