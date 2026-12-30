@@ -804,7 +804,13 @@ def tap_text(
     last_diagnostics = []
     while time.monotonic() < deadline:
         try:
-            root = dump_tree()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            root = dump_tree(
+                retries=1,
+                command_timeout=min(4, max(1, int(remaining))),
+            )
             parents = {
                 child: parent
                 for parent in root.iter("node")
