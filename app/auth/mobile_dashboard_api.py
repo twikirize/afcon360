@@ -768,9 +768,12 @@ def _collect_next_up_rows(user):
 
     now = datetime.now(timezone.utc)
     confirmed_booking_status = Booking.status.in_(("confirmed", "assigned"))
-    scheduled_booking = or_(
-        Booking.pickup_mode == "scheduled",
-        Booking.booking_metadata["booking_mode"].astext == "scheduled",
+    scheduled_booking = and_(
+        or_(
+            Booking.pickup_mode == "scheduled",
+            Booking.booking_metadata["booking_mode"].astext == "scheduled",
+        ),
+        or_(Booking.pickup_time.is_(None), Booking.pickup_time >= now),
     )
     recent_instant_booking = and_(
         Booking.pickup_time >= now - timedelta(minutes=2),
@@ -1003,10 +1006,10 @@ def _eligible_for_next_up(row):
             now = datetime.now(timezone.utc)
             pickup_mode = str(item.get("pickup_mode") or "").strip().lower()
             if pickup_mode == "scheduled":
-                # Transport's canonical Booking.is_upcoming treats a valid
-                # scheduled mode as a commitment even when pickup_time has
-                # not yet been released/populated.
-                return True
+                # Keep scheduled bookings whose server pickup time has not
+                # been released, but do not surface a known past pickup as
+                # an upcoming commitment merely because status is stale.
+                return pickup_at is None or pickup_at >= now
             if pickup_at is None:
                 return False
             # Instant and legacy mode-less rows use Transport's two-minute
