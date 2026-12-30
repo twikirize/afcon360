@@ -1969,9 +1969,32 @@ class MarketplaceInvoiceService:
         receipt = dict(invoice.receipt_metadata or {})
         if invoice.status == "cash_received":
             if int(receipt.get("driver_profile_id") or -1) == int(driver_profile_id):
+                receipt_number = str(
+                    receipt.get("receipt_number")
+                    or ("TRC-" + uuid.UUID(str(invoice.id)).hex.upper())
+                )
+                if not receipt.get("receipt_number"):
+                    receipt["receipt_type"] = "transport_driver_cash_receipt"
+                    receipt["receipt_number"] = receipt_number
+                    receipt["receipt_issued_at"] = (
+                        receipt.get("confirmed_at")
+                        or invoice.cash_received_at.isoformat()
+                        if invoice.cash_received_at else datetime.now(timezone.utc).isoformat()
+                    )
+                    receipt["collection_channel"] = "direct_cash_to_driver"
+                    invoice.receipt_metadata = receipt
+                    db.session.add(invoice)
+                    if commit:
+                        db.session.commit()
                 return {
                     "invoice_id": str(invoice.id),
                     "status": "cash_received",
+                    "receipt_number": receipt_number,
+                    "amount": str(invoice.amount),
+                    "currency": invoice.currency,
+                    "driver_code": receipt.get("driver_code"),
+                    "confirmed_at": receipt.get("confirmed_at"),
+                    "collection_channel": "direct_cash_to_driver",
                     "already_processed": True,
                 }
             raise MarketplaceInvoiceError(
@@ -1998,7 +2021,11 @@ class MarketplaceInvoiceService:
         cls._consume_active_fare_authorization(invoice.id)
         invoice.cash_received_at = now
         invoice.cash_received_by_user_id = int(driver_user_id)
+        receipt_number = "TRC-" + uuid.UUID(str(invoice.id)).hex.upper()
         invoice.receipt_metadata = {
+            "receipt_type": "transport_driver_cash_receipt",
+            "receipt_number": receipt_number,
+            "receipt_issued_at": now.isoformat(),
             "driver_user_id": int(driver_user_id),
             "driver_profile_id": int(driver_profile_id),
             "driver_code": str(driver_code or "")[:100] or None,
@@ -2027,6 +2054,13 @@ class MarketplaceInvoiceService:
         return {
             "invoice_id": str(invoice.id),
             "status": "cash_received",
+            "receipt_number": receipt_number,
+            "receipt_type": "transport_driver_cash_receipt",
+            "amount": str(invoice.amount),
+            "currency": invoice.currency,
+            "driver_code": str(driver_code or "")[:100] or None,
+            "confirmed_at": now.isoformat(),
+            "collection_channel": "direct_cash_to_driver",
             "already_processed": False,
         }
 

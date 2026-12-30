@@ -444,17 +444,25 @@ class MarketplaceSettlementService:
             driver_share_pct,
         )
 
-        # Outstanding commission from earlier cash rides is recovered from
-        # this driver's next electronic earnings before those earnings become
-        # withdrawable. It is capped at this ride's driver share, never at the
-        # owner's contractual share.
+        # Prior cash obligations are recovered only from this driver's share
+        # of a later digital ride. The new ride's platform commission and the
+        # current vehicle owner's contractual share are never reduced.
         cash_commission_offsets = []
         cash_commission_offset_total = Decimal("0.00")
+        cash_owner_share_offsets = []
+        cash_owner_share_offset_total = Decimal("0.00")
         driver_amount_after_offsets = split["driver_amount"]
+
         if is_digital and driver_amount_after_offsets > 0:
             outstanding_cash_commission = (
                 MarketplaceSettlementLine.query
+                .join(
+                    MarketplaceSettlement,
+                    MarketplaceSettlement.id == MarketplaceSettlementLine.settlement_id,
+                )
                 .filter(
+                    MarketplaceSettlement.service_code == "transport",
+                    MarketplaceSettlement.collection_method == "cash",
                     MarketplaceSettlementLine.debtor_user_id == int(profile.user_id),
                     MarketplaceSettlementLine.line_type == "platform_commission",
                     MarketplaceSettlementLine.currency == str(invoice.currency).upper(),
@@ -468,7 +476,17 @@ class MarketplaceSettlementService:
                 .all()
             )
             for debt_line in outstanding_cash_commission:
-                remaining_driver_share = driver_amount_after_offsets - cash_commission_offset_total
+                debt_metadata = (
+                    debt_line.metadata_json
+                    if isinstance(debt_line.metadata_json, dict) else {}
+                )
+                # An existing digital settlement already reserved this receivable.
+                if debt_metadata.get("cash_recovery_reserved_by_settlement_id"):
+                    continue
+                remaining_driver_share = (
+                    split["driver_amount"] - cash_commission_offset_total
+                    - cash_owner_share_offset_total
+                ).quantize(_CENT)
                 if remaining_driver_share <= 0:
                     break
                 debt_amount = Decimal(str(debt_line.amount)).quantize(_CENT)
@@ -482,8 +500,67 @@ class MarketplaceSettlementService:
                     "amount": format(offset_amount, "f"),
                 })
                 cash_commission_offset_total += offset_amount
+
+            # Pay older unpaid fleet-owner cash shares from the same driver's
+            # remaining digital share. Do not touch the current ride's owner
+            # allocation, nor a physical handover already awaiting confirmation.
+            outstanding_cash_owner_shares = (
+                MarketplaceSettlementLine.query
+                .join(
+                    MarketplaceSettlement,
+                    MarketplaceSettlement.id == MarketplaceSettlementLine.settlement_id,
+                )
+                .filter(
+                    MarketplaceSettlement.service_code == "transport",
+                    MarketplaceSettlement.collection_method == "cash",
+                    MarketplaceSettlementLine.debtor_user_id == int(profile.user_id),
+                    MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+                    MarketplaceSettlementLine.currency == str(invoice.currency).upper(),
+                    MarketplaceSettlementLine.status == "cash_due_from_driver",
+                    MarketplaceSettlementLine.beneficiary_user_id.is_not(None),
+                )
+                .order_by(
+                    MarketplaceSettlementLine.created_at.asc(),
+                    MarketplaceSettlementLine.id.asc(),
+                )
+                .with_for_update()
+                .all()
+            )
+            for debt_line in outstanding_cash_owner_shares:
+                debt_metadata = (
+                    debt_line.metadata_json
+                    if isinstance(debt_line.metadata_json, dict) else {}
+                )
+                # A handover declaration or another digital ride must be resolved
+                # first; never reserve or deduct the same physical cash twice.
+                if (
+                    debt_metadata.get("cash_recovery_reserved_by_settlement_id")
+                    or debt_metadata.get("cash_handover")
+                ):
+                    continue
+                remaining_driver_share = (
+                    split["driver_amount"] - cash_commission_offset_total
+                    - cash_owner_share_offset_total
+                ).quantize(_CENT)
+                if remaining_driver_share <= 0:
+                    break
+                debt_amount = Decimal(str(debt_line.amount)).quantize(_CENT)
+                offset_amount = min(debt_amount, remaining_driver_share).quantize(_CENT)
+                if offset_amount <= 0:
+                    continue
+                cash_owner_share_offsets.append({
+                    "line_id": str(debt_line.id),
+                    "invoice_id": str(debt_line.settlement.invoice_id),
+                    "settlement_id": str(debt_line.settlement_id),
+                    "beneficiary_user_id": int(debt_line.beneficiary_user_id),
+                    "amount": format(offset_amount, "f"),
+                })
+                cash_owner_share_offset_total += offset_amount
+
             driver_amount_after_offsets = (
-                split["driver_amount"] - cash_commission_offset_total
+                split["driver_amount"]
+                - cash_commission_offset_total
+                - cash_owner_share_offset_total
             ).quantize(_CENT)
 
         payout_policy = profile.driver_metadata if isinstance(profile.driver_metadata, dict) else {}
@@ -532,12 +609,52 @@ class MarketplaceSettlementService:
                 "release_at": release_at.isoformat() if release_at else None,
                 "cash_commission_offset_total": format(cash_commission_offset_total, "f"),
                 "cash_commission_offsets": cash_commission_offsets,
+                "cash_owner_share_offset_total": format(cash_owner_share_offset_total, "f"),
+                "cash_owner_share_offsets": cash_owner_share_offsets,
                 "trip_start_snapshot": trip_policy or None,
                 "rounding": "ROUND_HALF_UP to 0.01; remainder assigned to vehicle owner",
             },
         )
         db.session.add(settlement)
         db.session.flush()
+
+        for offset in cash_commission_offsets + cash_owner_share_offsets:
+            try:
+                reserved_line_id = uuid.UUID(str(offset["line_id"]))
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                raise MarketplaceSettlementError(
+                    "Cash recovery contains an invalid original receivable reference."
+                ) from exc
+            original_line = (
+                MarketplaceSettlementLine.query.filter_by(id=reserved_line_id)
+                .with_for_update()
+                .first()
+            )
+            original_metadata = (
+                dict(original_line.metadata_json)
+                if original_line is not None and isinstance(original_line.metadata_json, dict)
+                else {}
+            )
+            expected_status = (
+                "receivable"
+                if offset in cash_commission_offsets
+                else "cash_due_from_driver"
+            )
+            if (
+                original_line is None
+                or original_line.status != expected_status
+                or int(original_line.debtor_user_id or 0) != int(profile.user_id)
+                or str(original_line.currency).upper() != str(invoice.currency).upper()
+                or original_metadata.get("cash_recovery_reserved_by_settlement_id")
+                or original_metadata.get("cash_handover")
+            ):
+                raise MarketplaceSettlementError(
+                    "The cash receivable changed while its digital recovery was being reserved."
+                )
+            original_metadata["cash_recovery_reserved_by_settlement_id"] = str(settlement.id)
+            original_metadata["cash_recovery_reserved_amount"] = str(offset["amount"])
+            original_line.metadata_json = original_metadata
+            db.session.add(original_line)
 
         commission_status = "receivable" if is_cash and split["commission_amount"] > 0 else (
             "paid" if split["commission_amount"] == 0 else "pending"
@@ -566,6 +683,22 @@ class MarketplaceSettlementService:
                     "collection_method": method,
                 },
             ))
+        for offset in cash_owner_share_offsets:
+            db.session.add(MarketplaceSettlementLine(
+                settlement_id=settlement.id,
+                line_key=f"cash-owner-recovery:{offset['line_id']}",
+                line_type="vehicle_owner_earnings",
+                beneficiary_user_id=int(offset["beneficiary_user_id"]),
+                amount=Decimal(str(offset["amount"])).quantize(_CENT),
+                currency=invoice.currency,
+                status="pending",
+                release_at=release_at,
+                metadata_json={
+                    "cash_owner_share_recovery": True,
+                    "recovered_from_cash_owner_share": [offset],
+                    "collection_method": method,
+                },
+            ))
         if is_cash or driver_amount_after_offsets > 0:
             db.session.add(MarketplaceSettlementLine(
                 settlement_id=settlement.id,
@@ -580,6 +713,7 @@ class MarketplaceSettlementService:
                 metadata_json={
                     "driver_profile_id": int(profile.id),
                     "cash_commission_offset_amount": format(cash_commission_offset_total, "f"),
+                    "cash_owner_share_offset_amount": format(cash_owner_share_offset_total, "f"),
                 },
             ))
         if owner_user_id is not None and split["owner_amount"] > 0:
@@ -728,10 +862,17 @@ class MarketplaceSettlementService:
                     old_line = MarketplaceSettlementLine.query.filter_by(
                         id=old_line_id,
                     ).with_for_update().first()
+                    old_line_metadata = (
+                        old_line.metadata_json
+                        if old_line is not None and isinstance(old_line.metadata_json, dict)
+                        else {}
+                    )
                     if (
                         old_line is None
                         or old_line.line_type != "platform_commission"
                         or old_line.status != "receivable"
+                        or old_line_metadata.get("cash_recovery_reserved_by_settlement_id")
+                            != str(settlement.id)
                         or int(old_line.debtor_user_id or 0)
                             != int(settlement.policy_snapshot.get("driver_user_id") or 0)
                         or str(old_line.currency).upper() != str(line.currency).upper()
@@ -751,6 +892,8 @@ class MarketplaceSettlementService:
                         dict(old_line.metadata_json)
                         if isinstance(old_line.metadata_json, dict) else {}
                     )
+                    old_metadata.pop("cash_recovery_reserved_by_settlement_id", None)
+                    old_metadata.pop("cash_recovery_reserved_amount", None)
                     old_metadata["partially_recovered_by_transaction"] = str(transaction_id)
                     old_metadata["recovered_amount"] = format(offset_amount, "f")
                     old_line.metadata_json = old_metadata
@@ -843,6 +986,54 @@ class MarketplaceSettlementService:
             )
             return False
 
+        line_metadata = (
+            line.metadata_json if isinstance(line.metadata_json, dict) else {}
+        )
+        owner_recovery_offsets = (
+            line_metadata.get("recovered_from_cash_owner_share") or []
+            if line.line_type == "vehicle_owner_earnings" else []
+        )
+        reserved_owner_lines = []
+        for offset in owner_recovery_offsets:
+            try:
+                old_line_id = uuid.UUID(str(offset.get("line_id")))
+                offset_amount = Decimal(str(offset.get("amount"))).quantize(_CENT)
+            except (ValueError, TypeError, AttributeError):
+                raise MarketplaceSettlementError(
+                    "Cash vehicle-owner recovery contains an invalid receivable reference."
+                )
+            old_line = (
+                MarketplaceSettlementLine.query.filter_by(id=old_line_id)
+                .with_for_update()
+                .first()
+            )
+            old_metadata = (
+                old_line.metadata_json
+                if old_line is not None and isinstance(old_line.metadata_json, dict)
+                else {}
+            )
+            if (
+                old_line is None
+                or old_line.line_type != "vehicle_owner_earnings"
+                or old_line.status != "cash_due_from_driver"
+                or str(old_line.settlement.collection_method or "").lower() != "cash"
+                or old_line.settlement.service_code != "transport"
+                or int(old_line.debtor_user_id or 0)
+                    != int(settlement.policy_snapshot.get("driver_user_id") or 0)
+                or int(old_line.beneficiary_user_id or 0) != int(line.beneficiary_user_id)
+                or str(old_line.currency).upper() != str(line.currency).upper()
+                or offset_amount <= 0
+                or offset_amount > Decimal(str(old_line.amount)).quantize(_CENT)
+                or old_metadata.get("cash_recovery_reserved_by_settlement_id")
+                    != str(settlement.id)
+                or old_metadata.get("cash_recovery_reserved_amount")
+                    != format(offset_amount, "f")
+            ):
+                raise MarketplaceSettlementError(
+                    "The reserved cash vehicle-owner receivable no longer matches its recovery allocation."
+                )
+            reserved_owner_lines.append((old_line, offset_amount))
+
         from app.wallet.services.marketplace_invoice_service import (
             MarketplaceInvoiceService,
         )
@@ -852,6 +1043,18 @@ class MarketplaceSettlementService:
             settlement.service_code, line.currency
         )
         beneficiary = cls._user_wallet(int(line.beneficiary_user_id), line.currency)
+        transfer_metadata = {
+            "marketplace_settlement_id": str(settlement.id),
+            "marketplace_invoice_id": str(settlement.invoice_id),
+            "service_code": settlement.service_code,
+            "service_reference": settlement.service_reference,
+            "settlement_line_id": str(line.id),
+            "settlement_line_type": line.line_type,
+            "settlement_purpose": "marketplace_beneficiary_release",
+            "beneficiary_user_id": int(beneficiary.user_id),
+        }
+        if owner_recovery_offsets:
+            transfer_metadata["recovered_from_cash_owner_share"] = owner_recovery_offsets
         result = WalletService().transfer(
             from_account_id=str(escrow.id),
             to_account_id=str(beneficiary.id),
@@ -859,16 +1062,7 @@ class MarketplaceSettlementService:
             currency=line.currency,
             client_request_id=f"MKT-BENEFICIARY-{line.id}",
             note=f"Marketplace earnings release for {settlement.service_reference}",
-            metadata={
-                "marketplace_settlement_id": str(settlement.id),
-                "marketplace_invoice_id": str(settlement.invoice_id),
-                "service_code": settlement.service_code,
-                "service_reference": settlement.service_reference,
-                "settlement_line_id": str(line.id),
-                "settlement_line_type": line.line_type,
-                "settlement_purpose": "marketplace_beneficiary_release",
-                "beneficiary_user_id": int(beneficiary.user_id),
-            },
+            metadata=transfer_metadata,
             system_initiated=True,
             internal_settlement=True,
         )
@@ -881,9 +1075,57 @@ class MarketplaceSettlementService:
             currency=line.currency,
             settlement_line_id=line.id,
         )
+
+        now = datetime.now(timezone.utc)
+        for old_line, offset_amount in reserved_owner_lines:
+            old_amount = Decimal(str(old_line.amount)).quantize(_CENT)
+            old_metadata = (
+                dict(old_line.metadata_json)
+                if isinstance(old_line.metadata_json, dict) else {}
+            )
+            old_metadata.pop("cash_recovery_reserved_by_settlement_id", None)
+            old_metadata.pop("cash_recovery_reserved_amount", None)
+            old_metadata["recovered_by_wallet_transaction_id"] = str(transaction_id)
+            old_metadata["recovered_amount"] = format(offset_amount, "f")
+            old_line.status = (
+                "paid" if offset_amount == old_amount else "partially_paid"
+            )
+            old_line.wallet_transaction_id = transaction_id
+            old_line.paid_at = now
+            old_line.metadata_json = old_metadata
+            db.session.add(old_line)
+
+            if offset_amount < old_amount:
+                remainder = (old_amount - offset_amount).quantize(_CENT)
+                remainder_key = f"cash-owner-remainder:{line.id}:{old_line.id}"
+                existing_remainder = MarketplaceSettlementLine.query.filter_by(
+                    settlement_id=old_line.settlement_id,
+                    line_key=remainder_key,
+                ).first()
+                if existing_remainder is None:
+                    db.session.add(MarketplaceSettlementLine(
+                        settlement_id=old_line.settlement_id,
+                        line_key=remainder_key,
+                        line_type="vehicle_owner_earnings",
+                        beneficiary_user_id=old_line.beneficiary_user_id,
+                        debtor_user_id=old_line.debtor_user_id,
+                        amount=remainder,
+                        currency=old_line.currency,
+                        status="cash_due_from_driver",
+                        metadata_json={
+                            "remainder_of_line_id": str(old_line.id),
+                            "partially_recovered_by_transaction_id": str(transaction_id),
+                        },
+                    ))
+                elif Decimal(str(existing_remainder.amount)).quantize(_CENT) != remainder:
+                    raise MarketplaceSettlementError(
+                        "The remaining cash vehicle-owner receivable does not match its prior recovery."
+                    )
+            cls._refresh_cash_status(old_line.settlement_id, commit=False)
+
         line.wallet_transaction_id = transaction_id
         line.status = "paid"
-        line.paid_at = datetime.now(timezone.utc)
+        line.paid_at = now
         db.session.add(line)
         db.session.commit()
         cls._refresh_status(settlement.id)
@@ -1039,6 +1281,10 @@ class MarketplaceSettlementService:
         if line is None or not line.beneficiary_user_id:
             raise MarketplaceSettlementError("There is no vehicle-owner cash share for this ride.")
         metadata = dict(line.metadata_json or {})
+        if metadata.get("cash_recovery_reserved_by_settlement_id"):
+            raise MarketplaceSettlementError(
+                "This vehicle-owner share is already reserved for recovery from a later digital ride."
+            )
         handover = metadata.get("cash_handover") if isinstance(metadata.get("cash_handover"), dict) else {}
         if line.status == "cash_handover_pending":
             if int(handover.get("declared_by_user_id") or 0) != int(driver_user_id):
@@ -1227,6 +1473,13 @@ class MarketplaceSettlementService:
         ).with_for_update().first()
         if line is None or not line.beneficiary_user_id:
             raise MarketplaceSettlementError("There is no outstanding fleet-owner share for this cash ride.")
+        owner_debt_metadata = (
+            line.metadata_json if isinstance(line.metadata_json, dict) else {}
+        )
+        if owner_debt_metadata.get("cash_recovery_reserved_by_settlement_id"):
+            raise MarketplaceSettlementError(
+                "This vehicle-owner share is already reserved for recovery from a later digital ride."
+            )
         from app.wallet.services.wallet_service import WalletService
 
         driver_wallet = cls._user_wallet(int(driver_user_id), line.currency)
@@ -1312,6 +1565,13 @@ class MarketplaceSettlementService:
         )
         if line is None:
             raise MarketplaceSettlementError("There is no outstanding commission for this cash ride.")
+        commission_metadata = (
+            line.metadata_json if isinstance(line.metadata_json, dict) else {}
+        )
+        if commission_metadata.get("cash_recovery_reserved_by_settlement_id"):
+            raise MarketplaceSettlementError(
+                "This cash commission is already reserved for recovery from a later digital ride."
+            )
         from app.wallet.services.wallet_service import WalletService
 
         driver_wallet = cls._user_wallet(int(driver_user_id), line.currency)
@@ -1448,6 +1708,10 @@ class MarketplaceSettlementService:
                 "service_reference": line.settlement.service_reference,
                 "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
                 "currency": code,
+                "recovery_reserved": bool(
+                    (line.metadata_json or {}).get("cash_recovery_reserved_by_settlement_id")
+                    if isinstance(line.metadata_json, dict) else False
+                ),
             })
         owner_cash_due = {}
         owner_debt_lines = user_settlement_lines(
@@ -1469,6 +1733,10 @@ class MarketplaceSettlementService:
                 "currency": code,
                 "owner_user_id": int(line.beneficiary_user_id or 0),
                 "status": line.status,
+                "recovery_reserved": bool(
+                    (line.metadata_json or {}).get("cash_recovery_reserved_by_settlement_id")
+                    if isinstance(line.metadata_json, dict) else False
+                ),
             })
             if line.status == "cash_handover_pending":
                 handover = (

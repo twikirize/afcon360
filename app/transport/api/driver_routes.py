@@ -1586,6 +1586,11 @@ class DriverTripPaymentResource(Resource):
                     "data": {
                         "booking_reference": booking_reference,
                         "payment_status": "captured",
+                        "cash_receipt": {
+                            **receipt,
+                            "receipt_number": receipt.get("receipt_number"),
+                            "collection_channel": "direct_cash_to_driver",
+                        },
                         "idempotent_replay": True,
                     },
                 }, 200
@@ -1685,6 +1690,10 @@ class DriverTripPaymentResource(Resource):
             invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
             canonical_receipt = dict(invoice.receipt_metadata or {})
             receipt_cache = {
+                "receipt_type": canonical_receipt.get("receipt_type") or "transport_driver_cash_receipt",
+                "receipt_number": canonical_receipt.get("receipt_number"),
+                "receipt_issued_at": canonical_receipt.get("receipt_issued_at") or canonical_receipt.get("confirmed_at") or now.isoformat(),
+                "booking_reference": booking_reference,
                 "confirmed_by_driver_profile_id": int(canonical_receipt.get("driver_profile_id") or profile.id),
                 "confirmed_by_driver_code": canonical_receipt.get("driver_code") or profile.driver_code,
                 "confirmed_at": canonical_receipt.get("confirmed_at") or now.isoformat(),
@@ -1692,6 +1701,7 @@ class DriverTripPaymentResource(Resource):
                 "currency": invoice.currency,
                 "wallet_invoice_id": str(invoice.id),
                 "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
             }
             metadata = dict(booking.booking_metadata or {})
             metadata["wallet_invoice_id"] = str(invoice.id)
@@ -1726,6 +1736,8 @@ class DriverTripPaymentResource(Resource):
                     "currency": currency,
                     "wallet_invoice_id": str(invoice.id),
                     "confirmed_by_driver_code": profile.driver_code,
+                    "receipt_number": canonical_receipt.get("receipt_number"),
+                    "collection_channel": "direct_cash_to_driver",
                     "confirmed_at": (invoice.cash_received_at or now).isoformat(),
                 },
                 db_session=db.session,
@@ -1766,6 +1778,7 @@ class DriverTripPaymentResource(Resource):
                 "amount": float(booking.final_price or booking.total_amount or 0),
                 "currency": str(getattr(booking.currency, "value", booking.currency)),
                 "captured_at": now.isoformat(),
+                "cash_receipt": receipt_cache,
             },
         }, 200
 

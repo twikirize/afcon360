@@ -312,7 +312,7 @@ def test_payment_service_validation_delegates_to_wallet_catalogue(monkeypatch):
         PaymentService._validate_payment_method(booking, "wallet")
 
 def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_cannot(
-    app, client, test_user
+    app, client, test_user, monkeypatch
 ):
     """Payout timing is a finance control, not a general Transport admin control."""
     from app.auth.seed_roles import seed_all
@@ -320,6 +320,9 @@ def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_c
     from app.identity.models.roles_permission import Role
     from app.identity.models.user import User, UserRole
     from app.transport.models import DriverProfile
+
+    module_flags = app.config.setdefault("MODULE_FLAGS", {})
+    monkeypatch.setitem(module_flags, "transport", True)
 
     with app.app_context():
         seed_all(verbose=False)

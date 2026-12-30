@@ -294,10 +294,13 @@ def test_cash_invoice_stays_unpaid_until_wallet_records_driver_receipt(app, test
             driver_code="TEST-DRIVER",
         )
         assert receipt["status"] == "cash_received"
+        assert receipt["receipt_number"].startswith("TRC-")
         invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
         assert invoice.status == "cash_received"
         assert invoice.transaction_id is None
         assert invoice.receipt_metadata["collection_channel"] == "direct_cash_to_driver"
+        assert invoice.receipt_metadata["receipt_type"] == "transport_driver_cash_receipt"
+        assert invoice.receipt_metadata["receipt_number"] == receipt["receipt_number"]
         from app.wallet.models.marketplace_invoice import MarketplaceInvoiceAuthorization
         consumed_authorization = db.session.get(
             MarketplaceInvoiceAuthorization, fare_authorization.id
@@ -317,6 +320,7 @@ def test_cash_invoice_stays_unpaid_until_wallet_records_driver_receipt(app, test
             driver_code="TEST-DRIVER",
         )
         assert replay["already_processed"] is True
+        assert replay["receipt_number"] == receipt["receipt_number"]
         with pytest.raises(MarketplaceInvoiceError) as raised:
             MarketplaceInvoiceService.confirm_cash_receipt(
                 invoice_id=invoice.id,
