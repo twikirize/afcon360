@@ -1335,10 +1335,14 @@
               </form>
             </div>
           {% else %}
-            <form method="POST" action="{{ url_for('transport.driver_set_owner_share_auto_debit') }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <form method="POST" action="{{ url_for('transport.driver_set_owner_share_auto_debit') }}" style="display:grid;gap:8px;">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="authorize" value="true">
-              <button type="submit" class="btn btn-primary btn-sm">Authorize automatic Wallet recovery</button>
+              <label style="display:flex;gap:8px;align-items:flex-start;font-size:0.82rem;">
+                <input type="checkbox" name="confirm_auto_debit" value="true" required style="margin-top:3px;">
+                <span>I authorize Pamoja to debit my Wallet for the recorded vehicle-owner share of eligible cash rides I start after giving this consent. Pamoja will not make my Wallet balance negative.</span>
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm" style="justify-self:start;">Authorize automatic Wallet recovery</button>
             </form>
           {% endif %}
         </div>
@@ -1365,7 +1369,24 @@
           {% endfor %}
         {% endif %}
 
-        {% if not settlement.get('cash_commission_items') and not settlement.get('cash_vehicle_owner_items') %}
+        {% if settlement.get('cash_vehicle_owner_funded_items') %}
+          <h4 style="font-size:0.88rem;margin:16px 0 8px;">Vehicle-owner payments through Pamoja</h4>
+          {% for item in settlement.get('cash_vehicle_owner_funded_items') %}
+          <div class="ws-row">
+            <div style="flex:1;min-width:0;">
+              <strong>{{ item.service_reference }}</strong>
+              <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
+            </div>
+            {% if item.status == 'paid' %}
+              <span class="badge badge-success">Credited to owner Wallet</span>
+            {% else %}
+              <span class="badge badge-info">Collected by Pamoja — owner Wallet credit queued</span>
+            {% endif %}
+          </div>
+          {% endfor %}
+        {% endif %}
+
+        {% if not settlement.get('cash_commission_items') and not settlement.get('cash_vehicle_owner_items') and not settlement.get('cash_vehicle_owner_funded_items') %}
           <div class="ws-empty">No outstanding cash-ride commission or vehicle-owner obligations.</div>
         {% endif %}
         <div style="font-size:0.74rem;color:var(--text-muted);margin-top:8px;">
