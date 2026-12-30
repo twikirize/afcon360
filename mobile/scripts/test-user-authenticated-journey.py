@@ -658,6 +658,78 @@ class UiHierarchyCommandTimeoutTests(unittest.TestCase):
         self.assertEqual(dump.call_args.kwargs["command_timeout"], 2)
 
 
+class TapSearchResultRecoveryTests(unittest.TestCase):
+    def test_geo_result_snapshot_timeout_retries_without_scrolling(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: "
+            "'AFCON360 E2E Pickup, Kampala, Uganda'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 2s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "dump_tree") as dump,
+            patch.object(journey, "scroll_input_container_into_view") as scroll,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_search_result("AFCON360 E2E Pickup, Kampala, Uganda")
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        dump.assert_not_called()
+        scroll.assert_not_called()
+
+    def test_geo_result_scrolls_only_after_fresh_hierarchy_misses_target(self) -> None:
+        actual_miss = AssertionError(
+            "Could not find tappable Android UI text: 'AFCON360 E2E Pickup, Kampala, Uganda'."
+        )
+        root = ET.fromstring("<hierarchy />")
+        with (
+            patch.object(journey, "tap_text", side_effect=[actual_miss, None]) as tap,
+            patch.object(journey, "dump_tree", return_value=root) as dump,
+            patch.object(
+                journey, "scroll_input_container_into_view", return_value=True
+            ) as scroll,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_search_result(
+                "AFCON360 E2E Pickup, Kampala, Uganda",
+                max_swipes=1,
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        dump.assert_called_once_with()
+        scroll.assert_called_once_with("place suggestion", root)
+
+    def test_destination_chip_snapshot_timeout_retries_without_scrolling(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: 'Kampala'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 2s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "dump_tree") as dump,
+            patch.object(journey, "scroll_input_container_into_view") as scroll,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_suggestion_chip("Kampala")
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        dump.assert_not_called()
+        scroll.assert_not_called()
+
+
 class PageScrollBandTests(unittest.TestCase):
     """Reveal gestures must be measured from the live hierarchy.
 
