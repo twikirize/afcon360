@@ -51,6 +51,55 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class UiTreeDumpTimeoutTests(unittest.TestCase):
+    def test_reads_fresh_tree_when_adb_times_out_after_dump_completed(self) -> None:
+        xml = (
+            "<?xml version='1.0' encoding='UTF-8'?>"
+            '<hierarchy><node text="Sign out" /></hierarchy>'
+        )
+
+        def fake_adb(*args: str, **kwargs: object) -> str:
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise RuntimeError(
+                    "adb shell uiautomator dump timed out after 2s: "
+                    f"UI hierchary dumped to: {journey.UI_XML}"
+                )
+            if args == ("shell", "cat", journey.UI_XML):
+                return xml
+            raise AssertionError(f"Unexpected ADB command: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb) as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            root = journey.dump_tree(retries=1, command_timeout=2)
+
+        self.assertEqual(journey.tree_text(root), "Sign out")
+        self.assertEqual(adb.call_count, 3)
+        self.assertEqual(adb.call_args_list[-1].args, ("shell", "cat", journey.UI_XML))
+
+    def test_does_not_read_stale_tree_when_timeout_does_not_confirm_dump(self) -> None:
+        def fake_adb(*args: str, **kwargs: object) -> str:
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise RuntimeError(
+                    "adb shell uiautomator dump timed out after 2s: no output"
+                )
+            raise AssertionError(f"Unexpected ADB command after unconfirmed timeout: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb) as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "timed out after 2s"):
+                journey.dump_tree(retries=1, command_timeout=2)
+
+        self.assertEqual(adb.call_count, 2)
+
+
 class AndroidOtaDnsReadinessTests(unittest.TestCase):
     def test_waits_for_two_dns_resolutions_before_app_launch(self) -> None:
         output = "PING u.expo.dev (203.0.113.10) 56(84) bytes of data."
