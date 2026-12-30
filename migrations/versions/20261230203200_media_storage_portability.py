@@ -1,7 +1,7 @@
 """Add immutable media-storage location identities.
 
 Revision ID: 20261230203200
-Revises: 20261208220000
+Revises: 20261230120000
 Create Date: 2026-12-30
 """
 from alembic import op

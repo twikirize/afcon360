@@ -21,6 +21,10 @@ def local_backend(app, tmp_path):
             STORAGE_TYPE="local",
         )
         backend = LocalStorageBackend()
+        from app.media.storage.registry import get_active_storage_location
+        storage_location = get_active_storage_location()
+        db.session.commit()
+        backend.storage_location_key = storage_location.location_key
 
     # Do not hold an application context across HTTP requests. Flask-Login
     # caches current_user on app-context g; retaining this context would let
@@ -386,6 +390,24 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
             assert stored.read() == b"private identity evidence"
         finally:
             stored.close()
+        from app.media.models import Media
+        db.session.add(Media(
+            public_id=str(uuid.uuid4()),
+            module="kyc",
+            entity_id=owner_public_id,
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            storage_location_key=backend.storage_location_key,
+            original_filename="private-identity-document.pdf",
+            file_size=len(b"private identity evidence"),
+            mime_type="application/pdf",
+            status="ready",
+            urls={},
+            is_public=False,
+        ))
+        db.session.commit()
     url = f"/api/media/files/{storage_key}"
 
     # Anonymous access is denied.
@@ -415,7 +437,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
 
 
 def test_media_status_never_exposes_raw_processing_exception_details(
-    authenticated_client, test_user
+    authenticated_client, test_user, local_backend
 ):
     from app.extensions import db
     from app.media.models import Media
@@ -434,6 +456,7 @@ def test_media_status_never_exposes_raw_processing_exception_details(
             media_type='document',
             storage_key=f'kyc/{uuid.UUID(str(owner.public_id)).hex}/raw/evidence.pdf',
             storage_backend='local',
+            storage_location_key=local_backend[0].storage_location_key,
             original_filename='evidence.pdf',
             file_size=64,
             mime_type='application/pdf',
@@ -809,6 +832,7 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         stream=BytesIO(png),
         filename="private-evidence.png",
         content_type="image/png",
+        content_length=1,
     )
 
     with app.app_context():
@@ -824,14 +848,15 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         media = Media.query.filter_by(public_id=result["media_id"]).one()
 
         assert media.is_public is False
+        assert media.file_size == len(png)
         assert "/private/raw/" in media.storage_key
         assert saved[0][0] == media.storage_key
-        assert raw_url_requests == [(media.storage_key, 300)]
-        assert result["raw_url"].endswith("?expires=300")
+        assert raw_url_requests == []
+        assert result["raw_url"] == f"/api/media/{media.public_id}/original"
 
 
 
-def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch):
+def test_oci_storage_uses_bucket_policy_without_object_acls(app, monkeypatch):
     """OCI objects are private during direct upload; final ACL follows module policy."""
     from app.media.storage.oci import OCIStorageBackend
 
@@ -881,8 +906,8 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             "image/webp",
         )
 
-        assert client.uploads[0][2]["ACL"] == "private"
-        assert client.uploads[1][2]["ACL"] == "public-read"
+        assert client.uploads[0][2] == {"ContentType": "application/pdf"}
+        assert client.uploads[1][2] == {"ContentType": "image/webp"}
         private_item_key = (
             f"{public_module}/{uuid.uuid4().hex}/private/raw/private-evidence.pdf"
         )
@@ -891,7 +916,7 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             private_item_key,
             "application/pdf",
         )
-        assert client.uploads[2][2]["ACL"] == "private"
+        assert client.uploads[2][2] == {"ContentType": "application/pdf"}
 
         staging_key = f"{public_module}/{uuid.uuid4().hex}/staging/scan-first.pdf"
         presigned = backend.create_presigned_upload(
@@ -901,15 +926,19 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             max_size=10 * 1024 * 1024,
         )
         assert presigned["method"] == "POST"
-        assert client.presigned_posts[0]["Fields"]["acl"] == "private"
-        assert {"acl": "private"} in client.presigned_posts[0]["Conditions"]
+        assert "acl" not in {key.lower() for key in client.presigned_posts[0]["Fields"]}
+        assert not any(
+            isinstance(condition, dict)
+            and any(key.lower() == "acl" for key in condition)
+            for condition in client.presigned_posts[0]["Conditions"]
+        )
         assert ["content-length-range", 1024, 1024] in client.presigned_posts[0]["Conditions"]
 
         # The final public URL is not granted until after a server-side copy
         # following a clean ClamAV verdict.
         final_key = f"{public_module}/{uuid.uuid4().hex}/raw/approved.pdf"
         backend.promote_upload(staging_key, final_key, "application/pdf")
-        assert client.copies[-1]["ACL"] == "public-read"
+        assert "ACL" not in client.copies[-1]
         assert client.copies[-1]["CopySource"]["Key"] == staging_key
         assert client.copies[-1]["Key"] == final_key
 
@@ -918,12 +947,12 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             f"{uuid.uuid4().hex}_approved.pdf"
         )
         backend.promote_upload(staging_key, private_item_final, "application/pdf")
-        assert client.copies[-1]["ACL"] == "private"
+        assert "ACL" not in client.copies[-1]
 
         private_staging = f"kyc/{uuid.uuid4().hex}/staging/private.pdf"
         private_final = f"kyc/{uuid.uuid4().hex}/raw/approved.pdf"
         backend.promote_upload(private_staging, private_final, "application/pdf")
-        assert client.copies[-1]["ACL"] == "private"
+        assert "ACL" not in client.copies[-1]
 
 
 def test_oci_refuses_unbounded_put_fallback_when_secure_post_is_unavailable(app, monkeypatch):
@@ -956,7 +985,12 @@ def test_oci_storage_reports_authoritative_object_metadata(app, monkeypatch):
         def head_object(self, **kwargs):
             assert kwargs["Bucket"] == "test-bucket"
             assert kwargs["Key"] == "kyc/private/staging/identity.pdf"
-            return {"ContentLength": 2048, "ContentType": "application/pdf"}
+            return {
+                "ContentLength": 2048,
+                "ContentType": "application/pdf",
+                "VersionId": "version-123",
+                "ETag": '"etag-123"',
+            }
 
     backend = OCIStorageBackend()
     monkeypatch.setattr(backend, "_get_client", lambda: FakeOCIClient())
@@ -965,6 +999,9 @@ def test_oci_storage_reports_authoritative_object_metadata(app, monkeypatch):
         assert backend.get_metadata("kyc/private/staging/identity.pdf") == {
             "ContentLength": 2048,
             "ContentType": "application/pdf",
+            "VersionId": "version-123",
+            "ETag": '"etag-123"',
+            "ChecksumSHA256": None,
         }
 
 
@@ -1008,6 +1045,7 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
             media_type="document",
             storage_key=storage_key,
             storage_backend="local",
+            storage_location_key=backend.storage_location_key,
             original_filename="private-evidence.pdf",
             file_size=len(b"private evidence"),
             mime_type="application/pdf",
@@ -1078,6 +1116,7 @@ def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
             media_type="document",
             storage_key=storage_key,
             storage_backend="local",
+            storage_location_key=backend.storage_location_key,
             original_filename="identity-evidence.pdf",
             file_size=len(b"%PDF-1.4\nprivate identity evidence\n%%EOF"),
             mime_type="application/pdf",
@@ -1324,9 +1363,16 @@ def _create_presigned_kyc_media(
 
 
 class _FakeObjectStorage:
-    def __init__(self, payload=b"private evidence", content_type="application/pdf"):
+    def __init__(
+        self,
+        payload=b"private evidence",
+        content_type="application/pdf",
+        version_id=None,
+    ):
         self.payload = payload
         self.content_type = content_type
+        self.version_id = version_id
+        self.read_versions = []
         self.deleted = []
         self.promoted = []
 
@@ -1337,17 +1383,23 @@ class _FakeObjectStorage:
         return {
             "ContentLength": len(self.payload),
             "ContentType": self.content_type,
+            "VersionId": self.version_id,
         }
 
-    def get_raw(self, _key):
+    def get_raw(self, _key, version_id=None):
+        self.read_versions.append(version_id)
         return io.BytesIO(self.payload)
 
-    def promote_upload(self, staging_key, final_key, content_type):
-        self.promoted.append((staging_key, final_key, content_type))
+    def promote_upload(
+        self, staging_key, final_key, content_type, source_version_id=None
+    ):
+        self.promoted.append(
+            (staging_key, final_key, content_type, source_version_id)
+        )
         return final_key
 
-    def delete(self, key):
-        self.deleted.append(key)
+    def delete(self, key, version_id=None):
+        self.deleted.append((key, version_id))
         return True
 
 
@@ -1514,7 +1566,7 @@ def test_presigned_upload_rejects_actual_size_mismatch_before_scanning(
     assert scanner_calls == []
     assert backend.promoted == []
     assert backend.deleted == [
-        f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
+        (f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf", None)
     ]
 
 
@@ -1547,7 +1599,7 @@ def test_presigned_upload_rejects_content_signature_mismatch_before_promotion(
     assert not queued
     assert backend.promoted == []
     assert backend.deleted == [
-        f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
+        (f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf", None)
     ]
 
 
@@ -1565,7 +1617,9 @@ def test_presigned_upload_is_scanned_before_processing(
     media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
         app, test_user, file_size=len(payload)
     )
-    backend = _FakeObjectStorage(payload)
+    backend = _FakeObjectStorage(
+        payload, version_id="test-oci-version-42"
+    )
     scanner_calls = []
     queued = []
 
@@ -1593,13 +1647,17 @@ def test_presigned_upload_is_scanned_before_processing(
         f"{uuid.UUID(media_public_id).hex}_evidence.pdf"
     )
     assert backend.promoted == [
-        (staging_key, final_key, "application/pdf")
+        (staging_key, final_key, "application/pdf", "test-oci-version-42")
     ]
-    assert backend.deleted == [staging_key]
+    assert backend.deleted == [(staging_key, "test-oci-version-42")]
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "pending"
         assert media.storage_key == final_key
+        assert media.storage_version_id == "test-oci-version-42"
+        import hashlib
+        assert media.sha256_hash == hashlib.sha256(payload).hexdigest()
+        assert backend.read_versions == ["test-oci-version-42"] * 4
 
 
 def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
@@ -1678,7 +1736,7 @@ def test_presigned_upload_rejects_and_removes_infected_object(
     assert not queued
     staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
     assert backend.promoted == []
-    assert backend.deleted == [staging_key]
+    assert backend.deleted == [(staging_key, None)]
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "failed"

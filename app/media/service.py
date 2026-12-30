@@ -81,16 +81,13 @@ class MediaService:
         if not media or getattr(media, "is_deleted", False):
             return None
 
-        # The persisted object location is authoritative. Do not prefer an old
-        # URL copied into the JSON column: it may be an expired signature or a
-        # provider endpoint that is no longer the active public URL.
-        storage_key = getattr(media, 'storage_key', None)
-        if storage_key:
-            from app.media.storage import get_storage_backend_for_media
-
-            backend = get_storage_backend_for_media(media)
-            expires_in = None if getattr(media, "is_public", True) else 300
-            return backend.get_url(storage_key, expires_in=expires_in)
+        # Keep the permanent application-owned media ID as the retrieval
+        # boundary. The endpoint resolves the recorded provider/location and
+        # authorizes each request before reading the original object.
+        storage_key = getattr(media, "storage_key", None)
+        public_id = getattr(media, "public_id", None)
+        if storage_key and public_id:
+            return f"/api/media/{public_id}/original"
 
         # URL-only media (for example, YouTube) has no object-store identity.
         urls = getattr(media, 'urls', None)
@@ -196,16 +193,16 @@ class MediaService:
             getattr(file, 'filename', '') or ''
         )
 
-        # 2. Check quota
-        if file.content_length is not None:
-            file_size = file.content_length
-        else:
-            try:
-                file.seek(0, 2)
-                file_size = file.tell()
-                file.seek(0)
-            except Exception:
-                file_size = 0
+        # 2. Measure the bytes actually present in the stream. Do not trust
+        # multipart Content-Length metadata as the authoritative stored size.
+        try:
+            file.seek(0, 2)
+            file_size = file.tell()
+            file.seek(0)
+        except Exception as exc:
+            raise ValueError("The uploaded file size could not be verified.") from exc
+        if not isinstance(file_size, int) or file_size <= 0:
+            raise ValueError("The uploaded file is empty or its size is invalid.")
         QuotaManager.enforce_quota(uploader_user_id, file_size, module)
 
         # 3. Virus scan
@@ -230,10 +227,23 @@ class MediaService:
             Media.is_deleted == False
         ).first()
         if existing:
+            existing_urls = (
+                dict(existing.urls or {})
+                if isinstance(existing.urls, dict) else {}
+            )
+            existing_original = cls.get_original_url(existing)
+            if existing_original:
+                existing_urls["original"] = existing_original
+            for variant in ("tiny", "small", "medium", "large"):
+                if existing_urls.get(variant):
+                    existing_urls[variant] = (
+                        f"/api/media/{existing.public_id}/variants/{variant}"
+                    )
             return {
                 'media_id': existing.public_id,
                 'status': existing.status,
-                'urls': existing.urls,
+                'urls': existing_urls,
+                'raw_url': existing_original,
                 'deduplicated': True
             }
 
@@ -291,6 +301,21 @@ class MediaService:
         )
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
+        storage_version_id = None
+        metadata_reader = getattr(backend, "get_metadata", None)
+        if callable(metadata_reader):
+            try:
+                storage_metadata = metadata_reader(raw_key)
+                storage_version_id = storage_metadata.get("VersionId")
+            except Exception:
+                # Do not lose a valid upload merely because a backend does not
+                # expose versions. OCI metadata is expected to provide it when
+                # bucket versioning is enabled; the field remains nullable.
+                current_app.logger.warning(
+                    "Could not read object version metadata for media %s",
+                    public_id,
+                    exc_info=True,
+                )
 
         # 11. Create Media record
         media = Media(
@@ -302,6 +327,7 @@ class MediaService:
             storage_key=raw_key,
             storage_backend=location.backend,
             storage_location_key=location.location_key,
+            storage_version_id=storage_version_id,
             original_filename=safe_filename,
             file_size=file_size,
             mime_type=actual_mime_type,
@@ -340,16 +366,16 @@ class MediaService:
         from datetime import datetime, timezone
 
         media_id = media.id
-        raw_url = backend.get_url(
-            raw_key,
-            expires_in=300 if not media_is_public else None,
-        )
+        raw_url = f"/api/media/{public_id}/original"
         try:
             db.session.commit()
         except Exception:
             db.session.rollback()
             try:
-                backend.delete(raw_key)
+                if storage_version_id:
+                    backend.delete(raw_key, version_id=storage_version_id)
+                else:
+                    backend.delete(raw_key)
             except Exception:
                 current_app.logger.warning(
                     "Could not remove orphan media object %s after DB commit failure",

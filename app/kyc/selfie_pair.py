@@ -256,24 +256,20 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
             entity_id=owner_public_id,
             uploader_user_id=owner_int_id,
         )
-        urls = result.get("urls") or {}
-        url = urls.get("original") or (list(urls.values())[0] if urls else None)
-        if url:
-            return url
         media_id = result.get("media_id")
         if media_id:
             from app.media.models import Media
-            from app.media.storage import get_storage_backend_for_media
+            from app.media.service import MediaService
             from app.extensions import db
             media = db.session.query(Media).filter(
                 Media.public_id == media_id, Media.is_deleted == False
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend_for_media(media).get_url(media.storage_key)
+                    return MediaService.get_original_url(media)
                 except Exception:
                     pass
-        return getattr(file_storage, "filename", "")
+        return result.get("raw_url") or getattr(file_storage, "filename", "")
     except Exception as exc:
         current_app.logger.warning(f"KYC companion selfie persistence failed: {exc}")
         return None

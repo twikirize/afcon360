@@ -353,7 +353,9 @@ class LocalStorageBackend(StorageBackend):
         prefix = self.url_prefix or current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
         return f"{prefix}/{'/'.join(components)}"
 
-    def delete(self, storage_key: str) -> bool:
+    def delete(self, storage_key: str, version_id: str | None = None) -> bool:
+        if version_id:
+            raise ValueError("Local filesystem storage does not support object versions.")
         components = self._validated_components(storage_key)
         if self._supports_secure_dir_fd():
             try:
@@ -405,14 +407,23 @@ class LocalStorageBackend(StorageBackend):
             pass
         return True
 
-    def get_url(self, storage_key: str, expires_in: int = None) -> str:
+    def get_url(
+        self,
+        storage_key: str,
+        expires_in: int = None,
+        version_id: str | None = None,
+    ) -> str:
+        if version_id:
+            raise ValueError("Local filesystem storage does not support object versions.")
         components = self._validated_components(storage_key)
         from flask import current_app
 
         prefix = self.url_prefix or current_app.config.get("MEDIA_LOCAL_URL_PREFIX", "/media/files")
         return f"{prefix}/{'/'.join(components)}"
 
-    def exists(self, storage_key: str) -> bool:
+    def exists(self, storage_key: str, version_id: str | None = None) -> bool:
+        if version_id:
+            raise ValueError("Local filesystem storage does not support object versions.")
         components = self._validated_components(storage_key)
         if self._supports_secure_dir_fd():
             try:
@@ -452,7 +463,27 @@ class LocalStorageBackend(StorageBackend):
             raise ValueError("Local media files cannot be symlinks.")
         return os.path.isfile(full_path)
 
-    def get_raw(self, storage_key: str):
+    def get_metadata(
+        self, storage_key: str, version_id: str | None = None
+    ) -> dict:
+        """Return size metadata for a local object; local files have no version ID."""
+        if version_id:
+            raise ValueError("Local filesystem storage does not support object versions.")
+        stored_file = self.get_raw(storage_key)
+        try:
+            stored_file.seek(0, os.SEEK_END)
+            content_length = stored_file.tell()
+        finally:
+            stored_file.close()
+        return {
+            "ContentLength": content_length,
+            "ContentType": None,
+            "VersionId": None,
+        }
+
+    def get_raw(self, storage_key: str, version_id: str | None = None):
+        if version_id:
+            raise ValueError("Local filesystem storage does not support object versions.")
         components = self._validated_components(storage_key)
         flags = os.O_RDONLY
         flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)

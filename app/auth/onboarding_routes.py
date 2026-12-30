@@ -707,7 +707,6 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
     """
     from app.media.models import Media
     from app.media.service import MediaService
-    from app.media.storage import get_storage_backend_for_media
 
     filename = getattr(file_storage, "filename", "") or ""
     if not filename:
@@ -719,10 +718,6 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             entity_id=str(current_user.public_id),
             uploader_user_id=current_user.id,
         )
-        urls = result.get("urls") or {}
-        url = urls.get("original") or (list(urls.values())[0] if urls else None)
-        if url:
-            return url
         media_id = result.get("media_id")
         if media_id:
             media = db.session.query(Media).filter(
@@ -730,10 +725,10 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend_for_media(media).get_url(media.storage_key)
+                    return MediaService.get_original_url(media)
                 except Exception:
                     pass
-        return None
+        return result.get("raw_url")
     except ValueError:
         raise
     except Exception as e:

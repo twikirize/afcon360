@@ -125,7 +125,7 @@ def test_original_url_uses_recorded_location_not_stale_url_json(app, monkeypatch
         app.config["STORAGE_TYPE"] = "oci"
 
         assert MediaService.get_original_url(media) == (
-            "memory://historical-location/users/user-public-id/raw/photo.jpg"
+            "/api/media/stable-url-media-id/original"
         )
 
 
@@ -153,7 +153,9 @@ def test_private_original_url_is_freshly_signed_from_recorded_location(
             urls={"original": "https://expired-signature.example/document.pdf"},
         )
 
-        assert MediaService.get_original_url(media).endswith("?expires=300")
+        assert MediaService.get_original_url(media) == (
+            "/api/media/private-stable-url-id/original"
+        )
 
 
 def test_unknown_storage_location_fails_closed_instead_of_using_active_backend(app):
@@ -435,3 +437,76 @@ def test_gallery_delete_soft_deletes_without_purging_retained_original(
         assert media.storage_location_key == location.location_key
         assert stored.get_raw(media.storage_key).read() == b"retained"
         assert MediaService.get_original_url(media) is None
+
+
+def test_media_id_original_and_download_routes_resolve_private_recorded_location(
+    app, authenticated_client, test_user, tmp_path
+):
+    """Stable media IDs proxy the recorded original only after owner authorization."""
+    import uuid
+
+    from app.media.models import Media
+    from app.media.storage.local import LocalStorageBackend
+    from app.media.storage.registry import register_storage_location
+
+    payload = b"%PDF-1.4\nstable private media original\n%%EOF"
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = str(owner.public_id)
+        media_public_id = str(uuid.uuid4())
+        location = register_storage_location(
+            backend="local",
+            location_key=f"media-id-route-{uuid.uuid4().hex[:16]}",
+            local_root=str(tmp_path / "media-id-route"),
+            local_url_prefix="/api/media/files",
+        )
+        backend = LocalStorageBackend(
+            base_path=location.local_root,
+            url_prefix=location.local_url_prefix,
+        )
+        storage_key = (
+            f"kyc/{uuid.UUID(owner_public_id).hex}/raw/"
+            f"{uuid.UUID(media_public_id).hex}_evidence.pdf"
+        )
+        backend.save(
+            BytesIO(payload),
+            storage_key,
+            "application/pdf",
+        )
+        media = Media(
+            public_id=media_public_id,
+            module="kyc",
+            entity_id=owner_public_id,
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            storage_location_key=location.location_key,
+            original_filename="evidence.pdf",
+            file_size=len(payload),
+            mime_type="application/pdf",
+            status="ready",
+            urls={},
+            is_public=False,
+        )
+        db.session.add(media)
+        db.session.commit()
+
+    anonymous = app.test_client()
+    assert anonymous.get(
+        f"/api/media/{media_public_id}/original"
+    ).status_code == 404
+
+    original = authenticated_client.get(
+        f"/api/media/{media_public_id}/original"
+    )
+    assert original.status_code == 200
+    assert original.data == payload
+    assert "no-store" in original.headers.get("Cache-Control", "")
+
+    download = authenticated_client.get(
+        f"/api/media/{media_public_id}/download"
+    )
+    assert download.status_code == 200
+    assert download.data == payload
+    assert "attachment" in download.headers.get("Content-Disposition", "")

@@ -493,13 +493,15 @@ jobs:
           mkdir -p artifacts
           if [[ -f tests/test_local_media_storage_security.py &&
                 -f tests/test_virus_scanner.py &&
-                -f tests/test_media_storage_portability.py ]]; then
+                -f tests/test_media_storage_portability.py &&
+                -f tests/test_oci_media_storage_contract.py ]]; then
             python -m pytest -q --continue-on-collection-errors \
               --timeout=120 --timeout-method=signal \
               --junitxml=artifacts/media-security-preflight.xml \
               tests/test_local_media_storage_security.py \
               tests/test_virus_scanner.py \
-              tests/test_media_storage_portability.py
+              tests/test_media_storage_portability.py \
+              tests/test_oci_media_storage_contract.py
           else
             echo "Media security preflight files are not present in this PR; skipping."
           fi

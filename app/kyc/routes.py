@@ -1220,14 +1220,13 @@ def _save_uploaded_file(file_storage, doc_key):
         raw_url = result.get('raw_url')
         if not raw_url and result.get('media_id'):
             from app.media.models import Media
-            from app.media.storage import get_storage_backend_for_media
 
             media = db.session.query(Media).filter(
                 Media.public_id == result['media_id'],
                 Media.is_deleted == False,
             ).first()
             if media and media.storage_key:
-                raw_url = get_storage_backend_for_media(media).get_url(media.storage_key)
+                raw_url = MediaService.get_original_url(media)
 
         if not raw_url:
             current_app.logger.error(

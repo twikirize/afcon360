@@ -803,7 +803,13 @@ def register_mobile_kyc_routes(mobile_api_bp, bearer_required, error_response, l
             )
             from app.media.storage import get_storage_backend_for_media
 
-            file_stream = get_storage_backend_for_media(media).get_raw(media.storage_key)
+            backend = get_storage_backend_for_media(media)
+            if getattr(media, "storage_version_id", None):
+                file_stream = backend.get_raw(
+                    media.storage_key, version_id=media.storage_version_id
+                )
+            else:
+                file_stream = backend.get_raw(media.storage_key)
             if file_stream is None:
                 return error_response(
                     "kyc_document_unavailable",

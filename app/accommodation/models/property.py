@@ -411,33 +411,22 @@ class Property(BaseModel):
         )
 
     def legacy_photo_urls(self):
-        """Resolve photos from the pre-unified accommodation_photos table."""
-        from app.media.service import MediaService
-        from app.media.storage import get_storage_backend_for_location
-
+        """Return application-owned references for pre-unified accommodation photos."""
         urls = []
         for photo in sorted(self.photos or [], key=lambda item: (
                 getattr(item, 'is_cover', False) is not True,
                 getattr(item, 'display_order', 0) or 0,
         )):
-            if getattr(photo, "is_deleted", False):
+            if (
+                getattr(photo, "is_deleted", False)
+                or not getattr(photo, "storage_key", None)
+                or not getattr(photo, "storage_location_key", None)
+            ):
+                # Historical rows remain hidden until their exact location is
+                # registered and explicitly mapped by the reviewed backfill.
                 continue
-            storage_key = getattr(photo, 'storage_key', None)
-            if not storage_key:
-                continue
-            url = storage_key if str(storage_key).startswith(('/', 'http://', 'https://')) else None
-            if not url:
-                try:
-                    if not getattr(photo, "storage_location_key", None):
-                        # Old accommodation_photos rows have no provider
-                        # identity until the reviewed legacy backfill runs.
-                        continue
-                    url = get_storage_backend_for_location(
-                        photo.storage_location_key
-                    ).get_url(storage_key)
-                except Exception:
-                    url = None
-            if url and url not in urls:
+            url = f"/api/media/accommodation-photos/{photo.id}/original"
+            if url not in urls:
                 urls.append(url)
         return urls
 

@@ -21,6 +21,10 @@ volumes:
     driver: local
   app_logs:
     driver: local
+  # Shared filesystem for original media and generated derivatives.
+  # Web and Celery must mount the same persistent volume.
+  media_data:
+    driver: local
 
 services:
 
@@ -97,6 +101,7 @@ services:
       - afcon_net
     volumes:
       - app_logs:/app/logs
+      - media_data:/tmp/afcon360_media
       - ./static:/app/static:ro
       - ./.pgpass-container:/run/secrets/pgpass:ro
       - ./.env.docker.runtime:/app/.env.docker:ro
@@ -109,6 +114,7 @@ services:
       GUNICORN_WORKERS: 2
       GUNICORN_THREADS: 2
       GUNICORN_TIMEOUT: 120
+      MEDIA_LOCAL_PATH: /tmp/afcon360_media
     command: gunicorn
     depends_on:
       db:
@@ -138,12 +144,14 @@ services:
       - afcon_net
     volumes:
       - app_logs:/app/logs
+      - media_data:/tmp/afcon360_media
     env_file:
       - .env
       - .env.docker
     environment:
       APP_ENV: docker
       CONTAINER_ROLE: celery
+      MEDIA_LOCAL_PATH: /tmp/afcon360_media
     command: celery
     depends_on:
       db:

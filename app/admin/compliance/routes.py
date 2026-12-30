@@ -201,8 +201,8 @@ def view_kyc(kyc_id_or_uuid):
 
     # Resolve document/selfie URLs so historical bare media_id references
     # (stored before async processing finished) still render in the review UI.
-    doc_url = _resolve_kyc_media_url(kyc_record.document_url)
-    selfie_url = _resolve_kyc_media_url(kyc_record.selfie_url)
+    doc_url = _resolve_kyc_media_url(kyc_record.document_url, kyc_record.id)
+    selfie_url = _resolve_kyc_media_url(kyc_record.selfie_url, kyc_record.id)
 
     # Get list of compliance officers for assignment dropdown
     from app.identity.models.user import User
@@ -232,27 +232,145 @@ def view_kyc_legacy(kyc_id):
     return view_kyc(kyc_id)
 
 
-def _resolve_kyc_media_url(value):
-    """Return a servable URL for a KYC document reference.
-
-    Stored values may be: a full URL/path, or a bare media public_id (UUID)
-    from uploads that completed before async URL generation finished.
-    """
+def _resolve_kyc_media_url(value, kyc_record_id=None):
+    """Resolve historical KYC identifiers/URLs to a case-scoped media route."""
     if not value:
         return None
-    if '/' in value:
-        return value
     try:
+        from urllib.parse import unquote, urlsplit
         from app.media.models import Media
-        from app.media.storage import get_storage_backend_for_media
-        media = db.session.query(Media).filter(
-            Media.public_id == value, Media.is_deleted == False
-        ).first()
-        if media and media.storage_key:
-            return get_storage_backend_for_media(media).get_url(media.storage_key)
+
+        original_value = str(value)
+        media_public_id = None
+        storage_key = None
+        path = urlsplit(original_value).path
+        parts = path.strip("/").split("/") if path else []
+
+        if len(parts) >= 3 and parts[:2] == ["api", "media"]:
+            if parts[2] not in {"files", "accommodation-photos"}:
+                media_public_id = parts[2]
+            elif parts[2] == "files" and len(parts) >= 4:
+                storage_key = unquote("/".join(parts[3:]))
+        elif "/" not in original_value:
+            media_public_id = original_value
+
+        query = db.session.query(Media).filter(
+            Media.module == "kyc",
+            Media.is_deleted == False,
+        )
+        media = None
+        if media_public_id:
+            media = query.filter(Media.public_id == media_public_id).first()
+        if media is None and storage_key:
+            media = query.filter(Media.storage_key == storage_key).first()
+        if media is None:
+            # Some historical KYC rows stored a backend URL instead of the
+            # permanent media ID. Match only within the KYC module and then
+            # replace the provider URL with the application-owned scoped route.
+            for candidate in query.all():
+                stored_urls = candidate.urls if isinstance(candidate.urls, dict) else {}
+                if (
+                    candidate.storage_key == original_value
+                    or original_value in stored_urls.values()
+                ):
+                    media = candidate
+                    break
+
+        if media and media.storage_key and kyc_record_id is not None:
+            return url_for(
+                "compliance.kyc_media_original",
+                kyc_record_id=kyc_record_id,
+                media_public_id=media.public_id,
+            )
     except Exception:
-        pass
+        current_app.logger.exception("Could not resolve scoped KYC media reference")
+    # URL-only legacy references remain visible as-is when no Media record can
+    # be associated safely with the owning KYC record.
     return value
+
+
+@compliance_bp.route(
+    "/kyc/<int:kyc_record_id>/media/<string:media_public_id>/original",
+    methods=["GET"],
+)
+@login_required
+@require_role("compliance_officer", "admin", "super_admin", "owner")
+def kyc_media_original(kyc_record_id: int, media_public_id: str):
+    """Stream KYC evidence only inside the authorized compliance-record scope."""
+    from flask import send_file
+    from app.media.models import Media
+    from app.media.storage import get_storage_backend_for_media
+
+    record = db.session.get(KycRecord, kyc_record_id)
+    if not record:
+        abort(404)
+    owner = db.session.get(User, record.user_id)
+    if not owner:
+        abort(404)
+    media = db.session.query(Media).filter(
+        Media.public_id == media_public_id,
+        Media.module == "kyc",
+        Media.entity_id == str(owner.public_id),
+        Media.is_deleted == False,
+    ).first()
+    if not media or not media.storage_key:
+        abort(404)
+
+    # A reviewer may only retrieve evidence actually referenced by this
+    # specific KYC record, not any other media belonging to the same user.
+    record_references = {
+        str(value)
+        for value in (
+            record.document_url,
+            record.selfie_url,
+            record.front_image_url,
+            record.back_image_url,
+        )
+        if value
+    }
+
+    def _collect_scope_references(value):
+        if isinstance(value, str):
+            record_references.add(value)
+        elif isinstance(value, dict):
+            for child in value.values():
+                _collect_scope_references(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                _collect_scope_references(child)
+
+    _collect_scope_references(record.scope if isinstance(record.scope, dict) else {})
+    acceptable_references = {
+        media.public_id,
+        media.storage_key,
+        *(media.urls.values() if isinstance(media.urls, dict) else []),
+        f"/api/media/{media.public_id}/original",
+    }
+    if not record_references.intersection(acceptable_references):
+        abort(404)
+
+    try:
+        backend = get_storage_backend_for_media(media)
+        stream = (
+            backend.get_raw(media.storage_key, version_id=media.storage_version_id)
+            if getattr(media, "storage_version_id", None)
+            else backend.get_raw(media.storage_key)
+        )
+        response = send_file(
+            stream,
+            mimetype=media.mime_type or "application/octet-stream",
+            as_attachment=False,
+            download_name=media.original_filename or "kyc-document",
+            conditional=False,
+            max_age=0,
+        )
+    except (FileNotFoundError, OSError, ValueError, LookupError):
+        abort(404)
+
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @compliance_bp.route('/kyc/<kyc_id_or_uuid>/action', methods=['POST'], endpoint='kyc_action_uuid')

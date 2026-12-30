@@ -174,6 +174,15 @@ def process_media_task(self, media_id: int) -> Optional[Dict[str, Any]]:
         return {"status": status, "error": str(exc)[:500], "media_id": media_id}
 
 
+def _open_media_original(backend, media):
+    """Read the original object pinned to its provider version, when available."""
+    if getattr(media, "storage_version_id", None):
+        return backend.get_raw(
+            media.storage_key, version_id=media.storage_version_id
+        )
+    return backend.get_raw(media.storage_key)
+
+
 def _process_photo(media, backend) -> Dict[str, Any]:
     """Process photo media with proper error handling."""
     from app.media.processors.image import ImageProcessor
@@ -184,7 +193,7 @@ def _process_photo(media, backend) -> Dict[str, Any]:
     if not media.storage_key:
         raise ValueError("No storage key for media")
 
-    file_data = backend.get_raw(media.storage_key)
+    file_data = _open_media_original(backend, media)
     if not file_data:
         raise ValueError(f"File not found: {media.storage_key}")
 
@@ -253,7 +262,7 @@ def _process_document(media, backend) -> Dict[str, Any]:
     if not media.storage_key:
         raise ValueError("No storage key for document media")
 
-    file_data = backend.get_raw(media.storage_key)
+    file_data = _open_media_original(backend, media)
     if not file_data:
         raise ValueError(f"File not found: {media.storage_key}")
 

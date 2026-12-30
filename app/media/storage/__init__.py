@@ -12,26 +12,39 @@ class StorageBackend:
         """Save file. Returns public URL or storage path."""
         raise NotImplementedError
 
-    def delete(self, storage_key: str) -> bool:
+    def delete(self, storage_key: str, version_id: str | None = None) -> bool:
         raise NotImplementedError
 
-    def get_url(self, storage_key: str, expires_in: int = None) -> str:
-        """Get URL. expires_in=None for public URL, int for signed URL (seconds)."""
+    def get_url(
+        self,
+        storage_key: str,
+        expires_in: int = None,
+        version_id: str | None = None,
+    ) -> str:
+        """Get a backend URL, optionally bound to one immutable object version."""
         raise NotImplementedError
 
-    def exists(self, storage_key: str) -> bool:
+    def exists(self, storage_key: str, version_id: str | None = None) -> bool:
         raise NotImplementedError
 
-    def get_raw(self, storage_key: str):
-        """Return file-like object for reading (used by image processor)."""
+    def get_raw(self, storage_key: str, version_id: str | None = None):
+        """Return a file-like object for one exact object version when supported."""
         raise NotImplementedError
 
-    def get_metadata(self, storage_key: str) -> dict:
-        """Return authoritative object metadata such as ContentLength and ContentType."""
+    def get_metadata(
+        self, storage_key: str, version_id: str | None = None
+    ) -> dict:
+        """Return authoritative size, MIME type, checksum and provider version metadata."""
         raise NotImplementedError
 
-    def promote_upload(self, staging_key: str, final_key: str, content_type: str):
-        """Promote a privately staged, scanned upload to its final visibility."""
+    def promote_upload(
+        self,
+        staging_key: str,
+        final_key: str,
+        content_type: str,
+        source_version_id: str | None = None,
+    ):
+        """Promote the exact privately staged object version after a clean scan."""
         raise NotImplementedError
 
     def create_presigned_upload(

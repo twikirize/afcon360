@@ -306,6 +306,8 @@ class Media(BaseModel):
         ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
         nullable=True,
     )
+    # Provider version identity pins reads to the exact uploaded object version.
+    storage_version_id = Column(String(255), nullable=True)
 
     # For video_url type: YouTube video ID
     video_url = Column(String(500), nullable=True)
