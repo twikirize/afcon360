@@ -24,8 +24,11 @@ const checks = {
   serviceGridUsesExplicitImageGate: services.includes("loadImages = true") &&
     services.includes("loadImages ? { uri: service.image } : undefined"),
   adventureFeedRetainsFallbackBehindImageGate: adventures.includes("loadImages = true") &&
-    adventures.includes("loadImages ? { uri: item.image } : undefined") &&
-    adventures.includes("imageFallbackColor"),
+    adventures.includes("loadImages && item.image") &&
+    adventures.includes("imageFallbackColor") &&
+    adventures.includes("styles.imageFallback") &&
+    adventures.includes("refreshDiscoverEvents") &&
+    adventures.includes("refreshDiscoverStays"),
   androidAvoidsExpensiveBlurView: hero.includes("Platform.OS === 'ios' ? <BlurView") &&
     hero.includes("styles.searchTint"),
 };
