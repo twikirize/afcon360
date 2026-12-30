@@ -1424,6 +1424,24 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
             service_code="transport",
         )
         assert driver_summary["cash_vehicle_owner_due"]["UGX"] == "25500.00"
+        assert (
+            driver_summary["cash_vehicle_owner_items"][0]["last_handover_rejection"]["reason"]
+            == "The declared cash was not physically received."
+        )
+
+        owner_summary = MarketplaceSettlementService.get_user_summary(
+            owner.id,
+            service_code="transport",
+        )
+        assert len(owner_summary["cash_vehicle_owner_rejected_handovers"]) == 1
+        assert (
+            owner_summary["cash_vehicle_owner_rejected_handovers"][0]["handover_id"]
+            == declared["handover_id"]
+        )
+        assert (
+            owner_summary["cash_vehicle_owner_rejected_handovers"][0]["driver_user_id"]
+            == seeded["driver_user_id"]
+        )
 
         replay_rejection = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
             invoice_id=invoice.id,
