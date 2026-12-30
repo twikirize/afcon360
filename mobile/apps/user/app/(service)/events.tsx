@@ -118,13 +118,18 @@ function registrationPrice(registration: NativeEventRegistration): string {
 }
 
 export default function Events({ dashboardMode = false }: { dashboardMode?: boolean } = {}) {
-  const params = useLocalSearchParams<{ query?: string }>();
+  const params = useLocalSearchParams<{ query?: string; registration_reference?: string }>();
   const router = useRouter();
   const { user, isOffline } = useAuth();
   const routeQuery = typeof params.query === "string" ? params.query : "";
+  const routeRegistrationReference =
+    typeof params.registration_reference === "string" ? params.registration_reference : "";
   const [events, setEvents] = useState<NativeEventSummary[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<NativeEventDetail | null>(null);
   const [registrations, setRegistrations] = useState<NativeEventRegistration[]>([]);
+  const [selectedRegistrationDetail, setSelectedRegistrationDetail] = useState<NativeEventRegistration | null>(null);
+  const [registrationDetailLoading, setRegistrationDetailLoading] = useState(false);
+  const [registrationDetailError, setRegistrationDetailError] = useState<string | null>(null);
   const [ticketHistoryFilter, setTicketHistoryFilter] = useState<"all" | "upcoming" | "past">("all");
   const [registrationsOwner, setRegistrationsOwner] = useState<string | null>(user?.public_id ?? null);
   const [visibleTicket, setVisibleTicket] = useState<string | null>(null);
@@ -158,6 +163,7 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const [groupBookingId, setGroupBookingId] = useState<string | null>(null);
   const groupOwnerRef = useRef<string | null>(user?.public_id ?? null);
   const registrationsRequestId = useRef(0);
+  const registrationDetailRequestId = useRef(0);
   const accessPassRequestId = useRef(0);
   const activeOwnerRef = useRef<string | null>(user?.public_id ?? null);
   activeOwnerRef.current = user?.public_id ?? null;
@@ -356,6 +362,50 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
     if (!hasMoreEvents || loading || loadingMoreEvents) return;
     void loadEvents(query, city, country, category, events.length);
   };
+
+  const loadRegistrationDetail = useCallback(async (reference: string) => {
+    const ownerId = user?.public_id ?? null;
+    if (!ownerId) return;
+    const requestId = ++registrationDetailRequestId.current;
+    setSelectedRegistrationDetail(null);
+    setRegistrationDetailError(null);
+    setRegistrationDetailLoading(true);
+    try {
+      const detail = await eventClient.getRegistration(reference);
+      if (
+        activeOwnerRef.current === ownerId &&
+        registrationDetailRequestId.current === requestId
+      ) {
+        setSelectedRegistrationDetail(detail);
+      }
+    } catch (cause) {
+      if (
+        activeOwnerRef.current === ownerId &&
+        registrationDetailRequestId.current === requestId
+      ) {
+        setRegistrationDetailError(serviceErrorMessage(cause, "Events"));
+      }
+    } finally {
+      if (
+        activeOwnerRef.current === ownerId &&
+        registrationDetailRequestId.current === requestId
+      ) {
+        setRegistrationDetailLoading(false);
+      }
+    }
+  }, [user?.public_id]);
+
+  useEffect(() => {
+    if (!routeRegistrationReference || !user?.public_id) return;
+    void loadRegistrationDetail(routeRegistrationReference);
+  }, [loadRegistrationDetail, routeRegistrationReference, user?.public_id]);
+
+  useEffect(() => {
+    registrationDetailRequestId.current += 1;
+    setSelectedRegistrationDetail(null);
+    setRegistrationDetailError(null);
+    setRegistrationDetailLoading(false);
+  }, [user?.public_id]);
 
   const showAccessPass = async (registrationReference: string) => {
     if (!registrationsLive || isOffline) {
@@ -750,6 +800,55 @@ export default function Events({ dashboardMode = false }: { dashboardMode?: bool
   const ticketHistoryPanel = user ? (
     <Panel>
       <SectionTitle>Your tickets</SectionTitle>
+      {registrationDetailLoading ? <ActivityIndicator color={palette.green} /> : null}
+      {registrationDetailError ? (
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: "#9A342D", lineHeight: 20 }}>{registrationDetailError}</Text>
+          <ActionButton
+            label="Retry selected ticket"
+            disabled={registrationDetailLoading}
+            onPress={() => routeRegistrationReference && void loadRegistrationDetail(routeRegistrationReference)}
+          />
+        </View>
+      ) : null}
+      {selectedRegistrationDetail ? (
+        <View style={{ borderWidth: 1, borderColor: palette.border, borderRadius: 12, padding: 12, gap: 6 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={{ color: palette.ink, fontWeight: "900" }}>Selected ticket</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close selected ticket details"
+              onPress={() => setSelectedRegistrationDetail(null)}
+            >
+              <Text style={{ color: palette.green, fontWeight: "800" }}>Close</Text>
+            </Pressable>
+          </View>
+          <Text style={{ color: palette.ink, fontWeight: "800" }}>
+            {selectedRegistrationDetail.event.name || "Event ticket"}
+          </Text>
+          <Text style={{ color: palette.muted }}>
+            {selectedRegistrationDetail.registration_reference} · {selectedRegistrationDetail.ticket_type}
+          </Text>
+          <Text style={{ color: palette.muted }}>Attendee: {selectedRegistrationDetail.attendee_name}</Text>
+          <Text style={{ color: palette.muted }}>
+            {selectedRegistrationDetail.event.city}, {selectedRegistrationDetail.event.country}
+          </Text>
+          <Text style={{ color: palette.muted }}>
+            {displayDate(selectedRegistrationDetail.event.start_date, selectedRegistrationDetail.event.end_date)}
+          </Text>
+          <Text style={{ color: palette.ink, fontWeight: "800" }}>
+            {registrationPrice(selectedRegistrationDetail)}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <StatusPill tone={selectedRegistrationDetail.status === "confirmed" ? "green" : "gold"}>
+              {selectedRegistrationDetail.status}
+            </StatusPill>
+            <StatusPill tone={selectedRegistrationDetail.payment_status === "free" || selectedRegistrationDetail.payment_status === "paid" ? "green" : "gold"}>
+              {selectedRegistrationDetail.payment_status}
+            </StatusPill>
+          </View>
+        </View>
+      ) : null}
       {registrationsOffline ? (
         <Text style={{ color: palette.muted, lineHeight: 20 }}>
           Saved ticket history · not live-verified. QR access and cancellation are disabled until you reconnect.
