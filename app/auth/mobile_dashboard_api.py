@@ -947,7 +947,11 @@ def mobile_dashboard_feed():
     has_more = len(rows) > limit
     cursor_row = page[-1] if has_more and page else None
 
-    next_cursor = _make_cursor(cursor_row, user.id, scope) if cursor_row else None
+    try:
+        next_cursor = _make_cursor(cursor_row, user.id, scope) if cursor_row else None
+    except RuntimeError:
+        current_app.logger.exception("Native Dashboard feed cursor signing is unavailable")
+        return _error("feed_unavailable", "The Dashboard cursor could not be prepared.", 503)
     if has_more and next_cursor is None:
         return _error("feed_unavailable", "The Dashboard cursor could not be prepared.", 503)
 
