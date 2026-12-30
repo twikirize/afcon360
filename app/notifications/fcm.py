@@ -99,6 +99,9 @@ def _get_access_token(credentials) -> str:
 def _send_to_fcm(project_id: str, access_token: str, device_token: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Send one HTTP v1 request and return only safe, non-secret provider metadata."""
     try:
+        message_payload = dict(payload.get("message") or {})
+        message_payload["token"] = device_token
+        request_payload = {"message": message_payload}
         response = requests.post(
             FCM_SEND_URL.format(project_id=project_id),
             headers={
@@ -106,7 +109,7 @@ def _send_to_fcm(project_id: str, access_token: str, device_token: str, payload:
                 "Accept": "application/json",
                 "Content-Type": "application/json; charset=utf-8",
             },
-            json=payload,
+            json=request_payload,
             timeout=FCM_TIMEOUT,
         )
     except requests.RequestException:
