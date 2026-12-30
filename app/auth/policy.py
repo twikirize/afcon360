@@ -135,7 +135,7 @@ def can_approve_withdrawals(user: "User") -> bool:
 
 
 def can_release_marketplace_settlements(user: "User") -> bool:
-    """Check Wallet Finance authority for marketplace beneficiary release."""
+    """Check Wallet Admin or higher authority for beneficiary settlement release."""
     return can(user, "wallet.marketplace_settlements.release")
 
 
