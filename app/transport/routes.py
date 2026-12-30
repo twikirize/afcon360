@@ -3034,7 +3034,23 @@ def driver_set_owner_share_auto_debit():
     if isinstance(raw_value, bool):
         authorize = raw_value
     else:
-        authorize = str(raw_value or "").strip().lower() in {"1", "true", "yes", "on"}
+        normalized_value = str(raw_value or "").strip().lower()
+        if normalized_value not in {"1", "true", "yes", "on", "0", "false", "no", "off"}:
+            return jsonify({
+                "success": False,
+                "error": "An explicit authorize=true or authorize=false choice is required.",
+            }), 400
+        authorize = normalized_value in {"1", "true", "yes", "on"}
+
+    confirmation = data.get("confirm_auto_debit") if data else None
+    if authorize and not (
+        confirmation is True
+        or str(confirmation or "").strip().lower() in {"1", "true", "yes", "on"}
+    ):
+        return jsonify({
+            "success": False,
+            "error": "Explicit confirmation of the automatic Wallet debit mandate is required.",
+        }), 400
 
     profile = (
         DriverProfile.query.filter_by(
