@@ -754,6 +754,7 @@ jobs:
     if: >-
       ${{
         needs.user-prebuild-tests.result == 'success' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'work/native-user-activity-pagination-20261230') &&
         github.ref_name != 'feat/user-offline-first-foundation-20261117' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
         (
@@ -939,8 +940,8 @@ jobs:
           USER_APK_CACHE_MATCHED_KEY: ${{ steps.user-apk-cache.outputs.cache-matched-key }}
           USER_APK_NATIVE_FINGERPRINT: ${{ steps.user-apk-key.outputs.fingerprint }}
           USER_APK_CACHE_KEY: ${{ steps.user-apk-key.outputs.key }}
-          # No-OTA PR exceptions build a disposable APK from their source so Android E2E tests the exact JS without publishing an EAS update.
-          FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && (github.event.pull_request.head.ref == 'feat/native-user-accommodation-parity-20261218' || github.event.pull_request.head.ref == 'work/native-user-activity-pagination-20261230')) }}
+          # Default: honor native-fingerprint APK reuse. The Stays parity PR exception builds from its source because its E2E OTA publisher is disabled.
+          FORCE_USER_APK_REBUILD: ${{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feat/native-user-accommodation-parity-20261218') }}
         run: |
           set -euo pipefail
           echo "reusable=false" >> "$GITHUB_OUTPUT"
