@@ -176,6 +176,19 @@ def test_legacy_media_can_be_backfilled_by_permanent_media_public_id(
         ).read() == b"verified original"
 
 
+def test_media_backend_must_match_registered_location(app):
+    with app.app_context():
+        db.session.add(_location("mismatched-location", "oci"))
+        db.session.commit()
+        media = SimpleNamespace(
+            public_id="backend-mismatch-media",
+            storage_backend="local",
+            storage_location_key="mismatched-location",
+        )
+        with pytest.raises(RuntimeError, match="records backend"):
+            get_storage_backend_for_media(media)
+
+
 def test_new_local_location_identity_changes_when_physical_root_changes(
     app, tmp_path
 ):

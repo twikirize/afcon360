@@ -179,7 +179,14 @@ def get_storage_backend_for_media(media):
             f"Media {public_id} has no recorded storage location. "
             "Map it to a verified historical location before retrieval."
         )
-    return get_storage_backend_for_location(location_key)
+    location = get_storage_location(location_key)
+    recorded_backend = str(getattr(media, "storage_backend", "") or "").lower()
+    if recorded_backend and recorded_backend != location.backend:
+        raise RuntimeError(
+            f"Media {getattr(media, 'public_id', '<unknown>')} records backend "
+            f"{recorded_backend!r}, but its storage location is {location.backend!r}."
+        )
+    return build_storage_backend(location)
 
 
 def backfill_legacy_storage_locations(
