@@ -328,8 +328,10 @@ def test_driver_settlement_summary_does_not_trigger_a_money_movement(app, test_u
         "release_due_settlements",
         unexpected_release,
     )
+    from sqlalchemy import inspect as sa_inspect
+    user_id = sa_inspect(test_user).identity[0]
     with app.app_context():
-        summary = MarketplaceSettlementService.get_user_summary(test_user.id)
+        summary = MarketplaceSettlementService.get_user_summary(user_id)
         assert summary["pending_settlement"] == {}
         assert summary["released_to_wallet"] == {}
         assert summary["cash_commission_due"] == {}
@@ -556,11 +558,13 @@ def test_verified_digital_transport_collection_posts_commission_and_driver_walle
     from app.wallet.models.transaction import TransactionModel
     from app.wallet.repositories.ledger_repository import LedgerRepository
 
+    from sqlalchemy import inspect as sa_inspect
+    payer_user_id = sa_inspect(test_user).identity[0]
     seeded = _seed_settlement_invoice(
         app, test_user, method="wallet", status="paid"
     )
     with app.app_context():
-        payer = db.session.get(User, test_user.id)
+        payer = db.session.get(User, payer_user_id)
         payer_wallet = AccountModel.query.filter_by(
             user_id=payer.id,
             owner_type="user",
@@ -827,6 +831,8 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         MarketplaceSettlementService,
     )
 
+    from sqlalchemy import inspect as sa_inspect
+    test_user_id = sa_inspect(test_user).identity[0]
     seeded = _seed_settlement_invoice(
         app, test_user, method="cash", status="cash_received"
     )
@@ -901,7 +907,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         ):
             MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
                 invoice_id=invoice.id,
-                owner_user_id=int(test_user.id),
+                owner_user_id=int(test_user_id),
             )
 
         confirmed = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(

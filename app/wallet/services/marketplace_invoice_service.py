@@ -2377,7 +2377,7 @@ class MarketplaceInvoiceService:
         """
         Authoritative payment certificate — everything any party needs to prove
         what was paid, to whom, how, when, and why.
-        
+
         Access control:
         - Payer (invoice.payer_user_id) → full certificate
         - Payee (cash_received_by_user_id or driver linked via service_reference) → full certificate
@@ -2385,6 +2385,7 @@ class MarketplaceInvoiceService:
         - Third-party auditor (explicit scope) → full certificate
         - Others → 403
         """
+        from app.identity.models.user import User
         invoice = cls.get_invoice(invoice_id, for_update=False)
         
         # ---- Access Control ----

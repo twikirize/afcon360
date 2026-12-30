@@ -35,7 +35,38 @@ def _configure_wallet_methods(currency="USD"):
     db.session.commit()
 
 
+def _ensure_wallet_payer_account(payer_id, currency="USD"):
+    """Wallet invoice tests must seed the account required by the real checkout contract."""
+    from app.wallet.models.ledger import AccountModel
+
+    account = AccountModel.query.filter_by(
+        user_id=int(payer_id),
+        owner_type="user",
+        account_type="user_wallet",
+        currency=str(currency).upper(),
+    ).first()
+    if account is None:
+        account = AccountModel(
+            user_id=int(payer_id),
+            owner_type="user",
+            platform_account=False,
+            account_type="user_wallet",
+            account_name=f"Test Wallet {currency.upper()} {int(payer_id)}",
+            status="active",
+            currency=str(currency).upper(),
+            is_frozen=False,
+            daily_volume=Decimal("0"),
+            monthly_volume=Decimal("0"),
+            verified=True,
+        )
+        db.session.add(account)
+        db.session.flush()
+    return account
+
+
 def _create_invoice(payer_id, *, method="cash", amount="25.00", reference=None):
+    if str(method).strip().lower() == "wallet":
+        _ensure_wallet_payer_account(payer_id, "USD")
     reference = reference or "ride-" + uuid.uuid4().hex
     return MarketplaceInvoiceService.create_invoice(
         idempotency_key="test-invoice:" + reference,
@@ -545,6 +576,18 @@ def test_wallet_collection_fails_closed_without_transport_escrow(app, test_user,
             staticmethod(lambda _user_id, _currency: True),
         )
         invoice = _create_invoice(payer_id, method="wallet", amount="25.00")
+        from app.identity.models.user import User
+        payer = db.session.get(User, payer_id)
+        payer.set_transaction_pin("4826", session=db.session)
+        db.session.commit()
+        MarketplaceInvoiceService.authorize_fare_amount(
+            invoice_id=invoice.id,
+            payer_user_id=payer_id,
+            maximum_amount="30.00",
+            currency="USD",
+            idempotency_key="no-escrow-fare-auth:" + str(invoice.id),
+            transaction_pin="4826",
+        )
         account = SimpleNamespace(
             id=uuid.uuid4(), currency="USD", status="active",
             is_frozen=False, owner_type="user",
@@ -668,16 +711,21 @@ def test_wallet_invoice_is_paid_only_after_canonical_completed_transaction(
         )
         db.session.add(escrow_user)
         db.session.commit()
-        escrow = SimpleNamespace(
+        from app.wallet.models.ledger import AccountModel
+        escrow = AccountModel(
             id=uuid.uuid4(),
             user_id=escrow_user.id,
-            currency="USD",
-            status="active",
-            is_frozen=False,
             owner_type="platform",
             platform_account=True,
             account_type="escrow",
+            account_name="Transport test escrow",
+            currency="USD",
+            status="active",
+            is_frozen=False,
+            extra_data={"service_type": "transport"},
         )
+        db.session.add(escrow)
+        db.session.commit()
         monkeypatch.setattr(
             AccountRepository,
             "get_by_user_id",
@@ -876,11 +924,21 @@ def test_completed_transport_booking_settles_one_wallet_invoice_once(
         )
         db.session.add(escrow_user)
         db.session.commit()
-        escrow = SimpleNamespace(
+        from app.wallet.models.ledger import AccountModel
+        escrow = AccountModel(
             id=uuid.uuid4(),
             user_id=escrow_user.id,
+            owner_type="platform",
+            platform_account=True,
+            account_type="escrow",
+            account_name="Transport completed-booking test escrow",
             currency="USD",
+            status="active",
+            is_frozen=False,
+            extra_data={"service_type": "transport"},
         )
+        db.session.add(escrow)
+        db.session.commit()
         monkeypatch.setattr(
             AccountRepository,
             "get_by_user_id",
