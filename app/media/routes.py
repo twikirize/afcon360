@@ -553,7 +553,11 @@ def serve_local_file(filename: str):
             legacy_photo = db.session.query(PropertyPhoto).filter_by(
                 storage_key=storage_key
             ).first()
-            if legacy_photo is None or not legacy_photo.storage_location_key:
+            if (
+                legacy_photo is None
+                or getattr(legacy_photo, "is_deleted", False)
+                or not legacy_photo.storage_location_key
+            ):
                 abort(404)
             backend = get_storage_backend_for_location(
                 legacy_photo.storage_location_key

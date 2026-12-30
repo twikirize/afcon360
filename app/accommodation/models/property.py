@@ -420,6 +420,8 @@ class Property(BaseModel):
                 getattr(item, 'is_cover', False) is not True,
                 getattr(item, 'display_order', 0) or 0,
         )):
+            if getattr(photo, "is_deleted", False):
+                continue
             storage_key = getattr(photo, 'storage_key', None)
             if not storage_key:
                 continue
