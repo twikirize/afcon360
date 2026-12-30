@@ -51,6 +51,8 @@ async function saveBestEffort<T>(
 }
 
 const HOME_FEED_KEY = "home.feed.page1.v1";
+const HOME_DOMAIN_KEY = (domain: "rides" | "stays" | "events" | "wallet") =>
+  `dashboard.home.${domain}.v1`;
 const DASHBOARD_FEED_KEY = (scope: DashboardScope) => `dashboard.feed.${scope}.v1`;
 const DASHBOARD_NEXT_UP_KEY = "dashboard.next-up.v1";
 const DISCOVER_EVENTS_KEY = "dashboard.discover.events.v1";
@@ -81,6 +83,30 @@ export type WishlistData = {
 };
 
 export const userOfflineRepository = {
+  async readHomeDomain<T>(
+    userPublicId: string,
+    domain: "rides" | "stays" | "events" | "wallet"
+  ): Promise<CachedSnapshot<T> | null> {
+    return snapshot(await readOfflineCache<T>(
+      await scopeFor(userPublicId),
+      HOME_DOMAIN_KEY(domain),
+      MAX_STALE_MS
+    ));
+  },
+
+  async saveHomeDomain<T>(
+    userPublicId: string,
+    domain: "rides" | "stays" | "events" | "wallet",
+    value: T
+  ): Promise<void> {
+    await saveBestEffort(
+      await scopeFor(userPublicId),
+      HOME_DOMAIN_KEY(domain),
+      value,
+      DASHBOARD_TTL_MS
+    );
+  },
+
   async readDashboardFeed(
     userPublicId: string,
     scope: DashboardScope = "all"
