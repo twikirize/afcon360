@@ -84,7 +84,7 @@ You will see:
 - how many backup codes are still available
 - a **Replace authenticator** button
 
-For the platform owner, the page does **not** show a “Regenerate backup codes” button. That is intentional. Owner backup codes are created only with the server-console command in section 3.
+For the platform owner, the page does **not** show a “Regenerate backup codes” button. That is intentional. If normal application recovery is unavailable, an authorized operator must use the approved, access-controlled private recovery procedure; this public guide does not document privileged operator actions.
 
 For non-owner accounts, the page shows a regeneration form that asks for the current 6-digit authenticator code. After success, the new codes are shown once on that page. Refresh or leave the page and they are gone.
 
@@ -102,8 +102,8 @@ Treat backup codes like bank recovery codes:
 - Keep them somewhere separate from the phone that holds the authenticator app.
 - Do not put them in email, chat, GitHub, server files, screenshots, or notes apps.
 - Do not reuse a code. Each code works once.
-- After saving codes from the terminal, clear the terminal scrollback.
-- If you lose a code or think someone saw it, regenerate the owner codes with the server command.
+- Store recovery codes securely and remove any temporary local copies.
+- If you lose a code or think someone saw it, start the approved account-recovery process.
 
 ## 7. Common messages and what they mean
 
@@ -112,8 +112,8 @@ Treat backup codes like bank recovery codes:
 | “The authenticator-app code is invalid or has expired.” | The code is wrong, old, or your phone clock is off. | Check the phone clock is set automatically, wait for a new code, enter the current 6-digit code. |
 | “For security, enter a current 6-digit authenticator-app code…” | The page needs a fresh code before saving. | Open the authenticator app, enter the current code, save again. |
 | “Owner backup codes are managed from the server console…” | Owner backup-code regeneration is intentionally disabled on the website. | Use the approved account-recovery process described in section 3. |
-| “Refusing: target owner has no active authenticator app.” | The owner account has no active TOTP factor. | Set up an authenticator app first, then run the command again. |
-| “No such command: approved owner recovery process” | The server does not have the new release yet. | Deploy the new code to production host first. |
+| “Refusing: target owner has no active authenticator app.” | The owner account has no active TOTP factor. | Use the supported application setup flow or escalate through the approved recovery process. |
+| Recovery tooling is unavailable | The approved recovery path cannot be completed in the current deployment. | Stop and escalate to the authorized operator; do not improvise a server-side workaround. |
 | Too many login attempts / 429 | Login rate limit was reached. | Wait for the limit window to pass, then try again. |
 | SSH key permission error on Windows | Windows is allowing other users to read the key file. | Fix the key file permissions or use a key path your SSH client accepts. |
 
@@ -122,6 +122,6 @@ Treat backup codes like bank recovery codes:
 - [ ] I can log in with password + authenticator code.
 - [ ] I have a backup code saved somewhere safe.
 - [ ] If my phone is lost, I know to use a backup code, then click **Replace authenticator**.
-- [ ] If I have no backup codes, I know to run `approved owner recovery process` on production host.
+- [ ] If I have no backup codes, I know to use the approved account-recovery and identity-verification process.
 - [ ] After enrolling a new phone, I saved the new backup codes shown once.
 - [ ] I never share codes or encryption keys in chat or email.
