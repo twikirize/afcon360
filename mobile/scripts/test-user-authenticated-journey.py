@@ -676,6 +676,26 @@ class PageScrollBandTests(unittest.TestCase):
                 journey.swipe_page_body("sideways")
 
 
+class WorkspaceSafeAreaProviderTests(unittest.TestCase):
+    def test_user_root_provides_safe_area_metrics_to_workspace_headers(self) -> None:
+        mobile_root = Path(__file__).resolve().parents[1]
+        root_layout = (mobile_root / "apps/user/app/_layout.tsx").read_text(encoding="utf-8")
+        workspace_shell = (
+            mobile_root / "apps/user/src/components/workspace/UserWorkspaceShell.tsx"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn(
+            'from "react-native-safe-area-context"',
+            root_layout,
+            "Safe-area context must be mounted by the User app root.",
+        )
+        self.assertIn("<SafeAreaProvider initialMetrics={initialWindowMetrics}>", root_layout)
+        self.assertLess(root_layout.index("<SafeAreaProvider"), root_layout.index("<Stack"))
+        self.assertLess(root_layout.index("<Stack"), root_layout.index("</SafeAreaProvider>"))
+        self.assertIn("const insets = useSafeAreaInsets();", workspace_shell)
+        self.assertIn("topInset={insets.top}", workspace_shell)
+
+
 class WorkspaceNavigationRetryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.open_trigger = ET.fromstring(
@@ -683,20 +703,25 @@ class WorkspaceNavigationRetryTests(unittest.TestCase):
             'content-desc="Open workspace navigation" clickable="true" '
             'enabled="true" bounds="[42,89][158,205]" /></hierarchy>'
         )
+        self.drawer_open = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'content-desc="Close navigation" clickable="true" '
+            'enabled="true" bounds="[20,40][90,100]" /></hierarchy>'
+        )
 
     def test_retries_a_missed_tap_only_while_the_real_trigger_remains_openable(self) -> None:
         with (
-            patch.object(journey, "visible_text", return_value="Open workspace navigation"),
             patch.object(journey, "dump_tree", return_value=self.open_trigger),
             patch.object(journey, "tap_text") as tap,
             patch.object(
-                journey, "wait_for_text",
-                side_effect=[AssertionError("drawer still closed"), "Close navigation"],
-            ) as wait,
+                journey,
+                "wait_for_workspace_drawer_state",
+                side_effect=[("", self.open_trigger), ("Close navigation", self.drawer_open)],
+            ) as observe,
             patch.object(journey.time, "monotonic", return_value=10.0),
             patch.object(journey.time, "sleep"),
         ):
-            result = journey.open_workspace_navigation(timeout=15)
+            result = journey.open_workspace_navigation(timeout=25)
 
         self.assertEqual(result, "Close navigation")
         self.assertEqual(tap.call_count, 2)
@@ -707,33 +732,66 @@ class WorkspaceNavigationRetryTests(unittest.TestCase):
                 unittest.mock.call("Open workspace navigation", timeout=4),
             ],
         )
-        self.assertEqual(wait.call_count, 2)
+        self.assertEqual(observe.call_args_list, [unittest.mock.call(4), unittest.mock.call(4)])
         self.assertTrue(
-            all(call.args[0] == "Close navigation" for call in wait.call_args_list),
-            "Every attempt must still wait for the actual open-drawer state.",
+            all(call.args[0] == "Open workspace navigation" for call in tap.call_args_list),
+            "A retry must invoke the actual menu control, not a guessed coordinate.",
         )
 
     def test_drawer_still_fails_when_bounded_retries_do_not_open_it(self) -> None:
         with (
-            patch.object(journey, "visible_text", return_value="Open workspace navigation"),
             patch.object(journey, "dump_tree", return_value=self.open_trigger),
             patch.object(journey, "tap_text") as tap,
             patch.object(
-                journey, "wait_for_text",
-                side_effect=AssertionError("drawer still closed"),
-            ) as wait,
+                journey,
+                "wait_for_workspace_drawer_state",
+                return_value=("", self.open_trigger),
+            ) as observe,
             patch.object(journey.time, "monotonic", return_value=10.0),
             patch.object(journey.time, "sleep"),
         ):
-            with self.assertRaisesRegex(AssertionError, "drawer still closed"):
+            with self.assertRaisesRegex(
+                AssertionError,
+                "Timed out waiting for workspace navigation drawer opened.*Close navigation",
+            ):
                 journey.open_workspace_navigation(timeout=15)
 
         self.assertEqual(tap.call_count, 2)
-        self.assertEqual(wait.call_count, 3)
-        self.assertTrue(
-            all(call.args[0] == "Close navigation" for call in wait.call_args_list),
-            "Failed taps must never be counted as an opened drawer.",
+        self.assertEqual(observe.call_count, 2)
+
+    def test_does_not_retry_when_a_fresh_hierarchy_no_longer_has_an_enabled_trigger(self) -> None:
+        disabled_trigger = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'content-desc="Open workspace navigation" clickable="true" '
+            'enabled="false" bounds="[42,89][158,205]" /></hierarchy>'
         )
+        with (
+            patch.object(journey, "dump_tree", return_value=self.open_trigger),
+            patch.object(journey, "tap_text") as tap,
+            patch.object(
+                journey,
+                "wait_for_workspace_drawer_state",
+                return_value=("", disabled_trigger),
+            ),
+            patch.object(journey.time, "monotonic", return_value=10.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaises(AssertionError):
+                journey.open_workspace_navigation(timeout=25)
+
+        tap.assert_called_once_with("Open workspace navigation", timeout=4)
+
+    def test_drawer_state_requires_close_navigation_not_the_open_trigger(self) -> None:
+        with (
+            patch.object(journey, "dump_tree", side_effect=[self.open_trigger, self.drawer_open]) as dump,
+            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            state, tree = journey.wait_for_workspace_drawer_state(timeout=2)
+
+        self.assertIn("Close navigation", state)
+        self.assertIs(tree, self.drawer_open)
+        self.assertEqual(dump.call_count, 2)
 
 
 class RestoredDashboardAccountHeaderTests(unittest.TestCase):
