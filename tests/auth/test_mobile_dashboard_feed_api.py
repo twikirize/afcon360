@@ -507,3 +507,18 @@ def test_ride_request_activity_marks_an_active_search_cycle_ongoing(monkeypatch)
     assert item["title"] == "Finding a driver"
     assert item["search_cycle_status"] == "searching"
 
+def test_accommodation_next_up_excludes_checkout_day_even_if_checkin_flag_is_stale():
+    from datetime import date
+    from app.auth.mobile_dashboard_api import _accommodation_phase
+
+    booking = SimpleNamespace(
+        status="checked_in",
+        is_checked_in=True,
+        is_checked_out=False,
+        check_in=date(2026, 12, 20),
+        check_out=date(2026, 12, 29),
+    )
+    property_row = SimpleNamespace(local_today=lambda: date(2026, 12, 30))
+
+    assert _accommodation_phase(booking, property_row) == "past"
+
