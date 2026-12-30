@@ -180,6 +180,7 @@ def _seed_settlement_invoice(
     app, payer, *, method, status,
     existing_driver_user_id=None,
     existing_driver_profile_id=None,
+    amount="100000.00",
 ):
     import uuid
     from decimal import Decimal
@@ -235,8 +236,8 @@ def _seed_settlement_invoice(
             service_code="transport",
             service_reference=f"RIDE-{suffix}",
             payer_user_id=payer.id,
-            quoted_amount=Decimal("100000.00"),
-            amount=Decimal("100000.00"),
+            quoted_amount=Decimal(str(amount)),
+            amount=Decimal(str(amount)),
             currency="UGX",
             payment_method=method,
             settlement_timing="pay_on_completion",
@@ -264,7 +265,7 @@ def _seed_settlement_invoice(
                 client_request_id=f"test-marketplace-settlement-{suffix}",
                 tx_type="transfer",
                 status="completed",
-                amount=Decimal("100000.00"),
+                amount=Decimal(str(amount)),
                 currency="UGX",
                 user_id=payer.id,
                 recipient_user_id=platform_user.id,
@@ -283,7 +284,7 @@ def _seed_settlement_invoice(
             attempt = MarketplacePaymentAttempt(
                 invoice_id=invoice.id,
                 attempt_number=1,
-                amount=Decimal("100000.00"),
+                amount=Decimal(str(amount)),
                 currency="UGX",
                 payment_method=method,
                 provider_name="afcon360",
@@ -303,7 +304,7 @@ def _seed_settlement_invoice(
             db.session.add(MarketplaceAllocation(
                 transaction_id=transaction.id,
                 invoice_id=invoice.id,
-                amount=Decimal("100000.00"),
+                amount=Decimal(str(amount)),
                 currency="UGX",
                 allocation_metadata={
                     "type": "payment",
@@ -595,11 +596,9 @@ def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver
         test_user,
         method="cash",
         status="cash_received",
+        amount="250000.00",
     )
     with app.app_context():
-        cash_invoice = db.session.get(MarketplaceInvoice, cash["invoice_id"])
-        cash_invoice.amount = Decimal("250000.00")
-        cash_invoice.quoted_amount = Decimal("250000.00")
         owner = User(
             username=f"cash_recovery_owner_{uuid.uuid4().hex[:10]}",
             email=f"cash_recovery_owner_{uuid.uuid4().hex[:10]}@example.test",
