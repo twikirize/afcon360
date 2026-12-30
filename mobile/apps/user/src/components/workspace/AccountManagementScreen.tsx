@@ -116,7 +116,7 @@ export function AccountManagementScreen() {
         "This device has been signed out, but AFCON360 could not confirm that the server session was revoked. Connect to the internet and sign in again to refresh your session, and review any other devices where you are signed in."
       );
     }
-    // The authenticated workspace route guard redirects to /login after local credentials are cleared.
+    // The protected workspace route guard returns the signed-out user to public tabs after local credentials are cleared.
   };
 
   const displayName = user?.display_name || user?.username || "AFCON360 member";
