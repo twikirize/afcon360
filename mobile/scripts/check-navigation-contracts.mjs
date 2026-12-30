@@ -483,6 +483,14 @@ const dashboardClientSource = fs.readFileSync(
   path.join(root, "apps/user/src/services/dashboard.ts"),
   "utf8"
 );
+const dashboardStaysSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(service)/stays.tsx"),
+  "utf8"
+);
+const dashboardEventsSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(service)/events.tsx"),
+  "utf8"
+);
 const dashboardOfflineSource = fs.readFileSync(
   path.join(root, "apps/user/src/offline/repositories.ts"),
   "utf8"
@@ -500,7 +508,10 @@ const dashboardContracts = [
   [dashboardActivitySource.includes("nextCursor") && dashboardActivitySource.includes("setHasMore"), "Activity must follow the opaque keyset cursor and server has_more flag."],
   [dashboardActivitySource.includes("readDashboardFeed") && dashboardActivitySource.includes("saveDashboardFeed"), "Activity must show and persist its account-scoped cached first page."],
   [dashboardActivitySource.includes("activeOwnerRef.current !== ownerId"), "Activity must discard responses that belong to a previous account."],
-  [!dashboardActivitySource.includes("qr_code") && !dashboardActivitySource.includes("access_pass"), "Activity summaries must not cache ticket QR/access-pass credentials."],
+  [dashboardActivitySource.includes('params: { booking_reference: item.reference }') && dashboardStaysSource.includes("accommodationClient.getBooking(reference)"), "Activity and Next Up Stay links must open their owner-scoped Accommodation booking detail."],
+  [dashboardActivitySource.includes('params: { registration_reference: item.reference }') && dashboardEventsSource.includes("eventClient.getRegistration(reference)"), "Activity and Next Up Event links must open their owner-scoped Event registration detail."],
+  [dashboardActivitySource.includes('router.push("/(workspace)/wallet" as never)') && dashboardHomeSource.includes('router.push("/(workspace)/wallet" as never)'), "Wallet Activity links must remain inside the canonical User workspace."],
+  [!dashboardActivitySource.includes("qr_code") && !dashboardActivitySource.includes("access_pass") && dashboardActivitySource.includes("registration_reference: item.reference"), "Activity summaries do not cache entry QR/access-pass credentials; Event details load separately on selection."],
   [dashboardClientSource.includes('"/api/mobile/v1/dashboard/next-up"') && dashboardClientSource.includes("/api/mobile/v1/feed?"), "The typed Dashboard client must target the backend Next Up and unified feed endpoints."],
   [dashboardOfflineSource.includes("getOfflineAccountScope") && dashboardOfflineSource.includes("DASHBOARD_FEED_KEY") && dashboardOfflineSource.includes("DASHBOARD_NEXT_UP_KEY"), "Dashboard cache entries must reuse the existing environment-and-owner scoped offline store."],
   [dashboardDiscoverySource.includes("refreshDiscoverEvents") && dashboardDiscoverySource.includes("refreshDiscoverStays"), "Explore & Discover must use live Events and Accommodation catalogue data."],
