@@ -37,8 +37,9 @@ function stepContains(stepName, expected) {
 const staysParityPrBranch = "feat/native-user-accommodation-parity-20261218";
 const activityPaginationPrBranch = "work/native-user-activity-pagination-20261230";
 const staysParityOtaGuard =
-  "if: " + "$" + "{{ github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
-  staysParityPrBranch + "' }}";
+  "if: " + "$" + "{{ github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
+  staysParityPrBranch + "' && github.event.pull_request.head.ref != '" +
+  activityPaginationPrBranch + "') }}";
 const staysParityForcedBuild =
   "FORCE_USER_APK_REBUILD: " + "$" +
   "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == '" +
