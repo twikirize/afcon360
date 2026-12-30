@@ -455,3 +455,55 @@ def test_transport_next_up_query_includes_metadata_only_scheduled_bookings():
     assert "pickup_mode = 'scheduled'" in sql
     assert "booking_metadata ->> 'booking_mode' = 'scheduled'" in sql
 
+def test_ride_request_activity_preserves_expired_search_cycle_as_past_history(monkeypatch):
+    from app.transport.services import ride_request_service
+    from app.auth.mobile_dashboard_api import _transport_request_item
+
+    monkeypatch.setattr(
+        ride_request_service,
+        "serialize_request",
+        lambda _request, _cycle: {"fare_estimate": {"amount": "12000", "currency": "UGX"}},
+    )
+    request = SimpleNamespace(
+        public_id="ride-request-terminal-cycle-1",
+        status="searching",
+        pickup_location={"address": "Kampala"},
+        dropoff_location={"address": "Entebbe"},
+        requested_pickup_time=None,
+        created_at=datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc),
+    )
+    cycle = SimpleNamespace(status="expired", terminal_reason="no_supply")
+
+    item = _transport_request_item(request, cycle)
+
+    assert item["phase"] == "past"
+    assert item["title"] == "Ride request"
+    assert item["search_cycle_status"] == "expired"
+    assert item["terminal_reason"] == "no_supply"
+
+
+def test_ride_request_activity_marks_an_active_search_cycle_ongoing(monkeypatch):
+    from app.transport.services import ride_request_service
+    from app.auth.mobile_dashboard_api import _transport_request_item
+
+    monkeypatch.setattr(
+        ride_request_service,
+        "serialize_request",
+        lambda _request, _cycle: {"fare_estimate": {"amount": "12000", "currency": "UGX"}},
+    )
+    request = SimpleNamespace(
+        public_id="ride-request-active-cycle-1",
+        status="searching",
+        pickup_location={"address": "Kampala"},
+        dropoff_location={"address": "Entebbe"},
+        requested_pickup_time=None,
+        created_at=datetime(2026, 12, 29, 9, 0, tzinfo=timezone.utc),
+    )
+    cycle = SimpleNamespace(status="searching", terminal_reason=None)
+
+    item = _transport_request_item(request, cycle)
+
+    assert item["phase"] == "ongoing"
+    assert item["title"] == "Finding a driver"
+    assert item["search_cycle_status"] == "searching"
+
