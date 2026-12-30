@@ -1,6 +1,6 @@
 # AFCON360 Fine-Grade — Working Master Register
 
-**File:** `C:\Users\OBED\Desktop\afcon360_app\fine tuning transport.md`
+**File:** `$env:USERPROFILE\Desktop\afcon360_app\fine tuning transport.md`
 
 **Purpose:** Agent-facing working register and evidence record.
 
