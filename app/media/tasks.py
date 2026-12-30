@@ -22,7 +22,7 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     processing the same object concurrently.
     """
     from app.media.models import Media
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_media
 
     now = datetime.now(timezone.utc)
     media = db.session.execute(
@@ -59,7 +59,7 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
 
     # Do expensive storage/image work outside the claim transaction.
     media = db.session.get(Media, media_id)
-    backend = get_storage_backend()
+    backend = get_storage_backend_for_media(media)
     if media.media_type == "photo":
         result = _process_photo(media, backend)
     elif media.media_type == "video_url":
@@ -402,7 +402,7 @@ def process_pending_media(batch_size: int = 20):
 def cleanup_expired_upload_sessions(batch_size: int = 50):
     """Delete expired chunk objects and manifests in bounded batches."""
     from app.media.models import MediaUploadSession, MediaUploadChunk
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location
 
     now = datetime.now(timezone.utc)
     limit = max(1, min(int(batch_size), 100))
@@ -413,7 +413,6 @@ def cleanup_expired_upload_sessions(batch_size: int = 50):
         .limit(limit)
         .with_for_update(skip_locked=True)
     ).all()
-    backend = get_storage_backend()
     removed = 0
     for session in sessions:
         chunks = db.session.query(MediaUploadChunk).filter_by(
@@ -422,6 +421,12 @@ def cleanup_expired_upload_sessions(batch_size: int = 50):
         cleanup_ok = True
         for chunk in chunks:
             try:
+                location_key = chunk.storage_location_key or session.storage_location_key
+                if not location_key:
+                    raise RuntimeError(
+                        "Upload chunk has no recorded location; refusing active-backend deletion."
+                    )
+                backend = get_storage_backend_for_location(location_key)
                 backend.delete(chunk.storage_key)
             except Exception:
                 cleanup_ok = False

@@ -99,8 +99,8 @@ class MediaService:
         storage_key = getattr(media, 'storage_key', None)
         if storage_key:
             try:
-                from app.media.storage import get_storage_backend
-                return get_storage_backend().get_url(storage_key)
+                from app.media.storage import get_storage_backend_for_media
+                return get_storage_backend_for_media(media).get_url(storage_key)
             except Exception:
                 pass
         return None
@@ -148,7 +148,8 @@ class MediaService:
                      uploader_user_id: int, caption: str = None,
                      is_cover: bool = False, upload_session_id: str = None,
                      category: str = 'other', process_async: bool = True,
-                     is_public: bool | None = None) -> dict:
+                     is_public: bool | None = None,
+                     storage_location_key: str | None = None) -> dict:
         """
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
@@ -161,7 +162,11 @@ class MediaService:
         from app.media.validators import UploadValidator
         from app.media.validators import sniff_type
         from app.media.processors.image import ImageProcessor
-        from app.media.storage import get_storage_backend
+        from app.media.storage import get_active_storage_backend
+        from app.media.storage.registry import (
+            build_storage_backend,
+            get_storage_location,
+        )
         from app.media.tasks import process_media_task
 
         category = cls.validate_photo_category(category)
@@ -264,7 +269,11 @@ class MediaService:
             pass
 
         # 10. Save raw file to storage
-        backend = get_storage_backend()
+        if storage_location_key:
+            location = get_storage_location(storage_location_key)
+            backend = build_storage_backend(location)
+        else:
+            backend, location = get_active_storage_backend()
         storage_entity_id = uuid_lib.UUID(entity_id).hex
         private_segment = (
             "private/" if not media_is_public and module_public_default else ""
@@ -285,7 +294,8 @@ class MediaService:
             uploaded_by=uploader_user_id,
             media_type=media_type,
             storage_key=raw_key,
-            storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
+            storage_backend=location.backend,
+            storage_location_key=location.location_key,
             original_filename=safe_filename,
             file_size=file_size,
             mime_type=actual_mime_type,
@@ -441,7 +451,6 @@ class MediaService:
     def delete(cls, media_public_id: str, requesting_user_id: int) -> bool:
         """Soft-delete a media record and remove from storage."""
         from app.media.models import Media
-        from app.media.storage import get_storage_backend
 
         media = db.session.query(Media).filter(
             Media.public_id == media_public_id,
@@ -450,13 +459,9 @@ class MediaService:
         if not media:
             return False
 
-        # Delete from storage backend (best effort)
-        if media.storage_key:
-            try:
-                get_storage_backend().delete(media.storage_key)
-            except Exception:
-                pass  # Log but don't fail
-
+        # Gallery deletion is a logical removal, not an immediate object purge.
+        # Preserve originals and derivatives for retention/recovery; any later
+        # purge job must use this record's storage_location_key.
         media.soft_delete()  # BaseModel method
         db.session.commit()
         return True

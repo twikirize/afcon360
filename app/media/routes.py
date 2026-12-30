@@ -71,9 +71,9 @@ def _safe_local_media_storage_key(filename: str):
 def _media_access_urls(media):
     """Return current, short-lived links for private objects; never reuse stale URLs."""
     if not getattr(media, "is_public", True) and getattr(media, "storage_key", None):
-        from app.media.storage import get_storage_backend
+        from app.media.storage import get_storage_backend_for_media
 
-        backend = get_storage_backend()
+        backend = get_storage_backend_for_media(media)
         return {
             "original": backend.get_url(media.storage_key, expires_in=300)
         }
@@ -490,9 +490,6 @@ def serve_local_file(filename: str):
     owner-only here; privileged correction reviewers use the separate,
     case-scoped evidence endpoint rather than this generic file URL.
     """
-    if current_app.config.get('STORAGE_TYPE') != 'local':
-        abort(404)
-
     storage_key = _safe_local_media_storage_key(filename)
     if not storage_key:
         abort(404)
@@ -541,10 +538,18 @@ def serve_local_file(filename: str):
         if not (is_entity_owner or is_uploader or can_manage_accommodation):
             abort(404)
 
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location, get_storage_backend_for_media
     try:
-        stored_file = get_storage_backend().get_raw(storage_key)
-    except (FileNotFoundError, OSError, ValueError):
+        if media_record is not None:
+            if getattr(media_record, "storage_backend", None) != "local":
+                abort(404)
+            backend = get_storage_backend_for_media(media_record)
+        else:
+            # Legacy files without a Media row are resolved explicitly from
+            # the configured legacy local root, never from STORAGE_TYPE.
+            backend = get_storage_backend_for_location(None, backend_type="local")
+        stored_file = backend.get_raw(storage_key)
+    except (FileNotFoundError, OSError, ValueError, LookupError):
         abort(404)
 
     lower_name = components[-1].lower()
@@ -580,6 +585,7 @@ def init_chunked_upload():
     from datetime import datetime, timedelta, timezone
     from app.media.models import MediaUploadSession
     from app.media.service import MediaService
+    from app.media.storage.registry import get_active_storage_location
     from app.media.utils.quota_manager import QuotaManager
 
     data = request.get_json(silent=True) or request.form
@@ -641,6 +647,7 @@ def init_chunked_upload():
         return jsonify({'error': 'Storage quota exceeded.'}), 400
 
     upload_id = str(uuid_lib.uuid4())
+    upload_location = get_active_storage_location()
     upload_session = MediaUploadSession(
         public_id=upload_id,
         module=module,
@@ -652,6 +659,7 @@ def init_chunked_upload():
         uploaded_by=current_user.id,
         status='uploading',
         expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        storage_location_key=upload_location.location_key,
     )
     db.session.add(upload_session)
     db.session.commit()
@@ -673,7 +681,7 @@ def upload_chunk(upload_id: str):
     from hashlib import sha256
     from io import BytesIO
     from app.media.models import MediaUploadSession, MediaUploadChunk
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location
 
     if 'chunk' not in request.files:
         return jsonify({'error': 'No chunk provided'}), 400
@@ -722,7 +730,9 @@ def upload_chunk(upload_id: str):
     # Use the database-resolved session UUID, not the untrusted URL segment.
     safe_upload_id = uuid_lib.UUID(upload_session.public_id).hex
     storage_key = f"chunks/{safe_upload_id}/{chunk_index:d}"
-    backend = get_storage_backend()
+    if not upload_session.storage_location_key:
+        return jsonify({'error': 'Upload storage location is unavailable; restart this upload.'}), 409
+    backend = get_storage_backend_for_location(upload_session.storage_location_key)
     backend.save(
         BytesIO(payload),
         storage_key,
@@ -741,6 +751,7 @@ def upload_chunk(upload_id: str):
             storage_key=storage_key,
             file_size=len(payload),
             sha256_hash=digest,
+            storage_location_key=upload_session.storage_location_key,
         ))
     upload_session.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
     db.session.commit()
@@ -765,7 +776,7 @@ def complete_chunked_upload(upload_id: str):
     import io
     from app.media.models import Media, MediaUploadSession, MediaUploadChunk
     from app.media.service import MediaService
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location
 
     upload_session = db.session.query(MediaUploadSession).filter(
         MediaUploadSession.public_id == upload_id,
@@ -843,22 +854,26 @@ def complete_chunked_upload(upload_id: str):
         'total_chunks': upload_session.total_chunks,
         'total_size': upload_session.total_size,
         'public_id': upload_session.public_id,
+        'storage_location_key': upload_session.storage_location_key,
     }
     chunk_snapshot = [
         {
             'storage_key': row.storage_key,
             'file_size': row.file_size,
             'sha256_hash': row.sha256_hash,
+            'storage_location_key': row.storage_location_key or upload_session.storage_location_key,
         }
         for row in chunks
     ]
     upload_session.status = 'assembling'
     db.session.commit()
 
-    backend = get_storage_backend()
     assembled = io.BytesIO()
     try:
         for row in chunk_snapshot:
+            if not row['storage_location_key']:
+                raise RuntimeError("Upload chunk has no recorded storage location.")
+            backend = get_storage_backend_for_location(row['storage_location_key'])
             chunk_stream = backend.get_raw(row['storage_key'])
             if not chunk_stream:
                 raise ValueError("A stored upload chunk is missing")
@@ -899,6 +914,7 @@ def complete_chunked_upload(upload_id: str):
             entity_id=session_snapshot['entity_id'],
             uploader_user_id=current_user.id,
             upload_session_id=session_snapshot['public_id'],
+            storage_location_key=session_snapshot['storage_location_key'],
         )
     except ValueError as exc:
         db.session.rollback()
@@ -945,7 +961,7 @@ def presign(module: str):
     Only available for backends that support pre-signed uploads (OCI/S3).
     Local dev falls back to the streamed /upload endpoint (this returns 501).
     """
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_active_storage_backend
     import uuid as _uuid
 
     data = request.get_json(silent=True) or request.form
@@ -1010,7 +1026,7 @@ def presign(module: str):
         )
         return jsonify({'error': 'Upload could not be authorized at this time.'}), 503
 
-    backend = get_storage_backend()
+    backend, location = get_active_storage_backend()
     try:
         # SHA-256 unknown pre-upload; use a random key to avoid collisions.
         storage_entity_id = _uuid.UUID(entity_id).hex
@@ -1039,7 +1055,8 @@ def presign(module: str):
         uploaded_by=current_user.id,
         media_type=('document' if content_type.split(';')[0].strip() == 'application/pdf' else 'photo'),
         storage_key=storage_key,
-        storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
+        storage_backend=location.backend,
+        storage_location_key=location.location_key,
         original_filename=safe_filename,
         mime_type=content_type,
         file_size=total_size,
@@ -1064,7 +1081,7 @@ def confirm_upload(media_public_id: str):
     from datetime import datetime, timezone
     from app.media.models import Media
     from app.media.tasks import process_media_task, process_media_inline
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_media
 
     media = db.session.query(Media).filter(
         Media.public_id == media_public_id,
@@ -1090,7 +1107,7 @@ def confirm_upload(media_public_id: str):
     if media.status != 'uploading':
         return jsonify({'error': 'This upload cannot be confirmed'}), 409
 
-    backend = get_storage_backend()
+    backend = get_storage_backend_for_media(media)
     if not media.storage_key or not backend.exists(media.storage_key):
         return jsonify({'error': 'File not found in storage'}), 409
 
