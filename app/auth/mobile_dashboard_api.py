@@ -247,16 +247,22 @@ def _transport_request_item(ride_request, cycle):
     pickup = _location_label(getattr(ride_request, "pickup_location", None))
     dropoff = _location_label(getattr(ride_request, "dropoff_location", None))
     route_line = " → ".join(part for part in (pickup, dropoff) if part) or None
-    phase = "ongoing" if status in {"searching", "converting"} else "past"
+    cycle_status = _value(getattr(cycle, "status", None)).lower()
+    attempt_is_active = (
+        status in {"searching", "converting"}
+        and cycle_status in {"searching", "converting"}
+    )
+    phase = "ongoing" if attempt_is_active else "past"
     fare = serialized.get("fare_estimate") if isinstance(serialized, dict) else None
     return {
         "reference": reference,
         "domain": "transport",
         "kind": "ride",
-        "title": "Finding a driver" if status in {"searching", "converting"} else "Ride request",
+        "title": "Finding a driver" if attempt_is_active else "Ride request",
         "subtitle": route_line,
         "status": status,
         "phase": phase,
+        "search_cycle_status": cycle_status or None,
         "created_at": _iso_datetime(ride_request.created_at),
         "schedule_at": _iso_datetime(getattr(ride_request, "requested_pickup_time", None)),
         "schedule_type": "pickup",
@@ -527,7 +533,10 @@ def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=
         .filter_by(user_id=int(user.id), is_deleted=False)
         .filter(RideRequest.status != "converted")
         .filter(RideRequest.created_at.is_not(None))
-        .filter(_has_active_search_cycle(RideRequest, SearchCycle))
+        .filter(exists().where(
+            SearchCycle.ride_request_id == RideRequest.id,
+            SearchCycle.is_deleted.is_(False),
+        ))
     )
 
     def scan_requests():
@@ -563,7 +572,6 @@ def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=
                 .filter(
                     SearchCycle.ride_request_id.in_([row.id for row in request_rows]),
                     SearchCycle.is_deleted.is_(False),
-                    SearchCycle.status.in_(("searching", "converting")),
                 )
                 .order_by(
                     SearchCycle.ride_request_id.asc(),
