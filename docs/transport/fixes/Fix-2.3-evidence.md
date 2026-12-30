@@ -20,12 +20,12 @@ tests/integration/test_reservation_callback_idempotency.py::TestReservationCallb
 ============================== warnings summary ===============================
 tests/integration/test_reservation_callback_idempotency.py::TestReservationCallbackIdempotency::test_first_callback_transitions_obligation
 tests/integration/test_reservation_callback_idempotency.py::TestReservationCallbackIdempotency::test_first_callback_transitions_obligation
-  C:\Users\OBED\Desktop\afcon360_app\.venv\Lib\site-packages\flask_session\filesystem\filesystem.py:75: DeprecationWarning: FileSystemSessionInterface is deprecated and will be removed in a future release. Instead use the CacheLib backend directly.
+  $env:USERPROFILE\Desktop\afcon360_app\.venv\Lib\site-packages\flask_session\filesystem\filesystem.py:75: DeprecationWarning: FileSystemSessionInterface is deprecated and will be removed in a future release. Instead use the CacheLib backend directly.
     warnings.warn(
 
 tests/integration/test_reservation_callback_idempotency.py::TestReservationCallbackIdempotency::test_first_callback_transitions_obligation
 tests/integration/test_reservation_callback_idempotency.py::TestReservationCallbackIdempotency::test_first_callback_transitions_obligation
-  C:\Users\OBED\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
+  $env:USERPROFILE\Desktop\afcon360_app\migrations\env.py:42: DeprecationWarning: 'get_engine' is deprecated and will be removed in Flask-SQLAlchemy 3.2. Use 'engine' or 'engines[key]' instead. If you're using Flask-Migrate or Alembic, you'll need to update your 'env.py' file.
     return current_app.extensions['migrate'].db.get_engine()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
