@@ -1179,11 +1179,11 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
         owner_public_id = owner.public_id
         media = Media(
             public_id=str(uuid.uuid4()),
-            module="tourism",
+            module="user",
             entity_id=owner_public_id,
             uploaded_by=owner.id,
             media_type="photo",
-            storage_key=f"tourism/{uuid.UUID(owner_public_id).hex}/raw/private.jpg",
+            storage_key=f"user/{uuid.UUID(owner_public_id).hex}/raw/private.jpg",
             storage_backend="local",
             original_filename="private.jpg",
             file_size=10,
@@ -1210,7 +1210,7 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
     assert "private.example.test" not in owner_response.get_data(as_text=True)
 
     owner_listing = client.get(
-        f"/api/media/entity/tourism/{owner_public_id}"
+        f"/api/media/entity/user/{owner_public_id}"
     )
     assert owner_listing.status_code == 200
     assert owner_listing.get_json()[0]["urls"] == stable_urls
@@ -1742,4 +1742,154 @@ def test_presigned_upload_rejects_and_removes_infected_object(
         assert media.status == "failed"
         assert media.error_message == "File rejected by security scanning."
 
+
+def test_base_model_setattr_uses_declared_id_kinds_for_real_assignments(app):
+    """The actual model setter accepts provider tokens but guards real identities."""
+    from app.media.models import Media
+    from app.utils.id_guard import IDGuard
+    from app.utils.id_kinds import IDKind, id_kind_of
+    import pytest
+
+    with app.app_context():
+        IDGuard.enable()
+        assert id_kind_of(Media.__table__.columns["storage_version_id"]) == IDKind.EXTERNAL_STRING_ID
+        assert id_kind_of(Media.__table__.columns["public_id"]) == IDKind.PUBLIC_ID
+
+        media = Media()
+        media.storage_version_id = "test-oci-version-42"
+        media.entity_id = "opaque-module-entity-reference"
+        assert media.storage_version_id == "test-oci-version-42"
+        assert media.entity_id == "opaque-module-entity-reference"
+
+        with pytest.raises(RuntimeError, match="Public ID is not a valid UUID"):
+            media.public_id = "not-a-public-uuid"
+
+        with pytest.raises(RuntimeError, match=r"Expected int \(BIGINT\)"):
+            media.uploaded_by = "not-an-internal-foreign-key"
+
+
+def test_media_module_ownership_is_self_scoped_for_user_and_kyc(app, test_user):
+    from app.extensions import db
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        assert _can_manage_entity_media("user", user.public_id, user)
+        assert _can_manage_entity_media("kyc", user.public_id, user)
+        other_id = str(uuid.uuid4())
+        assert not _can_manage_entity_media("user", other_id, user)
+        assert not _can_manage_entity_media("kyc", other_id, user)
+
+
+def test_events_media_uses_canonical_event_permission(app, monkeypatch):
+    from types import SimpleNamespace
+    from app.events.models import Event
+    from app.events import permissions
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    event_id = str(uuid.uuid4())
+    event = SimpleNamespace(public_id=event_id, is_deleted=False)
+
+    class Query:
+        def filter_by(self, **kwargs):
+            assert kwargs == {"public_id": event_id, "is_deleted": False}
+            return self
+        def first(self):
+            return event
+
+    with app.app_context():
+        user = SimpleNamespace(id=991, is_authenticated=True)
+        monkeypatch.setattr(Event, "query", Query())
+        monkeypatch.setattr(
+            permissions, "can_manage_event",
+            lambda actor, row: (actor.id == 991, ""),
+        )
+        assert _can_manage_entity_media("events", event_id, user)
+        monkeypatch.setattr(
+            permissions, "can_manage_event",
+            lambda actor, row: (False, "denied"),
+        )
+        assert not _can_manage_entity_media("events", event_id, user)
+
+
+def test_transport_media_requires_a_real_driver_and_current_owner_or_org_role(
+    app, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    driver_public_id = str(uuid.uuid4())
+    driver_user = SimpleNamespace(
+        id=501, public_id=driver_public_id, is_deleted=False, is_active=True
+    )
+    driver_profile = SimpleNamespace(
+        user_id=501,
+        is_deleted=False,
+        organisations=[SimpleNamespace(organisation_id=7001)],
+    )
+
+    class Query:
+        def __init__(self, value):
+            self.value = value
+        def filter_by(self, **kwargs):
+            return self
+        def first(self):
+            return self.value
+
+    with app.app_context():
+        monkeypatch.setattr(User, "query", Query(driver_user))
+        monkeypatch.setattr(DriverProfile, "query", Query(driver_profile))
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+        manager = SimpleNamespace(id=502, is_authenticated=True)
+        monkeypatch.setattr(
+            helpers, "has_org_role",
+            lambda actor, organisation_id, *roles: (
+                actor.id == 502 and organisation_id == 7001
+            ),
+        )
+        assert _can_manage_entity_media("transport", driver_public_id, manager)
+        driver = SimpleNamespace(id=501, is_authenticated=True)
+        assert _can_manage_entity_media("transport", driver_public_id, driver)
+
+        # A guessed UUID with no driver profile is not a transport resource.
+        monkeypatch.setattr(DriverProfile, "query", Query(None))
+        assert not _can_manage_entity_media("transport", driver_public_id, manager)
+
+
+def test_tourism_and_unknown_media_modules_fail_closed(app):
+    from types import SimpleNamespace
+    from app.media.routes import _can_manage_entity_media
+
+    admin = SimpleNamespace(
+        id=900,
+        is_authenticated=True,
+        public_id="11111111-1111-4111-8111-111111111111",
+    )
+    with app.app_context():
+        assert not _can_manage_entity_media("tourism", admin.public_id, admin)
+        assert not _can_manage_entity_media("unregistered-module", admin.public_id, admin)
+
+
+def test_historical_uploader_does_not_retain_private_media_access(app, monkeypatch):
+    from types import SimpleNamespace
+    import app.media.routes as media_routes
+
+    actor = SimpleNamespace(id=77, is_authenticated=True)
+    media = SimpleNamespace(
+        module="events",
+        entity_id="11111111-1111-4111-8111-111111111111",
+        uploaded_by=77,
+        is_public=False,
+    )
+    monkeypatch.setattr(media_routes, "current_user", actor)
+    monkeypatch.setattr(media_routes, "_media_record_is_public", lambda _media: False)
+    monkeypatch.setattr(media_routes, "_can_manage_entity_media", lambda *_args: False)
+    with app.app_context():
+        assert media_routes._media_record_can_be_read(media) is False
 

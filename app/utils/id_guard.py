@@ -16,6 +16,7 @@ from functools import wraps
 from flask import current_app, request, g, flash
 import traceback
 import re
+import logging
 import uuid as uuid_lib
 
 try:
@@ -145,6 +146,44 @@ class IDGuard:
             return False
 
         return True
+
+    @classmethod
+    def check_external_ref(cls, value, source: str) -> bool:
+        """Validate an opaque provider/external reference without UUID coercion."""
+        if not cls._enabled:
+            return True
+        if not isinstance(value, str) or not value or len(value) > 512:
+            cls._log_violation(
+                f"Invalid external reference assigned: {value!r}",
+                "Expected a non-empty string no longer than 512 characters",
+                source,
+            )
+            return False
+        return True
+
+    @classmethod
+    def check_soft_reference(cls, value, source: str) -> bool:
+        """
+        Check an intentionally non-FK cross-module reference.
+
+        These references must never block a write when a remote module is
+        unavailable; invalid values are logged but deliberately not raised.
+        """
+        if not cls._enabled:
+            return True
+        valid = (
+            isinstance(value, int) and not isinstance(value, bool) and value > 0
+        ) or (
+            isinstance(value, str) and bool(value.strip()) and len(value) <= 512
+        )
+        if not valid:
+            logging.getLogger(__name__).warning(
+                "Invalid cross-module reference ignored by non-fatal ID guard: "
+                "value=%r source=%s",
+                value,
+                source,
+            )
+        return valid
 
     @classmethod
     def check_public_id(cls, value, source: str) -> bool:

@@ -82,68 +82,31 @@ class BaseModel(TimestampMixin, db.Model):
         db.session.commit()
 
     def __setattr__(self, name, value):
-        # String/UUID identifier columns that end in _id but are NOT foreign keys.
-        # Add any new non-FK _id columns here rather than hardcoding inline.
-        NON_FK_STRING_IDS = {
-            'session_id',  # Session.session_id - UUID string
-            'public_id',  # User.public_id - UUID for public exposure/Flask-Login
-            'key_id',  # APIKey.key_id - string key identifier
-            'device_id',  # Session.device_id - string device identifier
-            'resource_id',  # AuditLog.resource_id - UUID string
-            'wallet_txn_id',  # AccommodationBooking / Event wallet transaction reference
-            'context_id',  # AccommodationBooking / Event context reference
-            'group_booking_id',  # AccommodationBooking group booking reference
-            'booking_reference',  # AccommodationBooking public booking reference
-            'payment_reference',  # AccommodationBookingPayment payment reference
-            'method_id',  # PaymentMethodConfig.method_id - e.g. 'wallet', 'mobile_money_mtn_ug'
-            'idempotency_key',  # AccommodationBooking / AccommodationBookingPayment idempotency key
-            'entity_id',  # DataChangeLog.entity_id - internal entity reference stored as string
-            # --- Platform event backbone (app/notifications/events) ---
-            # These are prefixed, non-UUID string identifiers by design:
-            # 'evt_<hex>' / 'cor_<hex>' / 'whd_<...>'. The prefix makes an id
-            # self-describing in logs and partner payloads, which matters far
-            # more than UUID formatting for distributed tracing.
-            'event_id',        # DomainEvent/OutboxEvent/WebhookDelivery - 'evt_<hex>'
-            'correlation_id',  # journey trace id - 'cor_<hex>'
-            'causation_id',    # parent event id - 'evt_<hex>'
-            'delivery_id',     # WebhookDelivery attempt chain - 'whd_<...>'
-            'actor_id',        # polymorphic actor reference stored as string
-            'aggregate_id',    # polymorphic aggregate reference stored as string
-            'external_id',  # Notification provider correlation/reference; not a Pamoja public resource ID
-            'provider_message_id',  # NotificationDelivery - provider-side id
-            'org_id',  # Organisation.org_id - internal ORG- prefixed business key, not a UUID
-            'tax_id',  # Organisation.tax_id / HostProfile.tax_id - tax identification number, not a UUID
-        }
-
-        # Check if this is an _id field that needs validation
-        if name.endswith('_id') and name != 'id' and value is not None:
-            # First, check if it's in the NON_FK_STRING_IDS list
-            if name in NON_FK_STRING_IDS:
-                # Skip validation - these are internal string identifiers, not public IDs or FKs
-                pass
-            else:
-                # Import SQLAlchemy types here to avoid circular imports
-                from sqlalchemy import String, Text, BigInteger
-                # Get column if table exists
-                column = None
-                if hasattr(self.__class__, '__table__') and self.__class__.__table__ is not None:
-                    column = self.__class__.__table__.columns.get(name)
+        """Validate mapped identifier assignments using their declared IDKind."""
+        if value is not None and (
+            name.endswith("_id") or name == "public_id" or name.endswith("_by")
+        ):
+            table = getattr(self.__class__, "__table__", None)
+            column = table.columns.get(name) if table is not None else None
+            # Only mapped columns are guarded. Relationship attributes and
+            # arbitrary Python attributes are outside the identifier contract.
+            if column is not None:
+                from app.utils.id_kinds import IDKind, id_kind_of
 
                 IDGuard.enable()
-                if column is not None and isinstance(column.type, (String, Text)):
-                    # String/Text type: treat as public ID
-                    IDGuard.check_public_id(
-                        value,
-                        f"Assignment in {self.__class__.__name__}.__setattr__"
-                    )
-                else:
-                    # BigInteger type, column not found, or no table: treat as internal FK
+                kind = id_kind_of(column)
+                source = f"Assignment in {self.__class__.__name__}.__setattr__"
+                if kind == IDKind.INTERNAL_FK:
                     IDGuard.check_fk_assignment(
-                        self.__class__.__name__,
-                        name,
-                        value,
-                        f"Assignment in {self.__class__.__name__}.__setattr__"
+                        self.__class__.__name__, name, value, source
                     )
+                elif kind == IDKind.CROSS_MODULE_REF:
+                    IDGuard.check_soft_reference(value, source)
+                elif kind == IDKind.EXTERNAL_STRING_ID:
+                    IDGuard.check_external_ref(value, source)
+                elif kind == IDKind.PUBLIC_ID:
+                    IDGuard.check_public_id(value, source)
+
         super().__setattr__(name, value)
 
     def save(self):

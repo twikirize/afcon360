@@ -984,7 +984,7 @@ def test_tampered_identity_evidence_storage_key_is_rejected(app, test_user):
         media_id = str(uuid.uuid4())
         canonical_key = (
             f"kyc/{uuid.UUID(public_id).hex}/raw/"
-            f"{'b' * 16}_identity-evidence.pdf"
+            f"{uuid.UUID(media_id).hex}_{'b' * 16}_identity-evidence.pdf"
         )
         media = Media(
             public_id=media_id,

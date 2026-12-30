@@ -11,24 +11,80 @@ media_bp = Blueprint('media', __name__, url_prefix='/api/media')
 
 
 def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
-    """Authorize media writes against the owning entity, never a raw DB id."""
-    if module == 'kyc':
-        # KYC uploads through generic media routes are self-service only.
-        # Staff-initiated evidence is handled by the audited correction route.
+    """Authorize media writes against the canonical owner of a real module entity."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+
+    # User profile media and generic KYC uploads are strictly self-owned.
+    # Staff KYC evidence must use the separately audited, case-scoped endpoints.
+    if module in {"user", "kyc"}:
         return _is_media_entity_owner(entity_id, user)
-    if module != 'accommodation':
-        return True
 
-    from app.accommodation.models.property import Property
-    from app.accommodation.services.identity_service import AccommodationIdentityService
+    if module == "accommodation":
+        from app.accommodation.models.property import Property
+        from app.accommodation.services.identity_service import AccommodationIdentityService
 
-    prop = db.session.query(Property).filter(
-        Property.public_id == entity_id,
-        Property.is_deleted == False,
-    ).first()
-    return bool(prop and AccommodationIdentityService.can_manage_property(
-        user, prop.owner_user_id, prop.owner_org_id
-    ))
+        prop = db.session.query(Property).filter(
+            Property.public_id == entity_id,
+            Property.is_deleted == False,
+        ).first()
+        return bool(
+            prop and AccommodationIdentityService.can_manage_property(
+                user, prop.owner_user_id, prop.owner_org_id
+            )
+        )
+
+    if module == "events":
+        from app.events.models import Event
+        from app.events.permissions import can_manage_event
+
+        event = Event.query.filter_by(
+            public_id=entity_id,
+            is_deleted=False,
+        ).first()
+        if event is None:
+            return False
+        allowed, _reason = can_manage_event(user, event)
+        return bool(allowed)
+
+    if module == "transport":
+        from app.identity.models.user import User
+        from app.transport.models import DriverProfile
+        from app.auth.helpers import has_global_role, has_org_role
+
+        driver_user = User.query.filter_by(
+            public_id=entity_id,
+            is_deleted=False,
+        ).first()
+        if driver_user is None:
+            return False
+        driver_profile = DriverProfile.query.filter_by(
+            user_id=driver_user.id,
+            is_deleted=False,
+        ).first()
+        if driver_profile is None:
+            return False
+
+        if user.id == driver_user.id:
+            return True
+        if has_global_role(
+            user, "owner", "super_admin", "admin", "transport_admin"
+        ):
+            return True
+
+        # An organisation may manage media for drivers actually associated
+        # with its transport provider profile, via current organisation roles.
+        for provider_profile in driver_profile.organisations or []:
+            organisation_id = getattr(provider_profile, "organisation_id", None)
+            if organisation_id and has_org_role(
+                user, organisation_id, "org_owner", "org_admin"
+            ):
+                return True
+        return False
+
+    # Tourism has no shipped domain resource with canonical ownership yet.
+    # A capability/role or arbitrary UUID is not ownership evidence.
+    return False
 
 
 def _is_media_entity_owner(entity_id: str, user) -> bool:
@@ -155,7 +211,7 @@ def upload(module: str):
     if not entity_id:
         return jsonify({'error': 'entity_id required'}), 400
     if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     try:
         result = MediaService.upload_photo(
@@ -189,7 +245,7 @@ def submit_youtube(module: str):
     if not data or 'youtube_url' not in data or 'entity_id' not in data:
         return jsonify({'error': 'youtube_url and entity_id required'}), 400
     if not _can_manage_entity_media(module, data['entity_id'], current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     try:
         result = MediaService.submit_youtube_url(
@@ -221,13 +277,6 @@ def status(media_public_id: str):
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
         return jsonify({'error': 'You are not allowed to view this media status'}), 403
-    if (
-        not media.is_public
-        and media.module != "accommodation"
-        and media.uploaded_by != current_user.id
-        and not _is_media_entity_owner(media.entity_id, current_user)
-    ):
-        abort(404)
     return jsonify({
         'media_id': media.public_id,
         'status': media.status,
@@ -244,7 +293,7 @@ def status(media_public_id: str):
 
 
 def _media_record_is_public(media) -> bool:
-    """Return whether this record and its owning entity are publicly visible."""
+    """Require both the Media flag and the real owning entity's public state."""
     module_config = current_app.config.get("MEDIA_MODULE_CONFIG", {}).get(
         getattr(media, "module", "")
     )
@@ -254,44 +303,79 @@ def _media_record_is_public(media) -> bool:
         or not bool(module_config.get("is_public", True))
     ):
         return False
-    if media.module != "accommodation":
-        return True
 
-    # Accommodation visibility is also governed by the owning property.
-    from app.accommodation.models.property import Property
+    if media.module == "user":
+        from app.identity.models.user import User
 
-    property_row = db.session.query(Property).filter(
-        Property.public_id == media.entity_id,
-        Property.is_deleted == False,
-    ).first()
-    return bool(
-        property_row
-        and property_row.is_active
-        and property_row.is_publicly_visible
-        and property_row.visibility == "public"
-        and property_row.status in {"active", "published"}
-    )
+        account = User.query.filter_by(
+            public_id=media.entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        return account is not None
+
+    if media.module == "accommodation":
+        from app.accommodation.models.property import Property
+
+        property_row = db.session.query(Property).filter(
+            Property.public_id == media.entity_id,
+            Property.is_deleted == False,
+        ).first()
+        return bool(
+            property_row
+            and property_row.is_active
+            and property_row.is_publicly_visible
+            and property_row.visibility == "public"
+            and property_row.status in {"active", "published"}
+        )
+
+    if media.module == "events":
+        from app.events.models import Event
+
+        event = Event.query.filter_by(
+            public_id=media.entity_id,
+            is_deleted=False,
+        ).first()
+        status_value = getattr(
+            getattr(event, "status", None), "value",
+            getattr(event, "status", None),
+        )
+        return bool(event and str(status_value).lower() == "published")
+
+    if media.module == "transport":
+        from app.identity.models.user import User
+        from app.transport.models import DriverProfile
+
+        driver_user = User.query.filter_by(
+            public_id=media.entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        if driver_user is None:
+            return False
+        driver_profile = DriverProfile.query.filter_by(
+            user_id=driver_user.id,
+            is_deleted=False,
+        ).first()
+        compliance = getattr(
+            getattr(driver_profile, "compliance_status", None),
+            "value",
+            getattr(driver_profile, "compliance_status", None),
+        )
+        return bool(driver_profile and str(compliance).lower() == "approved")
+
+    # KYC is private by configuration. Tourism has no shipped resource/visibility
+    # model yet; unknown modules must never inherit public access.
+    return False
 
 
 def _media_record_can_be_read(media) -> bool:
-    """Authorize a media-ID read using server-owned entity and visibility state."""
+    """Authorize by current entity ownership, never historical uploader identity."""
     if _media_record_is_public(media):
         return True
-    if not getattr(current_user, "is_authenticated", False):
-        return False
-    if _is_media_entity_owner(media.entity_id, current_user):
-        return True
-    # KYC evidence is intentionally owner-only on the generic media boundary.
-    if (
-        media.module != "kyc"
-        and media.uploaded_by == getattr(current_user, "id", None)
-    ):
-        return True
-    if media.module == "accommodation" and _can_manage_entity_media(
+    return _can_manage_entity_media(
         media.module, media.entity_id, current_user
-    ):
-        return True
-    return False
+    )
 
 
 def _serve_media_record(media_public_id: str, *, download: bool, variant: str | None = None):
@@ -489,7 +573,7 @@ def delete(media_public_id: str):
     if not media:
         return jsonify({'error': 'Not found or already deleted'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
     success = MediaService.delete(media_public_id, current_user.id)
     if not success:
         return jsonify({'error': 'Not found or already deleted'}), 404
@@ -510,7 +594,7 @@ def set_cover(media_public_id: str):
     if not media:
         return jsonify({'error': 'Media not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     # Remove cover from other media for same entity
     db.session.query(Media).filter(
@@ -533,7 +617,7 @@ def reorder(module: str, entity_id: str):
     from app.media.models import Media
 
     if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
     payload = request.get_json(silent=True) or {}
     media_ids = payload.get('media_ids')
     if not isinstance(media_ids, list) or len(media_ids) > 100:
@@ -715,39 +799,14 @@ def serve_local_file(filename: str):
         abort(404)
 
     media_record = _media_for_local_storage_key(storage_key, components)
-    if media_record is not None and getattr(media_record, "is_deleted", False):
+    # Unindexed paths have no authoritative owner/visibility record. Legacy
+    # accommodation photos are served by their dedicated property-scoped route.
+    if (
+        media_record is None
+        or getattr(media_record, "is_deleted", False)
+        or not _media_record_can_be_read(media_record)
+    ):
         abort(404)
-    private_module = not module_config.get('is_public', True)
-    private_record = bool(
-        media_record and not _media_record_is_public(media_record)
-    )
-    if private_module or private_record:
-        if not getattr(current_user, 'is_authenticated', False):
-            abort(404)
-        try:
-            owner_public_id = str(uuid_lib.UUID(components[1]))
-        except (ValueError, TypeError, AttributeError):
-            abort(404)
-        is_entity_owner = _is_media_entity_owner(owner_public_id, current_user)
-        # KYC evidence is intentionally excluded from this generic uploader
-        # exception. A staff uploader must use the case-scoped identity evidence
-        # route; only the affected account owner may use this generic file URL.
-        is_uploader = bool(
-            media_record
-            and media_record.module != "kyc"
-            and media_record.uploaded_by == getattr(current_user, 'id', None)
-        )
-        can_manage_accommodation = bool(
-            media_record
-            and media_record.module == "accommodation"
-            and _can_manage_entity_media(
-                media_record.module,
-                media_record.entity_id,
-                current_user,
-            )
-        )
-        if not (is_entity_owner or is_uploader or can_manage_accommodation):
-            abort(404)
 
     from app.media.storage import get_storage_backend_for_location, get_storage_backend_for_media
     try:
@@ -939,6 +998,10 @@ def upload_chunk(upload_id: str):
         return jsonify({'error': 'Upload session not found'}), 404
     if upload_session.uploaded_by != current_user.id:
         return jsonify({'error': 'Unauthorized'}), 403
+    if not _can_manage_entity_media(
+        upload_session.module, upload_session.entity_id, current_user
+    ):
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     expires_at = upload_session.expires_at
     if expires_at.tzinfo is None:
@@ -1028,6 +1091,10 @@ def complete_chunked_upload(upload_id: str):
         return jsonify({'error': 'Upload session not found'}), 404
     if upload_session.uploaded_by != current_user.id:
         return jsonify({'error': 'Unauthorized'}), 403
+    if not _can_manage_entity_media(
+        upload_session.module, upload_session.entity_id, current_user
+    ):
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     if upload_session.status == 'completed' and upload_session.media_public_id:
         media = db.session.query(Media).filter(
@@ -1240,7 +1307,7 @@ def presign(module: str):
         return jsonify({'error': 'Invalid media upload details.'}), 400
 
     if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
@@ -1336,7 +1403,7 @@ def confirm_upload(media_public_id: str):
     if not media:
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
     if media.uploaded_by != current_user.id:
         return jsonify({'error': 'Only the account that uploaded this file can confirm it'}), 403
 
