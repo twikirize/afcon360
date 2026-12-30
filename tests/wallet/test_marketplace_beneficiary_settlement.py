@@ -962,3 +962,16 @@ def test_wallet_internal_settlement_rejects_metadata_without_a_real_settlement_l
         assert TransactionModel.query.filter_by(
             client_request_id=request_id
         ).count() == 0
+
+
+def test_authenticated_transport_owner_can_open_cash_handover_inbox(
+    app, authenticated_client
+):
+    from flask import url_for
+
+    with app.test_request_context():
+        path = url_for("transport.cash_vehicle_owner_handover_inbox")
+    response = authenticated_client.get(path)
+    assert response.status_code == 200
+    assert b"Cash handover confirmations" in response.data
+    assert b"Awaiting your confirmation" in response.data

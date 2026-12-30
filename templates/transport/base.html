@@ -81,6 +81,9 @@
       <a href="{{ safe_url('transport.organisations_index') }}" class="nav-item {% if 'organisation' in request.endpoint %}active{% endif %}">
         <i class="fa-solid fa-building"></i> Organisations
       </a>
+      <a href="{{ safe_url('transport.cash_vehicle_owner_handover_inbox') }}" class="nav-item {% if 'cash_vehicle_owner_handover' in request.endpoint %}active{% endif %}">
+        <i class="fa-solid fa-handshake"></i> Cash handovers
+      </a>
       <a href="{{ safe_url('transport.incidents_index') }}" class="nav-item {% if 'incident' in request.endpoint %}active{% endif %}">
         <i class="fa-solid fa-triangle-exclamation"></i> Incidents
         {% if open_incidents_count is defined and open_incidents_count %}

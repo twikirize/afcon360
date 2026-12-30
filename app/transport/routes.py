@@ -276,6 +276,10 @@ _PUBLIC_ENDPOINTS = {
     "transport.vehicles_edit",
     # Listing review performs its own listing-owner check before rendering.
     "transport.owner_application_review",
+    "transport.cash_vehicle_owner_handover_inbox",
+    "transport.cash_vehicle_owner_handover_confirm_page",
+    "transport.transport_pending_cash_vehicle_owner_handovers",
+    "transport.transport_confirm_cash_vehicle_owner_handover",
     # Rider incident reporting — linked from the rider ride page
     # (templates/transport/rides/show.html). The view's own decorators
     # are @module_enabled_required + @login_required only; without this
@@ -3110,6 +3114,72 @@ def transport_confirm_cash_vehicle_owner_handover(invoice_id):
             "success": False,
             "error": "The cash handover could not be confirmed.",
         }), 503
+
+
+@transport_bp.get("/cash-owner-handovers")
+@module_enabled_required("transport")
+@login_required
+def cash_vehicle_owner_handover_inbox():
+    """Owner-scoped inbox for physical cash shares drivers say they handed over."""
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementService,
+        )
+        summary = MarketplaceSettlementService.get_user_summary(
+            int(current_user.id),
+            service_code="transport",
+        )
+        return render_template(
+            "transport/cash_owner_handover_inbox.html",
+            pending_handovers=summary.get(
+                "cash_vehicle_owner_pending_owner_confirmations", []
+            ),
+            received_by_currency=summary.get("cash_vehicle_owner_received", {}),
+        )
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Transport vehicle-owner handover inbox unavailable for user %s",
+            _uid(),
+        )
+        flash("Cash handover confirmations are temporarily unavailable.", "danger")
+        return render_template(
+            "transport/cash_owner_handover_inbox.html",
+            pending_handovers=[],
+            received_by_currency={},
+            load_error=True,
+        ), 503
+
+
+@transport_bp.post("/cash-owner-handovers/<uuid:invoice_id>/confirm")
+@module_enabled_required("transport")
+@login_required
+def cash_vehicle_owner_handover_confirm_page(invoice_id):
+    """Owner page action: acknowledge receipt of the specific physical cash share."""
+    try:
+        from app.wallet.services.marketplace_settlement_service import (
+            MarketplaceSettlementError,
+            MarketplaceSettlementService,
+        )
+        result = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
+            invoice_id=invoice_id,
+            owner_user_id=int(current_user.id),
+        )
+        flash(
+            f"Received {result['amount_received']} {result['currency']} from the driver.",
+            "success",
+        )
+    except MarketplaceSettlementError as exc:
+        db.session.rollback()
+        flash(str(exc), "warning")
+    except Exception:
+        db.session.rollback()
+        logger.exception(
+            "Owner page cash handover confirmation failed for invoice %s",
+            invoice_id,
+        )
+        flash("The cash handover could not be confirmed.", "danger")
+    return redirect(url_for("transport.cash_vehicle_owner_handover_inbox"))
 
 
 @transport_admin_bp.post("/marketplace-settlements/<uuid:line_id>/release")
