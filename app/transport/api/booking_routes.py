@@ -312,14 +312,42 @@ class BookingDetailResource(Resource):
         if raw_invoice_id and str(booking.payment_method or "").lower() == "cash":
             try:
                 from app.wallet.services.marketplace_invoice_service import (
+                    MarketplaceInvoiceError,
                     MarketplaceInvoiceService,
                 )
+                invoice = MarketplaceInvoiceService.get_invoice(
+                    raw_invoice_id, for_update=False
+                )
+                ride_request = getattr(booking, "ride_request", None)
+                allowed_references = {str(booking.booking_reference)}
+                request_reference = str(
+                    booking_meta.get("ride_request_public_id")
+                    or getattr(ride_request, "public_id", "")
+                    or ""
+                ).strip()
+                if request_reference:
+                    allowed_references.add(request_reference)
+                invoice_reference = str(getattr(invoice, "service_reference", "") or "").strip()
+                expected_amount = Decimal(str(
+                    booking.final_price if booking.final_price is not None else booking.total_amount
+                )).quantize(Decimal("0.01"))
+                invoice_amount = Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
+                expected_currency = str(getattr(booking.currency, "value", booking.currency) or "").upper()
+                if (
+                    str(getattr(invoice, "service_code", "") or "").strip().lower() != "transport"
+                    or int(getattr(invoice, "payer_user_id", 0) or 0) != int(booking.user_id)
+                    or str(getattr(invoice, "payment_method", "") or "").strip().lower() != "cash"
+                    or invoice_reference not in allowed_references
+                    or invoice_amount != expected_amount
+                    or str(getattr(invoice, "currency", "") or "").upper() != expected_currency
+                ):
+                    raise MarketplaceInvoiceError(
+                        "invoice_context_mismatch",
+                        "The Wallet receipt does not match this rider's booking.",
+                    )
                 cash_outcome = MarketplaceInvoiceService.get_service_financial_outcome(
                     service_code="transport",
-                    service_reference=str(
-                        booking_meta.get("ride_request_public_id")
-                        or booking.booking_reference
-                    ),
+                    service_reference=invoice_reference,
                     invoice_id=raw_invoice_id,
                 )
                 cash_receipt = cash_outcome.get("cash_receipt")

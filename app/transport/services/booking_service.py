@@ -335,6 +335,66 @@ def rider_trip_row(booking) -> Dict[str, Any]:
     final_price = getattr(booking, "final_price", None)
     currency = getattr(booking, "currency", None)
     metadata = getattr(booking, "booking_metadata", None)
+    metadata = metadata if isinstance(metadata, dict) else {}
+    booking_status = getattr(booking, "status", None)
+    booking_status = getattr(booking_status, "value", booking_status)
+    payment_status = getattr(booking, "payment_status", None)
+    payment_status = getattr(payment_status, "value", payment_status)
+    payment_method = str(getattr(booking, "payment_method", "") or "").strip().lower()
+    cash_receipt = None
+    raw_receipt = metadata.get("cash_receipt")
+    if (
+        str(booking_status or "").strip().lower() == "completed"
+        and str(payment_status or "").strip().lower() == "captured"
+        and payment_method == "cash"
+        and str(metadata.get("wallet_invoice_status") or "").strip().lower() == "cash_received"
+        and isinstance(raw_receipt, dict)
+    ):
+        try:
+            completed_driver_id = int(metadata.get("completed_by_driver_profile_id") or 0)
+            receipt_driver_id = int(raw_receipt.get("confirmed_by_driver_profile_id") or 0)
+            receipt_amount = Decimal(str(raw_receipt.get("amount"))).quantize(Decimal("0.01"))
+            booking_amount = Decimal(str(final_price if final_price is not None else getattr(booking, "total_amount", 0))).quantize(Decimal("0.01"))
+        except (InvalidOperation, TypeError, ValueError):
+            completed_driver_id = 0
+            receipt_driver_id = 0
+            receipt_amount = None
+            booking_amount = None
+        receipt_number = raw_receipt.get("receipt_number")
+        invoice_id = str(metadata.get("wallet_invoice_id") or "")
+        booking_reference = getattr(booking, "booking_reference", None)
+        receipt_currency = str(raw_receipt.get("currency") or "").strip().upper()
+        booking_currency = str(getattr(currency, "value", currency) or "").strip().upper()
+        if (
+            completed_driver_id > 0
+            and receipt_driver_id == completed_driver_id
+            and isinstance(receipt_number, str)
+            and receipt_number.startswith("TRC-")
+            and raw_receipt.get("receipt_type") == "transport_driver_cash_receipt"
+            and raw_receipt.get("collection_channel") == "direct_cash_to_driver"
+            and raw_receipt.get("booking_reference") == booking_reference
+            and invoice_id
+            and str(raw_receipt.get("wallet_invoice_id") or "") == invoice_id
+            and receipt_currency
+            and receipt_currency == booking_currency
+            and receipt_amount is not None
+            and booking_amount is not None
+            and receipt_amount == booking_amount
+        ):
+            # The list exposes only allow-listed receipt facts. Opening the trip
+            # detail re-reads and verifies the canonical receipt from Wallet.
+            cash_receipt = {
+                "receipt_number": receipt_number,
+                "receipt_type": "transport_driver_cash_receipt",
+                "amount": str(receipt_amount),
+                "currency": receipt_currency,
+                "driver_code": str(raw_receipt.get("confirmed_by_driver_code") or ""),
+                "receipt_issued_at": raw_receipt.get("receipt_issued_at"),
+                "confirmed_at": raw_receipt.get("confirmed_at"),
+                "collection_channel": "direct_cash_to_driver",
+                "collected_by": "driver",
+                "paid_to": "driver",
+            }
     return {
         "booking_id": getattr(booking, "id", None),
         "booking_reference": getattr(booking, "booking_reference", None),
@@ -348,6 +408,7 @@ def rider_trip_row(booking) -> Dict[str, Any]:
         "created_at": created_at.isoformat() if created_at is not None else None,
         "final_price": float(final_price) if final_price is not None else None,
         "currency": (getattr(currency, "value", currency) if currency else None),
+        "cash_receipt": cash_receipt,
     }
 
 

@@ -192,3 +192,18 @@ def test_driver_trip_history_exposes_only_verified_cash_receipt_fields():
     assert '"cash_receipt": cash_receipt' in service
     assert "b.cash_receipt.receipt_number" in template
     assert "b.cash_receipt.amount" in template
+
+
+def test_rider_my_trips_and_driver_all_trips_keep_cash_receipt_accessible():
+    rider_panel = _read("templates/transport/bookings/_trips_panel.html")
+    driver_panel = _read("templates/transport/driver/driver_dashboard.html")
+    booking_projection = _read("app/transport/services/booking_service.py")
+
+    assert '"cash_receipt": cash_receipt' in booking_projection
+    assert 'metadata.get("wallet_invoice_status")' in booking_projection
+    assert 'receipt_driver_id == completed_driver_id' in booking_projection
+    assert 'data-cash-receipt-number="{{ ride.cash_receipt.receipt_number }}"' in rider_panel
+    assert "View trip & receipt" in rider_panel
+    assert "Paid directly to the driver" in rider_panel
+    assert 'data-cash-receipt-number="{{ b.cash_receipt.receipt_number }}"' in driver_panel
+    assert "Cash paid directly to you" in driver_panel

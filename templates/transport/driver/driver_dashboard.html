@@ -1204,6 +1204,14 @@
             {{ b.dropoff_location_text or b.dropoff_address or 'Dropoff' }}
           </div>
           <div class="trip-meta">{{ b.booking_reference }} · {{ (b.service_type or 'trip')|replace('_',' ')|title }}</div>
+          {% if b.status == 'completed' and (b.payment_method or '')|lower == 'cash' and b.cash_receipt %}
+          <div class="trip-meta" data-cash-receipt-number="{{ b.cash_receipt.receipt_number }}">
+            <span><i class="fa-solid fa-receipt"></i> Cash receipt <strong>{{ b.cash_receipt.receipt_number }}</strong></span>
+            <span class="td-mono">{{ b.cash_receipt.currency }} {{ b.cash_receipt.amount }}</span>
+            {% if b.cash_receipt.confirmed_at %}<span>Confirmed {{ b.cash_receipt.confirmed_at }}</span>{% endif %}
+            <span>Cash paid directly to you</span>
+          </div>
+          {% endif %}
         </div>
         <span class="badge badge-{{ 'green' if b.status == 'completed' else 'red' if b.status in ['cancelled','disputed','no_show'] else 'blue' if b.status in ['assigned','confirmed','driver_en_route','pickup_arrived','in_progress'] else 'gray' }}">
           {{ (b.status or 'unknown')|replace('_',' ')|title }}

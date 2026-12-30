@@ -1631,27 +1631,64 @@ class DriverTripPaymentResource(Resource):
             # after Wallet accepts the cash receipt for the matching invoice.
             metadata = dict(booking.booking_metadata or {})
             raw_invoice_id = payment_record.wallet_invoice_id or metadata.get("wallet_invoice_id")
+            ride_request = getattr(booking, "ride_request", None)
+            ride_request_reference = str(
+                metadata.get("ride_request_public_id")
+                or getattr(ride_request, "public_id", "")
+                or ""
+            ).strip()
+            allowed_invoice_references = {str(booking_reference).strip()}
+            if ride_request_reference:
+                allowed_invoice_references.add(ride_request_reference)
+
             if raw_invoice_id:
                 invoice = MarketplaceInvoiceService.get_invoice(
                     raw_invoice_id, for_update=True
                 )
             else:
-                invoice = MarketplaceInvoiceService.find_invoice(
-                    "transport", booking_reference, for_update=True
-                )
+                invoice = None
+                invoice_references = []
+                if ride_request_reference:
+                    invoice_references.append(ride_request_reference)
+                invoice_references.append(str(booking_reference).strip())
+                for invoice_reference in dict.fromkeys(invoice_references):
+                    invoice = MarketplaceInvoiceService.find_invoice(
+                        "transport", invoice_reference, for_update=True
+                    )
+                    if invoice is not None:
+                        break
+
             if invoice is None:
+                invoice_reference = ride_request_reference or str(booking_reference).strip()
                 invoice = MarketplaceInvoiceService.create_invoice(
                     idempotency_key="transport-booking:%s" % booking.booking_reference,
                     service_code="transport",
-                    service_reference=booking.booking_reference,
+                    service_reference=invoice_reference,
                     payer_user_id=booking.user_id,
                     amount=amount,
                     currency=currency,
                     payment_method="cash",
                     settlement_timing="pay_on_completion",
-                    metadata={"booking_reference": booking.booking_reference},
+                    metadata={
+                        "booking_reference": booking.booking_reference,
+                        "ride_request_public_id": ride_request_reference or None,
+                    },
                     commit=False,
                 )
+
+            # The originating request invoice is the immutable Wallet contract.
+            # Accept only this booking's own reference or its linked request ID.
+            if (
+                str(getattr(invoice, "service_code", "") or "").strip().lower() != "transport"
+                or str(getattr(invoice, "service_reference", "") or "").strip() not in allowed_invoice_references
+                or int(getattr(invoice, "payer_user_id", 0) or 0) != int(booking.user_id)
+                or str(getattr(invoice, "payment_method", "") or "").strip().lower() != "cash"
+            ):
+                raise MarketplaceInvoiceError(
+                    "invoice_context_mismatch",
+                    "The Wallet invoice does not match this completed cash booking.",
+                )
+            settlement_reference = str(invoice.service_reference).strip()
 
             payment_record.wallet_invoice_id = invoice.id
             metadata["wallet_invoice_id"] = str(invoice.id)
@@ -1663,7 +1700,7 @@ class DriverTripPaymentResource(Resource):
                 invoice_id=invoice.id,
                 payer_user_id=booking.user_id,
                 service_code="transport",
-                service_reference=booking_reference,
+                service_reference=settlement_reference,
                 amount=amount,
                 currency=currency,
                 commit=False,
@@ -1672,7 +1709,7 @@ class DriverTripPaymentResource(Resource):
                 invoice_id=invoice.id,
                 payer_user_id=booking.user_id,
                 service_code="transport",
-                service_reference=booking_reference,
+                service_reference=settlement_reference,
                 amount=amount,
                 currency=currency,
                 driver_user_id=int(profile.user_id),
