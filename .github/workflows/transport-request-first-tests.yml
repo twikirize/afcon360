@@ -411,6 +411,20 @@ jobs:
         run: |
           set -euo pipefail
 
+          EXPECTED_HEAD="$(python - <<'PY'
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+
+          config = Config("migrations/alembic.ini")
+          config.set_main_option("script_location", "migrations")
+          heads = ScriptDirectory.from_config(config).get_heads()
+          if len(heads) != 1:
+              raise SystemExit(f"Expected exactly one Alembic head; found {heads}")
+          print(heads[0])
+          PY
+          )"
+          echo "Expected Alembic head after replay: $EXPECTED_HEAD"
+
           export PGPASSWORD=postgres
           psql -X -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres \
             -c "CREATE DATABASE afcon360_rehearsal_from_prod_test"
@@ -447,7 +461,7 @@ jobs:
 
             echo "Upgrading disposable $database to head"
             python -m flask --app 'app:create_app()' db upgrade head
-            verify_revision "$database" "20261230120000"
+            verify_revision "$database" "$EXPECTED_HEAD"
 
             echo "Checking SQLAlchemy column/index/constraint metadata on $database"
             python -m flask --app 'app:create_app()' db check
