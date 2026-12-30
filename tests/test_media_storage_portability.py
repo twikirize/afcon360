@@ -24,6 +24,11 @@ class MemoryBackend:
     def get_raw(self, storage_key):
         return BytesIO(self.objects[storage_key])
 
+    def get_url(self, storage_key, expires_in=None):
+        return f"memory://{self.label}/{storage_key}" + (
+            f"?expires={expires_in}" if expires_in else ""
+        )
+
     def delete(self, storage_key):
         self.objects.pop(storage_key, None)
         return True
@@ -94,6 +99,61 @@ def test_media_read_uses_recorded_location_after_active_backend_switch(
         assert get_storage_backend_for_media(local_media).get_raw(
             local_media.storage_key
         ).read() == b"original local bytes"
+
+
+def test_original_url_uses_recorded_location_not_stale_url_json(app, monkeypatch):
+    from app.media.service import MediaService
+    from app.media.storage import registry
+
+    old_location_backend = MemoryBackend("historical-location")
+    with app.app_context():
+        db.session.add(_location("historical-url-location", "local"))
+        db.session.commit()
+        monkeypatch.setattr(
+            registry,
+            "build_storage_backend",
+            lambda _location: old_location_backend,
+        )
+        media = SimpleNamespace(
+            public_id="stable-url-media-id",
+            storage_backend="local",
+            storage_location_key="historical-url-location",
+            storage_key="users/user-public-id/raw/photo.jpg",
+            is_public=True,
+            urls={"original": "https://obsolete-endpoint.example/old-bucket/photo.jpg"},
+        )
+        app.config["STORAGE_TYPE"] = "oci"
+
+        assert MediaService.get_original_url(media) == (
+            "memory://historical-location/users/user-public-id/raw/photo.jpg"
+        )
+
+
+def test_private_original_url_is_freshly_signed_from_recorded_location(
+    app, monkeypatch
+):
+    from app.media.service import MediaService
+    from app.media.storage import registry
+
+    historical_backend = MemoryBackend("private-historical-location")
+    with app.app_context():
+        db.session.add(_location("private-url-location", "oci"))
+        db.session.commit()
+        monkeypatch.setattr(
+            registry,
+            "build_storage_backend",
+            lambda _location: historical_backend,
+        )
+        media = SimpleNamespace(
+            public_id="private-stable-url-id",
+            storage_backend="oci",
+            storage_location_key="private-url-location",
+            storage_key="kyc/user-public-id/private/raw/document.pdf",
+            is_public=False,
+            urls={"original": "https://expired-signature.example/document.pdf"},
+        )
+
+        assert MediaService.get_original_url(media).endswith("?expires=300")
 
 
 def test_unknown_storage_location_fails_closed_instead_of_using_active_backend(app):

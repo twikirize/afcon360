@@ -81,6 +81,18 @@ class MediaService:
         if not media:
             return None
 
+        # The persisted object location is authoritative. Do not prefer an old
+        # URL copied into the JSON column: it may be an expired signature or a
+        # provider endpoint that is no longer the active public URL.
+        storage_key = getattr(media, 'storage_key', None)
+        if storage_key:
+            from app.media.storage import get_storage_backend_for_media
+
+            backend = get_storage_backend_for_media(media)
+            expires_in = None if getattr(media, "is_public", True) else 300
+            return backend.get_url(storage_key, expires_in=expires_in)
+
+        # URL-only media (for example, YouTube) has no object-store identity.
         urls = getattr(media, 'urls', None)
         if isinstance(urls, str) and urls:
             return urls
@@ -93,16 +105,6 @@ class MediaService:
         thumbnail_url = getattr(media, 'thumbnail_url', None)
         if isinstance(thumbnail_url, str) and thumbnail_url.strip():
             return thumbnail_url
-
-        # Older rows may have retained the raw object but never received the
-        # processed URL JSON. It is still a valid source for the frontend.
-        storage_key = getattr(media, 'storage_key', None)
-        if storage_key:
-            try:
-                from app.media.storage import get_storage_backend_for_media
-                return get_storage_backend_for_media(media).get_url(storage_key)
-            except Exception:
-                pass
         return None
 
     @classmethod
