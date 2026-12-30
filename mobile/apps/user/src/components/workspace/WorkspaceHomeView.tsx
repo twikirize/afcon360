@@ -487,8 +487,14 @@ export function WorkspaceHomeView() {
     }
   }, [headerQuery, router]);
 
+  const dashboardOwnerIsCurrent = dashboardOwnerId === (user?.public_id ?? null);
+  const visibleActivityItems = dashboardOwnerIsCurrent ? activityItems : [];
+  const visibleStayItems = dashboardOwnerIsCurrent ? stayItems : [];
+  const visibleEventItems = dashboardOwnerIsCurrent ? eventItems : [];
+  const visibleWalletTransactions = dashboardOwnerIsCurrent ? walletTransactions : [];
+
   const unifiedPlans = useMemo<UnifiedPlan[]>(() => {
-    const ridePlans: UnifiedPlan[] = activityItems.map((item) => {
+    const ridePlans: UnifiedPlan[] = visibleActivityItems.map((item) => {
       const route = [item.pickup_location, item.dropoff_location]
         .filter((value): value is string => Boolean(value))
         .join(" → ");
@@ -536,7 +542,7 @@ export function WorkspaceHomeView() {
       };
     });
 
-    const stayPlans: UnifiedPlan[] = stayItems.map((item) => {
+    const stayPlans: UnifiedPlan[] = visibleStayItems.map((item) => {
       const occurredAt = item.check_in || item.created_at;
       const ts = occurredAt ? Date.parse(occurredAt) : NaN;
       const checkOutTs = item.check_out ? Date.parse(item.check_out) : NaN;
@@ -579,7 +585,7 @@ export function WorkspaceHomeView() {
       };
     });
 
-    const eventPlans: UnifiedPlan[] = eventItems.map((item) => {
+    const eventPlans: UnifiedPlan[] = visibleEventItems.map((item) => {
       const occurredAt = item.event.start_date || item.created_at;
       const ts = occurredAt ? Date.parse(occurredAt) : NaN;
       const rawStatus = String(item.status ?? "registered").toLowerCase();
@@ -618,7 +624,7 @@ export function WorkspaceHomeView() {
       };
     });
 
-    const walletPlans: UnifiedPlan[] = walletTransactions.map((tx) => {
+    const walletPlans: UnifiedPlan[] = visibleWalletTransactions.map((tx) => {
       const occurredAt = tx.created_at;
       const ts = occurredAt ? Date.parse(occurredAt) : NaN;
       const rawStatus = String(tx.status ?? "completed").toLowerCase();
@@ -653,12 +659,65 @@ export function WorkspaceHomeView() {
       if (a.lifecycle === "upcoming") return a.sortTs - b.sortTs;
       return b.sortTs - a.sortTs;
     });
-  }, [activityItems, stayItems, eventItems, walletTransactions, openRide, router]);
+  }, [visibleActivityItems, visibleStayItems, visibleEventItems, visibleWalletTransactions, openRide, router]);
 
-  const nextUpPlan = useMemo(
-    () => unifiedPlans.find((plan) => plan.upcoming && plan.domain !== "wallet") ?? null,
-    [unifiedPlans]
-  );
+  const nextUpPlan = useMemo<UnifiedPlan | null>(() => {
+    const item = dashboardOwnerIsCurrent && nextUpOwnerId === user?.public_id
+      ? dashboardNextUp
+      : null;
+    if (!item) return null;
+    const domain: UnifiedPlan["domain"] =
+      item.domain === "transport" ? "rides" :
+      item.domain === "accommodation" ? "stays" :
+      item.domain === "events" ? "events" : "wallet";
+    const lifecycle: ActivityLifecycle = item.phase === "ongoing" ? "ongoing" : "upcoming";
+    const dateIso = item.schedule_at ?? item.created_at ?? null;
+    const onOpen = () => {
+      if (item.domain === "transport") {
+        router.push({
+          pathname: "/(service)/ride-status/[reference]",
+          params: {
+            reference: item.reference,
+            kind: item.detail_endpoint.includes("/bookings/") ? "booking" : "request",
+          },
+        } as never);
+      } else if (item.domain === "accommodation") {
+        router.push("/(workspace)/stays" as never);
+      } else if (item.domain === "events") {
+        router.push("/(workspace)/events" as never);
+      } else {
+        router.push("/(tabs)/wallet" as never);
+      }
+    };
+    return {
+      id: domain + ":" + item.reference,
+      domain,
+      title: item.title,
+      detail: item.subtitle || item.title,
+      meta: dateIso ? formatTripDateTime(dateIso) : "Schedule pending",
+      statusLabel: formatStatus(item.status),
+      lifecycle,
+      sortTs: dateIso ? Date.parse(dateIso) || 0 : 0,
+      upcoming: true,
+      heroHeading: lifecycle === "ongoing" ? "Your current commitment" : "Your next commitment",
+      eyebrow: lifecycle === "ongoing" ? "ONGOING" : "NEXT UP",
+      ctaLabel: domain === "rides" ? "View ride" : "View details",
+      iconName: domain === "rides" ? "car-outline" : domain === "stays" ? "bed-outline" :
+        domain === "events" ? "ticket-outline" : "wallet-outline",
+      pickupLabel: item.pickup_location ?? null,
+      dropoffLabel: item.dropoff_location ?? null,
+      dateIso,
+      onOpen,
+    };
+  }, [dashboardNextUp, dashboardOwnerIsCurrent, nextUpOwnerId, router, user?.public_id]);
+
+  const retryNextUp = useCallback(() => {
+    if (user?.public_id) void refreshNextUp(user.public_id);
+  }, [refreshNextUp, user?.public_id]);
+
+  const retryDomain = useCallback((domain: HomeDomain) => {
+    if (user?.public_id) void refreshDomain(domain, user.public_id);
+  }, [refreshDomain, user?.public_id]);
 
   const initialLoading = activityLoading && !hasLoadedActivity;
 
