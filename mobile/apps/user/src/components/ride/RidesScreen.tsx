@@ -142,6 +142,7 @@ export function RidesScreen() {
   const [items, setItems] = useState<RiderTrip[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [failedRequest, setFailedRequest] = useState<"first-page" | "next-page" | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [activeSearch, setActiveSearch] = useState("");
   const [hasMore, setHasMore] = useState(false);
@@ -169,6 +170,7 @@ export function RidesScreen() {
       setRefreshing(false);
       setLoadingMore(false);
       setError(null);
+      setFailedRequest(null);
       return;
     }
 
@@ -184,6 +186,7 @@ export function RidesScreen() {
       setSearchInput("");
       setActiveSearch("");
       setError(null);
+      setFailedRequest(null);
     }
 
     const requestId = ++firstPageRequestIdRef.current;
@@ -213,9 +216,11 @@ export function RidesScreen() {
       setNextCursor(cursor);
       setHasMore(Boolean(response.data.pagination?.has_more && cursor));
       setError(null);
+      setFailedRequest(null);
       hasLoadedOnceRef.current = true;
     } catch (cause) {
       if (requestId === firstPageRequestIdRef.current) {
+        setFailedRequest("first-page");
         setError(cause instanceof Error ? cause.message : "Your trips could not be loaded.");
       }
     } finally {
@@ -266,11 +271,13 @@ export function RidesScreen() {
       setNextCursor(cursor);
       setHasMore(Boolean(response.data.pagination?.has_more && cursor));
       setError(null);
+      setFailedRequest(null);
     } catch (cause) {
       if (
         firstPageRequestId === firstPageRequestIdRef.current &&
         loadMoreRequestId === loadMoreRequestIdRef.current
       ) {
+        setFailedRequest("next-page");
         setError(cause instanceof Error ? cause.message : "More trips could not be loaded.");
       }
     } finally {
@@ -403,7 +410,7 @@ export function RidesScreen() {
           <Text accessibilityRole="alert" style={styles.errorText}>
             {items.length > 0 ? "Could not refresh your trips. Your last loaded results are still shown." : error}
           </Text>
-          <ActionButton label="Try again" onPress={() => void load()} />
+          <ActionButton label="Try again" onPress={() => failedRequest === "next-page" ? void loadMore() : void load()} />
         </Panel>
       ) : null}
 
