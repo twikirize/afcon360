@@ -4173,10 +4173,13 @@ def admin_driver_detail(driver_code):
     can_operate_transport = has_global_role(
         current_user, "owner", "super_admin", "admin", "transport_admin"
     )
+    # Wallet Admin may inspect Transport's driver payout policy, but policy
+    # ownership remains with the platform's top-level authorities.
+    can_view_payout_policy = has_global_role(current_user, "wallet_admin")
     can_manage_payout_policy = has_global_role(
-        current_user, "wallet_admin", "admin", "super_admin", "owner"
+        current_user, "super_admin", "owner"
     )
-    if not (can_operate_transport or can_manage_payout_policy):
+    if not (can_operate_transport or can_view_payout_policy):
         abort(403)
 
     driver = DriverProfile.query.filter_by(
@@ -4218,10 +4221,10 @@ def admin_driver_detail(driver_code):
 @module_enabled_required("transport")
 @login_required
 def admin_update_driver_payout_policy(driver_code):
-    """Wallet Admin-controlled payout timing policy for future trips by one driver."""
+    """Owner/Super Admin-controlled Transport payout timing policy for future trips."""
     from flask import abort
     from app.auth.helpers import has_global_role
-    if not has_global_role(current_user, "wallet_admin", "admin", "super_admin", "owner"):
+    if not has_global_role(current_user, "super_admin", "owner"):
         abort(403)
 
     driver = (
@@ -4286,7 +4289,7 @@ def admin_update_driver_payout_policy(driver_code):
     audit = AuditLogModel(
         actor_id=int(current_user.id),
         action="transport_driver_payout_policy_updated",
-        description="Finance/admin changed the payout schedule for future Transport trips.",
+        description="Owner/Super Admin changed the payout schedule for future Transport trips.",
         before_state=before,
         after_state={
             **after,
