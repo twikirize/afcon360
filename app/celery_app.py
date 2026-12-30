@@ -120,6 +120,10 @@ def make_celery(app=None):
             "task": "wallet.reconcile_unsettled_transport_invoices",
             "schedule": 60.0,
         },
+        "wallet-recover-transport-cash-owner-shares": {
+            "task": "wallet.recover_transport_cash_owner_shares",
+            "schedule": 60.0,
+        },
         "cleanup-expired-holds": {
             "task": "accommodation.cleanup_expired_holds",
             "schedule": 300.0,  # every 5 minutes
