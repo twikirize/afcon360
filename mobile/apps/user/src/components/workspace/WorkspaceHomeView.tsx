@@ -1099,6 +1099,17 @@ export function WorkspaceHomeView() {
         </View>
       </LinearGradient>
 
+      {nextUpError && nextUpPlan ? (
+        <View style={styles.nextUpErrorRow}>
+          <Text style={[styles.nextUpErrorText, fontsLoaded ? styles.dmSans : undefined]}>
+            Next Up could not be refreshed. Your saved commitment is shown.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={retryNextUp}>
+            <Text style={[styles.domainRetryText, fontsLoaded ? styles.dmSans : undefined]}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {isOffline || offlineStorageError ? (
         <View style={styles.offlineBanner}>
           <View style={styles.offlineHeading}>
@@ -1738,6 +1749,15 @@ const styles = StyleSheet.create({
   nextUpCta: {
     marginTop: 14,
   },
+  nextUpErrorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 7,
+  },
+  nextUpErrorText: { color: "#7A6B4D", fontSize: 10.5, flex: 1 },
   emptyNextUpButton: {
     marginTop: 14,
   },
