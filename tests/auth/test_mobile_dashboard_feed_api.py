@@ -262,8 +262,10 @@ def test_native_dashboard_active_search_cycle_requires_live_cycle_status():
 def test_next_up_scheduled_transport_uses_future_authoritative_pickup_time():
     from app.auth.mobile_dashboard_api import _eligible_for_next_up
 
-    future_pickup = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
-    row = {
+    now = datetime.now(timezone.utc)
+    future_pickup = (now + timedelta(hours=1)).isoformat()
+    stale_pickup = (now - timedelta(hours=1)).isoformat()
+    future = {
         "item": {
             "domain": "transport",
             "phase": "upcoming",
@@ -272,8 +274,28 @@ def test_next_up_scheduled_transport_uses_future_authoritative_pickup_time():
             "schedule_at": future_pickup,
         }
     }
+    stale = {
+        "item": {
+            "domain": "transport",
+            "phase": "upcoming",
+            "status": "confirmed",
+            "pickup_mode": "scheduled",
+            "schedule_at": stale_pickup,
+        }
+    }
+    unreleased = {
+        "item": {
+            "domain": "transport",
+            "phase": "upcoming",
+            "status": "confirmed",
+            "pickup_mode": "scheduled",
+            "schedule_at": None,
+        }
+    }
 
-    assert _eligible_for_next_up(row) is True
+    assert _eligible_for_next_up(future) is True
+    assert _eligible_for_next_up(unreleased) is True
+    assert _eligible_for_next_up(stale) is False
 
 
 def test_next_up_instant_transport_uses_two_minute_freshness_window():
