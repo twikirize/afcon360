@@ -39,15 +39,15 @@ the work item is BLOCKED, not PASS. Partial is BLOCKED.
 
 ---
 
-### ⚠️ PREREQUISITE: Terminal & Shell Setup (MUST READ FIRST)
-**The host shell is Windows PowerShell 5.1. It corrupts bash syntax — all three failure modes proven.**
+### REQUIRED: Terminal & Shell Setup
 
-Before running ANY command, you MUST:
-- **Use Git Bash (`C:\Program Files\Git\bin\bash.exe`) or WSL (`wsl.exe`)** — not PowerShell
-- **Configure SSH aliases** in `~/.ssh/config` (see §54.2): `afcon-prod`, `other-server`
-- **For any command with `$`, quotes, pipes, heredocs, or multiple lines**: write a `.sh` script locally → `scp` to remote → `bash /tmp/script.sh`
+Use **Git Bash or WSL** for Bash scripts, POSIX shell syntax, and Linux-only utilities. Use PowerShell for native Windows commands; do not send Bash syntax through PowerShell's parser.
 
-**If you are in PowerShell, stop and switch terminals.** See **§54.6 Terminal Setup & Usage** for full rules, failure mode proofs, and safe/unsafe pattern table.
+Before remote access, ensure the machine-local `~/.ssh/config` has the approved aliases `afcon-prod` and `other-server`. Their host targets and account details belong in the operator's private configuration, not this public repository. Set the key path to `~/.ssh/afcon-prod.key` for both aliases as described in §54.2.
+
+For multi-line commands, variables, pipes, heredocs, or nested quotes, create a `.sh` file under `~/scripts/` in Git Bash/WSL, transfer it with `scp`, and execute it with remote Bash. Use `/tmp/` only as a remote staging location; never use it as a local Windows path.
+
+See §54.6 for the complete shell workflow and verification guidance.
 
 ---
 
@@ -228,28 +228,11 @@ MCP/tool availability does not change engineering governance.
 
 ### 7.2 Playwright MCP
 
-Record explicitly that **Playwright MCP is installed and available** in the AFCON360 development environment.
+Playwright MCP availability is **host-specific**, not guaranteed by this repository. Before relying on it, inspect the active agent's connected tools and verify that the browser tool is available in that session.
 
-Agents capable of using it should use it for appropriate tasks such as:
+The current `main` tree does not track a repository-local `.playwright-mcp/` configuration. Do not claim Playwright MCP is installed or configured merely because this document mentions it.
 
-```text
-real browser navigation
-real UI interaction
-visual verification
-form submission
-JavaScript behavior investigation
-network/request inspection
-JSON/API response inspection
-browser console inspection
-gelocation testing
-session/authentication behavior
-responsive/UI verification
-end-to-end evidence collection
-```
-
-Do not substitute static HTML inspection when a real browser check is materially required.
-
-Do not assume Playwright MCP is unavailable without checking.
+When an approved Playwright MCP connection is actually available, use it for tasks where live navigation, UI interaction, visual inspection, network inspection, or browser evidence materially improves the work. Do not install or configure it without the required approval.
 
 ### 7.3 Other MCPs
 
@@ -281,30 +264,14 @@ Large MCP tool inventories add context and can make agents less effective, so ag
 
 ### 7.4 Playwright MCP vs Playwright Test
 
-These are different and both are valid.
+These are different capabilities:
 
-#### Playwright MCP
+- **Playwright MCP** is an interactive browser tool supplied by the current agent host. Verify availability in the active session before relying on it.
+- **Playwright Test** is a repository test runner. It requires an actual package dependency, configuration file, test files, and (where applicable) CI wiring.
 
-Use for:
+As checked on 30 December 2026, the repository tree has no root `playwright.config.js`, no tracked `.playwright-mcp/` setup, and no `tests/browser/` directory. Do not tell agents that a repository-local Playwright Test suite is already configured. Re-check the tree before making that statement in a future task.
 
-* interactive browser investigation;
-* live debugging;
-* visual inspection;
-* exploratory journeys;
-* controlled browser evidence.
-
-#### Playwright Test
-
-Use for:
-
-* repeatable automated regression;
-* committed `.spec.*` tests;
-* CI/test-suite execution;
-* permanent regression protection.
-
-Do NOT treat Playwright Test as a replacement for Playwright MCP.
-
-Do NOT treat Playwright MCP interactive success as automatically equivalent to a committed automated regression test when the node specifically requires repeatable automation.
+Interactive browser evidence does not replace committed regression tests when the acceptance criteria require repeatable automation. Conversely, do not invent or install a Playwright suite simply to satisfy a documentation reference.
 
 ### 7.5 Agent-Specific Tool Access
 
@@ -326,19 +293,9 @@ Do not assume that because the main agent has a tool, every subagent automatical
 
 #### Junie
 
-Junie consumes project guidance through:
+There is currently no tracked `.junie/` directory or `.junie/AGENTS.md` in the repository. Do not cite either path as an existing prerequisite or assume a Junie-specific project instruction file is being loaded.
 
-```text
-.junie/AGENTS.md
-or
-AGENTS.md + .junie/playbook.md + .junie/rules/*.md
-```
-
-and supports MCP servers through its MCP configuration.
-
-Ensure the AFCON360 project guidance tells Junie to use relevant MCP capabilities when available, especially browser verification.
-
-If `.junie/AGENTS.md` exists, account for its precedence rather than assuming the root `AGENTS.md` is automatically combined.
+When Junie is used, verify the instruction files and MCP configuration that actually exist in the current environment. The root `AGENTS.md` remains the repository's shared guidance unless a real, reviewed Junie-specific file is added later.
 
 ### 7.6 Other Coding Agents
 
@@ -404,43 +361,23 @@ Agents must still:
 
 ## 8. Browser Automation and Local Ports
 
-When browser verification is required, agents MUST use **both** available browser automation options:
+Use browser automation only when the relevant capability and target are actually present in the current environment. The repository currently has no tracked `playwright.config.js`, `tests/browser/`, or local Playwright MCP configuration. Do not assume a repository-managed browser test server exists.
 
-1. **Playwright MCP** — configured and available in the development environment (`.playwright-mcp/`). Use for interactive investigation, live debugging, visual inspection, exploratory journeys, and controlled browser evidence collection.
-2. **Playwright Test** — configured via `playwright.config.js` (test runner at `tests/browser/`). Use for repeatable automated regression, committed `.spec.*` tests, CI/test-suite execution, and permanent regression protection.
+### Local Flask Port
 
-**Never claim one was used when it was not.** Do not substitute static HTML inspection when a real browser check is materially required.
-
-### Preferred Local Ports
-
-Reuse the existing development setup rather than inventing new ports or launching duplicate servers:
-
-- **HTTPS development server: port 5443** — uses the development CA in `certs/` for TLS. Do not disable TLS verification.
-- **Local HTTP test server: port 500** — where supported by the task and repository configuration.
-- **Playwright D3 test server: port 5611** — defined in `playwright.config.js` (`D3_TEST_PORT`), serves the real app via `tests/browser/start_test_server.py` with `TestingConfig` against the isolated `*_test` database.
+The repository's `app.py` launcher reads `FLASK_PORT` and defaults it to **5000** when unset. This is the local Flask application port; it is not evidence of a separate Playwright test-server configuration. Check the active launcher and environment before relying on a different port.
 
 ### Verify the Target Before Acting
 
-- Establish the host, protocol, application configuration, and database target **before** performing state-changing browser actions.
+- Establish the host, protocol, application configuration, and database target before performing state-changing browser actions.
 - Never assume two ports use the same database.
-- Use an **isolated test database** for test bookings and other mutations; never use production or shared real-user data for test evidence.
+- Use an isolated test database for test bookings and other mutations; never use production or shared real-user data for test evidence.
 
-### Preserve Security
+### Preserve Security and Collect Evidence
 
-- Use the existing development CA for HTTPS (in `certs/`).
 - Do not disable TLS verification, expose credentials, or bypass authentication/authorization to make a browser test pass.
-
-### Collect Verifiable Evidence
-
-When relevant, preserve:
-- Screenshots or traces
-- Browser console/network errors
-- Server logs
-- Test commands, exit codes, and corresponding backend/database outcomes
-
-### Respect Task Scope
-
-Browser tools **supplement**—not replace—source tracing and automated tests. Do not run state-changing journeys, change code, restart services, or alter configuration unless the active task explicitly authorizes them.
+- When browser verification is required and available, preserve relevant screenshots/traces, console/network errors, server logs, test commands, exit codes, and corresponding backend/database outcomes.
+- Browser tools supplement—not replace—source tracing and automated tests. Do not run state-changing journeys, restart services, or alter configuration unless the active task explicitly authorizes them.
 
 ---
 
@@ -480,46 +417,16 @@ pgpass path used, entry count (never contents), ACL, probe commands with exit co
 
 ---
 
-## 10. Production Cutover, Backups & Rollback (Permanent Rule)
+## 10. Production Operations and Data Safety (Permanent Rule)
 
-**Applies to every agent, every database-reliability task. This section is a record and a rule set. It authorizes no cutover, rollback, migration, restore, or database mutation.**
+Production operations are governed by an **access-controlled private operations record**, not by this public repository. Do not place production host addresses, host-specific usernames, database names, live resource identifiers, backup locations, recovery commands, MFA break-glass procedures, or rollback runbooks in public agent instructions.
 
-### 10.1 Recorded production state (25 October 2026; M3 update 26 October 2026)
+Agents must not connect to or change production merely because a task references it. Production access is read-only by default. Any production migration, cutover, restore, rollback, MFA recovery, server configuration change, service restart, or reload requires explicit owner authorization and the applicable approved change/incident record.
 
-| Role | Database | Alembic revision | Verified facts |
-|---|---|---|---|
-| Current production | `afcon360_prod` | `1793013676` | 109 users, 61 transport bookings, `ck_pickup_time_sane` present; `ck_pickup_time_mode_aware` corrected and validated (M3, 26 Oct 2026) |
-| Preserved previous production — rollback resource | `afcon360_prod_old` | `df55cbe3f516` | Pre-rename checks recorded 109 users and 61 bookings |
+Use the current private operations record to identify the environment and its recovery prerequisites. Never infer a production target from stale documentation, environment-file names, aliases, or a previous task. Backups, database dumps, credentials, and private runbooks must remain outside this public repository and under access control.
 
-- Revision history: `1792869659` → `1793011323` (M2) → `1793013676` (M3, corrected `ck_pickup_time_mode_aware`). M1/M2 remain applied; do not roll back production to `1792869659`.
-- `afcon360_prod_old` is the rollback resource. It must not be dropped, overwritten, upgraded, or repurposed as part of any documentation, cleanup, or reliability task.
-- `afcon360_h3_candidate_cutover_test` (the old Gate 4 candidate) contains **test data** and must never be promoted to production.
-- The clean candidate was upgraded and populated **before** being renamed to `afcon360_prod`. Do not imply the old Gate 4 candidate was used for the final promotion.
-
-### 10.2 Recovery points (outside the repository)
-
-| Archive | Path | Size | Verification status |
-|---|---|---|---|
-| Pre-cutover | `C:\Users\OBED\AppData\Local\AFCON360\rebuild-evidence\afcon360_prod_pre_cutover_20261025_160251.dump` | 1,670,399 bytes | Previously reported restore-verified; treat as the pre-cutover recovery archive |
-| Post-cutover | `C:\Users\OBED\AppData\Local\AFCON360\rebuild-evidence\post_cutover_20261025_201202\afcon360_prod_post_cutover_20261025_201202.dump` | 1,664,542 bytes | `pg_restore -l` successfully read its metadata/TOC — archive readable; a complete restore test has NOT been demonstrated |
-| Pre-M3 rehearsal | `C:\Users\OBED\AppData\Local\AFCON360\rebuild-evidence\pre_m3_prod_20261026_143847.dump` | 1,665,589 bytes | Full custom-format dump; restored into isolated `afcon360_p1_candidate`; candidate verified at `1793011323` (109 users, 61 bookings); M3 applied and verified; P1 suite 40/40 on a `_test` clone |
-| Pre-M3 final | `C:\Users\OBED\AppData\Local\AFCON360\rebuild-evidence\pre_m3_prod_final_20261026_144843.dump` | 1,665,589 bytes | Full custom-format dump; `pg_restore -l` verified; SHA256 `28D7DF538AD5C360131CE1090729E0EB9B3E6A300721C6E6183CB1C9062FBEA9`; ACL owner-only; final pre-M3 recovery point |
-
-- Archive readability (`pg_restore -l`) is not restore verification. Never describe the post-cutover archive as restore-verified.
-- The 14:38 pre-M3 dump was fully restored into `afcon360_p1_candidate`; the 14:48 final pre-M3 dump has `pg_restore -l` verification only. Neither archive is a substitute for an authorized rollback procedure.
-- These are Windows paths recorded for one machine. They are not portable and are not guaranteed to exist on another computer.
-- Full recovery detail and the rollback runbook: root `README.md` → "Production Database Cutover and Recovery — 25 October 2026".
-
-### 10.3 Operational rules
-
-- Every production database cutover must have a documented pre-cutover recovery point, a post-cutover recovery point, their exact locations, and their verification status.
-- Verify the actual database identity and migration revision with read-only checks before issuing any migration or restore command.
-- Never assume that a database name, a `.env.local` setting, or a successful command proves the application is connected to the intended database.
-- Production rollback is an explicitly authorized operational procedure with precondition checks — never an automatic response. Do not roll back solely because of an unverified warning or a superficial mismatch; investigate first and retain evidence.
-- Backups, dump files, and credentials remain outside source control. Never commit `.env.local`, `.env.local.pre_cutover`, dump archives, or credential-bearing files. `.env.local.pre_cutover` is a configuration snapshot only; its database name must be re-checked before any rollback use.
-- `afcon360_p1_candidate` is an isolated rehearsal copy of production (restored at `1793011323`, M3 applied and verified). It must not be used by application services, scheduled jobs, notifications, or external integrations, and must not be promoted to production.
-- Any future agent performing database-reliability work must read the documented recovery information in `README.md` before proposing operations that could affect production data.
-
+A task that lacks an authorized target, a current private runbook, or explicit approval is **BLOCKED**; do not improvise an operational procedure.
+  
 ---
 
 ## 48. Model Defaults & Migration Safety (Permanent Engineering Rule)
@@ -807,92 +714,86 @@ The check only becomes a hard merge gate when repository branch protection requi
 
 ---
 
-## 54. Shell & Server Operations (Permanent Rule — 30 December 2026)
+## 54. Shell Execution Rules and SSH Alias Names
 
-**Applies to every agent, every session. PowerShell is the host shell on this machine.**
+**Applies to every agent and every session.** The active shell is determined by the agent host; do not assume every session starts in PowerShell.
 
-### 54.1 Shell Behavior
-- Use **bash syntax only**. Do not write PowerShell commands.
-- If the shell is PowerShell, say so and stop instead of running commands.
-- Special characters (`$`, `"`, `'`, `(`, `)`, `|`, `;`, `<`, `>`, `&`, `%`, `@`, `^`, `~`, `[`, `]`, `{`, `}`) are interpreted by PowerShell before SSH passes them to the remote bash, corrupting sed, python, and bash commands.
+### 54.1 Choose the Correct Shell
 
-### 54.2 Server Aliases (use these, never raw key paths)
-| Alias | Host | Description |
-|-------|------|-------------|
-| `afcon-prod` | 150.230.155.121 | AFCON360 production, Ubuntu 24.04 |
-| `other-server` | 141.147.12.228 | Secondary server |
+- Use **Git Bash or WSL** for Bash scripts, POSIX shell syntax, and Linux-only utilities.
+- Use **PowerShell** for native Windows commands.
+- Do not pass Bash-specific variables, pipes, heredocs, redirections, or nested quotes through PowerShell as though it were Bash.
+- Before issuing shell-specific commands, identify the active shell. If the command syntax does not match it, switch to the appropriate shell or use a script file.
 
-Configure in `~/.ssh/config`:
-```
+### 54.2 SSH Alias Names
+
+Use only the approved aliases in routine instructions:
+
+| Alias | Purpose |
+|---|---|
+| `afcon-prod` | Authorized production-server alias |
+| `other-server` | Authorized secondary-server alias |
+
+The real host targets and account details are stored in the operator's private, machine-local `~/.ssh/config`; they must not be copied into this public repository.
+
+In the existing local SSH configuration, set the following key path for both aliases while retaining the privately provisioned `HostName` and `User` values:
+
+```sshconfig
 Host afcon-prod
-    HostName 150.230.155.121
-    User ubuntu
-    IdentityFile C:\Users\OBED\Downloads\ssh-key-2026-08-28.key
+    IdentityFile ~/.ssh/afcon-prod.key
     BatchMode yes
     ConnectTimeout 20
 
 Host other-server
-    HostName 141.147.12.228
-    User ubuntu
-    IdentityFile C:\Users\OBED\Downloads\ssh-key-2026-08-28.key
+    IdentityFile ~/.ssh/afcon-prod.key
     BatchMode yes
     ConnectTimeout 20
 ```
 
-### 54.3 Command Execution Rules
-- **Multi-line or variable-heavy work**: write a script file locally, copy with `scp`, run with `bash` on remote. Never inline heredocs, nested quotes, or `$variables` inside `ssh "..."`.
-- **Read-only checks first**. Never edit a live config without a backup.
-- Use `ssh afcon-prod 'command'` for simple read-only commands.
-- For edits: `scp /tmp/fix.sed afcon-prod:/tmp/ && ssh afcon-prod 'sudo sed -i -f /tmp/fix.sed /etc/nginx/sites-enabled/default'`
+This is an update to the relevant entries in the local configuration, not a complete standalone config: do not remove the private `HostName` or `User` values already provisioned there. Keep the private key outside the repository and restrict its filesystem permissions.
 
-### 54.4 Nginx Change Protocol
-1. **Back up** before any change:
-   ```bash
-   sudo cp /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/default.backup-$(date +%Y%m%d-%H%M%S)
-   ```
-2. **Test** config: `sudo nginx -t` — show output.
-3. **Reload only if test passes**: `sudo systemctl reload nginx`
+### 54.3 Remote Command Execution
+
+- Prefer read-only inspection first.
+- For multi-line, variable-heavy, or quote-sensitive work, create a `.sh` file locally under `~/scripts/` from Git Bash/WSL.
+- Create the folder when needed with `mkdir -p ~/scripts`.
+- Transfer the script to a temporary remote location with `scp`, then execute it with remote Bash through the approved alias.
+- The local `~/scripts/` path and remote staging path are different. Use remote `/tmp/` only after connecting to the remote host; never use `/tmp/` as a local Windows path.
+- Do not embed production configuration edits, restart commands, or recovery procedures in this shared shell guidance. Those belong in the private operations record and require explicit authorization.
+
+### 54.4 Production Change Boundary
+
+A working SSH alias is not authorization to change a server. Do not edit live configuration, restart/reload services, alter databases, or perform backup/restore actions without explicit owner approval in the active task. Follow the current private operations runbook and retain command output as evidence.
 
 ### 54.5 Reporting
-- Don't say a server change is done without pasted command output as evidence.
 
-### 54.6 Terminal Setup & Usage (Critical — Prevents All Three Failure Modes)
+Do not report a remote operation as complete without the command result, exit code, target alias, and the evidence required by the task. Redact secrets and private host details from reports intended for public repository history.
 
-**The host shell is Windows PowerShell 5.1. It corrupts bash syntax.**
-
-#### Failure Modes to Avoid
-| # | Mode | Symptom | Prevention |
-|---|------|---------|------------|
-| 1 | PowerShell expands `$var`, splits `;`, treats `\|` as pipe | `sed 's/foo/$var/'` → `$var` expanded locally; `cmd1 \| cmd2` → split before SSH | Never pass `$`, `\|`, `;`, `&`, `>`, `<` inside `ssh "..."` |
-| 2 | PowerShell mangles nested quotes | `echo "a \"b\" c"` → ParserError | Never nest quotes inside `ssh "..."` |
-| 3 | Commands don't exist in PowerShell | `uname`, `python3`, `which`, `/home/...` fail | Don't run Linux commands locally; run them on remote via script |
+### 54.6 Terminal Setup and Usage
 
 #### Required Workflow
-1. **Use Git Bash or WSL (Ubuntu)** for all agent work — bash syntax works natively.
-   - If stuck in PowerShell: **stop and switch terminals**.
-2. **Configure SSH aliases** in `~/.ssh/config` (see §54.2). Use `ssh afcon-prod` not raw key paths.
-3. **For any command with `$`, quotes, heredocs, pipes, or multiple lines:**
-   - Write a script file locally (`.sh` extension)
-   - `scp script.sh afcon-prod:/tmp/`
-   - `ssh afcon-prod 'bash /tmp/script.sh'`
-4. **Read-only first:** `ssh afcon-prod 'cat /etc/nginx/...'` or `ssh afcon-prod 'nginx -t'`
-5. **Backup before edit:** `ssh afcon-prod 'sudo cp /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/default.backup-$(date +%Y%m%d-%H%M%S)'`
-6. **Test then reload:** `ssh afcon-prod 'sudo nginx -t && sudo systemctl reload nginx'`
 
-#### Quick Reference: Safe vs Unsafe Patterns
-| Pattern | Safe? | Example |
-|---------|-------|---------|
-| `ssh afcon-prod 'cat /etc/file'` | ✅ | Simple read-only, no special chars |
-| `ssh afcon-prod 'nginx -t'` | ✅ | Single command, no variables |
-| `ssh afcon-prod "sed 's/foo/$bar/' file"` | ❌ | `$bar` expanded locally, quotes mangled |
-| `ssh afcon-prod 'sed "s/foo/$bar/" file'` | ❌ | Double quotes still parsed by PowerShell |
-| `scp fix.sed afcon-prod:/tmp/ && ssh afcon-prod 'sed -i -f /tmp/fix.sed file'` | ✅ | Script file, no inline special chars |
-| `scp script.sh afcon-prod:/tmp/ && ssh afcon-prod 'bash /tmp/script.sh'` | ✅ | Full bash script, heredocs work |
+1. Identify the active shell. Use Git Bash/WSL for the Bash workflow below.
+2. Verify that the local aliases `afcon-prod` and `other-server` are configured before attempting SSH.
+3. Create a local script directory: `mkdir -p ~/scripts`.
+4. Write the script to `~/scripts/<task-name>.sh`.
+5. Transfer it to the authorized remote alias with `scp ~/scripts/<task-name>.sh <alias>:/tmp/<task-name>.sh`.
+6. Execute it with `ssh <alias> 'bash /tmp/<task-name>.sh'`.
+7. Keep production work read-only unless the task contains explicit owner approval for the exact change.
+
+#### Safe vs Unsafe Patterns
+
+| Pattern | Assessment | Reason |
+|---|---|---|
+| `ssh afcon-prod hostname` | Safe for read-only verification | Uses the configured alias and runs a simple remote command |
+| `ssh other-server hostname` | Safe for read-only verification | Uses the configured alias and runs a simple remote command |
+| Writing a local `.sh` file under `~/scripts/`, then using `scp` and remote Bash | Preferred for complex commands | Avoids nested local/remote shell parsing |
+| Running Bash syntax containing `$variables`, heredocs, pipes, or nested quotes through PowerShell | Unsafe | PowerShell may parse or expand the text before SSH receives it |
+| Using local `/tmp/` paths from Windows PowerShell | Unsafe | `/tmp/` is not a standard local Windows path |
 
 #### If You Must Use PowerShell
-- Only simple read-only commands without `$`, `\|`, `;`, `&`, quotes
-- Never edit files, never use heredocs, never pipe
-- Better: **open Git Bash (`C:\Program Files\Git\bin\bash.exe`) or WSL** and work from there
+
+Use PowerShell for native Windows commands only. For Bash scripts, Linux utilities, or quote-sensitive SSH commands, open Git Bash or WSL and run the shell workflow above. Do not attempt to repair complex quoting by adding more layers of escaping.
 
 ---
 
