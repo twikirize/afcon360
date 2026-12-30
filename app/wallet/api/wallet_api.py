@@ -548,7 +548,7 @@ def list_marketplace_invoices():
 
     GET /api/wallet/marketplace/invoices?service_code=transport&status=paid&limit=50&offset=0
 
-    Requires: owner, super_admin, wallet_finance, finance, or auditor global role.
+    Requires: owner, super_admin, admin, wallet_admin, or auditor global role.
     """
     try:
         # Check admin roles
@@ -557,8 +557,8 @@ def list_marketplace_invoices():
             try:
                 if (current_user.has_global_role('owner') or
                     current_user.has_global_role('super_admin') or
-                    current_user.has_global_role('finance') or
-                    current_user.has_global_role('wallet_finance') or
+                    current_user.has_global_role('admin') or
+                    current_user.has_global_role('wallet_admin') or
                     current_user.has_global_role('auditor')):
                     allowed = True
             except Exception:
@@ -568,7 +568,7 @@ def list_marketplace_invoices():
             return jsonify({
                 "status": "error",
                 "code": "FORBIDDEN",
-                "message": "Admin/Finance role required"
+                "message": "Wallet Admin or higher role required"
             }), 403
 
         # Parse filters
