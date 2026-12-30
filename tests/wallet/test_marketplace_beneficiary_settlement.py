@@ -414,62 +414,6 @@ def _transport_owner_share_policy(seeded, owner_user_id, *, auto_debit=False):
     return policy
 
 
-def _fake_wallet_transfer_with_canonical_transactions(app, calls):
-    import uuid
-    from decimal import Decimal
-    from app.extensions import db
-    from app.wallet.models.ledger import AccountModel
-    from app.wallet.models.transaction import TransactionModel
-    from app.wallet.services.wallet_service import WalletService
-
-    def fake_transfer(self, **kwargs):
-        request_id = kwargs["client_request_id"]
-        with app.app_context():
-            existing = TransactionModel.query.filter_by(
-                client_request_id=request_id
-            ).first()
-            if existing is not None:
-                return {"status": "success", "transaction_id": str(existing.id)}
-            source = db.session.get(
-                AccountModel, uuid.UUID(str(kwargs["from_account_id"]))
-            )
-            target = db.session.get(
-                AccountModel, uuid.UUID(str(kwargs["to_account_id"]))
-            )
-            assert source is not None
-            assert target is not None
-            transaction = TransactionModel(
-                client_request_id=request_id,
-                tx_type="transfer",
-                status="completed",
-                amount=Decimal(str(kwargs["amount"])),
-                currency=str(kwargs["currency"]).upper(),
-                user_id=int(source.user_id),
-                recipient_user_id=int(target.user_id),
-                tx_metadata=dict(kwargs.get("metadata") or {}),
-            )
-            db.session.add(transaction)
-            db.session.commit()
-            calls.append({
-                "from_account_id": str(source.id),
-                "to_account_id": str(target.id),
-                "amount": Decimal(str(kwargs["amount"])),
-                "currency": str(kwargs["currency"]).upper(),
-                "client_request_id": request_id,
-                "metadata": dict(kwargs.get("metadata") or {}),
-                "pin": kwargs.get("pin"),
-                "authorized_user_id": kwargs.get("authorized_user_id"),
-                "system_initiated": bool(kwargs.get("system_initiated")),
-                "internal_settlement": bool(kwargs.get("internal_settlement")),
-                "transaction_id": str(transaction.id),
-            })
-            return {"status": "success", "transaction_id": str(transaction.id)}
-
-    monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(WalletService, "transfer", fake_transfer)
-    return monkeypatch
-
-
 def _seed_cash_owner_share_settlement(app, seeded, owner_user_id, *, auto_debit=False):
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.marketplace_settlement_service import (
@@ -743,6 +687,7 @@ def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver
     from app.extensions import db
     from app.identity.models.user import User
     from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.ledger import AccountModel
     from app.wallet.models.marketplace_settlement import (
         MarketplaceSettlement,
         MarketplaceSettlementLine,
@@ -903,8 +848,8 @@ def test_next_digital_ride_recovers_cash_commission_then_owner_share_from_driver
         assert commission_items[0]["amount"] == "37500.00"
         assert commission_items[0]["recovery_reserved"] is True
 
-        # Once a digital invoice reserves the old cash debts, manual payment
-        # and physical handover must fail closed instead of double-settling them.
+        # Once a digital invoice reserves the old cash debts, a manual Wallet
+        # payment must fail closed instead of double-settling the owner share.
         with pytest.raises(MarketplaceSettlementError, match="already reserved"):
             MarketplaceSettlementService.pay_cash_commission(
                 invoice_id=cash["invoice_id"],
@@ -1462,11 +1407,11 @@ def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_o
         if existing is not None:
             return {"status": "success", "transaction_id": str(existing.id)}
         source = db.session.get(
-            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            AccountModel,
             uuid.UUID(str(kwargs["from_account_id"])),
         )
         target = db.session.get(
-            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            AccountModel,
             uuid.UUID(str(kwargs["to_account_id"])),
         )
         assert source is not None and target is not None
@@ -1500,7 +1445,7 @@ def test_cash_vehicle_owner_share_is_funded_into_transport_escrow_then_paid_to_o
         MarketplaceInvoiceService,
         "_get_service_escrow_account",
         staticmethod(lambda service_code, currency: db.session.get(
-            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            AccountModel,
             wallets["escrow_id"],
         )),
     )
@@ -1579,7 +1524,10 @@ def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
     app, test_user, monkeypatch
 ):
     from app.extensions import db
-    from app.wallet.models.marketplace_settlement import MarketplaceSettlementLine
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
     from app.wallet.services.marketplace_invoice_service import MarketplaceInvoiceService
     from app.wallet.services.marketplace_settlement_service import (
         MarketplaceSettlementService,
@@ -1629,7 +1577,7 @@ def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
         MarketplaceInvoiceService,
         "_get_service_escrow_account",
         staticmethod(lambda service_code, currency: db.session.get(
-            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            AccountModel,
             wallets["escrow_id"],
         )),
     )
@@ -1639,9 +1587,9 @@ def test_automatic_cash_owner_share_recovery_requires_trip_start_mandate(
             app, seeded, wallets["owner_user_id"], auto_debit=True
         )
         owner_line = MarketplaceSettlementLine.query.join(
-            __import__("app.wallet.models.marketplace_settlement", fromlist=["MarketplaceSettlement"]).MarketplaceSettlement
+            MarketplaceSettlement
         ).filter(
-            __import__("app.wallet.models.marketplace_settlement", fromlist=["MarketplaceSettlement"]).MarketplaceSettlement.invoice_id
+            MarketplaceSettlement.invoice_id
             == seeded["invoice_id"],
             MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
         ).one()
@@ -1690,7 +1638,7 @@ def test_cash_owner_auto_debit_without_funds_leaves_receivable_and_clears_lock(
         MarketplaceInvoiceService,
         "_get_service_escrow_account",
         staticmethod(lambda service_code, currency: db.session.get(
-            __import__("app.wallet.models.ledger", fromlist=["AccountModel"]).AccountModel,
+            AccountModel,
             wallets["escrow_id"],
         )),
     )
