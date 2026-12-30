@@ -298,7 +298,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     backgroundColor: "#E6EEE6",
   },
-  image: { ...StyleSheet.absoluteFillObject },
+  image: { ...StyleSheet.absoluteFill },
   imageFallback: { flex: 1, alignItems: "center", justifyContent: "center" },
   content: { flex: 1, marginLeft: 12, justifyContent: "space-between", minWidth: 0 },
   topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
