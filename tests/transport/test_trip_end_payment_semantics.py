@@ -392,4 +392,4 @@ def test_wallet_finance_can_manage_transport_payout_policy_but_transport_admin_c
     with app.app_context():
         driver = db.session.get(DriverProfile, driver_profile_id)
         assert driver.driver_metadata["payout_schedule"] == "daily"
-\n
+
