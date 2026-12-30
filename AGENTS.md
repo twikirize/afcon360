@@ -39,6 +39,18 @@ the work item is BLOCKED, not PASS. Partial is BLOCKED.
 
 ---
 
+### ⚠️ PREREQUISITE: Terminal & Shell Setup (MUST READ FIRST)
+**The host shell is Windows PowerShell 5.1. It corrupts bash syntax — all three failure modes proven.**
+
+Before running ANY command, you MUST:
+- **Use Git Bash (`C:\Program Files\Git\bin\bash.exe`) or WSL (`wsl.exe`)** — not PowerShell
+- **Configure SSH aliases** in `~/.ssh/config` (see §54.2): `afcon-prod`, `other-server`
+- **For any command with `$`, quotes, pipes, heredocs, or multiple lines**: write a `.sh` script locally → `scp` to remote → `bash /tmp/script.sh`
+
+**If you are in PowerShell, stop and switch terminals.** See **§54.6 Terminal Setup & Usage** for full rules, failure mode proofs, and safe/unsafe pattern table.
+
+---
+
 ## 2. What You Produce
 
 Every work item produces exactly three files:
@@ -792,6 +804,95 @@ The check only becomes a hard merge gate when repository branch protection requi
 6. Before any merge, verify both the PR base branch and every changed path. A green build does not override the branch boundary.
 7. Treat `origin/main` in `afcon360-user-dev` as a remote-tracking backend source only. Bring server changes into a native workstream only through the repository's approved, reviewed branch-alignment process; do not reset, force-update, or merge the complete backend branch into a native baseline as an ad hoc shortcut.
 
+
+---
+
+## 54. Shell & Server Operations (Permanent Rule — 30 December 2026)
+
+**Applies to every agent, every session. PowerShell is the host shell on this machine.**
+
+### 54.1 Shell Behavior
+- Use **bash syntax only**. Do not write PowerShell commands.
+- If the shell is PowerShell, say so and stop instead of running commands.
+- Special characters (`$`, `"`, `'`, `(`, `)`, `|`, `;`, `<`, `>`, `&`, `%`, `@`, `^`, `~`, `[`, `]`, `{`, `}`) are interpreted by PowerShell before SSH passes them to the remote bash, corrupting sed, python, and bash commands.
+
+### 54.2 Server Aliases (use these, never raw key paths)
+| Alias | Host | Description |
+|-------|------|-------------|
+| `afcon-prod` | 150.230.155.121 | AFCON360 production, Ubuntu 24.04 |
+| `other-server` | 141.147.12.228 | Secondary server |
+
+Configure in `~/.ssh/config`:
+```
+Host afcon-prod
+    HostName 150.230.155.121
+    User ubuntu
+    IdentityFile C:\Users\OBED\Downloads\ssh-key-2026-08-28.key
+    BatchMode yes
+    ConnectTimeout 20
+
+Host other-server
+    HostName 141.147.12.228
+    User ubuntu
+    IdentityFile C:\Users\OBED\Downloads\ssh-key-2026-08-28.key
+    BatchMode yes
+    ConnectTimeout 20
+```
+
+### 54.3 Command Execution Rules
+- **Multi-line or variable-heavy work**: write a script file locally, copy with `scp`, run with `bash` on remote. Never inline heredocs, nested quotes, or `$variables` inside `ssh "..."`.
+- **Read-only checks first**. Never edit a live config without a backup.
+- Use `ssh afcon-prod 'command'` for simple read-only commands.
+- For edits: `scp /tmp/fix.sed afcon-prod:/tmp/ && ssh afcon-prod 'sudo sed -i -f /tmp/fix.sed /etc/nginx/sites-enabled/default'`
+
+### 54.4 Nginx Change Protocol
+1. **Back up** before any change:
+   ```bash
+   sudo cp /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/default.backup-$(date +%Y%m%d-%H%M%S)
+   ```
+2. **Test** config: `sudo nginx -t` — show output.
+3. **Reload only if test passes**: `sudo systemctl reload nginx`
+
+### 54.5 Reporting
+- Don't say a server change is done without pasted command output as evidence.
+
+### 54.6 Terminal Setup & Usage (Critical — Prevents All Three Failure Modes)
+
+**The host shell is Windows PowerShell 5.1. It corrupts bash syntax.**
+
+#### Failure Modes to Avoid
+| # | Mode | Symptom | Prevention |
+|---|------|---------|------------|
+| 1 | PowerShell expands `$var`, splits `;`, treats `\|` as pipe | `sed 's/foo/$var/'` → `$var` expanded locally; `cmd1 \| cmd2` → split before SSH | Never pass `$`, `\|`, `;`, `&`, `>`, `<` inside `ssh "..."` |
+| 2 | PowerShell mangles nested quotes | `echo "a \"b\" c"` → ParserError | Never nest quotes inside `ssh "..."` |
+| 3 | Commands don't exist in PowerShell | `uname`, `python3`, `which`, `/home/...` fail | Don't run Linux commands locally; run them on remote via script |
+
+#### Required Workflow
+1. **Use Git Bash or WSL (Ubuntu)** for all agent work — bash syntax works natively.
+   - If stuck in PowerShell: **stop and switch terminals**.
+2. **Configure SSH aliases** in `~/.ssh/config` (see §54.2). Use `ssh afcon-prod` not raw key paths.
+3. **For any command with `$`, quotes, heredocs, pipes, or multiple lines:**
+   - Write a script file locally (`.sh` extension)
+   - `scp script.sh afcon-prod:/tmp/`
+   - `ssh afcon-prod 'bash /tmp/script.sh'`
+4. **Read-only first:** `ssh afcon-prod 'cat /etc/nginx/...'` or `ssh afcon-prod 'nginx -t'`
+5. **Backup before edit:** `ssh afcon-prod 'sudo cp /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/default.backup-$(date +%Y%m%d-%H%M%S)'`
+6. **Test then reload:** `ssh afcon-prod 'sudo nginx -t && sudo systemctl reload nginx'`
+
+#### Quick Reference: Safe vs Unsafe Patterns
+| Pattern | Safe? | Example |
+|---------|-------|---------|
+| `ssh afcon-prod 'cat /etc/file'` | ✅ | Simple read-only, no special chars |
+| `ssh afcon-prod 'nginx -t'` | ✅ | Single command, no variables |
+| `ssh afcon-prod "sed 's/foo/$bar/' file"` | ❌ | `$bar` expanded locally, quotes mangled |
+| `ssh afcon-prod 'sed "s/foo/$bar/" file'` | ❌ | Double quotes still parsed by PowerShell |
+| `scp fix.sed afcon-prod:/tmp/ && ssh afcon-prod 'sed -i -f /tmp/fix.sed file'` | ✅ | Script file, no inline special chars |
+| `scp script.sh afcon-prod:/tmp/ && ssh afcon-prod 'bash /tmp/script.sh'` | ✅ | Full bash script, heredocs work |
+
+#### If You Must Use PowerShell
+- Only simple read-only commands without `$`, `\|`, `;`, `&`, quotes
+- Never edit files, never use heredocs, never pipe
+- Better: **open Git Bash (`C:\Program Files\Git\bin\bash.exe`) or WSL** and work from there
 
 ---
 
