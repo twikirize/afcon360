@@ -931,8 +931,6 @@ def mobile_dashboard_feed():
 def _next_up_candidate_sort(row):
     item = row["item"]
     phase_rank = 0 if item.get("phase") == "ongoing" else 1
-    if phase_rank == 0:
-        return (phase_rank, -_normal_datetime(row["created_at"]).timestamp())
     schedule = item.get("schedule_at")
     try:
         schedule_at = datetime.fromisoformat(str(schedule))
@@ -941,8 +939,10 @@ def _next_up_candidate_sort(row):
     normalized_schedule = _normal_datetime(schedule_at)
     return (
         phase_rank,
-        0.0 if phase_rank == 0 else (
-            normalized_schedule.timestamp() if normalized_schedule else float("inf")
+        (
+            -_normal_datetime(row["created_at"]).timestamp()
+            if phase_rank == 0
+            else normalized_schedule.timestamp() if normalized_schedule else float("inf")
         ),
         -_normal_datetime(row["created_at"]).timestamp(),
         -_SOURCE_RANK[row["source"]],
