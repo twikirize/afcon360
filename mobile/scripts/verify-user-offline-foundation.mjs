@@ -300,7 +300,7 @@ const checks = [
   })()],
   ["CI runs the complete authenticated User journey in one Android emulator session", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
-    return workflow.includes("Authenticate and verify updated User journeys") &&
+    return workflow.includes("Authenticate and verify User journeys") &&
       workflow.includes("id: android_journey") &&
       workflow.includes("script: python mobile/scripts/verify-user-authenticated-journey.py") &&
       !workflow.includes("login_navigation_journey") &&
