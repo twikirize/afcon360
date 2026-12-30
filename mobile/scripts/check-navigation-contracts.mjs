@@ -422,7 +422,7 @@ const ratingSource = fs.readFileSync(
 const primaryTabOrder = ["index", "dashboard", "explore", "wallet", "account"];
 const declaredPrimaryTabs = [...tabsLayoutSource.matchAll(/<Tabs\.Screen name="([^"]+)" options={{ title: /g)].map((match) => match[1]);
 if (JSON.stringify(declaredPrimaryTabs) !== JSON.stringify(primaryTabOrder)) {
-  throw new Error("Visible User bottom tabs must be exactly Home, Dashboard, Explore, Wallet and Account, in that order.");
+  throw new Error("Visible User bottom tabs must be exactly Home, Dashboard, Explore, Wallet and More, in that order.");
 }
 if (!tabsLayoutSource.includes('<Tabs.Screen name="activity" options={{ href: null }} />')) {
   throw new Error("Activity must not remain a visible standalone bottom tab.");
