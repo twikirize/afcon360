@@ -658,3 +658,93 @@ def test_native_dashboard_feed_fails_closed_when_cursor_signing_is_unavailable(
     assert response.status_code == 503
     assert response.get_json()["code"] == "feed_unavailable"
 
+def test_accommodation_stay_remains_ongoing_on_checkout_day_until_checkout_is_recorded():
+    from datetime import date
+    from app.auth.mobile_dashboard_api import _accommodation_phase
+
+    booking = SimpleNamespace(
+        status="checked_in",
+        is_checked_in=True,
+        is_checked_out=False,
+        check_in=date(2026, 12, 20),
+        check_out=date(2026, 12, 30),
+    )
+    property_row = SimpleNamespace(local_today=lambda: date(2026, 12, 30))
+
+    assert _accommodation_phase(booking, property_row) == "ongoing"
+
+
+def test_checked_in_event_is_next_up_only_while_event_is_ongoing():
+    from app.auth.mobile_dashboard_api import _eligible_for_next_up
+
+    ongoing = {
+        "item": {
+            "domain": "events",
+            "phase": "ongoing",
+            "status": "checked_in",
+            "payment_status": "paid",
+        }
+    }
+    upcoming = {
+        "item": {
+            "domain": "events",
+            "phase": "upcoming",
+            "status": "checked_in",
+            "payment_status": "paid",
+        }
+    }
+    past = {
+        "item": {
+            "domain": "events",
+            "phase": "past",
+            "status": "checked_in",
+            "payment_status": "paid",
+        }
+    }
+
+    assert _eligible_for_next_up(ongoing) is True
+    assert _eligible_for_next_up(upcoming) is False
+    assert _eligible_for_next_up(past) is False
+
+
+def test_event_projection_keeps_checked_in_registration_ongoing_during_event(
+    monkeypatch,
+):
+    from datetime import date
+    from app.events.native_event_service import NativeEventService
+    from app.auth.mobile_dashboard_api import _event_item
+
+    monkeypatch.setattr(
+        NativeEventService,
+        "_event_phase",
+        staticmethod(lambda _event: "in_progress"),
+    )
+    monkeypatch.setattr(
+        NativeEventService,
+        "_event_summary",
+        staticmethod(lambda _event: {"image_url": None}),
+    )
+    event = SimpleNamespace(
+        is_deleted=False,
+        status="published",
+        public_id="event-public-checked-in",
+        name="Current event",
+        venue="Kampala",
+        city="Kampala",
+        country="Uganda",
+        start_date=date(2026, 12, 30),
+        end_date=date(2026, 12, 30),
+    )
+    registration = SimpleNamespace(
+        event=event,
+        status="checked_in",
+        payment_status="paid",
+        registration_ref="ER-CHECKED-IN-1",
+        created_at=datetime.now(timezone.utc),
+    )
+
+    item = _event_item(registration)
+
+    assert item["phase"] == "ongoing"
+    assert item["status"] == "checked_in"
+
