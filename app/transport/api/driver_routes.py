@@ -1356,9 +1356,18 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                     "payout_policy_updated_at": profile_metadata.get("payout_policy_updated_at"),
                     "payout_policy_updated_by": profile_metadata.get("payout_policy_updated_by"),
                     "payout_policy_reason": profile_metadata.get("payout_policy_reason"),
+                    "wallet_owner_share_auto_debit_authorized": (
+                        profile_metadata.get("wallet_owner_share_auto_debit_authorized") is True
+                    ),
+                    "wallet_owner_share_auto_debit_accepted_at": (
+                        profile_metadata.get("wallet_owner_share_auto_debit_accepted_at")
+                    ),
+                    "wallet_owner_share_auto_debit_policy_version": (
+                        profile_metadata.get("wallet_owner_share_auto_debit_policy_version")
+                    ),
                     "vehicle_contract": contract_snapshot,
                     "captured_at": now.isoformat(),
-                    "policy_source": "finance_managed_driver_payout_policy_and_active_vehicle_contract_at_trip_start",
+                    "policy_source": "finance_managed_driver_payout_policy_active_vehicle_contract_and_wallet_mandate_at_trip_start",
                 }
                 values["booking_metadata"] = booking_metadata
             res = db.session.execute(
