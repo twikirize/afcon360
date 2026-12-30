@@ -1124,6 +1124,14 @@ class WalletService:
                         not in {"transport", "accommodation", "events", "tourism"}
                     or str(from_account.currency).upper() != str(currency).upper()
                     or str(to_account.currency).upper() != str(currency).upper()
+                    or str(getattr(from_account.status, "value", from_account.status)).lower() != "active"
+                    or str(getattr(to_account.status, "value", to_account.status)).lower() != "active"
+                    or bool(from_account.is_frozen)
+                    or bool(to_account.is_frozen)
+                    or str(getattr(from_account.status, "value", from_account.status)).lower() != "active"
+                    or str(getattr(to_account.status, "value", to_account.status)).lower() != "active"
+                    or bool(from_account.is_frozen)
+                    or bool(to_account.is_frozen)
                 ):
                     raise PermissionError("Wallet rejected an incomplete internal settlement instruction.")
 
@@ -1174,6 +1182,233 @@ class WalletService:
                     raise PermissionError(
                         "Wallet rejected an internal settlement transfer with an invalid account route."
                     )
+
+                # Wallet must validate a real, open settlement obligation and
+                # the fully allocated paid invoice behind it. Caller-supplied
+                # identifiers or metadata alone never authorize escrow movement.
+                import uuid as _uuid
+                from datetime import datetime, timezone
+                from app.wallet.models.marketplace_invoice import (
+                    MarketplaceAllocation,
+                    MarketplaceInvoice,
+                    MarketplacePaymentAttempt,
+                )
+                from app.wallet.models.marketplace_settlement import (
+                    MarketplaceSettlement,
+                    MarketplaceSettlementLine,
+                )
+                from app.wallet.models.transaction import TransactionModel
+                from app.wallet.services.marketplace_invoice_service import (
+                    MarketplaceInvoiceService,
+                )
+
+                try:
+                    settlement_id = _uuid.UUID(str(details["marketplace_settlement_id"]))
+                    invoice_id = _uuid.UUID(str(details["marketplace_invoice_id"]))
+                    line_id = _uuid.UUID(str(details["settlement_line_id"]))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise PermissionError(
+                        "Wallet rejected an internal settlement with invalid record identifiers."
+                    ) from exc
+
+                settlement = MarketplaceSettlement.query.filter_by(
+                    id=settlement_id
+                ).with_for_update().first()
+                line = MarketplaceSettlementLine.query.filter_by(
+                    id=line_id,
+                    settlement_id=settlement_id,
+                ).with_for_update().first()
+                invoice = MarketplaceInvoice.query.filter_by(
+                    id=invoice_id
+                ).with_for_update().first()
+                if (
+                    settlement is None
+                    or line is None
+                    or invoice is None
+                    or settlement.invoice_id != invoice.id
+                    or line.settlement_id != settlement.id
+                    or str(settlement.service_code).lower() != service_code
+                    or str(invoice.service_code).lower() != service_code
+                    or settlement.service_reference != invoice.service_reference
+                    or str(getattr(invoice.status, "value", invoice.status)).lower() != "paid"
+                    or str(invoice.payment_method or "").lower() == "cash"
+                    or str(settlement.collection_method or "").lower() == "cash"
+                    or invoice.transaction_id is None
+                    or line.status != "pending"
+                    or str(line.line_type).lower() != line_type
+                    or str(line.currency).upper() != str(currency).upper()
+                    or Decimal(str(line.amount)).quantize(Decimal("0.01"))
+                        != Decimal(str(amount)).quantize(Decimal("0.01"))
+                    or str(details.get("service_reference") or "")
+                        != str(invoice.service_reference)
+                    or str(getattr(settlement.status, "value", settlement.status)).lower()
+                        not in {"pending", "partially_released"}
+                ):
+                    raise PermissionError(
+                        "Wallet rejected an internal transfer without a matching pending settlement line and paid invoice."
+                    )
+
+                escrow = MarketplaceInvoiceService._get_service_escrow_account(
+                    service_code, invoice.currency
+                )
+                if str(escrow.id) != str(from_account.id):
+                    raise PermissionError(
+                        "Wallet rejected an internal settlement from a non-canonical service escrow."
+                    )
+
+                canonical_transaction = TransactionModel.query.filter_by(
+                    id=invoice.transaction_id
+                ).first()
+                allocations = MarketplaceAllocation.query.filter_by(
+                    invoice_id=invoice.id
+                ).all()
+                successful_attempts = MarketplacePaymentAttempt.query.filter_by(
+                    invoice_id=invoice.id,
+                    status="succeeded",
+                ).all()
+                attempts_by_id = {str(item.id): item for item in successful_attempts}
+                allocated_total = sum(
+                    (Decimal(str(item.amount)) for item in allocations),
+                    Decimal("0"),
+                ).quantize(Decimal("0.01"))
+                allocations_verified = bool(allocations)
+                for allocation in allocations:
+                    allocation_metadata = (
+                        allocation.allocation_metadata
+                        if isinstance(allocation.allocation_metadata, dict) else {}
+                    )
+                    attempt = attempts_by_id.get(
+                        str(allocation_metadata.get("payment_attempt_id") or "")
+                    )
+                    transaction = TransactionModel.query.filter_by(
+                        id=allocation.transaction_id
+                    ).first()
+                    attempt_metadata = (
+                        attempt.attempt_metadata
+                        if attempt is not None and isinstance(attempt.attempt_metadata, dict)
+                        else {}
+                    )
+                    transaction_metadata = (
+                        transaction.tx_metadata
+                        if transaction is not None and isinstance(transaction.tx_metadata, dict)
+                        else {}
+                    )
+                    if not (
+                        attempt is not None
+                        and transaction is not None
+                        and str(getattr(transaction.status, "value", transaction.status)).lower() == "completed"
+                        and str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() == "transfer"
+                        and int(transaction.user_id or 0) == int(invoice.payer_user_id)
+                        and int(transaction.recipient_user_id or 0) == int(escrow.user_id)
+                        and str(transaction.currency).upper() == str(invoice.currency).upper()
+                        and str(allocation.currency).upper() == str(invoice.currency).upper()
+                        and str(attempt.currency).upper() == str(invoice.currency).upper()
+                        and Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
+                            == Decimal(str(allocation.amount)).quantize(Decimal("0.01"))
+                        and Decimal(str(attempt.amount)).quantize(Decimal("0.01"))
+                            == Decimal(str(allocation.amount)).quantize(Decimal("0.01"))
+                        and str(attempt.payment_method or "").lower()
+                            == str(allocation_metadata.get("payment_method") or "").lower()
+                        and str(attempt_metadata.get("canonical_transaction_id") or "")
+                            == str(transaction.id)
+                        and str(transaction_metadata.get("marketplace_invoice_id") or "")
+                            == str(invoice.id)
+                        and transaction_metadata.get("service_code") == service_code
+                        and transaction_metadata.get("service_reference") == invoice.service_reference
+                        and transaction_metadata.get("settlement_timing") == invoice.settlement_timing
+                        and transaction_metadata.get("payment_attempt_id") == str(attempt.id)
+                        and transaction_metadata.get("escrow_account_id") == str(escrow.id)
+                        and transaction_metadata.get("escrow_service_type") == service_code
+                    ):
+                        allocations_verified = False
+                        break
+
+                if (
+                    canonical_transaction is None
+                    or str(getattr(canonical_transaction.status, "value", canonical_transaction.status)).lower() != "completed"
+                    or all(item.transaction_id != canonical_transaction.id for item in allocations)
+                    or not allocations_verified
+                    or allocated_total != Decimal(str(invoice.amount)).quantize(Decimal("0.01"))
+                ):
+                    raise PermissionError(
+                        "Wallet rejected an internal transfer because the source invoice is not fully allocated and reconciled."
+                    )
+
+                if purpose == "marketplace_commission":
+                    if line_type == "platform_commission" and (
+                        Decimal(str(line.amount)).quantize(Decimal("0.01"))
+                        != Decimal(str(settlement.commission_amount)).quantize(Decimal("0.01"))
+                    ):
+                        raise PermissionError(
+                            "Wallet rejected a commission transfer that does not match the settlement commission."
+                        )
+                    if line_type == "cash_commission_recovery":
+                        line_metadata = (
+                            line.metadata_json
+                            if isinstance(line.metadata_json, dict) else {}
+                        )
+                        offsets = line_metadata.get("recovered_from_cash_ride_commission") or []
+                        try:
+                            offset_total = sum(
+                                (Decimal(str(item.get("amount"))) for item in offsets),
+                                Decimal("0"),
+                            ).quantize(Decimal("0.01"))
+                        except (TypeError, ValueError, ArithmeticError) as exc:
+                            raise PermissionError(
+                                "Wallet rejected an invalid cash-commission recovery allocation."
+                            ) from exc
+                        if not offsets or offset_total != Decimal(str(line.amount)).quantize(Decimal("0.01")):
+                            raise PermissionError(
+                                "Wallet rejected a cash-commission recovery without matching receivable allocations."
+                            )
+                        for offset in offsets:
+                            try:
+                                old_line_id = _uuid.UUID(str(offset.get("line_id")))
+                                offset_amount = Decimal(str(offset.get("amount"))).quantize(Decimal("0.01"))
+                            except (ValueError, TypeError, AttributeError, ArithmeticError) as exc:
+                                raise PermissionError(
+                                    "Wallet rejected an invalid original cash receivable reference."
+                                ) from exc
+                            old_line = MarketplaceSettlementLine.query.filter_by(
+                                id=old_line_id
+                            ).with_for_update().first()
+                            if (
+                                old_line is None
+                                or old_line.line_type != "platform_commission"
+                                or old_line.status != "receivable"
+                                or old_line.settlement.collection_method != "cash"
+                                or int(old_line.debtor_user_id or 0)
+                                    != int((settlement.policy_snapshot or {}).get("driver_user_id") or 0)
+                                or str(old_line.currency).upper() != str(line.currency).upper()
+                                or offset_amount <= 0
+                                or offset_amount > Decimal(str(old_line.amount)).quantize(Decimal("0.01"))
+                                or str(old_line.settlement_id) != str(offset.get("settlement_id") or old_line.settlement_id)
+                                or str(old_line.settlement.invoice_id) != str(offset.get("invoice_id") or old_line.settlement.invoice_id)
+                            ):
+                                raise PermissionError(
+                                    "Wallet rejected a cash-commission recovery that does not match an open cash receivable."
+                                )
+                else:
+                    line_metadata = (
+                        line.metadata_json if isinstance(line.metadata_json, dict) else {}
+                    )
+                    if (
+                        not line.beneficiary_user_id
+                        or int(line.beneficiary_user_id) != int(to_account.user_id)
+                        or int(details.get("beneficiary_user_id") or 0)
+                            != int(line.beneficiary_user_id)
+                        or line.release_at is None
+                        or line.release_at > datetime.now(timezone.utc)
+                    ):
+                        raise PermissionError(
+                            "Wallet rejected a beneficiary transfer before the recorded payout release."
+                        )
+                    if settlement.payout_schedule == "manual" and not int(
+                        line_metadata.get("manual_release_authorized_by") or 0
+                    ):
+                        raise PermissionError(
+                            "Wallet rejected a manual payout without an authorized release record."
+                        )
 
             # Ownership validation - defense in depth (sender only)
             # system_initiated skips ownership check for system-initiated transactions

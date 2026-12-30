@@ -892,3 +892,73 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
         )
         assert owner_summary["cash_vehicle_owner_received"]["UGX"] == "25500.00"
         assert owner_summary["cash_vehicle_owner_pending_owner_confirmations"] == []
+
+
+def test_wallet_internal_settlement_rejects_metadata_without_a_real_settlement_line(
+    app, test_user
+):
+    import uuid
+    from decimal import Decimal
+    from app.extensions import db
+    from app.wallet.models.ledger import AccountModel
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.services.wallet_service import WalletService
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        escrow = AccountModel(
+            user_id=user.id,
+            owner_type="platform",
+            platform_account=True,
+            account_type="escrow",
+            account_name=f"Transport test escrow {user.id}",
+            currency="UGX",
+            status="active",
+            is_frozen=False,
+            extra_data={"service_type": "transport"},
+        )
+        revenue = AccountModel(
+            user_id=user.id,
+            owner_type="platform",
+            platform_account=True,
+            account_type="revenue",
+            account_name=f"Transport test revenue {user.id}",
+            currency="UGX",
+            status="active",
+            is_frozen=False,
+            extra_data={
+                "purpose": "marketplace_commission",
+                "service_type": "transport",
+            },
+        )
+        db.session.add_all([escrow, revenue])
+        db.session.commit()
+
+        request_id = f"test-unbacked-internal-settlement:{uuid.uuid4()}"
+        metadata = {
+            "marketplace_settlement_id": str(uuid.uuid4()),
+            "marketplace_invoice_id": str(uuid.uuid4()),
+            "service_code": "transport",
+            "service_reference": "UNBACKED-RIDE",
+            "settlement_line_id": str(uuid.uuid4()),
+            "settlement_line_type": "platform_commission",
+            "settlement_purpose": "marketplace_commission",
+        }
+        with pytest.raises(
+            PermissionError,
+            match="matching pending settlement line and paid invoice",
+        ):
+            WalletService().transfer(
+                from_account_id=str(escrow.id),
+                to_account_id=str(revenue.id),
+                amount=Decimal("15000.00"),
+                currency="UGX",
+                client_request_id=request_id,
+                metadata=metadata,
+                system_initiated=True,
+                internal_settlement=True,
+            )
+
+        assert TransactionModel.query.filter_by(
+            client_request_id=request_id
+        ).count() == 0
