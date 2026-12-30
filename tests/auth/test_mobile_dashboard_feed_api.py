@@ -534,7 +534,7 @@ def test_ride_request_activity_marks_an_active_search_cycle_ongoing(monkeypatch)
     assert item["title"] == "Finding a driver"
     assert item["search_cycle_status"] == "searching"
 
-def test_accommodation_next_up_excludes_checkout_day_even_if_checkin_flag_is_stale():
+def test_accommodation_next_up_excludes_stay_after_property_local_checkout_date():
     from datetime import date
     from app.auth.mobile_dashboard_api import _accommodation_phase
 
