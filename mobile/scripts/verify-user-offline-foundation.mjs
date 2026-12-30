@@ -278,7 +278,8 @@ const checks = [
       /WalletGuestView/.test(wallet) &&
       /accessibilityLabel=\{user \? "Open Account" : "Sign in"\}/.test(homeHeader) &&
       tabs.includes("title: 'More'") &&
-      !/if \(!user\) return <Redirect href="\\/login" \/>/.test(tabs);
+      !tabs.includes('if (!user) return <Redirect href="/login" />;') &&
+      read("apps/user/app/(workspace)/_layout.tsx").includes('if (!user) return <Redirect href="/(tabs)" />;');
   })()],
   ["Authenticated journey routes through Home-header sign-in to Dashboard Account, then guarded logout", (() => {
     const journey = read("scripts/verify-user-authenticated-journey.py");
@@ -287,7 +288,7 @@ const checks = [
     const signOut = accountManagement.slice(accountManagement.indexOf("const signOut"), accountManagement.indexOf("const displayName"));
     return /label="authenticated Dashboard Account after Home header sign-in"/.test(journey) &&
       /open_dashboard_account/.test(journey) &&
-      /label="signed-out sign-in route after Dashboard Account logout"/.test(journey) &&
+      /label="public Home after Dashboard Account logout"/.test(journey) &&
       /tap_text\("Open Account"\)/.test(journey) &&
       !journey.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY") &&
       !/router\.(replace|push)\("\/login"\)/.test(signOut) &&
