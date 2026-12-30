@@ -84,13 +84,13 @@ const checks = [
   ],
   [
     (() => {
-      const start = workflow.indexOf("\\n  user-authenticated-journey:\\n");
-      const end = workflow.indexOf("\\n  user-android-version-compatibility:", start + 1);
+      const start = workflow.indexOf("\n  user-authenticated-journey:\n");
+      const end = workflow.indexOf("\n  user-android-version-compatibility:", start + 1);
       const job = start >= 0 ? workflow.slice(start, end > start ? end : workflow.length) : "";
       return job.includes(dashboardFeedJourneySkip) &&
         stepContains(e2eOtaStep, dashboardFeedOtaGuard);
     })(),
-    "The Dashboard feed UI PR must skip authenticated APK/E2AS E2E and its OTA publisher while retaining static and bundle checks."
+    "The Dashboard feed UI PR must skip authenticated APK/E2E E2E and its OTA publisher while retaining static and bundle checks."
   ],
   [
     workflow.includes("afcon360-user-e2e-apk-recipe-") &&
