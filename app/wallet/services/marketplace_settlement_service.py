@@ -1377,12 +1377,69 @@ class MarketplaceSettlementService:
                 status="cash_due_from_driver",
             )
             .with_for_update()
-            .order_by(MarketplaceSettlementLine.created_at.asc(), MarketplaceSettlementLine.id.asc())
+            .order_by(
+                MarketplaceSettlementLine.created_at.asc(),
+                MarketplaceSettlementLine.id.asc(),
+            )
             .first()
         )
-        if line is None or not line.beneficiary_user_id:
+        if line is None:
+            # The driver may have repeated the action after their Wallet debit
+            # already funded the share. Resume the owner credit, or return the
+            # existing paid result, without attempting another driver debit.
+            funded_lines = (
+                MarketplaceSettlementLine.query.filter(
+                    MarketplaceSettlementLine.settlement_id == settlement.id,
+                    MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+                    MarketplaceSettlementLine.debtor_user_id == int(driver_user_id),
+                    MarketplaceSettlementLine.status.in_(("pending", "paid")),
+                )
+                .order_by(
+                    MarketplaceSettlementLine.created_at.desc(),
+                    MarketplaceSettlementLine.id.desc(),
+                )
+                .with_for_update()
+                .all()
+            )
+            line = next(
+                (
+                    item for item in funded_lines
+                    if isinstance(item.metadata_json, dict)
+                    and item.metadata_json.get("cash_owner_share_funding_transaction_id")
+                ),
+                None,
+            )
+            if line is not None:
+                funding_metadata = (
+                    line.metadata_json
+                    if isinstance(line.metadata_json, dict) else {}
+                )
+                funding_transaction_id = funding_metadata.get(
+                    "cash_owner_share_funding_transaction_id"
+                )
+                if line.status == "pending":
+                    cls.release_due_settlements(
+                        limit=100,
+                        settlement_id=settlement.id,
+                    )
+                    db.session.refresh(line)
+                return {
+                    "invoice_id": str(invoice_id),
+                    "owner_user_id": int(line.beneficiary_user_id),
+                    "owner_share_paid": format(
+                        Decimal(str(line.amount)).quantize(_CENT), "f"
+                    ),
+                    "currency": line.currency,
+                    "status": line.status,
+                    "funding_transaction_id": str(funding_transaction_id),
+                    "already_processed": True,
+                }
             raise MarketplaceSettlementError(
                 "There is no outstanding fleet-owner share for this cash ride."
+            )
+        if not line.beneficiary_user_id:
+            raise MarketplaceSettlementError(
+                "The fleet-owner beneficiary for this cash ride is missing."
             )
         if (
             contract_snapshot.get("contract_type") != "revenue_split"
@@ -1402,25 +1459,6 @@ class MarketplaceSettlementService:
             settlement.policy_snapshot
             if isinstance(settlement.policy_snapshot, dict) else {}
         )
-        funding_transaction_id = line_metadata.get(
-            "cash_owner_share_funding_transaction_id"
-        )
-        if line.status == "pending" and funding_transaction_id:
-            # A prior driver debit already funded this owner obligation. A
-            # replay may finish the owner payout but must never debit again.
-            cls.release_due_settlements(limit=100, settlement_id=settlement.id)
-            db.session.refresh(line)
-            return {
-                "invoice_id": str(invoice_id),
-                "owner_user_id": int(line.beneficiary_user_id),
-                "owner_share_paid": format(
-                    Decimal(str(line.amount)).quantize(_CENT), "f"
-                ),
-                "currency": line.currency,
-                "status": line.status,
-                "funding_transaction_id": str(funding_transaction_id),
-                "already_processed": True,
-            }
         if line.status != "cash_due_from_driver":
             raise MarketplaceSettlementError(
                 "The vehicle-owner share is not awaiting Wallet settlement."
