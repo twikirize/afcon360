@@ -1341,6 +1341,10 @@ class MarketplaceSettlementService:
             policy_snapshot.get("contract")
             if isinstance(policy_snapshot.get("contract"), dict) else {}
         )
+        receipt_metadata = (
+            invoice.receipt_metadata
+            if invoice is not None and isinstance(invoice.receipt_metadata, dict) else {}
+        )
         if (
             invoice is None
             or invoice.service_code != "transport"
@@ -1350,6 +1354,7 @@ class MarketplaceSettlementService:
             or invoice.service_reference != settlement.service_reference
             or str(invoice.currency).upper() != str(settlement.currency).upper()
             or int(policy_snapshot.get("driver_user_id") or 0) != int(driver_user_id)
+            or int(receipt_metadata.get("driver_user_id") or 0) != int(driver_user_id)
         ):
             raise MarketplaceSettlementError(
                 "The cash ride receipt does not match this driver's owner-share obligation."
@@ -1370,6 +1375,7 @@ class MarketplaceSettlementService:
             )
         if (
             contract_snapshot.get("contract_type") != "revenue_split"
+            or str(contract_snapshot.get("status") or "").lower() != "active"
             or str(contract_snapshot.get("owner_user_id") or "")
                 != str(line.beneficiary_user_id)
         ):
@@ -1862,6 +1868,34 @@ class MarketplaceSettlementService:
                     line_metadata.get("cash_recovery_reserved_by_settlement_id")
                 ),
             })
+        cash_vehicle_owner_funded_items = []
+        funded_owner_lines = user_settlement_lines(
+            MarketplaceSettlementLine.debtor_user_id == int(user_id),
+            MarketplaceSettlementLine.line_type == "vehicle_owner_earnings",
+            MarketplaceSettlementLine.status.in_(("pending", "paid")),
+        )
+        for line in funded_owner_lines:
+            line_metadata = (
+                line.metadata_json if isinstance(line.metadata_json, dict) else {}
+            )
+            funding_transaction_id = line_metadata.get(
+                "cash_owner_share_funding_transaction_id"
+            )
+            if not funding_transaction_id:
+                continue
+            cash_vehicle_owner_funded_items.append({
+                "invoice_id": str(line.settlement.invoice_id),
+                "service_reference": line.settlement.service_reference,
+                "amount": str(Decimal(str(line.amount)).quantize(_CENT)),
+                "currency": str(line.currency).upper(),
+                "owner_user_id": int(line.beneficiary_user_id or 0),
+                "status": line.status,
+                "funding_transaction_id": str(funding_transaction_id),
+                "owner_wallet_transaction_id": (
+                    str(line.wallet_transaction_id) if line.wallet_transaction_id else None
+                ),
+            })
+
         available_wallet_balance = {}
         for account in cls._user_wallet_read_only(int(user_id)):
             code = str(account.currency).upper()
@@ -1882,6 +1916,7 @@ class MarketplaceSettlementService:
             "cash_commission_items": cash_commission_items,
             "cash_vehicle_owner_due": {k: str(v.quantize(_CENT)) for k, v in owner_cash_due.items()},
             "cash_vehicle_owner_items": cash_vehicle_owner_items,
+            "cash_vehicle_owner_funded_items": cash_vehicle_owner_funded_items,
             "withdrawal_source": "the driver's ordinary Wallet balance; withdrawal is a separate Wallet operation",
         }
 
