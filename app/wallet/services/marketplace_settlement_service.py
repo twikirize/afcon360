@@ -1143,6 +1143,7 @@ class MarketplaceSettlementService:
         )
         pending = {}
         released = {}
+        cash_net_earnings = {}
         for line in lines:
             if line.line_type not in {"driver_earnings", "vehicle_owner_earnings"}:
                 continue
@@ -1152,6 +1153,10 @@ class MarketplaceSettlementService:
                 pending[code] = pending.get(code, Decimal("0")) + amount
             elif line.status == "paid":
                 released[code] = released.get(code, Decimal("0")) + amount
+            elif line.line_type == "driver_earnings" and line.status == "cash_collected":
+                cash_net_earnings[code] = (
+                    cash_net_earnings.get(code, Decimal("0")) + amount
+                )
 
         # Physical cash is the gross fare the driver confirmed, not the
         # driver's net contract entitlement line after commission/owner share.
@@ -1216,6 +1221,9 @@ class MarketplaceSettlementService:
             "available_wallet_balance": available_wallet_balance,
             "pending_settlement": {k: str(v.quantize(_CENT)) for k, v in pending.items()},
             "released_to_wallet": {k: str(v.quantize(_CENT)) for k, v in released.items()},
+            "cash_net_earnings_by_driver": {
+                k: str(v.quantize(_CENT)) for k, v in cash_net_earnings.items()
+            },
             "cash_collected_by_driver": {k: str(v.quantize(_CENT)) for k, v in cash_collected.items()},
             "cash_commission_due": {k: str(v.quantize(_CENT)) for k, v in commission_due.items()},
             "cash_commission_items": cash_commission_items,

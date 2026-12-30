@@ -311,6 +311,7 @@ def test_cash_transport_invoice_records_commission_receivable_without_escrow_cre
         assert lines["driver_earnings"].wallet_transaction_id is None
         summary = MarketplaceSettlementService.get_user_summary(seeded["driver_user_id"])
         assert summary["cash_collected_by_driver"]["UGX"] == "100000.00"
+        assert summary["cash_net_earnings_by_driver"]["UGX"] == "85000.00"
         assert summary["cash_commission_due"]["UGX"] == "15000.00"
 
 

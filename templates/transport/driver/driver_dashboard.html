@@ -1268,6 +1268,14 @@
           </div>
           {% endfor %}
         {% endif %}
+        {% if settlement.get('cash_net_earnings_by_driver') %}
+          {% for currency, amount in settlement.get('cash_net_earnings_by_driver').items() %}
+          <div class="ws-row">
+            <span class="ws-k">Your share of cash fares (net)</span>
+            <strong class="ws-v">{{ currency }} {{ amount }}</strong>
+          </div>
+          {% endfor %}
+        {% endif %}
 
         {% if settlement.get('cash_commission_items') %}
           <h4 style="font-size:0.88rem;margin:16px 0 8px;">Platform commission to pay</h4>
