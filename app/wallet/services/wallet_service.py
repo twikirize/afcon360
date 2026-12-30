@@ -1766,6 +1766,7 @@ class WalletService:
                     "settlement_line_type",
                     "settlement_purpose",
                     "beneficiary_user_id",
+                    "wallet_auto_debit",
                 ):
                     if key in expected_metadata or key in candidate_metadata:
                         if expected_metadata.get(key) != candidate_metadata.get(key):
