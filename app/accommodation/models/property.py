@@ -566,6 +566,7 @@ class PropertyPhoto(BaseModel):
     __tablename__ = "accommodation_photos"
     __table_args__ = (
         UniqueConstraint("property_id", "display_order", name="uq_photo_order_per_property"),
+        Index("ix_accommodation_photos_storage_location_key", "storage_location_key"),
     )
 
     property_id = Column(BigInteger, ForeignKey("accommodation_properties.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -575,6 +576,11 @@ class PropertyPhoto(BaseModel):
     # Image Data
     # -------------------------------
     storage_key = Column(String(500), nullable=False)
+    storage_location_key = Column(
+        String(64),
+        ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
+        nullable=True,
+    )
     caption = Column(String(200), nullable=True)
 
     # -------------------------------
