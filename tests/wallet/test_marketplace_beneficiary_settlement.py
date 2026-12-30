@@ -106,7 +106,7 @@ def test_manual_marketplace_release_requires_wallet_finance_permission(
 
 
 def test_wallet_finance_role_can_read_marketplace_payment_certificate(
-    app, test_user
+    app, test_user, monkeypatch
 ):
     import uuid
     from app.auth.seed_roles import seed_all
@@ -135,6 +135,21 @@ def test_wallet_finance_role_can_read_marketplace_payment_certificate(
         finance_user_id = finance_user.id
 
     seeded = _seed_settlement_invoice(app, test_user, method="wallet", status="paid")
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_get_service_escrow_account",
+        staticmethod(lambda service_code, currency: seeded["escrow"]),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_method_details",
+        staticmethod(lambda invoice: {"method": invoice.payment_method}),
+    )
+    monkeypatch.setattr(
+        MarketplaceInvoiceService,
+        "_ledger_trail",
+        staticmethod(lambda invoice: {"entries": []}),
+    )
     with app.app_context(), app.test_request_context():
         certificate = MarketplaceInvoiceService.get_payment_certificate(
             seeded["invoice_id"],
