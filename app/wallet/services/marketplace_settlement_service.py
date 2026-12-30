@@ -15,7 +15,11 @@ from sqlalchemy import and_
 
 from app.extensions import db
 from app.wallet.models.ledger import AccountModel
-from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+from app.wallet.models.marketplace_invoice import (
+    MarketplaceAllocation,
+    MarketplaceInvoice,
+    MarketplacePaymentAttempt,
+)
 from app.wallet.models.marketplace_settlement import (
     MarketplaceSettlement,
     MarketplaceSettlementLine,
@@ -205,39 +209,96 @@ class MarketplaceSettlementService:
             raise MarketplaceSettlementError("The completed ride driver could not be resolved.")
 
         # A paid invoice status alone is not sufficient proof for a beneficiary
-        # payout. Recheck the exact canonical transaction and escrow destination.
+        # payout. Every allocation must be backed by its exact successful Wallet
+        # attempt and canonical ledger transfer into the Transport escrow.
         if is_digital:
             from app.wallet.models.transaction import TransactionModel
 
             escrow = MarketplaceInvoiceService._get_service_escrow_account(
                 "transport", invoice.currency
             )
-            transaction = TransactionModel.query.filter_by(
+            allocations = MarketplaceAllocation.query.filter_by(
+                invoice_id=invoice.id
+            ).all()
+            successful_attempts = MarketplacePaymentAttempt.query.filter_by(
+                invoice_id=invoice.id,
+                status="succeeded",
+            ).all()
+            attempt_by_id = {str(attempt.id): attempt for attempt in successful_attempts}
+            allocation_total = sum(
+                (Decimal(str(row.amount)) for row in allocations),
+                Decimal("0"),
+            ).quantize(_CENT)
+            final_transaction = TransactionModel.query.filter_by(
                 id=invoice.transaction_id
             ).first()
-            metadata = (
-                transaction.tx_metadata
-                if transaction is not None and isinstance(transaction.tx_metadata, dict)
-                else {}
+            final_allocation = next(
+                (
+                    row for row in allocations
+                    if final_transaction is not None
+                    and row.transaction_id == final_transaction.id
+                ),
+                None,
             )
+            all_allocations_verified = bool(allocations)
+            for allocation in allocations:
+                allocation_metadata = (
+                    allocation.allocation_metadata
+                    if isinstance(allocation.allocation_metadata, dict) else {}
+                )
+                attempt = attempt_by_id.get(
+                    str(allocation_metadata.get("payment_attempt_id") or "")
+                )
+                transaction = TransactionModel.query.filter_by(
+                    id=allocation.transaction_id
+                ).first()
+                attempt_metadata = (
+                    attempt.attempt_metadata
+                    if attempt is not None and isinstance(attempt.attempt_metadata, dict)
+                    else {}
+                )
+                transaction_metadata = (
+                    transaction.tx_metadata
+                    if transaction is not None and isinstance(transaction.tx_metadata, dict)
+                    else {}
+                )
+                valid_allocation = (
+                    attempt is not None
+                    and transaction is not None
+                    and str(getattr(transaction.status, "value", transaction.status)).lower() == "completed"
+                    and str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() == "transfer"
+                    and Decimal(str(transaction.amount)).quantize(_CENT)
+                        == Decimal(str(allocation.amount)).quantize(_CENT)
+                    and Decimal(str(attempt.amount)).quantize(_CENT)
+                        == Decimal(str(allocation.amount)).quantize(_CENT)
+                    and str(transaction.currency).upper() == str(invoice.currency).upper()
+                    and str(allocation.currency).upper() == str(invoice.currency).upper()
+                    and str(attempt.currency).upper() == str(invoice.currency).upper()
+                    and int(transaction.user_id or 0) == int(invoice.payer_user_id)
+                    and int(transaction.recipient_user_id or 0) == int(escrow.user_id)
+                    and str(attempt.payment_method or "").lower()
+                        == str(allocation_metadata.get("payment_method") or "").lower()
+                    and str(attempt_metadata.get("canonical_transaction_id") or "")
+                        == str(transaction.id)
+                    and str(transaction_metadata.get("marketplace_invoice_id") or "")
+                        == str(invoice.id)
+                    and transaction_metadata.get("service_code") == "transport"
+                    and transaction_metadata.get("service_reference") == invoice.service_reference
+                    and transaction_metadata.get("escrow_account_id") == str(escrow.id)
+                    and transaction_metadata.get("payment_attempt_id") == str(attempt.id)
+                )
+                if not valid_allocation:
+                    all_allocations_verified = False
+                    break
+
             if (
-                transaction is None
-                or str(getattr(transaction.status, "value", transaction.status)).lower() != "completed"
-                or str(getattr(transaction.tx_type, "value", transaction.tx_type)).lower() != "transfer"
-                or Decimal(str(transaction.amount)).quantize(_CENT)
-                    != Decimal(str(invoice.amount)).quantize(_CENT)
-                or str(transaction.currency).upper() != str(invoice.currency).upper()
-                or transaction.user_id is None
-                or int(transaction.user_id) != int(invoice.payer_user_id)
-                or transaction.recipient_user_id is None
-                or int(transaction.recipient_user_id) != int(escrow.user_id)
-                or metadata.get("marketplace_invoice_id") != str(invoice.id)
-                or metadata.get("escrow_account_id") != str(escrow.id)
-                or metadata.get("service_code") != "transport"
-                or metadata.get("service_reference") != invoice.service_reference
+                final_transaction is None
+                or final_allocation is None
+                or not all_allocations_verified
+                or allocation_total != Decimal(str(invoice.amount)).quantize(_CENT)
             ):
                 raise MarketplaceSettlementError(
-                    "The invoice does not have a verified canonical Transport collection in Hailing escrow."
+                    "The invoice does not have a fully allocated, verified Wallet collection in Hailing escrow."
                 )
         else:
             receipt = invoice.receipt_metadata if isinstance(invoice.receipt_metadata, dict) else {}

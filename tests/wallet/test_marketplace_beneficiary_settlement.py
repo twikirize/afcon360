@@ -69,7 +69,11 @@ def _seed_settlement_invoice(
     from app.extensions import db
     from app.identity.models.user import User
     from app.transport.models import DriverProfile
-    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.marketplace_invoice import (
+        MarketplaceAllocation,
+        MarketplaceInvoice,
+        MarketplacePaymentAttempt,
+    )
     from app.wallet.models.transaction import TransactionModel
 
     with app.app_context():
@@ -95,6 +99,16 @@ def _seed_settlement_invoice(
             driver_user = db.session.get(User, int(existing_driver_user_id))
             driver = db.session.get(DriverProfile, int(existing_driver_profile_id))
             assert driver_user is not None and driver is not None
+
+        platform_user = User(
+            username=f"settlement_platform_{suffix}",
+            email=f"settlement_platform_{suffix}@example.test",
+            is_verified=True,
+            is_active=True,
+        )
+        platform_user.set_password("TestPass123!")
+        db.session.add(platform_user)
+        db.session.flush()
 
         escrow_id = uuid.uuid4()
         invoice = MarketplaceInvoice(
@@ -135,7 +149,7 @@ def _seed_settlement_invoice(
                 amount=Decimal("100000.00"),
                 currency="UGX",
                 user_id=payer.id,
-                recipient_user_id=driver_user.id,
+                recipient_user_id=platform_user.id,
                 tx_metadata={
                     "marketplace_invoice_id": str(invoice.id),
                     "service_code": "transport",
@@ -148,13 +162,45 @@ def _seed_settlement_invoice(
             db.session.add(transaction)
             db.session.flush()
             invoice.transaction_id = transaction.id
+            attempt = MarketplacePaymentAttempt(
+                invoice_id=invoice.id,
+                attempt_number=1,
+                amount=Decimal("100000.00"),
+                currency="UGX",
+                payment_method=method,
+                provider_name="afcon360",
+                idempotency_key=f"test-settlement-attempt:{suffix}",
+                status="succeeded",
+                attempt_metadata={
+                    "canonical_transaction_id": str(transaction.id),
+                    "service_code": "transport",
+                    "service_reference": invoice.service_reference,
+                },
+            )
+            db.session.add(attempt)
+            db.session.flush()
+            transaction_metadata = dict(transaction.tx_metadata or {})
+            transaction_metadata["payment_attempt_id"] = str(attempt.id)
+            transaction.tx_metadata = transaction_metadata
+            db.session.add(MarketplaceAllocation(
+                transaction_id=transaction.id,
+                invoice_id=invoice.id,
+                amount=Decimal("100000.00"),
+                currency="UGX",
+                allocation_metadata={
+                    "type": "payment",
+                    "payment_attempt_id": str(attempt.id),
+                    "payment_method": method,
+                },
+            ))
         db.session.commit()
         return {
             "driver_user_id": driver_user.id,
+            "platform_user_id": platform_user.id,
             "driver_profile_id": driver.id,
             "invoice_id": invoice.id,
             "invoice_reference": invoice.service_reference,
-            "escrow": SimpleNamespace(id=escrow_id, user_id=driver_user.id),
+            "escrow": SimpleNamespace(id=escrow_id, user_id=platform_user.id),
         }
 
 
@@ -487,4 +533,177 @@ def test_marketplace_payout_refuses_to_bypass_a_frozen_wallet(app, test_user):
             owner_type="user",
             currency="UGX",
             account_type="user_wallet",
+        ).count() == 1
+
+
+def test_verified_digital_transport_collection_posts_commission_and_driver_wallet_once(
+    app, test_user
+):
+    import uuid
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.wallet.models.ledger import (
+        AccountModel,
+        EntryType,
+        LedgerEntryModel,
+    )
+    from app.wallet.models.marketplace_invoice import MarketplaceInvoice
+    from app.wallet.models.marketplace_settlement import (
+        MarketplaceSettlement,
+        MarketplaceSettlementLine,
+    )
+    from app.wallet.models.transaction import TransactionModel
+    from app.wallet.repositories.ledger_repository import LedgerRepository
+
+    seeded = _seed_settlement_invoice(
+        app, test_user, method="wallet", status="paid"
+    )
+    with app.app_context():
+        payer = db.session.get(User, test_user.id)
+        payer_wallet = AccountModel.query.filter_by(
+            user_id=payer.id,
+            owner_type="user",
+            account_type="user_wallet",
+            currency="UGX",
+            status="active",
+        ).first()
+        if payer_wallet is None:
+            payer_wallet = AccountModel(
+                user_id=payer.id,
+                owner_type="user",
+                platform_account=False,
+                account_type="user_wallet",
+                account_name=f"Settlement test payer {payer.id}",
+                currency="UGX",
+                status="active",
+                is_frozen=False,
+                extra_data={"purpose": "test_payer"},
+            )
+            db.session.add(payer_wallet)
+            db.session.flush()
+
+        escrow = AccountModel(
+            id=seeded["escrow"].id,
+            user_id=seeded["platform_user_id"],
+            owner_type="platform",
+            platform_account=True,
+            account_type="escrow",
+            account_name="Transport settlement test escrow",
+            currency="UGX",
+            status="active",
+            is_frozen=False,
+            extra_data={
+                "service_type": "transport",
+                "service_display_name": "Transport",
+            },
+        )
+        db.session.add(escrow)
+        db.session.flush()
+
+        funding_tx = TransactionModel(
+            client_request_id=f"test-settlement-funding:{uuid.uuid4()}",
+            tx_type="deposit",
+            status="completed",
+            amount=Decimal("100000.00"),
+            currency="UGX",
+            user_id=payer.id,
+            tx_metadata={"fixture": "funding"},
+        )
+        db.session.add(funding_tx)
+        db.session.flush()
+        db.session.add(LedgerEntryModel(
+            transaction_id=funding_tx.id,
+            account_id=payer_wallet.id,
+            entry_type=EntryType.CREDIT,
+            amount=Decimal("100000.00"),
+            currency="UGX",
+        ))
+
+        invoice = db.session.get(MarketplaceInvoice, seeded["invoice_id"])
+        collection_tx = db.session.get(TransactionModel, invoice.transaction_id)
+        db.session.add_all([
+            LedgerEntryModel(
+                transaction_id=collection_tx.id,
+                account_id=payer_wallet.id,
+                entry_type=EntryType.DEBIT,
+                amount=Decimal("100000.00"),
+                currency="UGX",
+            ),
+            LedgerEntryModel(
+                transaction_id=collection_tx.id,
+                account_id=escrow.id,
+                entry_type=EntryType.CREDIT,
+                amount=Decimal("100000.00"),
+                currency="UGX",
+            ),
+        ])
+        db.session.commit()
+
+        result = MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=seeded["invoice_id"],
+            driver_profile_id=seeded["driver_profile_id"],
+            payout_schedule="instant",
+        )
+        settlement = MarketplaceSettlement.query.filter_by(
+            invoice_id=seeded["invoice_id"]
+        ).one()
+        lines = MarketplaceSettlementLine.query.filter_by(
+            settlement_id=settlement.id
+        ).all()
+        commission_line = next(line for line in lines if line.line_type == "platform_commission")
+        driver_line = next(line for line in lines if line.line_type == "driver_earnings")
+
+        revenue = AccountModel.query.filter(
+            AccountModel.owner_type == "platform",
+            AccountModel.platform_account.is_(True),
+            AccountModel.account_type == "revenue",
+            AccountModel.currency == "UGX",
+            AccountModel.extra_data.contains({
+                "purpose": "marketplace_commission",
+                "service_type": "transport",
+            }),
+        ).one()
+        driver_wallet = AccountModel.query.filter_by(
+            user_id=seeded["driver_user_id"],
+            owner_type="user",
+            account_type="user_wallet",
+            currency="UGX",
+            status="active",
+        ).first()
+
+        ledger = LedgerRepository()
+        assert ledger.get_balance(escrow.id, "UGX") == Decimal("0.000000")
+        assert ledger.get_balance(revenue.id, "UGX") == Decimal("15000.000000")
+        assert driver_wallet is not None
+        assert ledger.get_balance(driver_wallet.id, "UGX") == Decimal("85000.000000")
+        assert commission_line.status == "paid"
+        assert driver_line.status == "paid"
+        assert settlement.status == "released"
+        assert result["commission_amount"] == "15000.00"
+        assert result["provider_net_amount"] == "85000.00"
+
+        commission_request_id = f"MKT-COMMISSION-{commission_line.id}"
+        beneficiary_request_id = f"MKT-BENEFICIARY-{driver_line.id}"
+        assert TransactionModel.query.filter_by(
+            client_request_id=commission_request_id
+        ).count() == 1
+        assert TransactionModel.query.filter_by(
+            client_request_id=beneficiary_request_id
+        ).count() == 1
+
+        # A settlement replay cannot move commission or earnings twice.
+        replay = MarketplaceSettlementService.settle_transport_invoice(
+            invoice_id=seeded["invoice_id"],
+            driver_profile_id=seeded["driver_profile_id"],
+            payout_schedule="instant",
+        )
+        assert replay["settlement_id"] == str(settlement.id)
+        assert ledger.get_balance(escrow.id, "UGX") == Decimal("0.000000")
+        assert ledger.get_balance(revenue.id, "UGX") == Decimal("15000.000000")
+        assert ledger.get_balance(driver_wallet.id, "UGX") == Decimal("85000.000000")
+        assert TransactionModel.query.filter_by(
+            client_request_id=commission_request_id
+        ).count() == 1
+        assert TransactionModel.query.filter_by(
+            client_request_id=beneficiary_request_id
         ).count() == 1
