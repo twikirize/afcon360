@@ -444,6 +444,11 @@ def _row_sort_key(row):
     )
 
 
+def _matches_feed_scope(item, scope):
+    """Return whether a projected item belongs in a requested feed scope."""
+    return scope == "all" or item.get("phase") == scope
+
+
 def _scan_domain_query(
     base_query,
     *,
@@ -490,7 +495,7 @@ def _scan_domain_query(
             item = item_builder(model)
             if item is None:
                 continue
-            if scope == "all" or item.get("phase") == scope:
+            if _matches_feed_scope(item, scope):
                 ref = str(item["reference"])
                 matches.append({
                     "source": source,
@@ -595,7 +600,7 @@ def _collect_source_rows(user, cursor, *, limit=20, scope="all", include_wallet=
                 if cycle is None:
                     continue
                 item = _transport_request_item(ride_request, cycle)
-                if scope == "all" or item.get("phase") == scope:
+                if _matches_feed_scope(item, scope):
                     matches.append({
                         "source": "transport_request",
                         "ref": str(ride_request.public_id),
@@ -932,6 +937,11 @@ def mobile_dashboard_feed():
         db.session.rollback()
         current_app.logger.exception("Native Dashboard feed aggregation failed")
         return _error("feed_unavailable", "Your activity could not be loaded.", 503)
+
+    # Enforce the public scope contract at the response boundary as well as
+    # during per-domain scanning; this prevents an internal collector adapter
+    # from ever leaking a row from another scope.
+    rows = [row for row in rows if _matches_feed_scope(row["item"], scope)]
 
     page = rows[:limit]
     has_more = len(rows) > limit

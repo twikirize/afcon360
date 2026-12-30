@@ -475,7 +475,8 @@ def test_transport_next_up_query_includes_metadata_only_scheduled_bookings():
         )
     ).lower()
 
-    assert "booking_metadata ->> 'booking_mode' = 'scheduled'" in sql
+    normalized_sql = sql.replace("(", "").replace(")", "")
+    assert "booking_metadata ->> 'booking_mode' = 'scheduled'" in normalized_sql
     assert "pickup_mode = 'scheduled'" not in sql
 
 def test_ride_request_activity_preserves_expired_search_cycle_as_past_history(monkeypatch):
@@ -636,6 +637,11 @@ def test_postgres_feed_keeps_expired_request_history_but_next_up_requires_active
         finally:
             db.session.delete(expired_request)
             db.session.delete(active_request)
+            if db.engine.dialect.name == "postgresql":
+                from app.auth.deletion_guard import authorize_deletion
+                authorize_deletion(
+                    db.session, actor=f"test_cleanup:user:{user.id}"
+                )
             db.session.delete(user)
             db.session.commit()
 
