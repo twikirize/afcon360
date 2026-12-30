@@ -1289,11 +1289,6 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
         monkeypatch.setattr(RideRequest, "query", ride_request_query)
         monkeypatch.setattr(
             MarketplaceInvoiceService,
-            "_get_service_escrow_account",
-            staticmethod(lambda service_code, currency: SimpleNamespace(id="transport-escrow")),
-        )
-        monkeypatch.setattr(
-            MarketplaceInvoiceService,
             "_method_details",
             staticmethod(lambda invoice: {"method": invoice.payment_method}),
         )
@@ -1309,6 +1304,9 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
         )
 
         assert certificate["success"] is True
+        platform_party = certificate["data"]["parties"]["platform"]
+        assert platform_party["escrow_account_id"] is None
+        assert platform_party["settlement_channel"] == "direct_cash_to_driver"
         assert certificate["data"]["parties"]["payee"]["user_id"] == driver_user_id
         assert certificate["data"]["parties"]["payee"]["name"] == driver_user.username
         assert (
