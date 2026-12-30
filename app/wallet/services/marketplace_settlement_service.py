@@ -1358,9 +1358,12 @@ class MarketplaceSettlementService:
 
     @classmethod
     def confirm_cash_vehicle_owner_handover(
-        cls, *, invoice_id: Any, owner_user_id: int
+        cls, *, invoice_id: Any, owner_user_id: int, handover_id: str
     ) -> Dict[str, Any]:
         """Owner confirms physical receipt; no Wallet transfer is created."""
+        requested_handover_id = str(handover_id or "").strip()
+        if not requested_handover_id or len(requested_handover_id) > 64:
+            raise MarketplaceSettlementError("A valid handover reference is required.")
         settlement = (
             MarketplaceSettlement.query.filter_by(invoice_id=invoice_id)
             .with_for_update()
@@ -1388,7 +1391,8 @@ class MarketplaceSettlementService:
         handover = dict(stored_handover) if isinstance(stored_handover, dict) else {}
         if line.status == "cash_collected":
             if (
-                handover.get("state") == "owner_confirmed"
+                handover.get("handover_id") == requested_handover_id
+                and handover.get("state") == "owner_confirmed"
                 and int(handover.get("confirmed_by_user_id") or 0) == int(owner_user_id)
             ):
                 return {
@@ -1403,6 +1407,10 @@ class MarketplaceSettlementService:
             raise MarketplaceSettlementError("This cash share has already been confirmed.")
         if line.status != "cash_handover_pending" or handover.get("state") != "declared":
             raise MarketplaceSettlementError("There is no declared cash handover awaiting owner confirmation.")
+        if handover.get("handover_id") != requested_handover_id:
+            raise MarketplaceSettlementError(
+                "This handover reference is no longer the active declaration."
+            )
         if (
             int(handover.get("owner_user_id") or 0) != int(owner_user_id)
             or int(handover.get("declared_by_user_id") or 0) != int(line.debtor_user_id or 0)
@@ -1461,7 +1469,7 @@ class MarketplaceSettlementService:
 
     @classmethod
     def reject_cash_vehicle_owner_handover(
-        cls, *, invoice_id: Any, owner_user_id: int, reason: str
+        cls, *, invoice_id: Any, owner_user_id: int, handover_id: str, reason: str
     ) -> Dict[str, Any]:
         """Return an unreceived physical handover to the driver's outstanding debt.
 
@@ -1469,6 +1477,9 @@ class MarketplaceSettlementService:
         and does not forgive the share; the original receivable becomes eligible
         for the existing Wallet-payment or future-digital-earnings recovery paths.
         """
+        requested_handover_id = str(handover_id or "").strip()
+        if not requested_handover_id or len(requested_handover_id) > 64:
+            raise MarketplaceSettlementError("A valid handover reference is required.")
         normalized_reason = str(reason or "").strip()
         if not normalized_reason or len(normalized_reason) > 300:
             raise MarketplaceSettlementError(
@@ -1512,17 +1523,21 @@ class MarketplaceSettlementService:
         # A retry after a successful rejection is idempotent, but a later
         # driver declaration creates a new current_handover and can be reviewed
         # independently.
-        last_rejection = history[-1] if history and isinstance(history[-1], dict) else {}
-        if (
-            line.status == "cash_due_from_driver"
-            and not handover
-            and last_rejection.get("state") == "rejected"
-            and int(last_rejection.get("rejected_by_user_id") or 0) == int(owner_user_id)
-            and last_rejection.get("rejection_reason") == normalized_reason
-        ):
+        matching_rejection = next(
+            (
+                item for item in reversed(history)
+                if isinstance(item, dict)
+                and item.get("handover_id") == requested_handover_id
+                and item.get("state") == "rejected"
+                and int(item.get("rejected_by_user_id") or 0) == int(owner_user_id)
+                and item.get("rejection_reason") == normalized_reason
+            ),
+            None,
+        )
+        if matching_rejection is not None:
             return {
                 "invoice_id": str(invoice_id),
-                "handover_id": str(last_rejection.get("handover_id") or line.id),
+                "handover_id": requested_handover_id,
                 "owner_user_id": int(owner_user_id),
                 "amount": format(Decimal(str(line.amount)).quantize(_CENT), "f"),
                 "currency": line.currency,
@@ -1537,6 +1552,10 @@ class MarketplaceSettlementService:
         ):
             raise MarketplaceSettlementError(
                 "There is no declared cash handover awaiting owner review."
+            )
+        if handover.get("handover_id") != requested_handover_id:
+            raise MarketplaceSettlementError(
+                "This handover reference is no longer the active declaration."
             )
         if (
             int(handover.get("owner_user_id") or 0) != int(owner_user_id)
