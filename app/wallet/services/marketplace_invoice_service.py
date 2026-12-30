@@ -2422,6 +2422,28 @@ class MarketplaceInvoiceService:
             )
         
         # ---- Build Certificate ----
+        # Cash is physically collected by the assigned driver. It is not a
+        # Wallet-ledger escrow deposit and must not be represented as one.
+        is_cash_collection = (
+            str(invoice.payment_method or "").strip().lower() == "cash"
+        )
+        platform_party = {
+            "escrow_account_id": (
+                None
+                if is_cash_collection
+                else str(
+                    cls._get_service_escrow_account(
+                        invoice.service_code, invoice.currency
+                    ).id
+                )
+            ),
+            "service_type": invoice.service_code,
+            "settlement_channel": (
+                "direct_cash_to_driver"
+                if is_cash_collection
+                else "service_escrow"
+            ),
+        }
         cert = {
             "certificate_id": f"PAY-CERT-{invoice.id}",
             "issued_at": datetime.now(timezone.utc).isoformat(),
@@ -2446,10 +2468,7 @@ class MarketplaceInvoiceService:
             "parties": {
                 "payer": cls._serialize_user(invoice.payer_user_id, include_wallet=True),
                 "payee": cls._resolve_payee(invoice),
-                "platform": {
-                    "escrow_account_id": str(cls._get_service_escrow_account(invoice.service_code, invoice.currency).id),
-                    "service_type": invoice.service_code,
-                },
+                "platform": platform_party,
             },
             
             # -- Method-Specific Details --
