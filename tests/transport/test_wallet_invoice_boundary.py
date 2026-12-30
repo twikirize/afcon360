@@ -1115,7 +1115,7 @@ def test_transport_reuses_ride_request_invoice_without_rewriting_immutable_terms
         # The live session is used only to accept the transport-side references;
         # these SimpleNamespace objects deliberately avoid creating unrelated rows.
         session = db.session()
-        monkeypatch.setattr(session, "add", lambda _row: None)
+        monkeypatch.setattr(session, "add", lambda _row, **_kwargs: None)
         monkeypatch.setattr(
             MarketplaceInvoiceService,
             "create_invoice",
@@ -1182,7 +1182,7 @@ def test_transport_rejects_wallet_invoice_not_linked_to_originating_ride_request
             payment_method_details={},
         )
         session = db.session()
-        monkeypatch.setattr(session, "add", lambda _row: None)
+        monkeypatch.setattr(session, "add", lambda _row, **_kwargs: None)
 
         with pytest.raises(MarketplaceInvoiceError) as raised:
             PaymentService._ensure_wallet_invoice_for_booking(
@@ -1289,8 +1289,8 @@ def test_assigned_transport_driver_can_view_certificate_for_either_invoice_key(
         monkeypatch.setattr(RideRequest, "query", ride_request_query)
         monkeypatch.setattr(
             MarketplaceInvoiceService,
-            "_get_transport_escrow_account",
-            staticmethod(lambda currency: SimpleNamespace(id="transport-escrow")),
+            "_get_service_escrow_account",
+            staticmethod(lambda service_code, currency: SimpleNamespace(id="transport-escrow")),
         )
         monkeypatch.setattr(
             MarketplaceInvoiceService,
@@ -1527,6 +1527,7 @@ def test_assigned_rider_page_refreshes_current_wallet_fare_authorization(
             "payment_timing": "pay_on_completion",
         }
         db.session.commit()
+        invoice_id = invoice.id
 
     _rider_client(app, client, rider_id)
     response = client.get(f"/transport/rides/{booking_reference}")
@@ -1534,8 +1535,8 @@ def test_assigned_rider_page_refreshes_current_wallet_fare_authorization(
     html = response.get_data(as_text=True)
 
     assert 'id="bookingFareAuthorization"' in html
-    assert f"/api/wallet/marketplace/invoices/{invoice.id}/fare-authorization" in html
-    assert f"/api/wallet/marketplace/invoices/{invoice.id}/authorize-fare" in html
+    assert f"/api/wallet/marketplace/invoices/{invoice_id}/fare-authorization" in html
+    assert f"/api/wallet/marketplace/invoices/{invoice_id}/authorize-fare" in html
     # Prove the assigned page re-reads Wallet's authoritative state, rather
     # than relying on the state captured when the HTML was rendered.
     assert "fetch(panel.getAttribute('data-status-url')" in html
