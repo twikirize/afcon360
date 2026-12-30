@@ -260,6 +260,7 @@ export function WorkspaceHomeView() {
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [cachedFeedAt, setCachedFeedAt] = useState<number | null>(null);
   const [dashboardOwnerId, setDashboardOwnerId] = useState<string | null>(user?.public_id ?? null);
+  const dashboardOwnerRef = useRef<string | null>(user?.public_id ?? null);
   const [domainErrors, setDomainErrors] = useState<Record<HomeDomain, string | null>>({
     rides: null, stays: null, events: null, wallet: null,
   });
@@ -350,6 +351,7 @@ export function WorkspaceHomeView() {
   const loadDashboard = useCallback(async () => {
     const ownerId = user?.public_id ?? null;
     if (!ownerId) {
+      dashboardOwnerRef.current = null;
       setDashboardOwnerId(null);
       setNextUpOwnerId(null);
       setDashboardNextUp(null);
@@ -366,7 +368,8 @@ export function WorkspaceHomeView() {
     }
 
     activeOwnerRef.current = ownerId;
-    if (dashboardOwnerId !== ownerId) {
+    if (dashboardOwnerRef.current !== ownerId) {
+      dashboardOwnerRef.current = ownerId;
       // Never render a previous account's Dashboard data while the next
       // account's encrypted snapshot is being opened.
       setActivityItems([]);
@@ -415,7 +418,7 @@ export function WorkspaceHomeView() {
       refreshNextUp(ownerId),
     ]);
     if (activeOwnerRef.current === ownerId) setActivityLoading(false);
-  }, [dashboardOwnerId, refreshDomain, refreshNextUp, user?.public_id]);
+  }, [refreshDomain, refreshNextUp, user?.public_id]);
 
   useFocusEffect(
     useCallback(() => {
