@@ -1914,23 +1914,35 @@ def run_workspace_fixture_command(command: str) -> None:
         )
 
 
-def assert_more_option_selected(label: str) -> None:
-    """Prove a More preference option is selected in the native accessibility tree."""
-    root = dump_tree()
-    matches = [
-        node for node in root.iter("node")
-        if node.attrib.get("content-desc", "").strip() == label
-        and node.attrib.get("class", "").endswith(".Button")
-    ]
-    if len(matches) != 1:
-        raise AssertionError(
-            f"Expected one accessible More preference button for {label!r}; found {len(matches)}."
-        )
-    if matches[0].attrib.get("selected", "").lower() != "true":
-        raise AssertionError(
-            f"More preference {label!r} is not selected in the native accessibility tree."
-        )
-    print(f"PASS: More preference {label!r} is selected.", flush=True)
+def assert_more_option_selected(label: str, timeout: int = 15) -> None:
+    """Wait until a More preference is selected in Android's native accessibility tree.
+
+    The app updates local selection only after SecureStore confirms the write, so
+    observing selected=true proves both persistence completion and rendered state.
+    """
+    deadline = time.monotonic() + timeout
+    last_state = "not found"
+    while time.monotonic() < deadline:
+        try:
+            root = dump_tree()
+            matches = [
+                node for node in root.iter("node")
+                if node.attrib.get("content-desc", "").strip() == label
+                and node.attrib.get("class", "").endswith(".Button")
+            ]
+            if len(matches) != 1:
+                last_state = f"found {len(matches)} matching native buttons"
+            else:
+                last_state = "selected=" + matches[0].attrib.get("selected", "false")
+                if matches[0].attrib.get("selected", "").lower() == "true":
+                    print(f"PASS: More preference {label!r} is selected.", flush=True)
+                    return
+        except Exception as error:
+            last_state = f"{type(error).__name__}: {error}"
+        time.sleep(0.35)
+    raise AssertionError(
+        f"More preference {label!r} did not become selected after the save: {last_state}."
+    )
 
 
 def open_dashboard_account(*, label: str) -> str:
