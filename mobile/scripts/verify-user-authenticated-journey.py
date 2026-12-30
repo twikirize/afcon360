@@ -347,13 +347,17 @@ def workspace_drawer_navigation_scroll_view(
     root: ET.Element,
     parents: dict[ET.Element, ET.Element] | None = None,
     screen_size: tuple[int, int] | None = None,
+    anchor_label: str | None = None,
 ) -> ET.Element | None:
-    """Find the menu ScrollView inside the open drawer, never the page behind it.
+    """Find the open drawer's own vertical menu viewport, never the page behind it.
 
-    The drawer has a unique "Close navigation" control. Its parent is the drawer
-    panel, and the panel contains the navigation ScrollView. UIAutomator may
-    report scrollable="false" even while the drawer list is visible, so identify
-    the container by its hierarchy and bounds rather than that unreliable flag.
+    Android versions expose different accessibility wrappers for the same drawer.
+    Find the drawer panel by walking up from its unique close control, then prefer
+    a recognized scrolling widget inside that panel. On older Android releases a
+    React Native list can be exposed as a generic ViewGroup; that fallback is only
+    accepted when it contains the exact requested menu item and multiple clickable
+    menu descendants. This keeps swipes scoped to the drawer rather than guessing
+    a page-wide gesture from screen coordinates.
     """
     if parents is None:
         parents = {
@@ -373,38 +377,136 @@ def workspace_drawer_navigation_scroll_view(
     if close_button is None:
         return None
 
-    drawer_panel = parents.get(close_button)
-    if drawer_panel is None:
-        return None
-    panel_bounds = bounds_rect(drawer_panel.attrib.get("bounds", ""))
-    if panel_bounds is None:
+    screen_width, screen_height = screen_size or screen_dimensions()
+    close_bounds = bounds_rect(close_button.attrib.get("bounds", ""))
+    if close_bounds is None:
         return None
 
-    screen_width, screen_height = screen_size or screen_dimensions()
-    panel_left, panel_top, panel_right, panel_bottom = panel_bounds
-    candidates: list[tuple[int, ET.Element]] = []
+    # The close control can sit inside a header wrapper rather than being a
+    # direct child of the drawer panel. Walk ancestors until a side-panel-sized
+    # container is found; the app's full-screen page/root is deliberately excluded.
+    drawer_panels: list[tuple[int, ET.Element, tuple[int, int, int, int]]] = []
+    ancestor = parents.get(close_button)
+    while ancestor is not None:
+        rect = bounds_rect(ancestor.attrib.get("bounds", ""))
+        if rect is not None:
+            left, top, right, bottom = rect
+            contains_close = (
+                left <= close_bounds[0]
+                and top <= close_bounds[1]
+                and right >= close_bounds[2]
+                and bottom >= close_bounds[3]
+            )
+            width = right - left
+            height = bottom - top
+            if (
+                contains_close
+                and int(screen_width * 0.20) <= width < int(screen_width * 0.99)
+                and height >= int(screen_height * 0.55)
+            ):
+                drawer_panels.append((width * height, ancestor, rect))
+        ancestor = parents.get(ancestor)
+
+    if not drawer_panels:
+        return None
+
+    # Ancestors are visited from the close control outward. The nearest qualifying
+    # panel is the narrowest container that still owns the drawer header and menu.
+    _, drawer_panel, panel_rect = drawer_panels[0]
+    panel_left, panel_top, panel_right, panel_bottom = panel_rect
+    panel_width = panel_right - panel_left
+
+    def inside_panel(rect: tuple[int, int, int, int]) -> bool:
+        left, top, right, bottom = rect
+        return (
+            left >= panel_left
+            and top >= panel_top
+            and right <= panel_right
+            and bottom <= panel_bottom
+        )
+
+    def has_anchor(container: ET.Element) -> bool:
+        return bool(
+            anchor_label
+            and any(node_value(node).strip() == anchor_label for node in container.iter("node"))
+        )
+
+    # Prefer explicit Android scrolling classes or scrollable containers. The
+    # hierarchy relationship and panel bounds prevent a background page ScrollView
+    # from being mistaken for the drawer list.
+    scroller_candidates: list[tuple[int, int, ET.Element]] = []
     for node in drawer_panel.iter("node"):
-        if "ScrollView" not in node.attrib.get("class", ""):
+        if node is drawer_panel:
             continue
+        klass = node.attrib.get("class", "")
+        is_vertical_scroller = (
+            any(name in klass for name in ("ScrollView", "RecyclerView", "ListView"))
+            and "HorizontalScrollView" not in klass
+        ) or node.attrib.get("scrollable", "").lower() == "true"
+        if not is_vertical_scroller:
+            continue
+
         rect = bounds_rect(node.attrib.get("bounds", ""))
-        if rect is None:
+        if rect is None or not inside_panel(rect):
             continue
         left, top, right, bottom = rect
+        width = right - left
+        height = bottom - top
         if (
-            left < panel_left
-            or top < panel_top
-            or right > panel_right
-            or bottom > panel_bottom
-            or right - left < int(screen_width * 0.20)
-            or right - left > int(screen_width * 0.90)
-            or bottom - top < int(screen_height * 0.30)
+            width < int(screen_width * 0.20)
+            or width > panel_width
+            or height < int(screen_height * 0.20)
         ):
             continue
-        candidates.append(((right - left) * (bottom - top), node))
+        area = width * height
+        scroller_candidates.append((area, 1 if has_anchor(node) else 0, node))
 
-    if not candidates:
+    if scroller_candidates:
+        # Prefer a scroll container that actually owns the target menu item; if
+        # UIAutomator virtualizes that item, retain the largest proven drawer scroller.
+        anchored = [item for item in scroller_candidates if item[1] == 1]
+        selected = max(anchored or scroller_candidates, key=lambda item: item[0])
+        return selected[2]
+
+    # Older Android UIAutomator versions may omit the ScrollView class and the
+    # scrollable flag for a React Native menu. In that case, walk upward from the
+    # exact requested drawer item and accept only a bounded container with at least
+    # two clickable descendants, all still nested inside the verified drawer panel.
+    if not anchor_label:
         return None
-    return max(candidates, key=lambda item: item[0])[1]
+
+    generic_candidates: list[tuple[int, ET.Element]] = []
+    for item in drawer_panel.iter("node"):
+        if node_value(item).strip() != anchor_label:
+            continue
+        ancestor = parents.get(item)
+        while ancestor is not None and ancestor is not drawer_panel:
+            rect = bounds_rect(ancestor.attrib.get("bounds", ""))
+            if rect is not None and inside_panel(rect):
+                left, top, right, bottom = rect
+                width = right - left
+                height = bottom - top
+                if (
+                    width >= int(screen_width * 0.20)
+                    and width <= panel_width
+                    and height >= int(screen_height * 0.20)
+                ):
+                    clickable_descendants = 0
+                    for descendant in ancestor.iter("node"):
+                        if descendant is ancestor or descendant.attrib.get("clickable") != "true":
+                            continue
+                        descendant_bounds = bounds_rect(descendant.attrib.get("bounds", ""))
+                        if descendant_bounds is not None and inside_panel(descendant_bounds):
+                            clickable_descendants += 1
+                    if clickable_descendants >= 2:
+                        generic_candidates.append((width * height, ancestor))
+            ancestor = parents.get(ancestor)
+
+    if not generic_candidates:
+        return None
+    # The smallest containing menu region excludes the drawer header/footer where
+    # possible, while the two-clickable-descendant requirement proves it is a list.
+    return min(generic_candidates, key=lambda item: item[0])[1]
 
 
 def screen_dimensions() -> tuple[int, int]:
@@ -494,6 +596,7 @@ def swipe_drawer_navigation(
     direction: str,
     *,
     root: ET.Element | None = None,
+    anchor_label: str | None = None,
     duration: str = "450",
 ) -> tuple[int, int, int]:
     """Scroll only the workspace drawer's own menu viewport."""
@@ -506,7 +609,7 @@ def swipe_drawer_navigation(
     }
     width, height = screen_dimensions()
     drawer_scroll = workspace_drawer_navigation_scroll_view(
-        root, parents, (width, height)
+        root, parents, (width, height), anchor_label=anchor_label
     )
     if drawer_scroll is None:
         raise AssertionError(
@@ -709,7 +812,7 @@ def tap_text(
             }
             drawer_navigation_scroll = (
                 workspace_drawer_navigation_scroll_view(
-                    root, parents, (screen_width, screen_height)
+                    root, parents, (screen_width, screen_height), anchor_label=value
                 )
                 if allow_drawer_navigation else None
             )
@@ -1020,13 +1123,39 @@ def tap_text_scrolling(
             last_error = error
         if attempt < max_swipes:
             if allow_drawer_navigation:
-                swipe_drawer_navigation("down")
+                swipe_drawer_navigation("down", anchor_label=value)
             else:
                 swipe_page_body("down")
             time.sleep(0.5)
     raise AssertionError(
         f"Could not reveal and tap {value!r} after {max_swipes} vertical swipes."
     ) from last_error
+
+
+def open_workspace_navigation(timeout: int = 15) -> str:
+    """Open the workspace drawer and wait until its open state is observable.
+
+    A successful tap is not proof that the drawer transition completed. This
+    explicit state check avoids querying/scrolling a closed drawer on slower
+    Android emulators and keeps subsequent menu selection scoped to the overlay.
+    """
+    current = visible_text()
+    if "Close navigation" in current:
+        return current
+
+    if "Open workspace navigation" not in current:
+        wait_for_text_scrolling_to_top(
+            "Open workspace navigation",
+            timeout=timeout,
+            label="workspace navigation trigger",
+        )
+
+    tap_text("Open workspace navigation", timeout=timeout)
+    return wait_for_text(
+        "Close navigation",
+        timeout=timeout,
+        label="workspace navigation drawer opened",
+    )
 
 
 def tap_edit_field(label: str, attempts: int = 5) -> None:
@@ -1880,8 +2009,98 @@ def main() -> None:
         save_screen("02-workspace-home-no-ride")
         mark_stage("workspace_home_no_ride")
 
+        # Wait for the authenticated bell's live unread count. Its accessible
+        # label intentionally changes from "Open notifications" to
+        # "Notifications, N unread" when the badge is populated.
+        bell_text = ""
+        bell_match = None
+        bell_deadline = time.monotonic() + 20
+        while time.monotonic() < bell_deadline:
+            bell_text = visible_text()
+            bell_match = re.search(r"Notifications,\s+(\d+)\s+unread", bell_text)
+            if bell_match:
+                break
+            time.sleep(0.5)
+        if bell_match is None or int(bell_match.group(1)) < 2:
+            raise AssertionError(
+                "The authenticated Home bell must expose at least the two seeded "
+                f"unread notifications. Visible hierarchy: {bell_text[:4000]}"
+            )
+        # Open the exact accessible bell label after confirming its unread count.
+        tap_text(bell_match.group(0), timeout=20)
+
+        # Exercise the shared notification inbox with seeded disposable User rows:
+        # module filtering, opening/marking one read, and mark-all-read.
+        inbox_text = wait_for_text(
+            "Notifications",
+            "Native E2E Transport update",
+            "Native E2E Events update",
+            timeout=35,
+            label="authenticated shared notification inbox",
+        )
+        save_screen("02a-workspace-notifications")
+        tap_text("Transport")
+        transport_text = wait_for_text(
+            "Notifications",
+            "Native E2E Transport update",
+            timeout=20,
+            label="Transport-only notification filter",
+        )
+        if "Native E2E Events update" in transport_text:
+            raise AssertionError("The Transport notification filter leaked an Events notification.")
+        tap_text("Everywhere")
+        wait_for_text(
+            "Native E2E Transport update",
+            "Native E2E Events update",
+            timeout=20,
+            label="all-module notification inbox",
+        )
+        tap_text("Native E2E Transport update")
+        wait_for_text(
+            "Native E2E Transport update",
+            "Your Pamoja ride update is ready to review.",
+            timeout=15,
+            label="notification detail after opening an unread item",
+        )
+        tap_text("Close notification")
+        tap_text("Unread notifications")
+        unread_text = wait_for_text(
+            "Notifications",
+            "Native E2E Events update",
+            timeout=20,
+            label="single notification marked read",
+        )
+        if "Native E2E Transport update" in unread_text:
+            raise AssertionError("The already-read Transport notification remained in the Unread filter.")
+        tap_text("Mark all read")
+        wait_for_text(
+            "You’re all caught up",
+            timeout=20,
+            label="all notifications marked read",
+        )
+        save_screen("02b-notifications-all-read")
+        tap_text("All")
+        wait_for_text(
+            "Native E2E Transport update",
+            "Native E2E Events update",
+            timeout=20,
+            label="read notifications remain available in All",
+        )
+        tap_text("Back")
+        wait_for_text(
+            "NEXT UP",
+            "No plans yet",
+            timeout=20,
+            label="workspace Home after notification journey",
+        )
+        wait_for_text_scrolling(
+            "Your Activity",
+            timeout=20,
+            label="workspace Home Activity section after notification journey",
+        )
+
         # Preserve and verify the existing route back to the regular app.
-        tap_text("Open workspace navigation")
+        open_workspace_navigation()
         wait_for_text("Return to app Home", timeout=20, label="workspace drawer return action")
         save_screen("02b-workspace-navigation-drawer")
         tap_text("Return to app Home", allow_drawer_footer=True)
@@ -1944,7 +2163,7 @@ def main() -> None:
             )
             logout_requests_before_workspace_navigation = auth_logout_request_count()
             for label, slug in module_tabs:
-                tap_text("Open workspace navigation")
+                open_workspace_navigation()
                 tap_text_scrolling(
                     label,
                     last=True,
@@ -1968,7 +2187,7 @@ def main() -> None:
 
             # Return to workspace Home, then enlarge the emulator viewport to
             # exercise the shared wide-screen header/sidebar composition.
-            tap_text("Open workspace navigation")
+            open_workspace_navigation()
             tap_text_scrolling(
                 "Home",
                 last=True,
@@ -2033,7 +2252,7 @@ def main() -> None:
         # the workspace drawer when the app is still inside the workspace.
         post_audit_screen = visible_text()
         if "THE WORLD, OPEN TO YOU" not in post_audit_screen:
-            tap_text("Open workspace navigation")
+            open_workspace_navigation()
             tap_text("Return to app Home", allow_drawer_footer=True)
         wait_for_text(
             "THE WORLD, OPEN TO YOU",
@@ -2047,11 +2266,15 @@ def main() -> None:
     wait_for_text(
         "NEXT UP",
         "No plans yet",
-        "Your Activity",
         timeout=35,
-        label="primary Dashboard workspace",
+        label="primary Dashboard workspace top section",
     )
-    tap_text("Open workspace navigation")
+    wait_for_text_scrolling(
+        "Your Activity",
+        timeout=20,
+        label="primary Dashboard Activity section",
+    )
+    open_workspace_navigation()
     tap_text_scrolling(
         "Rides",
         last=True,

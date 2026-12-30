@@ -363,6 +363,13 @@ def seed_user(app) -> None:
     from app.extensions import db
     from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.user import User
+    from app.notifications.models import (
+        Notification,
+        NotificationChannel,
+        NotificationModule,
+        NotificationStatus,
+        NotificationType,
+    )
     from app.profile.models import UserProfile
     from app.wallet.models.payment_method import PaymentMethodConfig
 
@@ -406,6 +413,38 @@ def seed_user(app) -> None:
             # fixture does not need an external verification-provider ID.
             decided_at=now,
         ))
+        # Seed real shared-inbox rows for the authenticated User screen journey.
+        # These fixtures exist only in the workflow's disposable PostgreSQL DB.
+        db.session.add_all([
+            Notification(
+                user_id=user.id,
+                type=NotificationType.BOOKING_UPDATE.value,
+                module=NotificationModule.TRANSPORT.value,
+                channel=NotificationChannel.IN_APP.value,
+                subject="Native E2E Transport update",
+                body="Your Pamoja ride update is ready to review.",
+                priority="normal",
+                status=NotificationStatus.DELIVERED.value,
+                is_read=False,
+                is_important=True,
+                link="/transport/rides/native-e2e",
+                created_at=now,
+            ),
+            Notification(
+                user_id=user.id,
+                type=NotificationType.EVENT_REGISTERED.value,
+                module=NotificationModule.EVENTS.value,
+                channel=NotificationChannel.IN_APP.value,
+                subject="Native E2E Events update",
+                body="Your Pamoja event registration is confirmed.",
+                priority="normal",
+                status=NotificationStatus.DELIVERED.value,
+                is_read=False,
+                is_important=False,
+                link="/events/native-e2e",
+                created_at=now,
+            ),
+        ])
         db.session.commit()
 
         # The new Rider fare-options contract advertises only vehicle classes
@@ -847,6 +886,119 @@ def prebuild_checks(app) -> None:
         response = client.get(path, headers=headers)
         evidence["api_statuses"][label] = response.status_code
         check(label, response.status_code == 200, f"HTTP {response.status_code}")
+
+    inbox_response = client.get(
+        "/api/mobile/v1/notifications?limit=30&offset=0",
+        headers=headers,
+    )
+    inbox_payload = inbox_response.get_json(silent=True) or {}
+    inbox_data = inbox_payload.get("data") if isinstance(inbox_payload, dict) else {}
+    inbox_data = inbox_data if isinstance(inbox_data, dict) else {}
+    inbox_items = inbox_data.get("items") if isinstance(inbox_data.get("items"), list) else []
+    inbox_modules = {item.get("module") for item in inbox_items if isinstance(item, dict)}
+    unread_by_module = inbox_data.get("unread_by_module")
+    unread_by_module = unread_by_module if isinstance(unread_by_module, dict) else {}
+    initial_unread_count = int(inbox_data.get("unread_count") or 0)
+    initial_transport_unread = int(unread_by_module.get("transport") or 0)
+    initial_events_unread = int(unread_by_module.get("events") or 0)
+    evidence["api_statuses"]["User notification inbox"] = inbox_response.status_code
+    check(
+        "User notification inbox and module unread counts",
+        inbox_response.status_code == 200
+        and {"transport", "events"}.issubset(inbox_modules)
+        and inbox_data.get("unread_count", 0) >= 2
+        and unread_by_module.get("transport", 0) >= 1
+        and unread_by_module.get("events", 0) >= 1,
+        f"HTTP {inbox_response.status_code}; modules={sorted(str(value) for value in inbox_modules)}",
+    )
+
+    transport_unread_response = client.get(
+        "/api/mobile/v1/notifications?limit=30&offset=0&module=transport&unread_only=true",
+        headers=headers,
+    )
+    transport_unread_payload = transport_unread_response.get_json(silent=True) or {}
+    transport_unread_data = transport_unread_payload.get("data") if isinstance(transport_unread_payload, dict) else {}
+    transport_unread_data = transport_unread_data if isinstance(transport_unread_data, dict) else {}
+    transport_unread_items = (
+        transport_unread_data.get("items")
+        if isinstance(transport_unread_data.get("items"), list)
+        else []
+    )
+    evidence["api_statuses"]["User notification module and unread filter"] = transport_unread_response.status_code
+    check(
+        "User notification module and unread filters",
+        transport_unread_response.status_code == 200
+        and len(transport_unread_items) == 1
+        and transport_unread_items[0].get("module") == "transport"
+        and transport_unread_data.get("total") == 1,
+        f"HTTP {transport_unread_response.status_code}; matching={len(transport_unread_items)}",
+    )
+
+    transport_reference = next(
+        (
+            item.get("notification_ref")
+            for item in transport_unread_items
+            if isinstance(item, dict) and item.get("notification_ref")
+        ),
+        None,
+    )
+    if transport_reference:
+        single_read_response = client.post(
+            f"/api/mobile/v1/notifications/{transport_reference}/read",
+            headers=headers,
+        )
+        single_read_payload = single_read_response.get_json(silent=True) or {}
+        single_read_data = single_read_payload.get("data") if isinstance(single_read_payload, dict) else {}
+        single_read_data = single_read_data if isinstance(single_read_data, dict) else {}
+        single_read_counts = single_read_data.get("unread_by_module")
+        single_read_counts = single_read_counts if isinstance(single_read_counts, dict) else {}
+        single_read_ok = (
+            single_read_response.status_code == 200
+            and single_read_data.get("unread_count") == initial_unread_count - 1
+            and single_read_counts.get("transport", 0) == initial_transport_unread - 1
+            and single_read_counts.get("events", 0) == initial_events_unread
+        )
+        evidence["api_statuses"]["User notification mark-one-read"] = single_read_response.status_code
+        check(
+            "User notification mark-one-read updates module unread counts",
+            single_read_ok,
+            f"HTTP {single_read_response.status_code}; unread={single_read_data.get('unread_count')}",
+        )
+    else:
+        evidence["api_statuses"]["User notification mark-one-read"] = None
+        check("User notification mark-one-read updates module unread counts", False, "no opaque transport reference returned")
+
+    read_all_response = client.post(
+        "/api/mobile/v1/notifications/read-all",
+        headers=headers,
+    )
+    read_all_payload = read_all_response.get_json(silent=True) or {}
+    read_all_data = read_all_payload.get("data") if isinstance(read_all_payload, dict) else {}
+    read_all_data = read_all_data if isinstance(read_all_data, dict) else {}
+    evidence["api_statuses"]["User notification mark-all-read"] = read_all_response.status_code
+    check(
+        "User notification mark-all-read",
+        read_all_response.status_code == 200
+        and read_all_data.get("marked") == initial_unread_count - 1
+        and read_all_data.get("unread_count") == 0,
+        f"HTTP {read_all_response.status_code}; marked={read_all_data.get('marked')}; unread={read_all_data.get('unread_count')}",
+    )
+
+    unread_after_response = client.get(
+        "/api/mobile/v1/notifications?limit=30&offset=0&unread_only=true",
+        headers=headers,
+    )
+    unread_after_payload = unread_after_response.get_json(silent=True) or {}
+    unread_after_data = unread_after_payload.get("data") if isinstance(unread_after_payload, dict) else {}
+    unread_after_data = unread_after_data if isinstance(unread_after_data, dict) else {}
+    evidence["api_statuses"]["User notification empty unread inbox"] = unread_after_response.status_code
+    check(
+        "User notification unread inbox is empty after mark-all-read",
+        unread_after_response.status_code == 200
+        and unread_after_data.get("total") == 0
+        and unread_after_data.get("unread_count") == 0,
+        f"HTTP {unread_after_response.status_code}; remaining={unread_after_data.get('total')}",
+    )
 
     logout_response = client.post("/api/mobile/v1/auth/logout", headers=headers)
     logout_payload = logout_response.get_json(silent=True) or {}

@@ -15,6 +15,7 @@ const shell = read("src/components/workspace/UserWorkspaceShell.tsx");
 const home = read("src/components/workspace/WorkspaceHomeView.tsx");
 const wallet = read("src/components/home/WalletCard.tsx");
 const feed = read("src/components/home/AdventureFeed.tsx");
+const notificationScreen = read("app/(service)/notifications.tsx");
 const headerConfig = read("src/components/workspace/workspaceHeaderConfig.ts");
 const journey = fs.readFileSync(
   path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
@@ -133,6 +134,59 @@ const checks = [
         && !matrixJob.includes("AFCON360_E2E_WORKSPACE_VISUAL_AUDIT");
     })(),
     "The full workspace visual audit runs once on the primary API 36 emulator, not on every Android compatibility emulator."
+  ],
+  [
+    (() => {
+      const primaryStart = workflow.indexOf("  user-authenticated-journey:");
+      const matrixStart = workflow.indexOf("  user-android-version-compatibility:", primaryStart);
+      const matrixEnd = workflow.indexOf("  build-user-dev-apk:", matrixStart);
+      const primaryJob = primaryStart >= 0 && matrixStart > primaryStart
+        ? workflow.slice(primaryStart, matrixStart)
+        : "";
+      const matrixJob = matrixStart >= 0 && matrixEnd > matrixStart
+        ? workflow.slice(matrixStart, matrixEnd)
+        : "";
+      const usesCanonicalBackend = (job) =>
+        job.includes("ref: main") &&
+        job.includes("path: backend-under-test") &&
+        !job.includes("ref: ${{ github.sha }}");
+      return usesCanonicalBackend(primaryJob) && usesCanonicalBackend(matrixJob);
+    })(),
+    "The primary and Android compatibility journeys both check out canonical backend main rather than the older Native User PR merge snapshot."
+  ],
+  [
+    backendFixture.includes("Native E2E Transport update") &&
+      backendFixture.includes("Native E2E Events update") &&
+      backendFixture.includes("/api/mobile/v1/notifications?limit=30&offset=0") &&
+      backendFixture.includes("module=transport&unread_only=true") &&
+      backendFixture.includes("/api/mobile/v1/notifications/read-all") &&
+      backendFixture.includes("User notification mark-one-read") &&
+      backendFixture.includes("User notification mark-all-read") &&
+      backendFixture.includes("User notification unread inbox is empty after mark-all-read"),
+    "The disposable backend fixture seeds cross-module inbox records and pre-build tests verify list, module/unread filters, single read, mark-all-read, and the empty unread result."
+  ],
+  [
+    (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
+      journey.includes('def open_workspace_navigation(') &&
+      journey.includes('wait_for_text(\n        "Close navigation"') &&
+      journey.includes("anchor_label=value") &&
+      journey.includes("clickable_descendants >= 2"),
+    "Dashboard checks assert the top scene and lower Activity section across their real scroll positions; drawer navigation waits for the open state and scrolls only a verified menu container."
+  ],
+  [
+    journey.includes('bell_match = re.search(r"Notifications,\\s+(\\d+)\\s+unread"') &&
+      journey.includes("int(bell_match.group(1)) < 2") &&
+      journey.includes("tap_text(bell_match.group(0), timeout=20)") &&
+      journey.includes('label="authenticated shared notification inbox"') &&
+      journey.includes('label="Transport-only notification filter"') &&
+      journey.includes('tap_text("Close notification")') &&
+      journey.includes('tap_text("Unread notifications")') &&
+      notificationScreen.includes('accessibilityLabel="Unread notifications"') &&
+      journey.includes('label="single notification marked read"') &&
+      journey.includes('tap_text("Mark all read")') &&
+      journey.includes('label="all notifications marked read"') &&
+      journey.includes('label="read notifications remain available in All"'),
+    "The primary authenticated Android journey opens the notification bell, verifies module filtering and single-read state, marks all read, and confirms read history remains visible."
   ],
   [
     backendFixture.includes('database_name != "afcon360_mobile_e2e_test"') &&

@@ -369,6 +369,7 @@ export default function NotificationsScreen() {
           </Pressable>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Unread notifications"
             accessibilityState={{ selected: filter === "unread" }}
             onPress={() => setFilter("unread")}
             style={[styles.filterButton, filter === "unread" && styles.filterButtonActive]}

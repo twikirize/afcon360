@@ -823,18 +823,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Check out PR merge revision for the full E2E test API
+      - name: Check out canonical backend main for the authenticated User E2E API
         uses: actions/checkout@v7
         with:
-          # On pull_request, github.sha is the synthetic merge commit also used by the app checkout.
-          # On push/manual runs, it is the exact workflow source revision.
-          ref: ${{ github.sha }}
+          # Native User changes consume the canonical backend API contract. The PR
+          # merge snapshot is based on the Native User feature baseline and can
+          # omit User endpoints that already exist on backend main.
+          ref: main
           path: backend-under-test
 
-      - name: Record matching E2E backend revision
+      - name: Record canonical backend revision under test
         working-directory: backend-under-test
         run: |
-          echo "Backend test source: $(git rev-parse HEAD)"
+          echo "Canonical backend source: $(git rev-parse HEAD)"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Set up Node.js for native fingerprinting and APK reuse
@@ -1588,16 +1589,16 @@ jobs:
       - name: Check out User app and backend verification source
         uses: actions/checkout@v7
 
-      - name: Check out PR merge revision for the compatibility API
+      - name: Check out canonical backend main for Android compatibility journeys
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: main
           path: backend-under-test
 
-      - name: Record matching PR merge revision
+      - name: Record canonical backend revision under test
         working-directory: backend-under-test
         run: |
-          echo "Backend test source: $(git rev-parse HEAD)"
+          echo "Canonical backend source: $(git rev-parse HEAD)"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Download the exact APK staged by the primary User journey
@@ -1632,7 +1633,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r backend-under-test/requirements.txt
 
-      - name: Build a fresh isolated PostgreSQL schema from PR merge revision
+      - name: Build a fresh isolated PostgreSQL schema from canonical backend main
         working-directory: backend-under-test
         run: python -m flask --app 'app:create_app()' db upgrade
 
