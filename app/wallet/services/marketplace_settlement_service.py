@@ -1342,6 +1342,19 @@ class MarketplaceSettlementService:
             dict(line.metadata_json)
             if isinstance(line.metadata_json, dict) else {}
         )
+        policy_snapshot = (
+            settlement.policy_snapshot
+            if isinstance(settlement.policy_snapshot, dict) else {}
+        )
+        if automatic and not (
+            policy_snapshot.get("wallet_owner_share_auto_debit_authorized") is True
+            and policy_snapshot.get("wallet_owner_share_auto_debit_accepted_at")
+            and policy_snapshot.get("wallet_owner_share_auto_debit_policy_version")
+                == "transport-owner-share-wallet-debit-v1"
+        ):
+            raise MarketplaceSettlementError(
+                "Automatic Wallet recovery was not authorized when this ride began."
+            )
         funding_transaction_id = line_metadata.get(
             "cash_owner_share_funding_transaction_id"
         )
@@ -1395,7 +1408,11 @@ class MarketplaceSettlementService:
             pin=pin,
             system_initiated=bool(automatic),
             authorized_user_id=None if automatic else int(driver_user_id),
-            internal_settlement=bool(automatic),
+            # This is not an escrow-to-beneficiary internal settlement. It is
+            # a bounded system debit from the driver's own Wallet, guarded
+            # above by the trip-start mandate, normal Wallet balance checks,
+            # KYC and fraud controls, and the stable owner-share request ID.
+            internal_settlement=False,
         )
         transaction_id = cls._verify_wallet_transfer(
             result,
