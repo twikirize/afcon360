@@ -117,6 +117,36 @@
     {% endif %}
   </section>
 
+  <section class="cash-handover-card" aria-labelledby="rejected-handover-title">
+    <h2 id="rejected-handover-title">Previous handovers reported as not received</h2>
+    <p class="cash-handover-muted">
+      These records preserve the reason you supplied. The amount remains owed by the driver
+      until it is paid through Wallet, recovered from later digital earnings, or physically
+      handed over and confirmed.
+    </p>
+    {% if rejected_handovers %}
+      <div class="cash-handover-list">
+        {% for item in rejected_handovers %}
+          <article class="cash-handover-item">
+            <div>
+              <div class="cash-handover-ref">{{ item.service_reference }}</div>
+              <div class="cash-handover-muted">Handover reference: {{ item.handover_id }}</div>
+              <div class="cash-handover-muted">Reason: {{ item.reason }}</div>
+            </div>
+            <div>
+              <div class="cash-handover-amount">{{ item.currency }} {{ item.amount }}</div>
+              <div class="cash-handover-muted">{{ item.rejected_at }}</div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="cash-handover-empty">
+        No handovers have been reported as not received.
+      </div>
+    {% endif %}
+  </section>
+
   <section class="cash-handover-card" aria-labelledby="received-handover-title">
     <h2 id="received-handover-title">Cash handovers you have confirmed</h2>
     <p class="cash-handover-muted">
