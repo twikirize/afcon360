@@ -84,13 +84,10 @@ def _location_snapshot(backend_type: str | None = None, *, legacy: bool = False)
     }
 
 
-def get_or_create_storage_location(
-    backend_type: str | None = None, *, legacy: bool = False
-):
-    """Return the registered immutable location for the supplied configuration."""
+def _persist_location_snapshot(snapshot: dict):
+    """Insert or return an immutable location row."""
     from app.media.models import MediaStorageLocation
 
-    snapshot = _location_snapshot(backend_type, legacy=legacy)
     location = db.session.query(MediaStorageLocation).filter_by(
         location_key=snapshot["location_key"]
     ).first()
@@ -99,7 +96,7 @@ def get_or_create_storage_location(
             if getattr(location, name) != value:
                 raise RuntimeError(
                     "Media storage location identity is immutable. "
-                    "Use a new MEDIA_STORAGE_LOCATION_ID when its configuration changes."
+                    "Register changed physical storage under a new location key."
                 )
         return location
 
@@ -108,6 +105,105 @@ def get_or_create_storage_location(
     db.session.flush()
     return location
 
+
+def register_storage_location(
+    *,
+    backend: str,
+    location_key: str | None = None,
+    local_root: str | None = None,
+    local_url_prefix: str | None = None,
+    oci_namespace: str | None = None,
+    oci_bucket: str | None = None,
+    oci_endpoint: str | None = None,
+    oci_region: str | None = None,
+    cdn_base_url: str | None = None,
+    credentials_profile: str | None = None,
+    is_legacy: bool = False,
+):
+    """Register an exact physical location without storing credentials.
+
+    Use this to reconstruct historical locations from deployment records before
+    mapping old media/session/photo IDs to them. The credential profile is only
+    a name; secrets remain in the runtime environment.
+    """
+    backend = str(backend or "").strip().lower()
+    if backend not in _SUPPORTED_BACKENDS:
+        raise ValueError(f"Unsupported media storage backend: {backend}")
+
+    if backend == "local":
+        if not isinstance(local_root, str) or not local_root.strip():
+            raise ValueError("A local storage location requires its exact local_root.")
+        snapshot = {
+            "backend": backend,
+            "local_root": str(
+                Path(os.path.expanduser(local_root)).resolve()
+            ),
+            "local_url_prefix": str(local_url_prefix or "/api/media/files"),
+            "oci_namespace": None,
+            "oci_bucket": None,
+            "oci_endpoint": None,
+            "oci_region": None,
+            "cdn_base_url": None,
+            "credentials_profile": None,
+        }
+    else:
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (oci_bucket, oci_endpoint, oci_region)
+        ):
+            raise ValueError(
+                "An OCI storage location requires its exact bucket, endpoint and region."
+            )
+        snapshot = {
+            "backend": backend,
+            "local_root": None,
+            "local_url_prefix": None,
+            "oci_namespace": oci_namespace or None,
+            "oci_bucket": oci_bucket.strip(),
+            "oci_endpoint": oci_endpoint.rstrip("/"),
+            "oci_region": oci_region.strip(),
+            "cdn_base_url": cdn_base_url.rstrip("/") if cdn_base_url else None,
+            "credentials_profile": str(credentials_profile or "default").strip(),
+        }
+
+    payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+    if location_key is None:
+        prefix = "legacy-" if is_legacy else "loc-"
+        location_key = prefix + hashlib.sha256(payload.encode("utf-8")).hexdigest()[
+            : 64 - len(prefix)
+        ]
+    else:
+        location_key = str(location_key).strip()
+        if not _LOCATION_KEY_PATTERN.fullmatch(location_key):
+            raise ValueError(
+                "Storage location key must be a safe 1-64 character identifier."
+            )
+
+    return _persist_location_snapshot({
+        "location_key": location_key,
+        "is_legacy": bool(is_legacy),
+        **snapshot,
+    })
+
+
+def get_or_create_storage_location(
+    backend_type: str | None = None, *, legacy: bool = False
+):
+    """Return the immutable location for the currently configured write target."""
+    snapshot = _location_snapshot(backend_type, legacy=legacy)
+    return register_storage_location(
+        location_key=snapshot["location_key"],
+        backend=snapshot["backend"],
+        local_root=snapshot["local_root"],
+        local_url_prefix=snapshot["local_url_prefix"],
+        oci_namespace=snapshot["oci_namespace"],
+        oci_bucket=snapshot["oci_bucket"],
+        oci_endpoint=snapshot["oci_endpoint"],
+        oci_region=snapshot["oci_region"],
+        cdn_base_url=snapshot["cdn_base_url"],
+        credentials_profile=snapshot["credentials_profile"],
+        is_legacy=snapshot["is_legacy"],
+    )
 
 def get_storage_location(location_key: str):
     """Resolve only a registered location; never substitute the active destination."""
