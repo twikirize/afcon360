@@ -298,7 +298,7 @@ def _accommodation_phase(booking, property_row):
     check_out = booking.check_out
     # The property's own calendar wins over a stale checked-in flag/status:
     # once checkout day has arrived, the stay is no longer an active commitment.
-    if check_out <= local_today:
+    if check_out < local_today:
         return "past"
     if (
         status == "checked_in"
@@ -355,7 +355,7 @@ def _event_item(registration):
     status = str(getattr(registration, "status", "") or "").lower()
     payment_status = str(getattr(registration, "payment_status", "") or "").lower()
     phase = NativeEventService._event_phase(event)
-    if status in {"cancelled", "no_show", "expired", "checked_in"}:
+    if status in {"cancelled", "no_show", "expired"}:
         phase = "past"
     elif phase == "in_progress":
         phase = "ongoing"
@@ -874,7 +874,7 @@ def _collect_next_up_rows(user):
         ))
         .filter(
             EventRegistration.is_deleted.is_(False),
-            EventRegistration.status == "confirmed",
+            EventRegistration.status.in_(("confirmed", "checked_in")),
             EventRegistration.payment_status.in_(("free", "paid")),
             Event.is_deleted.is_(False),
             Event.status == EventStatus.PUBLISHED.value,
@@ -1030,10 +1030,12 @@ def _eligible_for_next_up(row):
             return False
         return status in {"confirmed", "checked_in"}
     if item.get("domain") == "events":
-        if status != "confirmed":
+        if status not in {"confirmed", "checked_in"}:
             return False
         if item.get("payment_status") not in {"free", "paid"}:
             return False
+        if status == "checked_in":
+            return item.get("phase") == "ongoing"
         return True
     return False
 
