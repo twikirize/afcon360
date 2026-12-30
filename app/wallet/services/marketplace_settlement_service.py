@@ -803,16 +803,53 @@ class MarketplaceSettlementService:
             db.session.commit()
 
     @classmethod
+    def _commission_lines_posted(cls, settlement_id: Any) -> bool:
+        """Return true only when all commission obligations for a settlement are posted."""
+        commission_lines = (
+            MarketplaceSettlementLine.query.filter(
+                MarketplaceSettlementLine.settlement_id == settlement_id,
+                MarketplaceSettlementLine.line_type.in_(
+                    ("platform_commission", "cash_commission_recovery")
+                ),
+            )
+            .all()
+        )
+        return all(line.status == "paid" for line in commission_lines)
+
+    @classmethod
     def _release_line(cls, line: MarketplaceSettlementLine):
         if line.status != "pending" or line.release_at is None:
             return False
+
+        # Lock the parent settlement while checking its commission obligations.
+        # A scheduled or manual payout must never outrun a failed/pending
+        # platform commission posting.
+        settlement = (
+            MarketplaceSettlement.query.filter_by(id=line.settlement_id)
+            .with_for_update()
+            .first()
+        )
+        if (
+            settlement is None
+            or str(settlement.collection_method or "").lower() == "cash"
+            or line.line_type not in {"driver_earnings", "vehicle_owner_earnings"}
+            or not line.beneficiary_user_id
+        ):
+            return False
+        if not cls._commission_lines_posted(settlement.id):
+            logger.info(
+                "Beneficiary release for settlement %s remains blocked until commission is posted",
+                settlement.id,
+            )
+            return False
+
         from app.wallet.services.marketplace_invoice_service import (
             MarketplaceInvoiceService,
         )
         from app.wallet.services.wallet_service import WalletService
 
         escrow = MarketplaceInvoiceService._get_service_escrow_account(
-            line.settlement.service_code, line.currency
+            settlement.service_code, line.currency
         )
         beneficiary = cls._user_wallet(int(line.beneficiary_user_id), line.currency)
         result = WalletService().transfer(
@@ -821,12 +858,12 @@ class MarketplaceSettlementService:
             amount=Decimal(str(line.amount)),
             currency=line.currency,
             client_request_id=f"MKT-BENEFICIARY-{line.id}",
-            note=f"Marketplace earnings release for {line.settlement.service_reference}",
+            note=f"Marketplace earnings release for {settlement.service_reference}",
             metadata={
-                "marketplace_settlement_id": str(line.settlement_id),
-                "marketplace_invoice_id": str(line.settlement.invoice_id),
-                "service_code": line.settlement.service_code,
-                "service_reference": line.settlement.service_reference,
+                "marketplace_settlement_id": str(settlement.id),
+                "marketplace_invoice_id": str(settlement.invoice_id),
+                "service_code": settlement.service_code,
+                "service_reference": settlement.service_reference,
                 "settlement_line_id": str(line.id),
                 "settlement_line_type": line.line_type,
                 "settlement_purpose": "marketplace_beneficiary_release",
@@ -849,7 +886,7 @@ class MarketplaceSettlementService:
         line.paid_at = datetime.now(timezone.utc)
         db.session.add(line)
         db.session.commit()
-        cls._refresh_status(line.settlement_id)
+        cls._refresh_status(settlement.id)
         return True
 
     @classmethod
@@ -912,6 +949,10 @@ class MarketplaceSettlementService:
             or not line.beneficiary_user_id
         ):
             raise MarketplaceSettlementError("This line is not eligible for manual beneficiary release.")
+        if not cls._commission_lines_posted(settlement.id):
+            raise MarketplaceSettlementError(
+                "Platform commission must be posted before beneficiary earnings can be released."
+            )
         metadata = dict(line.metadata_json or {})
         metadata["manual_release_authorized_by"] = int(actor_user_id)
         metadata["manual_release_authorized_at"] = datetime.now(timezone.utc).isoformat()

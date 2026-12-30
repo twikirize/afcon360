@@ -941,6 +941,7 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             )
             db.session.add(transfer_transaction)
             db.session.flush()
+            transfers[-1]["transaction_id"] = str(transfer_transaction_id)
             db.session.add_all([
                 LedgerEntryModel(
                     transaction_id=transfer_transaction_id,
@@ -986,6 +987,14 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
             assert status == 200, (action, result)
             assert result["success"] is True
 
+        collection_transfers = [
+            transfer for transfer in transfers
+            if not transfer["internal_settlement"]
+        ]
+        assert len(collection_transfers) == 1
+        collection_transfer = collection_transfers[0]
+        transaction_id = uuid.UUID(collection_transfer["transaction_id"])
+
         db.session.expire_all()
         final_booking = db.session.get(Booking, booking.id)
         final_invoice = MarketplaceInvoiceService.get_invoice(invoice.id)
@@ -1020,16 +1029,10 @@ def test_request_to_driver_completion_settles_the_originating_wallet_invoice_onc
         assert MarketplaceAllocation.query.filter_by(
             invoice_id=invoice.id
         ).count() == 1
-        collection_transfers = [
-            transfer for transfer in transfers
-            if not transfer["internal_settlement"]
-        ]
         internal_transfers = [
             transfer for transfer in transfers
             if transfer["internal_settlement"]
         ]
-        assert len(collection_transfers) == 1
-        collection_transfer = collection_transfers[0]
         assert TransactionModel.query.filter_by(
             client_request_id=collection_transfer["client_request_id"]
         ).count() == 1
