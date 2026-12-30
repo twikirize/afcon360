@@ -71,6 +71,7 @@ export function WorkspaceHeaderBand({
                   accessibilityRole="button"
                   accessibilityLabel="Open workspace navigation"
                   onPress={onOpenMenu}
+                  hitSlop={10}
                   style={styles.iconButton}
                 >
                   <Ionicons name="menu-outline" size={22} color="#FFFFFF" />
