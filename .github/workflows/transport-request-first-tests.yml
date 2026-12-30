@@ -71,6 +71,7 @@ on:
       - "tests/test_payment_method_capabilities.py"
       - "tests/conftest.py"
       - "tests/helpers/**"
+      - "tests/ci/failed_test_targets.txt"
       - "scripts/ci/redis_socketio_runtime_smoke.py"
       - "scripts/ops/**"
       - "docs/release/**"
