@@ -241,6 +241,58 @@ def test_legacy_media_can_be_backfilled_by_permanent_media_public_id(
         ).read() == b"verified original"
 
 
+def test_legacy_upload_session_and_chunk_can_map_to_distinct_locations(
+    app, test_user
+):
+    from datetime import datetime, timedelta, timezone
+
+    from app.media.models import MediaUploadSession, MediaUploadChunk
+    from app.media.storage.registry import backfill_legacy_storage_locations
+
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        session_location = _location("legacy-session-location", "local")
+        chunk_location = _location("legacy-chunk-location", "oci")
+        db.session.add_all([session_location, chunk_location])
+        db.session.flush()
+
+        session = MediaUploadSession(
+            public_id="legacy-resumable-session-public-id",
+            module="events",
+            entity_id="11111111-1111-4111-8111-111111111111",
+            filename="event-photo.jpg",
+            content_type="image/jpeg",
+            total_size=12,
+            total_chunks=1,
+            uploaded_by=owner.id,
+            status="uploading",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        db.session.add(session)
+        db.session.flush()
+        chunk = MediaUploadChunk(
+            session_id=session.id,
+            chunk_index=0,
+            storage_key="chunks/legacy-session/0",
+            file_size=12,
+            sha256_hash="a" * 64,
+        )
+        db.session.add(chunk)
+        db.session.commit()
+
+        summary = backfill_legacy_storage_locations(
+            upload_session_location_by_public_id={
+                session.public_id: session_location.location_key
+            },
+            chunk_location_by_id={chunk.id: chunk_location.location_key},
+        )
+
+        assert summary["sessions"] == 1
+        assert summary["chunks"] == 1
+        assert session.storage_location_key == session_location.location_key
+        assert chunk.storage_location_key == chunk_location.location_key
+
+
 def test_media_backend_must_match_registered_location(app):
     with app.app_context():
         db.session.add(_location("mismatched-location", "oci"))
