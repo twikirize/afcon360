@@ -244,12 +244,12 @@ def _resolve_kyc_media_url(value):
         return value
     try:
         from app.media.models import Media
-        from app.media.storage import get_storage_backend
+        from app.media.storage import get_storage_backend_for_media
         media = db.session.query(Media).filter(
             Media.public_id == value, Media.is_deleted == False
         ).first()
         if media and media.storage_key:
-            return get_storage_backend().get_url(media.storage_key)
+            return get_storage_backend_for_media(media).get_url(media.storage_key)
     except Exception:
         pass
     return value

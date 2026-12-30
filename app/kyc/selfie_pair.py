@@ -263,14 +263,14 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
         media_id = result.get("media_id")
         if media_id:
             from app.media.models import Media
-            from app.media.storage import get_storage_backend
+            from app.media.storage import get_storage_backend_for_media
             from app.extensions import db
             media = db.session.query(Media).filter(
                 Media.public_id == media_id, Media.is_deleted == False
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend().get_url(media.storage_key)
+                    return get_storage_backend_for_media(media).get_url(media.storage_key)
                 except Exception:
                     pass
         return getattr(file_storage, "filename", "")

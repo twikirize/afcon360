@@ -1069,7 +1069,7 @@ def _anonymize_supporting_profiles(user, now: datetime) -> dict:
 
     try:
         from app.media.models import Media
-        from app.media.storage import get_storage_backend
+        from app.media.storage import get_storage_backend_for_media
 
         media_rows = Media.query.filter(Media.uploaded_by == user.id).all()
         retained_modules = {"kyc", "compliance", "individual_verification", "identity"}
@@ -1080,7 +1080,7 @@ def _anonymize_supporting_profiles(user, now: datetime) -> dict:
             if not media.is_deleted:
                 if media.storage_key:
                     try:
-                        get_storage_backend().delete(media.storage_key)
+                        get_storage_backend_for_media(media).delete(media.storage_key)
                     except Exception as exc:
                         logger.exception("Could not delete retained media object during account closure")
                         raise AccountDeletionError(

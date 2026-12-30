@@ -707,7 +707,7 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
     """
     from app.media.models import Media
     from app.media.service import MediaService
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_media
 
     filename = getattr(file_storage, "filename", "") or ""
     if not filename:
@@ -730,7 +730,7 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend().get_url(media.storage_key)
+                    return get_storage_backend_for_media(media).get_url(media.storage_key)
                 except Exception:
                     pass
         return None

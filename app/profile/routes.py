@@ -1773,7 +1773,7 @@ def staff_identity_correction_evidence(case_id, media_id):
         _canonical_kyc_storage_key,
     )
     from app.media.models import Media
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_media
 
     actor = getattr(g, "fresh_user", current_user)
     if not _identity_correction_can_review(actor):
@@ -1818,8 +1818,8 @@ def staff_identity_correction_evidence(case_id, media_id):
         },
     )
 
-    backend = get_storage_backend()
-    if current_app.config.get("STORAGE_TYPE") == "local":
+    backend = get_storage_backend_for_media(media)
+    if getattr(media, "storage_backend", None) == "local":
         try:
             response = send_file(
                 backend.get_raw(storage_key),
