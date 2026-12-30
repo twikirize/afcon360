@@ -184,15 +184,20 @@ def test_media_without_location_fails_closed_until_verified_backfill(app):
 
 
 def test_legacy_media_can_be_backfilled_by_permanent_media_public_id(
-    app, test_user, monkeypatch
+    app, test_user, monkeypatch, tmp_path
 ):
     from app.media.storage import registry
 
     backend = MemoryBackend("verified-old-local")
     with app.app_context():
         owner = db.session.merge(test_user)
-        location = _location("verified-old-local", "local")
-        db.session.add(location)
+        location = registry.register_storage_location(
+            backend="local",
+            location_key="verified-old-local",
+            local_root=str(tmp_path / "historical-local-root"),
+            local_url_prefix="/api/media/files",
+            is_legacy=True,
+        )
         media = Media(
             public_id="stable-legacy-media-public-id",
             module="events",
