@@ -166,6 +166,7 @@ def test_native_dashboard_next_up_prefers_ongoing_and_never_uses_wallet(
 
     def fake_collect(owner):
         captured["owner"] = owner
+        captured["domains"] = [row["item"]["domain"] for row in rows]
         return rows
 
     monkeypatch.setattr(mobile_dashboard_api, "_collect_next_up_rows", fake_collect)
@@ -181,7 +182,7 @@ def test_native_dashboard_next_up_prefers_ongoing_and_never_uses_wallet(
     assert data["item"]["reference"] == "TR-1805-ACTIVE"
     assert data["item"]["domain"] == "transport"
     assert captured["owner"] is user
-    assert captured["include_wallet"] is False
+    assert "wallet" not in captured["domains"]
 
 
 def test_native_dashboard_next_up_returns_empty_without_active_commitments(
@@ -329,4 +330,92 @@ def test_transport_booking_projection_uses_pickup_time_not_estimate(monkeypatch)
     assert item["schedule_at"] == pickup_time.isoformat()
     assert item["pickup_time"] == pickup_time.isoformat()
     assert item["pickup_mode"] == "scheduled"
+
+def test_native_dashboard_feed_is_private_and_does_not_cache_cursor_pages(client, monkeypatch):
+    from app.auth import mobile_dashboard_api
+
+    _authenticated_mobile_user(
+        monkeypatch,
+        SimpleNamespace(id=1807, public_id="dashboard-user-1807"),
+    )
+    monkeypatch.setattr(
+        mobile_dashboard_api,
+        "_collect_source_rows",
+        lambda *args, **kwargs: ([], False),
+    )
+
+    response = client.get(
+        "/api/mobile/v1/feed?limit=20",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    assert "authorization" in {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
+
+
+def test_native_dashboard_next_up_is_private_and_does_not_cache_commitments(
+    client, monkeypatch
+):
+    from app.auth import mobile_dashboard_api
+
+    _authenticated_mobile_user(
+        monkeypatch,
+        SimpleNamespace(id=1808, public_id="dashboard-user-1808"),
+    )
+    monkeypatch.setattr(
+        mobile_dashboard_api,
+        "_collect_next_up_rows",
+        lambda _owner: [],
+    )
+
+    response = client.get(
+        "/api/mobile/v1/dashboard/next-up",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    assert "authorization" in {
+        value.strip().lower()
+        for value in response.headers.get("Vary", "").split(",")
+    }
+
+
+def test_native_dashboard_next_up_chooses_nearest_future_commitment(
+    client, monkeypatch
+):
+    from app.auth import mobile_dashboard_api
+
+    user = SimpleNamespace(id=1809, public_id="dashboard-user-1809")
+    _authenticated_mobile_user(monkeypatch, user)
+    now = datetime.now(timezone.utc)
+    rows = [
+        _feed_row(
+            "event", "ER-1809-LATER", now,
+            domain="events", kind="event", phase="upcoming", status="confirmed",
+        ),
+        _feed_row(
+            "accommodation", "AC-1809-SOONER", now - timedelta(hours=1),
+            domain="accommodation", kind="stay", phase="upcoming", status="confirmed",
+        ),
+    ]
+    rows[0]["item"]["schedule_at"] = (now + timedelta(days=5)).isoformat()
+    rows[1]["item"]["schedule_at"] = (now + timedelta(days=2)).isoformat()
+
+    monkeypatch.setattr(
+        mobile_dashboard_api,
+        "_collect_next_up_rows",
+        lambda _owner: rows,
+    )
+    response = client.get(
+        "/api/mobile/v1/dashboard/next-up",
+        headers={"Authorization": "Bearer native-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json()["data"]["item"]["reference"] == "AC-1809-SOONER"
 
