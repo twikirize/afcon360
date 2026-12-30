@@ -41,6 +41,12 @@ def upgrade():
         "media_storage_locations",
         ["backend"],
     )
+    for column in ("is_deleted", "created_at", "updated_at"):
+        op.create_index(
+            f"ix_media_storage_locations_{column}",
+            "media_storage_locations",
+            [column],
+        )
 
     for table in (
         "media",
