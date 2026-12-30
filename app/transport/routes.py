@@ -3161,7 +3161,14 @@ def transport_pending_cash_vehicle_owner_handovers():
 @module_enabled_required("transport")
 @login_required
 def transport_confirm_cash_vehicle_owner_handover(invoice_id):
-    """Vehicle owner confirms the physical receipt of a driver's cash share."""
+    """Vehicle owner confirms the exact declared physical cash handover."""
+    data = request.get_json(silent=True)
+    handover_id = data.get("handover_id") if isinstance(data, dict) else None
+    if not isinstance(handover_id, str) or not handover_id.strip():
+        return jsonify({
+            "success": False,
+            "error": "The handover reference is required.",
+        }), 400
     try:
         from app.wallet.services.marketplace_settlement_service import (
             MarketplaceSettlementError,
@@ -3170,6 +3177,7 @@ def transport_confirm_cash_vehicle_owner_handover(invoice_id):
         result = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
             invoice_id=invoice_id,
             owner_user_id=int(current_user.id),
+            handover_id=handover_id,
         )
         return jsonify({"success": True, "data": result}), 200
     except MarketplaceSettlementError as exc:
@@ -3236,6 +3244,7 @@ def cash_vehicle_owner_handover_reject_page(invoice_id):
         result = MarketplaceSettlementService.reject_cash_vehicle_owner_handover(
             invoice_id=invoice_id,
             owner_user_id=int(current_user.id),
+            handover_id=str(request.form.get("handover_id") or ""),
             reason=reason,
         )
         flash(
@@ -3275,6 +3284,7 @@ def cash_vehicle_owner_handover_confirm_page(invoice_id):
         result = MarketplaceSettlementService.confirm_cash_vehicle_owner_handover(
             invoice_id=invoice_id,
             owner_user_id=int(current_user.id),
+            handover_id=str(request.form.get("handover_id") or ""),
         )
         flash(
             f"Received {result['amount_received']} {result['currency']} from the driver.",
