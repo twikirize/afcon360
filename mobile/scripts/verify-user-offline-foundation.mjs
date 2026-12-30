@@ -249,8 +249,8 @@ const checks = [
   ["Manual OTA update flow still checks, downloads and reloads updates", /Updates\.checkForUpdateAsync/.test(read("apps/user/app/(service)/settings.tsx")) && /Updates\.fetchUpdateAsync/.test(read("apps/user/app/(service)/settings.tsx")) && /Updates\.reloadAsync/.test(read("apps/user/app/(service)/settings.tsx"))],
   ["Android uninstall uses an explicit in-app confirmation", /Uninstall AFCON360\?/.test(read("apps/user/app/(service)/settings.tsx")) && /Linking\.openSettings/.test(read("apps/user/app/(service)/settings.tsx"))],
   ["React Native Foojay resolver can use Gradle Plugin Portal", /gradlePluginPortal\(\)/.test(read("apps/user/plugins/withReactNativeGradlePluginPortal.js"))],
-  ["Account-to-settings journey taps the real Version & updates action, not the App settings section heading", /tap_text_scrolling\("Version & updates"\)/.test(read("scripts/verify-user-authenticated-journey.py"))],
-  ["Account return restores the scroll position before asserting the heading", /def wait_for_text_scrolling_to_top/.test(read("scripts/verify-user-authenticated-journey.py")) && /wait_for_text_scrolling_to_top\(\s*"Your account\."/s.test(read("scripts/verify-user-authenticated-journey.py"))],
+  ["More-to-settings journey taps the real Version and updates action", /tap_text_scrolling\("Version and updates"\)/.test(read("scripts/verify-user-authenticated-journey.py")) && /tap_text\("More", last=True, allow_tab_bar=True\)/.test(read("scripts/verify-user-authenticated-journey.py"))],
+  ["Dashboard Account return restores the scroll position before asserting the heading", /def wait_for_text_scrolling_to_top/.test(read("scripts/verify-user-authenticated-journey.py")) && /wait_for_text_scrolling_to_top\(\s*"Your account\."/s.test(read("scripts/verify-user-authenticated-journey.py"))],
   ["Login route has one authenticated-state redirect, not duplicate submit-handler navigation", read("apps/user/app/login.tsx").includes('if (!loading && user) router.replace("/(tabs)");') && !read("apps/user/app/login.tsx").includes('onPress={() => signIn(identifier, password).then') && !read("apps/user/app/login.tsx").includes('onPress={() => verifyMfa(code).then')],
   ["First launch always opens the tabs, never the login route", (() => {
     const root = read("apps/user/app/index.tsx");
@@ -258,35 +258,49 @@ const checks = [
   })()],
   ["ServiceEntry receives serviceKey because React reserves the key attribute", /serviceKey: ServiceKey/.test(read("apps/user/src/components/ServiceEntry.tsx")) && /function ServiceEntry\(\{\s*serviceKey,/.test(read("apps/user/src/components/ServiceEntry.tsx")) && !/function ServiceEntry\(\{\s*key,/.test(read("apps/user/src/components/ServiceEntry.tsx"))],
   ["Every Pamoja Home service card supplies its explicit serviceKey", (read("apps/user/src/components/GeminiHomeTop.tsx").match(/<ServiceEntry\b[^>]*serviceKey=/g) || []).length === 6 && !/<ServiceEntry\b(?![^>]*serviceKey=)[^>]*>/.test(read("apps/user/src/components/GeminiHomeTop.tsx"))],
-  ["Signed-out journey follows public Home, guest Wallet and Account-tab sign-in", (() => {
+  ["Signed-out journey follows public Home, guest Wallet, app-only More and Home-header sign-in", (() => {
     const journey = read("scripts/verify-user-authenticated-journey.py");
-    const account = read("apps/user/app/(tabs)/account.tsx");
+    const more = read("apps/user/app/(tabs)/account.tsx");
     const wallet = read("apps/user/app/(tabs)/wallet.tsx");
     const tabs = read("apps/user/app/(tabs)/_layout.tsx");
+    const homeHeader = read("apps/user/src/components/home/HomeHeader.tsx");
+    const login = read("apps/user/app/login.tsx");
     return /label="signed-out curated Pamoja Home"/.test(journey) &&
       /tap_text\("Wallet", last=True, allow_tab_bar=True\)/.test(journey) &&
       /label="signed-out Wallet guest page"/.test(journey) &&
-      /tap_text\("Account", last=True, allow_tab_bar=True\)/.test(journey) &&
-      /<SignInScreen \/>/.test(account) &&
+      /tap_text\("More", last=True, allow_tab_bar=True\)/.test(journey) &&
+      /label="signed-out More app settings"/.test(journey) &&
+      /assert_more_option_selected\("Kiswahili"\)/.test(journey) &&
+      /assert_more_option_selected\("Kenya"\)/.test(journey) &&
+      /01-more-preferences-restored-after-restart/.test(journey) &&
+      /run_adb\("shell", "am", "force-stop", PACKAGE\)/.test(journey) &&
+      /tap_text\("Sign in"\)/.test(journey) &&
+      /label="standalone sign-in route"/.test(journey) &&
+      /<SignInScreen \/>/.test(login) &&
       /<SignInForm \/>/.test(read("apps/user/src/auth/SignInScreen.tsx")) &&
+      !/<SignInScreen \/>/.test(more) &&
       /WalletGuestView/.test(wallet) &&
-      !/if \(!user\) return <Redirect href="\/login" \/>/.test(tabs);
+      /accessibilityLabel=\{user \? "Open Account" : "Sign in"\}/.test(homeHeader) &&
+      tabs.includes("title: 'More'") &&
+      !tabs.includes('if (!user) return <Redirect href="/login" />;') &&
+      read("apps/user/app/(workspace)/_layout.tsx").includes('if (!user) return <Redirect href="/(tabs)" />;');
   })()],
-  ["Authenticated journey models in-place Account sign-in and logout", (() => {
+  ["Authenticated journey routes through Home-header sign-in to Dashboard Account, then guarded logout", (() => {
     const journey = read("scripts/verify-user-authenticated-journey.py");
-    const account = read("apps/user/app/(tabs)/account.tsx");
+    const accountManagement = read("apps/user/src/components/workspace/AccountManagementScreen.tsx");
     const signInForm = read("apps/user/src/auth/SignInForm.tsx");
-    const signOut = account.slice(account.indexOf("const signOut"), account.indexOf("const displayName"));
-    return /label="authenticated Account after in-place sign-in"/.test(journey) &&
-      /tap_text\("Home", last=True, allow_tab_bar=True\)/.test(journey) &&
-      /label="signed-out Account-tab form after in-place logout"/.test(journey) &&
+    const signOut = accountManagement.slice(accountManagement.indexOf("const signOut"), accountManagement.indexOf("const displayName"));
+    return /label="authenticated Dashboard Account after Home header sign-in"/.test(journey) &&
+      /open_dashboard_account/.test(journey) &&
+      /label="public Home after Dashboard Account logout"/.test(journey) &&
+      /tap_text\("Open Account"\)/.test(journey) &&
       !journey.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY") &&
       !/router\.(replace|push)\("\/login"\)/.test(signOut) &&
       !/router\.(replace|push)\("\/login"\)/.test(signInForm);
   })()],
   ["CI runs the complete authenticated User journey in one Android emulator session", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
-    return workflow.includes("Authenticate and verify updated User journeys") &&
+    return workflow.includes("Authenticate and verify User journeys") &&
       workflow.includes("id: android_journey") &&
       workflow.includes("script: python mobile/scripts/verify-user-authenticated-journey.py") &&
       !workflow.includes("login_navigation_journey") &&

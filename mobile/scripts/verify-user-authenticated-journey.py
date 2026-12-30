@@ -123,7 +123,7 @@ def run_adb(
     return output
 
 
-def dump_tree(retries: int = 4) -> ET.Element:
+def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
     """Read a fresh UI hierarchy, retrying transient Android UIAutomator bridge failures.
 
     Older emulator images can briefly return "null root node" even while the
@@ -134,14 +134,14 @@ def dump_tree(retries: int = 4) -> ET.Element:
     last_error = "Android did not return a UI hierarchy."
     for attempt in range(1, retries + 1):
         run_adb("shell", "rm", "-f", UI_XML, check=False)
-        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=15)
+        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=command_timeout)
         if "dumped to:" not in result.lower():
             last_error = (
                 "Android did not create a fresh UI hierarchy: "
                 + result[-1000:]
             )
         else:
-            raw = run_adb("shell", "cat", UI_XML, check=False, timeout=15)
+            raw = run_adb("shell", "cat", UI_XML, check=False, timeout=command_timeout)
             start = raw.find("<?xml")
             if start < 0:
                 last_error = (
@@ -804,7 +804,13 @@ def tap_text(
     last_diagnostics = []
     while time.monotonic() < deadline:
         try:
-            root = dump_tree()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            root = dump_tree(
+                retries=1,
+                command_timeout=min(4, max(1, int(remaining))),
+            )
             parents = {
                 child: parent
                 for parent in root.iter("node")
@@ -962,7 +968,7 @@ def tap_text(
                         "Dashboard tab label is absent; refusing positional fallback because it could tap the legacy Activity tab from a stale embedded bundle"
                     ]
                 else:
-                    tab_order = ["Home", "Dashboard", "Explore", "Wallet", "Account"]
+                    tab_order = ["Home", "Dashboard", "Explore", "Wallet", "More"]
                     if value in tab_order:
                         tab_index = tab_order.index(value)
                         # Each tab is 1/5 of screen width; tap center of tab.
@@ -1051,7 +1057,7 @@ def wait_for_text_scrolling_to_top(
     """Scroll a long native screen back to its top before asserting its heading.
 
     UIAutomator exposes only the current viewport. A previous action may have
-    scrolled Account down to Version & updates; after returning from Android
+    scrolled More down to Version and updates; after returning from Android
     Settings, restore the viewport before asserting the Account heading. The
     reverse gesture stays inside the measured page band for the same reason the
     downward swipe does.
@@ -1132,29 +1138,143 @@ def tap_text_scrolling(
     ) from last_error
 
 
-def open_workspace_navigation(timeout: int = 15) -> str:
-    """Open the workspace drawer and wait until its open state is observable.
+def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | None]:
+    """Poll fresh Android hierarchies for the real drawer-open state.
 
-    A successful tap is not proof that the drawer transition completed. This
-    explicit state check avoids querying/scrolling a closed drawer on slower
-    Android emulators and keeps subsequent menu selection scoped to the overlay.
+    A single transient UIAutomator bridge failure must not consume the entire
+    retry window. Use one bounded snapshot attempt per poll and retain the last
+    valid hierarchy so the caller can decide whether another tap is safe.
     """
-    current = visible_text()
+    deadline = time.monotonic() + timeout
+    last_root: ET.Element | None = None
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        command_timeout = min(4, max(1, int(remaining)))
+        try:
+            root = dump_tree(retries=1, command_timeout=command_timeout)
+        except Exception:
+            # The absence of a fresh tree is never treated as an opened drawer
+            # or as permission to repeat a tap. Continue only within this
+            # bounded observation window.
+            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+            continue
+
+        current = tree_text(root)
+        if "Close navigation" in current:
+            return current, root
+        last_root = root
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.25, remaining))
+
+    return "", last_root
+
+
+def open_workspace_navigation(timeout: int = 25) -> str:
+    """Open the drawer with a verified trigger and a genuinely bounded retry.
+
+    The app root supplies safe-area metrics so this control is laid out below
+    Android's status bar. Each retry is allowed only after a fresh hierarchy
+    proves the drawer is still closed and the enabled trigger remains visible.
+    The drawer's Close navigation control remains the sole success condition.
+    """
+    deadline = time.monotonic() + timeout
+    root = dump_tree()
+    current = tree_text(root)
     if "Close navigation" in current:
         return current
 
     if "Open workspace navigation" not in current:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(
+                "Timed out waiting for workspace navigation trigger. "
+                f"Last visible hierarchy:\\n{current[:6000]}"
+            )
         wait_for_text_scrolling_to_top(
             "Open workspace navigation",
-            timeout=timeout,
+            timeout=max(1, int(remaining)),
             label="workspace navigation trigger",
         )
+        root = dump_tree()
+        current = tree_text(root)
+        if "Close navigation" in current:
+            return current
 
-    tap_text("Open workspace navigation", timeout=timeout)
-    return wait_for_text(
-        "Close navigation",
-        timeout=timeout,
-        label="workspace navigation drawer opened",
+    attempts = 2
+    last_root: ET.Element | None = root
+
+    def enabled_trigger(tree: ET.Element | None) -> ET.Element | None:
+        if tree is None:
+            return None
+        return next(
+            (
+                node for node in tree.iter("node")
+                if node.attrib.get("content-desc", "").strip() == "Open workspace navigation"
+                and node.attrib.get("clickable") == "true"
+                and node.attrib.get("enabled") == "true"
+                and bounds_center(node.attrib.get("bounds", "")) is not None
+            ),
+            None,
+        )
+
+    for attempt in range(1, attempts + 1):
+        current = tree_text(root)
+        if "Close navigation" in current:
+            return current
+
+        trigger = enabled_trigger(root)
+        if trigger is None:
+            break
+
+        remaining = deadline - time.monotonic()
+        retry_reserve = 8 if attempt < attempts else 0
+        tap_budget = min(4, int(remaining - retry_reserve))
+        if tap_budget < 1:
+            break
+
+        print(
+            "ANDROID_WORKSPACE_DRAWER_OPEN_ATTEMPT: "
+            f"{attempt}/{attempts}; "
+            f"bounds={trigger.attrib.get('bounds', '')}",
+            flush=True,
+        )
+        tap_text("Open workspace navigation", timeout=tap_budget)
+
+        # Reserve enough time for the second physical tap and its state check.
+        # Poll using fresh, single-attempt UI snapshots; don't burn the retry
+        # budget on dump_tree's four-attempt recovery loop.
+        remaining = deadline - time.monotonic()
+        observe_budget = min(4, int(remaining - retry_reserve))
+        if observe_budget < 1:
+            break
+
+        opened_text, observed_root = wait_for_workspace_drawer_state(observe_budget)
+        if opened_text and "Close navigation" in opened_text:
+            return opened_text
+
+        if observed_root is None:
+            break
+        last_root = observed_root
+        root = observed_root
+        trigger_still_available = enabled_trigger(observed_root) is not None
+        if not trigger_still_available:
+            break
+
+        if attempt < attempts:
+            print(
+                "ANDROID_WORKSPACE_DRAWER_OPEN_RETRY: the drawer is still closed "
+                "and its enabled trigger remains visible in a fresh hierarchy; "
+                "retrying the real action.",
+                flush=True,
+            )
+            time.sleep(0.25)
+
+    last_visible = tree_text(last_root) if last_root is not None else current
+    raise AssertionError(
+        "Timed out waiting for workspace navigation drawer opened: "
+        "('Close navigation',). Last visible hierarchy:\\n"
+        + last_visible[:6000]
     )
 
 
@@ -1914,6 +2034,70 @@ def run_workspace_fixture_command(command: str) -> None:
         )
 
 
+def assert_more_option_selected(label: str, timeout: int = 15) -> None:
+    """Wait until a More preference is selected in Android's native accessibility tree.
+
+    The app updates local selection only after SecureStore confirms the write, so
+    observing selected=true proves both persistence completion and rendered state.
+    """
+    deadline = time.monotonic() + timeout
+    last_state = "not found"
+    while time.monotonic() < deadline:
+        try:
+            root = dump_tree()
+            matches = [
+                node for node in root.iter("node")
+                if node.attrib.get("content-desc", "").strip() == label
+                and node.attrib.get("class", "").endswith(".Button")
+            ]
+            if len(matches) != 1:
+                last_state = f"found {len(matches)} matching native buttons"
+            else:
+                last_state = "selected=" + matches[0].attrib.get("selected", "false")
+                if matches[0].attrib.get("selected", "").lower() == "true":
+                    print(f"PASS: More preference {label!r} is selected.", flush=True)
+                    return
+        except Exception as error:
+            last_state = f"{type(error).__name__}: {error}"
+        time.sleep(0.35)
+    raise AssertionError(
+        f"More preference {label!r} did not become selected after the save: {last_state}."
+    )
+
+
+def open_dashboard_account(*, label: str) -> str:
+    """Open the user Account screen through the Dashboard workspace, never the More tab."""
+    current = visible_text()
+    if "Your account." not in current:
+        if "Open your account" in current:
+            tap_text("Open your account")
+        elif "Open Account" in current:
+            tap_text("Open Account")
+        else:
+            # Workspace/app tabs can return to regular app Home. The Home
+            # header then exposes the authenticated Account entry point.
+            tap_text("Home", last=True, allow_tab_bar=True)
+            # HomeHeader scrolls with the Home feed. Reaching the hero heading
+            # does not prove the viewport is back at scroll offset zero: the
+            # signed-in Account action can still be above the viewport. Wait
+            # for the actual authenticated header control as well as the hero
+            # content before attempting the Account navigation.
+            wait_for_text_scrolling_to_top(
+                "Open Account",
+                "THE WORLD, OPEN TO YOU",
+                "Make every",
+                timeout=35,
+                label="regular app Home header before opening Dashboard Account",
+            )
+            tap_text("Open Account")
+
+    return wait_for_text_scrolling_to_top(
+        "Your account.",
+        timeout=30,
+        label=label,
+    )
+
+
 def main() -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     PROGRESS.write_text(json.dumps({"completed_stages": []}, indent=2) + "\n", encoding="utf-8")
@@ -1938,8 +2122,7 @@ def main() -> None:
     )
     require_current_dashboard_tab(initial_home_text)
 
-    # A signed-out user can browse the public Wallet page. Authentication is
-    # deliberately requested from the Account tab, not forced at app launch.
+    # A signed-out user can browse public Home, Wallet and the app-only More area.
     tap_text("Wallet", last=True, allow_tab_bar=True)
     wait_for_text(
         "Power Your Payments with Our Wallet",
@@ -1954,9 +2137,85 @@ def main() -> None:
     save_screen("01-wallet-guest")
     mark_stage("signed_out_wallet_guest")
 
-    tap_text("Account", last=True, allow_tab_bar=True)
-    wait_for_text("Sign in securely", "Username or email", label="Account-tab sign-in form")
-    save_screen("01-account-sign-in")
+    tap_text("More", last=True, allow_tab_bar=True)
+    more_text = wait_for_text(
+        "Language preference",
+        "Region preference",
+        timeout=35,
+        label="signed-out More app settings",
+    )
+    if "Sign in securely" in more_text or "Your account." in more_text:
+        raise AssertionError(
+            "More must remain an app/system management screen, not a sign-in or user Account surface."
+        )
+    save_screen("01-more-signed-out")
+    mark_stage("signed_out_more_app_settings")
+
+    # Change non-default preferences and prove they are reflected by native
+    # selected-state accessibility, not merely by transient button colour.
+    tap_text("Kiswahili")
+    wait_for_text(
+        "Preferences saved securely on this device.",
+        timeout=20,
+        label="language preference save confirmation",
+    )
+    assert_more_option_selected("Kiswahili")
+    tap_text("Kenya")
+    wait_for_text(
+        "Preferences saved securely on this device.",
+        timeout=20,
+        label="region preference save confirmation",
+    )
+    assert_more_option_selected("Kenya")
+    save_screen("01-more-preferences-selected")
+
+    # A process restart is a remount boundary. Restore More and verify that the
+    # SecureStore-backed language/region selections survive it while signed out.
+    run_adb("shell", "am", "force-stop", PACKAGE)
+    time.sleep(1)
+    run_adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        "journey matter.",
+        timeout=45,
+        label="signed-out Home after More preference persistence restart",
+    )
+    tap_text("More", last=True, allow_tab_bar=True)
+    wait_for_text(
+        "Language preference",
+        "Region preference",
+        timeout=30,
+        label="More after preference persistence restart",
+    )
+    assert_more_option_selected("Kiswahili")
+    assert_more_option_selected("Kenya")
+    save_screen("01-more-preferences-restored-after-restart")
+
+    # Restore the neutral defaults so later steps and screenshots do not rely
+    # on an artificial locale/region choice.
+    tap_text("English")
+    wait_for_text("Preferences saved securely on this device.", timeout=20, label="restore default language preference")
+    tap_text("International")
+    wait_for_text("Preferences saved securely on this device.", timeout=20, label="restore default region preference")
+    assert_more_option_selected("English")
+    assert_more_option_selected("International")
+    save_screen("01-more-preferences-defaults-restored")
+
+    tap_text("Home", last=True, allow_tab_bar=True)
+    wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        timeout=35,
+        label="public Home before sign-in",
+    )
+    tap_text("Sign in")
+    wait_for_text(
+        "Sign in securely",
+        "Username or email",
+        label="standalone sign-in route",
+    )
+    save_screen("01-login")
     mark_stage("login_screen")
 
     tap_edit_field("Username or email")
@@ -1975,20 +2234,30 @@ def main() -> None:
     time.sleep(0.5)
     tap_text("Sign in securely", require_enabled=True)
 
-    # SignInForm is intentionally in-place: auth state changes the Account tab
-    # from the guest form to the signed-in profile. It does not redirect Home.
+    # The standalone /login route redirects back to public Home after auth.
+    signed_in_home = wait_for_text(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
+        "journey matter.",
+        timeout=45,
+        label="authenticated Home after standalone sign-in",
+    )
+    save_screen("02-home-after-sign-in")
+
+    # The Home header is the user Account entry point; More stays app-only.
+    tap_text("Open Account")
     account_text = wait_for_text(
         "Your account.",
         USERNAME,
         EMAIL,
         timeout=45,
-        label="authenticated Account after in-place sign-in",
+        label="authenticated Dashboard Account after Home header sign-in",
     )
     if USERNAME not in account_text or EMAIL not in account_text:
         raise AssertionError(
-            "The in-place sign-in did not reveal the authenticated synthetic user's identity."
+            "The Dashboard Account route did not reveal the authenticated synthetic user's identity."
         )
-    save_screen("02-account-authenticated")
+    save_screen("02-dashboard-account-authenticated")
     mark_stage("authenticated_account")
 
     workspace_visual_audit = (
@@ -2132,8 +2401,7 @@ def main() -> None:
         # invoice or payment transaction, and is removed before backend asserts.
         run_workspace_fixture_command("seed-workspace-next-ride")
         try:
-            tap_text("Account", last=True, allow_tab_bar=True)
-            wait_for_text("Your account.", timeout=25, label="Account before next-ride workspace re-entry")
+            open_dashboard_account(label="Dashboard Account before next-ride workspace re-entry")
             tap_text("Dashboard", last=True, allow_tab_bar=True)
             wait_for_text(
                 "Your next ride",
@@ -2219,13 +2487,16 @@ def main() -> None:
                 resized_screen = visible_text()
                 if "Your next ride" not in resized_screen:
                     if "Your account." not in resized_screen:
-                        tap_text("Account", last=True, allow_tab_bar=True)
-                        wait_for_text(
-                            "Your account.",
-                            timeout=35,
-                            label="authenticated Account after wide-screen Activity recreation",
+                        open_dashboard_account(
+                            label="Dashboard Account after wide-screen Activity recreation"
                         )
-                    tap_text("Dashboard", last=True, allow_tab_bar=True)
+                    # At wide widths UserWorkspaceShell hides the bottom tab bar
+                    # and exposes Home in its permanent desktop navigation panel.
+                    print(
+                        "ANDROID_WIDE_WORKSPACE_NAVIGATION: selecting the persistent sidebar Home item.",
+                        flush=True,
+                    )
+                    tap_text("Home", last=True)
 
                 wait_for_text(
                     "Your next ride",
@@ -2304,16 +2575,22 @@ def main() -> None:
     save_screen("04-wallet")
     mark_stage("wallet_screen")
 
-    tap_text("Account", last=True, allow_tab_bar=True)
-    account_text = wait_for_text("Your account.", timeout=25, label="authenticated account")
+    account_text = open_dashboard_account(label="authenticated Dashboard Account")
     if USERNAME not in account_text and os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test") not in account_text:
         raise AssertionError("The authenticated account screen did not display the synthetic user's identity.")
     save_screen("05-account")
     mark_stage("account_screen")
 
-    # Verify an intentional uninstall has an AFCON360 confirmation first.
-    # Cancel the app's prompt; never remove the test APK from the emulator.
-    tap_text_scrolling("Version & updates")
+    # Verify More owns app/device settings while the user Account remains in Dashboard.
+    # Cancel the uninstall prompt; never remove the test APK from the emulator.
+    tap_text("More", last=True, allow_tab_bar=True)
+    wait_for_text(
+        "More.",
+        "Language preference",
+        timeout=25,
+        label="More app/system management",
+    )
+    tap_text_scrolling("Version and updates")
     wait_for_text("App settings.", "Method 1", timeout=25, label="app installation settings")
     tap_text_scrolling("Uninstall AFCON360 from this device")
     wait_for_text("Uninstall AFCON360?", timeout=12, label="AFCON360 uninstall confirmation")
@@ -2331,20 +2608,17 @@ def main() -> None:
     print("PASS: AFCON360 remains installed after cancelling uninstall", flush=True)
     mark_stage("uninstall_confirmation_cancelled")
     run_adb("shell", "input", "keyevent", "4")
-    restored_account_text = wait_for_text_scrolling_to_top(
-        "Your account.",
+    restored_more_text = wait_for_text_scrolling_to_top(
+        "More.",
         timeout=20,
-        label="return to Account after uninstall test",
+        label="return to More after uninstall test",
     )
-    if USERNAME not in restored_account_text and os.environ.get(
-        "AFCON360_E2E_EMAIL", "native-e2e@afcon360.test"
-    ) not in restored_account_text:
+    if "Language preference" not in restored_more_text:
         raise AssertionError(
-            "The Account screen did not restore the authenticated synthetic user's identity "
-            "after cancelling uninstall."
+            "More did not restore its app-preference content after cancelling uninstall."
         )
-    save_screen("05b-account-restored-after-uninstall-cancel")
-    mark_stage("account_restored_after_uninstall_cancel")
+    save_screen("05b-more-restored-after-uninstall-cancel")
+    mark_stage("more_restored_after_uninstall_cancel")
 
     tap_text("Explore Pamoja", last=True, allow_tab_bar=True)
     wait_for_text("Make more of the journey.", "Rides", label="Explore services")
@@ -2586,13 +2860,8 @@ def main() -> None:
     )
     save_screen("10a-restored-home-wallet-card")
 
-    tap_text("Account", last=True, allow_tab_bar=True)
-    restored_identity = wait_for_text_scrolling_to_top(
-        "Your account.",
-        USERNAME,
-        EMAIL,
-        timeout=25,
-        label="restored synthetic account identity after process death",
+    restored_identity = open_dashboard_account(
+        label="restored synthetic Dashboard Account identity after process death"
     )
     if USERNAME not in restored_identity or EMAIL not in restored_identity:
         raise AssertionError("The restored Account screen did not show the synthetic user's identity.")
@@ -2606,20 +2875,29 @@ def main() -> None:
     # The Android confirmation action is rendered in uppercase; target that
     # actual dialog button, not its title or the underlying Account action.
     tap_text("SIGN OUT")
-    # Sign-out keeps the user on Account. The authenticated profile is replaced
-    # by the same in-place SignInForm; it must not redirect to the old /login route.
-    wait_for_text(
-        "Sign in securely",
-        "Username or email",
-        "Password",
+    # Account is protected inside the Dashboard workspace. Once local
+    # credentials are cleared, the route guard returns to the public app tabs.
+    wait_for_text_scrolling_to_top(
+        "THE WORLD, OPEN TO YOU",
+        "Make every",
         timeout=35,
-        label="signed-out Account-tab form after in-place logout",
+        label="public Home after Dashboard Account logout",
     )
-    save_screen("11-account-signed-out")
+    save_screen("11-home-after-dashboard-account-signout")
     mark_stage("logout_completed")
 
-    # Public tabs remain usable after sign-out; Home and Wallet do not require
-    # an authentication redirect just to browse the app.
+    # The signed-out user can still open app-only More without being asked to
+    # sign in or being shown profile/account-management controls.
+    tap_text("More", last=True, allow_tab_bar=True)
+    signed_out_more = wait_for_text(
+        "Language preference",
+        "Region preference",
+        timeout=25,
+        label="signed-out More app settings after logout",
+    )
+    if "Your account." in signed_out_more or "Sign in securely" in signed_out_more:
+        raise AssertionError("More exposed user-account or sign-in UI after logout.")
+    save_screen("12-signed-out-more")
     tap_text("Home", last=True, allow_tab_bar=True)
     wait_for_text_scrolling_to_top(
         "THE WORLD, OPEN TO YOU",
@@ -2627,13 +2905,14 @@ def main() -> None:
         timeout=25,
         label="public Home remains accessible after sign-out",
     )
-    save_screen("12-signed-out-home")
+    save_screen("13-signed-out-home")
     mark_stage("signed_out_home_accessible")
 
     print(
-        "USER_ANDROID_E2E_UI_PASS: signed-out Home and Wallet guest, Account-tab sign-in, "
-        "authenticated Home/Dashboard-Rides/Wallet/Account, Explore, Ride, Stays, Events, "
-        "process-death session restore, in-place logout and public Home after sign-out.",
+        "USER_ANDROID_E2E_UI_PASS: signed-out Home and Wallet guest, More app settings, "
+        "Home-header sign-in, Dashboard Account, authenticated Home/Dashboard-Rides/Wallet, "
+        "Explore, Ride, Stays, Events, process-death session restore, protected-workspace "
+        "logout and public Home/More after sign-out.",
         flush=True,
     )
 

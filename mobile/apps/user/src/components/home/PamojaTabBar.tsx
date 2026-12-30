@@ -9,21 +9,21 @@ import { PamojaLogomark } from '../PamojaLogomark';
 // The disc renders the shared logomark at the size the pill was designed around.
 const CenterLogo = () => <PamojaLogomark size={26} />;
 
-type TabIcon = 'home' | 'grid-outline' | 'wallet' | 'person-outline';
+type TabIcon = 'home' | 'grid-outline' | 'wallet' | 'settings-outline';
 
 const TAB_LABELS: Record<string, string> = {
   index: 'Home',
   dashboard: 'Dashboard',
   explore: 'Explore',
   wallet: 'Wallet',
-  account: 'Account',
+  account: 'More',
 };
 
 const TAB_ICONS: Record<string, TabIcon> = {
   index: 'home',
   dashboard: 'grid-outline',
   wallet: 'wallet',
-  account: 'person-outline',
+  account: 'settings-outline',
 };
 
 const TAB_HREF: Record<string, string> = {

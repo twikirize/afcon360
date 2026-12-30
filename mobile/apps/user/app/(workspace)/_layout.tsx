@@ -8,7 +8,7 @@ export default function UserWorkspaceLayout() {
   const { user, loading } = useAuth();
 
   if (loading) return <PamojaLoader />;
-  if (!user) return <Redirect href="/login" />;
+  if (!user) return <Redirect href="/(tabs)" />;
 
   return <UserWorkspaceShell />;
 }

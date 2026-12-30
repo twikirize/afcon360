@@ -5,8 +5,9 @@ const root = path.resolve(import.meta.dirname, "..");
 
 // Every external website handoff and intentional native deep link must be reviewed and visibly labelled.
 const approved = [
-  ["apps/user/app/(tabs)/account.tsx", 'WebBrowser.openBrowserAsync("https://www.pamoja.space/apps/privacy")', "Privacy notice"],
-  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Opens on Pamoja website"],
+  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(PRIVACY_URL)", "Privacy notice"],
+  ["apps/user/app/(tabs)/account.tsx", "WebBrowser.openBrowserAsync(DOWNLOAD_URL)", "OPENS ON PAMOJA WEBSITE"],
+  ["apps/user/src/components/workspace/AccountManagementScreen.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Opens on Pamoja website"],
   ["apps/user/app/(service)/verification.tsx", "WebBrowser.openBrowserAsync(handoffUrl)", "Open secure verification centre"],
   ["apps/driver/app/login.tsx", 'WebBrowser.openBrowserAsync(SITE + "/transport/become-driver")', "Continue driver registration on website"],
   ["apps/user/src/auth/SignInScreen.tsx", "WebBrowser.openBrowserAsync(SITE)", "Back to AFCON360 website home"],
@@ -51,7 +52,7 @@ const nativeInternalRoutes = [
   // the whole group.
   ["apps/user/app/(tabs)/dashboard.tsx", 'return <Redirect href="/(workspace)" />;'],
   ["apps/user/app/(tabs)/activity.tsx", 'return <Redirect href="/(workspace)/rides" />;'],
-  ["apps/user/app/(tabs)/account.tsx", 'router.push("/(service)/delete-account" as never)'],
+  ["apps/user/src/components/workspace/AccountManagementScreen.tsx", 'router.push("/(service)/delete-account" as never)'],
   ["apps/user/src/auth/SignInScreen.tsx", 'router.push("/server-settings" as never)'],
   ["apps/user/app/server-settings.tsx", "export default function ServerSettingsScreen()"],
   ["apps/user/app/(service)/_layout.tsx", "<Stack screenOptions={{ headerShown: false }}>"],
@@ -72,12 +73,9 @@ const nativeInternalRoutes = [
 
   // Account workspace mirrors the website's left navigation while reusing
   // the existing native service screens in the right content pane.
-  ["apps/user/app/(tabs)/account.tsx", 'router.push("/(service)/verification" as never)'],
+  ["apps/user/src/components/workspace/AccountManagementScreen.tsx", 'router.push("/(service)/verification" as never)'],
   ["apps/user/app/(service)/_layout.tsx", '<Stack.Screen name="verification" />'],
   ["apps/user/app/(service)/verification.tsx", 'createWebsiteHandoffUrl("/kyc/")'],
-  ["apps/user/app/(tabs)/account.tsx", 'router.push("/(workspace)" as never)'],
-  ["apps/user/app/(tabs)/account.tsx", 'title="Open full dashboard"'],
-  ["apps/user/app/(tabs)/account.tsx", 'title="Dashboard"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<Slot />'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", '<PamojaTabBar state={WORKSPACE_PRIMARY_NAV_STATE} navigateOnReselect />'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)"'],
@@ -91,7 +89,7 @@ const nativeInternalRoutes = [
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/account"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/edit-profile"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/settings"'],
-  ["apps/user/app/(workspace)/_layout.tsx", '<Redirect href="/login" />'],
+  ["apps/user/app/(workspace)/_layout.tsx", 'if (!user) return <Redirect href="/(tabs)" />;'],
   ["apps/user/app/(workspace)/index.tsx", 'import { WorkspaceHomeView } from "../../src/components/workspace/WorkspaceHomeView";'],
   ["apps/user/app/(workspace)/index.tsx", "return <WorkspaceHomeView />;"],
   ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "userOfflineRepository.readHomeDomain<"], 
@@ -119,7 +117,8 @@ const nativeInternalRoutes = [
   ["apps/user/app/(workspace)/rides.tsx", 'import { RidesScreen } from "../../src/components/ride/RidesScreen";'],
   ["apps/user/app/(workspace)/rides.tsx", "export default RidesScreen;"],
   ["apps/user/app/(workspace)/stays.tsx", 'return <StaysScreen dashboardMode />;'],
-  ["apps/user/app/(workspace)/account.tsx", 'export { default } from "../(tabs)/account";'],
+  ["apps/user/app/(workspace)/account.tsx", "import { AccountManagementScreen } from \"../../src/components/workspace/AccountManagementScreen\";"],
+  ["apps/user/app/(workspace)/account.tsx", "return <AccountManagementScreen />;"],
   ["apps/user/app/(workspace)/settings.tsx", 'websitePath="/settings-pane"'],
   ["apps/user/app/(workspace)/tourism.tsx", 'websitePath="/tourism"'],
   ["apps/user/app/(workspace)/partner.tsx", 'websitePath="/onboarding/choose"'],
@@ -140,10 +139,9 @@ const nativeInternalRoutes = [
 ];
 
 const nativeResetRoutes = [
-  // Sign-in is shared by the /login route and the Account tab, so the contract
+  // Sign-in remains on the dedicated /login route; More is not an account surface.
   // follows the screen both must mount; recovery stays native inside the form.
   ["apps/user/app/login.tsx", "<SignInScreen />"],
-  ["apps/user/app/(tabs)/account.tsx", "<SignInScreen />"],
   ["apps/user/src/auth/SignInForm.tsx", 'router.push("/forgot-password")'],
   ["apps/driver/app/login.tsx", 'router.push("/forgot-password")'],
   ["apps/user/app/forgot-password.tsx", "<PasswordResetFlow"],
@@ -184,6 +182,25 @@ if (serviceLayoutSource.includes('if (!user) return <Redirect href="/login" />;'
   );
 }
 
+const appSettingsIndex = serviceLayoutSource.indexOf('<Stack.Screen name="settings" />');
+const protectedRoutesIndex = serviceLayoutSource.indexOf("<Stack.Protected");
+const verificationIndex = serviceLayoutSource.indexOf('<Stack.Screen name="verification" />');
+const notificationIndex = serviceLayoutSource.indexOf('<Stack.Screen name="notifications" />');
+const deletionIndex = serviceLayoutSource.indexOf('<Stack.Screen name="delete-account" />');
+if (
+  appSettingsIndex < 0 ||
+  protectedRoutesIndex < 0 ||
+  appSettingsIndex > protectedRoutesIndex ||
+  verificationIndex < protectedRoutesIndex ||
+  notificationIndex < protectedRoutesIndex ||
+  deletionIndex < protectedRoutesIndex
+) {
+  throw new Error(
+    "App/device settings must remain available before sign-in, while verification, notifications and account deletion stay protected."
+  );
+}
+
+
 // Root-level User routes are public entry points only. New authenticated pages
 // must be placed in the guarded service Stack or the guarded tabs group.
 const publicRootRouteFiles = new Set([
@@ -195,7 +212,7 @@ const publicRootRouteFiles = new Set([
   // Public preview-only route: users must be able to select the laptop API
   // before login when the installed preview APK initially targets loopback.
   "server-settings.tsx",
-  // Hidden developer-only preview route, launched from the five-tap Account menu.
+  // Hidden developer-only preview route, launched from More → Developer tools.
   "connection.tsx",
 ]);
 
@@ -405,7 +422,7 @@ const ratingSource = fs.readFileSync(
 const primaryTabOrder = ["index", "dashboard", "explore", "wallet", "account"];
 const declaredPrimaryTabs = [...tabsLayoutSource.matchAll(/<Tabs\.Screen name="([^"]+)" options={{ title: /g)].map((match) => match[1]);
 if (JSON.stringify(declaredPrimaryTabs) !== JSON.stringify(primaryTabOrder)) {
-  throw new Error("Visible User bottom tabs must be exactly Home, Dashboard, Explore, Wallet and Account, in that order.");
+  throw new Error("Visible User bottom tabs must be exactly Home, Dashboard, Explore, Wallet and More, in that order.");
 }
 if (!tabsLayoutSource.includes('<Tabs.Screen name="activity" options={{ href: null }} />')) {
   throw new Error("Activity must not remain a visible standalone bottom tab.");
@@ -542,6 +559,49 @@ for (const [passed, message] of workspaceVisualChecks) {
   if (!passed) throw new Error("Workspace visual contract failed: " + message);
 }
 console.log("Workspace visual contract passed: dynamic tabs, hero image, Fraunces/DM Sans and SVG landscape.");
+
+
+const moreScreenSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(tabs)/account.tsx"),
+  "utf8"
+);
+const accountManagementSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/workspace/AccountManagementScreen.tsx"),
+  "utf8"
+);
+const workspaceAccountRouteSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(workspace)/account.tsx"),
+  "utf8"
+);
+const userTabsLayoutSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(tabs)/_layout.tsx"),
+  "utf8"
+);
+const userTabBarSource = fs.readFileSync(
+  path.join(root, "apps/user/src/components/home/PamojaTabBar.tsx"),
+  "utf8"
+);
+const workspaceLayoutSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(workspace)/_layout.tsx"),
+  "utf8"
+);
+const moreContracts = [
+  [userTabsLayoutSource.includes('<Tabs.Screen name="account" options={{ title: \'More\' }} />') && userTabBarSource.includes("account: 'More'"), "The fifth tab must be visibly labelled More in both tab navigation surfaces."],
+  [userTabBarSource.includes("account: 'settings-outline'"), "The More tab must use an application/settings-oriented icon."],
+  [moreScreenSource.includes('const APP_PREFERENCES_KEY = "pamoja.user.display-preferences.v1"') && moreScreenSource.includes("SecureStore.getItemAsync(APP_PREFERENCES_KEY)") && moreScreenSource.includes("SecureStore.setItemAsync(APP_PREFERENCES_KEY"), "More preferences must use the dedicated versioned SecureStore key."],
+  [moreScreenSource.includes("normalizePreferences") && moreScreenSource.includes("isLanguageCode") && moreScreenSource.includes("isRegionCode"), "Stored preferences must be validated before use."],
+  [moreScreenSource.includes('router.push("/(service)/settings" as never)') && moreScreenSource.includes("SERVER_SELECTION_ENABLED ?") && moreScreenSource.includes("{__DEV__ ? ("), "More must reuse update/connection routes and keep Metro developer-only."],
+  [moreScreenSource.includes("WebBrowser.openBrowserAsync(PRIVACY_URL)") && moreScreenSource.includes("WebBrowser.openBrowserAsync(DOWNLOAD_URL)") && moreScreenSource.includes("Share.share("), "More must use verified privacy/download destinations and platform sharing."],
+  [!moreScreenSource.includes("SignInScreen") && !moreScreenSource.includes("Manage account") && !moreScreenSource.includes("Delete account") && !moreScreenSource.includes("Wallet"), "More must not expose user-account, sign-in, deletion, or Wallet actions."],
+  [workspaceAccountRouteSource.includes("AccountManagementScreen") && workspaceAccountRouteSource.includes("return <AccountManagementScreen />;"), "Dashboard Account route must render the preserved Account management screen."],
+  [workspaceLayoutSource.includes('if (!user) return <Redirect href="/(tabs)" />;'), "Dashboard Account and workspace routes must remain protected and return signed-out users to the public tabs."],
+  [accountManagementSource.includes('router.push("/(service)/verification" as never)') && accountManagementSource.includes('router.push("/(service)/delete-account" as never)') && accountManagementSource.includes("await logout()"), "Dashboard Account must preserve verification, deletion, and sign-out actions."],
+  [!accountManagementSource.includes('title="App settings"') && !accountManagementSource.includes('title="Privacy"'), "App/system controls must be separated from Dashboard Account."],
+];
+for (const [passed, message] of moreContracts) {
+  if (!passed) throw new Error("Native More/Account contract failed: " + message);
+}
+console.log("Native More/Account contract passed: More is app-only; user account actions remain in Dashboard.");
 
 const verificationScreenSource = fs.readFileSync(
   path.join(root, "apps/user/app/(service)/verification.tsx"),

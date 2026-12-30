@@ -749,7 +749,7 @@ jobs:
           retention-days: 30
 
   user-authenticated-journey:
-    name: User APK — login, protected journeys, restore and logout
+    name: User APK — Home, Dashboard, Explore, Wallet, More; protected journeys, restore and logout
     needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
     if: >-
       ${{
@@ -1426,7 +1426,7 @@ jobs:
           path: ${{ steps.user-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
           key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
 
-      - name: Authenticate and verify updated User journeys — Home, Activity, Wallet, Account, protected services, restore and logout
+      - name: Authenticate and verify User journeys — Home, Dashboard, Explore, Wallet, More, workspace services, restore and logout
         id: android_journey
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:

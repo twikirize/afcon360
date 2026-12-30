@@ -18,7 +18,7 @@ import { PamojaLoader } from "../../src/components/PamojaLoader";
  *
  * A native route group cannot render one page two ways, so that fence moves
  * from the page onto the routes that exist only for a signed-in reader:
- * account settings, account deletion, and one rider's own trip. The four
+ * account verification, notifications, account deletion, and one rider's own trip. App/device settings are public. The four
  * public pages stay open to everyone.
  */
 export default function UserServiceRoutes() {
@@ -35,8 +35,9 @@ export default function UserServiceRoutes() {
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
+      {/* App/device settings are public so More works before sign-in. */}
+      <Stack.Screen name="settings" />
       <Stack.Protected guard={Boolean(user)} redirectTo="/login">
-        <Stack.Screen name="settings" />
         <Stack.Screen name="verification" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="delete-account" />

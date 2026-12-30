@@ -4,9 +4,8 @@ import { useAuth } from "../src/auth/AuthProvider";
 import { SignInScreen } from "../src/auth/SignInScreen";
 
 /**
- * The standalone sign-in route. It survives for deep links and for anything
- * that still points at /login, but the app no longer opens here: the Account
- * tab renders the same screen in place when nobody is signed in.
+ * The standalone sign-in route opened by the Home header for signed-out users.
+ * More remains app/system management only; user authentication stays here.
  */
 export default function LoginScreen() {
   const router = useRouter();

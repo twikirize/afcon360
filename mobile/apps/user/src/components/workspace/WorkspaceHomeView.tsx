@@ -820,6 +820,7 @@ export function WorkspaceHomeView() {
               accessibilityRole="button"
               accessibilityLabel="Open workspace navigation"
               onPress={openDrawer}
+              hitSlop={10}
               style={styles.headerIconButton}
             >
               <Ionicons name="menu-outline" size={23} color="#FFFFFF" />
