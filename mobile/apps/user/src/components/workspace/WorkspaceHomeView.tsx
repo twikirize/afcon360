@@ -278,7 +278,6 @@ export function WorkspaceHomeView() {
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [activityLoading, setActivityLoading] = useState(true);
   const [hasLoadedActivity, setHasLoadedActivity] = useState(false);
-  const [activityError, setActivityError] = useState<string | null>(null);
   const requestInFlight = useRef(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
 
@@ -894,7 +893,7 @@ export function WorkspaceHomeView() {
             style={StyleSheet.absoluteFill}
           />
           <View style={styles.nextUpCard}>
-          {initialLoading ? (
+          {initialLoading || nextUpLoading ? (
             <View
               accessible
               accessibilityLabel="Loading your next trip"
@@ -1063,7 +1062,7 @@ export function WorkspaceHomeView() {
                 ]}
                 maxFontSizeMultiplier={1.25}
               >
-                No plans yet
+                {nextUpError ? "Next Up unavailable" : "No plans yet"}
               </Text>
               <Text
                 style={[
@@ -1072,12 +1071,12 @@ export function WorkspaceHomeView() {
                 ]}
                 maxFontSizeMultiplier={1.25}
               >
-                When you book a ride, stay, event, or tour, it appears here.
+                {nextUpError ?? "When you book a ride, stay, or event, it appears here."}
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Plan a trip"
-                onPress={openExplore}
+                accessibilityLabel={nextUpError ? "Retry Next Up" : "Plan a trip"}
+                onPress={nextUpError ? retryNextUp : openExplore}
                 style={[styles.goldButton, styles.emptyNextUpButton]}
               >
                 <Text
@@ -1087,7 +1086,7 @@ export function WorkspaceHomeView() {
                   ]}
                   maxFontSizeMultiplier={1.2}
                 >
-                  Plan a trip
+                  {nextUpError ? "Retry" : "Plan a trip"}
                 </Text>
                 <Ionicons name="arrow-forward" size={15} color="#0F2B20" />
               </Pressable>
@@ -1199,7 +1198,7 @@ export function WorkspaceHomeView() {
           : activityFilter === "tourism"
             ? []
             : unifiedPlans.filter((plan) => plan.domain === activityFilter);
-        const snippets = showAllActivity ? filteredPlans : filteredPlans.slice(0, 5);
+        const snippets = filteredPlans.slice(0, 5);
         const lead = snippets[0] ?? null;
         const selectedMeta = activityFilter === "all" ? null : DOMAIN_META[activityFilter];
         return (
@@ -1208,28 +1207,21 @@ export function WorkspaceHomeView() {
               <Text style={[styles.sectionTitle, fontsLoaded ? styles.dmSans : undefined]}>
                 Your Activity
               </Text>
-              {filteredPlans.length > 5 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={showAllActivity ? "Show fewer activity items" : "See all activity"}
-                  accessibilityState={{ expanded: showAllActivity }}
-                  onPress={() => setShowAllActivity((current) => !current)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  style={styles.activitySeeAll}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See all activity"
+                onPress={() => router.push("/(workspace)/activity" as never)}
+                hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+                style={styles.activitySeeAll}
+              >
+                <Text
+                  style={[styles.activitySeeAllText, fontsLoaded ? styles.dmSans : undefined]}
+                  maxFontSizeMultiplier={1.2}
                 >
-                  <Text
-                    style={[styles.activitySeeAllText, fontsLoaded ? styles.dmSans : undefined]}
-                    maxFontSizeMultiplier={1.2}
-                  >
-                    {showAllActivity ? "Show less" : "See all"}
-                  </Text>
-                  <Ionicons
-                    name={showAllActivity ? "chevron-up" : "chevron-forward"}
-                    size={14}
-                    color="#0E5B36"
-                  />
-                </Pressable>
-              ) : null}
+                  See all
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color="#0E5B36" />
+              </Pressable>
             </View>
 
             <View style={styles.activityFilterRow} accessibilityRole="tablist">
@@ -1240,10 +1232,7 @@ export function WorkspaceHomeView() {
                     key={tab.key}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      setActivityFilter(tab.key);
-                      setShowAllActivity(false);
-                    }}
+                    onPress={() => setActivityFilter(tab.key)}
                     style={[styles.activityFilterTab, active ? styles.activityFilterTabActive : null]}
                   >
                     <Text
@@ -1508,11 +1497,26 @@ export function WorkspaceHomeView() {
                 </Pressable>
               </View>
             )}
-            {activityError ? (
-              <Text style={[styles.errorNote, fontsLoaded ? styles.dmSans : undefined]}>
-                {activityError}
-              </Text>
-            ) : null}
+            {(["rides", "stays", "events", "wallet"] as HomeDomain[]).map(domain =>
+              domainErrors[domain] ? (
+                <View key={domain} style={styles.domainRetryRow}>
+                  <Text style={[styles.errorNote, styles.domainRetryCopy, fontsLoaded ? styles.dmSans : undefined]}>
+                    {domainErrors[domain]}
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retry ${domain} activity`}
+                    disabled={domainRetrying[domain]}
+                    onPress={() => retryDomain(domain)}
+                    style={styles.domainRetryButton}
+                  >
+                    <Text style={[styles.domainRetryText, fontsLoaded ? styles.dmSans : undefined]}>
+                      {domainRetrying[domain] ? "Retrying…" : "Retry"}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null
+            )}
           </View>
         );
       })() : null}
@@ -1978,6 +1982,21 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "700",
   },
+  domainRetryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 4,
+  },
+  domainRetryCopy: { flex: 1 },
+  domainRetryButton: {
+    borderRadius: 12,
+    backgroundColor: "#E8F0E9",
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  domainRetryText: { color: "#0E5B36", fontSize: 11, fontWeight: "800" },
   activitySnippetRow: {
     position: "relative",
     flexDirection: "row",
