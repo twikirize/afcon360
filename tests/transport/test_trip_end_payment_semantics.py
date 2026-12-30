@@ -332,7 +332,6 @@ def test_only_owner_and_super_admin_can_manage_transport_payout_policy(
         }
 
         wallet_admin_user = db.session.merge(test_user)
-        db.session.add(UserRole(user_id=wallet_admin_user.id, role_id=roles["wallet_admin"].id))
 
         suffix = uuid.uuid4().hex[:10]
         role_users = {"wallet_admin": wallet_admin_user}
