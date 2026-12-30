@@ -535,7 +535,7 @@ class MarketplaceSettlementService:
                 # first; never reserve or deduct the same physical cash twice.
                 if (
                     debt_metadata.get("cash_recovery_reserved_by_settlement_id")
-                    or debt_metadata.get("cash_handover")
+                    or debt_metadata.get("cash_owner_share_funding_in_progress")
                 ):
                     continue
                 remaining_driver_share = (
@@ -1314,14 +1314,45 @@ class MarketplaceSettlementService:
             MarketplaceInvoiceService,
         )
 
+        from app.wallet.models.marketplace_invoice import MarketplaceInvoice
         settlement = (
             MarketplaceSettlement.query.filter_by(invoice_id=invoice_id)
             .with_for_update()
             .first()
         )
-        if settlement is None or settlement.collection_method != "cash":
+        if (
+            settlement is None
+            or settlement.service_code != "transport"
+            or settlement.collection_method != "cash"
+        ):
             raise MarketplaceSettlementError(
                 "No Transport cash settlement exists for this invoice."
+            )
+        invoice = (
+            MarketplaceInvoice.query.filter_by(id=settlement.invoice_id)
+            .with_for_update()
+            .first()
+        )
+        policy_snapshot = (
+            settlement.policy_snapshot
+            if isinstance(settlement.policy_snapshot, dict) else {}
+        )
+        contract_snapshot = (
+            policy_snapshot.get("contract")
+            if isinstance(policy_snapshot.get("contract"), dict) else {}
+        )
+        if (
+            invoice is None
+            or invoice.service_code != "transport"
+            or str(invoice.payment_method or "").lower() != "cash"
+            or str(getattr(invoice.status, "value", invoice.status)).lower() != "cash_received"
+            or int(invoice.cash_received_by_user_id or 0) != int(driver_user_id)
+            or invoice.service_reference != settlement.service_reference
+            or str(invoice.currency).upper() != str(settlement.currency).upper()
+            or int(policy_snapshot.get("driver_user_id") or 0) != int(driver_user_id)
+        ):
+            raise MarketplaceSettlementError(
+                "The cash ride receipt does not match this driver's owner-share obligation."
             )
 
         line = (
@@ -1337,6 +1368,14 @@ class MarketplaceSettlementService:
             raise MarketplaceSettlementError(
                 "There is no outstanding fleet-owner share for this cash ride."
             )
+        if (
+            contract_snapshot.get("contract_type") != "revenue_split"
+            or str(contract_snapshot.get("owner_user_id") or "")
+                != str(line.beneficiary_user_id)
+        ):
+            raise MarketplaceSettlementError(
+                "This cash ride has no matching active revenue-sharing vehicle-owner contract."
+            )
 
         line_metadata = (
             dict(line.metadata_json)
@@ -1346,15 +1385,6 @@ class MarketplaceSettlementService:
             settlement.policy_snapshot
             if isinstance(settlement.policy_snapshot, dict) else {}
         )
-        if automatic and not (
-            policy_snapshot.get("wallet_owner_share_auto_debit_authorized") is True
-            and policy_snapshot.get("wallet_owner_share_auto_debit_accepted_at")
-            and policy_snapshot.get("wallet_owner_share_auto_debit_policy_version")
-                == "transport-owner-share-wallet-debit-v1"
-        ):
-            raise MarketplaceSettlementError(
-                "Automatic Wallet recovery was not authorized when this ride began."
-            )
         funding_transaction_id = line_metadata.get(
             "cash_owner_share_funding_transaction_id"
         )
@@ -1382,11 +1412,32 @@ class MarketplaceSettlementService:
             raise MarketplaceSettlementError(
                 "This owner share is already reserved for recovery from future digital ride earnings."
             )
+        if automatic and not (
+            policy_snapshot.get("wallet_owner_share_auto_debit_authorized") is True
+            and policy_snapshot.get("wallet_owner_share_auto_debit_accepted_at")
+            and policy_snapshot.get("wallet_owner_share_auto_debit_policy_version")
+                == "transport-owner-share-wallet-debit-v1"
+        ):
+            raise MarketplaceSettlementError(
+                "Automatic Wallet recovery was not authorized when this ride began."
+            )
+
         driver_wallet = cls._user_wallet(int(driver_user_id), line.currency)
         escrow = MarketplaceInvoiceService._get_service_escrow_account(
             "transport", line.currency
         )
         request_id = f"MKT-CASH-OWNER-SHARE-FUND-{line.id}"
+        # Commit a short-lived reservation before WalletService opens its own
+        # transaction (it rolls back the caller's read transaction). Future
+        # digital-earnings recovery skips a line while this reservation exists.
+        line_metadata["cash_owner_share_funding_in_progress"] = True
+        line_metadata["cash_owner_share_funding_request_id"] = request_id
+        line_metadata["cash_owner_share_funding_method"] = (
+            "automatic_wallet_mandate" if automatic else "driver_wallet_pin"
+        )
+        line.metadata_json = line_metadata
+        db.session.add(line)
+        db.session.commit()
         transfer_metadata = {
             "marketplace_settlement_id": str(settlement.id),
             "marketplace_invoice_id": str(settlement.invoice_id),
@@ -1396,8 +1447,10 @@ class MarketplaceSettlementService:
             "settlement_line_type": "vehicle_owner_earnings",
             "settlement_purpose": "marketplace_cash_owner_share_funding",
             "beneficiary_user_id": int(line.beneficiary_user_id),
+            "wallet_auto_debit": bool(automatic),
         }
-        result = WalletService().transfer(
+        try:
+            result = WalletService().transfer(
             from_account_id=str(driver_wallet.id),
             to_account_id=str(escrow.id),
             amount=Decimal(str(line.amount)),
@@ -1412,8 +1465,47 @@ class MarketplaceSettlementService:
             # a bounded system debit from the driver's own Wallet, guarded
             # above by the trip-start mandate, normal Wallet balance checks,
             # KYC and fraud controls, and the stable owner-share request ID.
-            internal_settlement=False,
-        )
+                internal_settlement=False,
+            )
+        except Exception:
+            # If Wallet committed but the caller did not receive the result,
+            # keep the reservation and stable request ID for safe replay. If
+            # no completed transfer exists, release the reservation so future
+            # digital earnings or a later top-up can recover the receivable.
+            db.session.rollback()
+            try:
+                from app.wallet.models.transaction import TransactionModel
+                prior = TransactionModel.query.filter_by(
+                    client_request_id=request_id
+                ).first()
+                prior_status = str(
+                    getattr(prior.status, "value", prior.status)
+                ).lower() if prior is not None else ""
+                if prior_status != "completed":
+                    retry_line = (
+                        MarketplaceSettlementLine.query.filter_by(id=line.id)
+                        .with_for_update()
+                        .first()
+                    )
+                    retry_metadata = (
+                        dict(retry_line.metadata_json)
+                        if retry_line is not None and isinstance(retry_line.metadata_json, dict)
+                        else {}
+                    )
+                    if retry_metadata.get("cash_owner_share_funding_request_id") == request_id:
+                        retry_metadata.pop("cash_owner_share_funding_in_progress", None)
+                        retry_metadata.pop("cash_owner_share_funding_request_id", None)
+                        retry_line.metadata_json = retry_metadata
+                        db.session.add(retry_line)
+                        db.session.commit()
+            except Exception:
+                db.session.rollback()
+                logger.exception(
+                    "Could not clear failed cash owner-share funding reservation %s",
+                    request_id,
+                )
+            raise
+
         transaction_id = cls._verify_wallet_transfer(
             result,
             request_id=request_id,
@@ -1425,6 +1517,32 @@ class MarketplaceSettlementService:
         )
 
         now = datetime.now(timezone.utc)
+        line = (
+            MarketplaceSettlementLine.query.filter_by(id=line.id)
+            .with_for_update()
+            .first()
+        )
+        line_metadata = (
+            dict(line.metadata_json)
+            if line is not None and isinstance(line.metadata_json, dict) else {}
+        )
+        if (
+            line is None
+            or line.status != "cash_due_from_driver"
+            or line_metadata.get("cash_owner_share_funding_request_id") != request_id
+            or not line_metadata.get("cash_owner_share_funding_in_progress")
+            or line_metadata.get("cash_recovery_reserved_by_settlement_id")
+        ):
+            if line is not None:
+                line.status = "review_required"
+                db.session.add(line)
+            settlement.status = "review_required"
+            db.session.add(settlement)
+            db.session.commit()
+            raise MarketplaceSettlementError(
+                "The driver Wallet remittance was received, but the owner-share receivable changed concurrently. Wallet has held the amount for reconciliation; no second payment was made."
+            )
+        line_metadata.pop("cash_owner_share_funding_in_progress", None)
         line_metadata["cash_owner_share_funding_transaction_id"] = str(
             transaction_id
         )
