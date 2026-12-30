@@ -1322,6 +1322,12 @@
             <div style="flex:1;min-width:0;">
               <strong>{{ item.service_reference }}</strong>
               <div class="ws-muted" style="font-size:0.75rem;">{{ item.currency }} {{ item.amount }}</div>
+              {% if item.last_handover_rejection %}
+                <div class="ws-muted" style="font-size:0.75rem;color:var(--danger,#b42318);margin-top:5px;">
+                  Owner reported the previous cash handover as not received:
+                  {{ item.last_handover_rejection.reason }}
+                </div>
+              {% endif %}
             </div>
             {% if item.status == 'cash_handover_pending' %}
               <span class="badge badge-warning">Awaiting owner confirmation</span>
