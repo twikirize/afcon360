@@ -568,7 +568,7 @@ def list_marketplace_invoices():
             return jsonify({
                 "status": "error",
                 "code": "FORBIDDEN",
-                "message": "Wallet Admin or higher role required"
+                "message": "Wallet Admin, higher platform role, or auditor role required"
             }), 403
 
         # Parse filters
