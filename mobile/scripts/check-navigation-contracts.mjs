@@ -89,7 +89,7 @@ const nativeInternalRoutes = [
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/account"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/edit-profile"'],
   ["apps/user/src/components/workspace/UserWorkspaceShell.tsx", 'href: "/(workspace)/settings"'],
-  ["apps/user/app/(workspace)/_layout.tsx", '<Redirect href="/login" />'],
+  ["apps/user/app/(workspace)/_layout.tsx", 'if (!user) return <Redirect href="/(tabs)" />;'],
   ["apps/user/app/(workspace)/index.tsx", 'import { WorkspaceHomeView } from "../../src/components/workspace/WorkspaceHomeView";'],
   ["apps/user/app/(workspace)/index.tsx", "return <WorkspaceHomeView />;"],
   ["apps/user/src/components/workspace/WorkspaceHomeView.tsx", "userOfflineRepository.readHomeDomain<"], 
@@ -581,6 +581,10 @@ const userTabBarSource = fs.readFileSync(
   path.join(root, "apps/user/src/components/home/PamojaTabBar.tsx"),
   "utf8"
 );
+const workspaceLayoutSource = fs.readFileSync(
+  path.join(root, "apps/user/app/(workspace)/_layout.tsx"),
+  "utf8"
+);
 const moreContracts = [
   [userTabsLayoutSource.includes('<Tabs.Screen name="account" options={{ title: \'More\' }} />') && userTabBarSource.includes("account: 'More'"), "The fifth tab must be visibly labelled More in both tab navigation surfaces."],
   [userTabBarSource.includes("account: 'settings-outline'"), "The More tab must use an application/settings-oriented icon."],
@@ -590,6 +594,7 @@ const moreContracts = [
   [moreScreenSource.includes("WebBrowser.openBrowserAsync(PRIVACY_URL)") && moreScreenSource.includes("WebBrowser.openBrowserAsync(DOWNLOAD_URL)") && moreScreenSource.includes("Share.share("), "More must use verified privacy/download destinations and platform sharing."],
   [!moreScreenSource.includes("SignInScreen") && !moreScreenSource.includes("Manage account") && !moreScreenSource.includes("Delete account") && !moreScreenSource.includes("Wallet"), "More must not expose user-account, sign-in, deletion, or Wallet actions."],
   [workspaceAccountRouteSource.includes("AccountManagementScreen") && workspaceAccountRouteSource.includes("return <AccountManagementScreen />;"), "Dashboard Account route must render the preserved Account management screen."],
+  [workspaceLayoutSource.includes('if (!user) return <Redirect href="/(tabs)" />;'), "Dashboard Account and workspace routes must remain protected and return signed-out users to the public tabs."],
   [accountManagementSource.includes('router.push("/(service)/verification" as never)') && accountManagementSource.includes('router.push("/(service)/delete-account" as never)') && accountManagementSource.includes("await logout()"), "Dashboard Account must preserve verification, deletion, and sign-out actions."],
   [!accountManagementSource.includes('title="App settings"') && !accountManagementSource.includes('title="Privacy"'), "App/system controls must be separated from Dashboard Account."],
 ];
