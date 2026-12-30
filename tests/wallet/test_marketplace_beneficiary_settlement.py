@@ -1465,7 +1465,7 @@ def test_cash_vehicle_owner_handover_requires_owner_confirmation_without_wallet_
             handover_id=redeclared["handover_id"],
         )
         assert replay_confirmation["already_processed"] is True
-        assert replay_confirmation["handover_id"] == declared["handover_id"]
+        assert replay_confirmation["handover_id"] == redeclared["handover_id"]
 
         db.session.refresh(line)
         assert line.status == "cash_collected"
