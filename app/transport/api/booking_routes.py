@@ -351,6 +351,9 @@ class BookingDetailResource(Resource):
                     invoice_id=raw_invoice_id,
                 )
                 cash_receipt = cash_outcome.get("cash_receipt")
+                if isinstance(cash_receipt, dict):
+                    cash_receipt = dict(cash_receipt)
+                    cash_receipt["booking_reference"] = str(booking.booking_reference)
             except Exception:
                 logger.exception(
                     "Could not verify Transport cash receipt for booking %s",

@@ -593,6 +593,7 @@ def test_rider_booking_detail_reads_receipt_with_wallet_invoice_reference(
     assert response.status_code == 200, response.get_data(as_text=True)
     body = response.get_json()
     assert body["data"]["booking"]["cash_receipt"]["receipt_number"] == receipt_number
+    assert body["data"]["booking"]["cash_receipt"]["booking_reference"] == booking_reference
     assert calls["service_reference"] == request_reference
 
 

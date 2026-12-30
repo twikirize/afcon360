@@ -207,3 +207,8 @@ def test_rider_my_trips_and_driver_all_trips_keep_cash_receipt_accessible():
     assert "Paid directly to the driver" in rider_panel
     assert 'data-cash-receipt-number="{{ b.cash_receipt.receipt_number }}"' in driver_panel
     assert "Cash paid directly to you" in driver_panel
+    rider_web_route = _read("app/transport/routes.py")
+    rider_api_route = _read("app/transport/api/booking_routes.py")
+    assert "service_reference=invoice_reference" in rider_web_route
+    assert 'cash_receipt["booking_reference"] = str(booking_model.booking_reference)' in rider_web_route
+    assert 'cash_receipt["booking_reference"] = str(booking.booking_reference)' in rider_api_route
