@@ -181,3 +181,14 @@ def test_driver_cash_receipt_and_reserved_arrears_ui_are_explicit():
     assert "{% elif item.recovery_reserved %}" in template
     assert "Reserved for recovery from upcoming digital earnings" in template
     assert "do not pay or hand them over again" in template
+
+def test_driver_trip_history_exposes_only_verified_cash_receipt_fields():
+    service = _read("app/transport/services/booking_service.py")
+    template = _read("templates/transport/driver/driver_dashboard.html")
+
+    assert 'raw_receipt.get("collection_channel") == "direct_cash_to_driver"' in service
+    assert "receipt_driver_profile_id == completed_driver_profile_id" in service
+    assert 'receipt_number.startswith("TRC-")' in service
+    assert '"cash_receipt": cash_receipt' in service
+    assert "b.cash_receipt.receipt_number" in template
+    assert "b.cash_receipt.amount" in template

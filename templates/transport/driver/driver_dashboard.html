@@ -1153,6 +1153,15 @@
               <i class="fa-solid fa-money-bill-wave"></i> Confirm cash received
             </button>
           </div>
+          {% elif b.status == 'completed'
+                and (b.payment_method or '')|lower == 'cash'
+                and b.cash_receipt %}
+          <div style="margin-top:8px;font-size:0.78rem;color:var(--text-muted);"
+               data-cash-receipt-number="{{ b.cash_receipt.receipt_number }}">
+            Cash receipt <strong>{{ b.cash_receipt.receipt_number }}</strong> issued
+            · {{ b.cash_receipt.currency }} {{ b.cash_receipt.amount }}
+            {% if b.cash_receipt.confirmed_at %}· {{ b.cash_receipt.confirmed_at }}{% endif %}
+          </div>
           {% elif b.status == 'completed' and (b.payment_method or '')|lower != 'cash' and (b.payment_status|string|lower) != 'captured' %}
           <div style="margin-top:6px;font-size:.78rem;color:var(--text-muted);">
             Payment: {{ (b.payment_status|string)|replace('_',' ')|title }} · {{ (b.payment_method or 'method not recorded')|replace('_',' ')|title }}

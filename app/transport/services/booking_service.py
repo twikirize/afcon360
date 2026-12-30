@@ -2258,7 +2258,48 @@ class BookingService:
         payment_status = getattr(booking, "payment_status", None)
         if hasattr(payment_status, "value"):
             payment_status = payment_status.value
-        metadata = booking.booking_metadata or {}
+        metadata = (
+            booking.booking_metadata
+            if isinstance(booking.booking_metadata, dict) else {}
+        )
+        cash_receipt = None
+        if (
+            status == BookingStatusPy.COMPLETED.value
+            and str(getattr(booking, "payment_method", "") or "").strip().lower() == "cash"
+            and str(payment_status or "").strip().lower() == "captured"
+        ):
+            raw_receipt = metadata.get("cash_receipt")
+            if isinstance(raw_receipt, dict):
+                try:
+                    completed_driver_profile_id = int(
+                        metadata.get("completed_by_driver_profile_id") or 0
+                    )
+                    receipt_driver_profile_id = int(
+                        raw_receipt.get("confirmed_by_driver_profile_id") or 0
+                    )
+                except (TypeError, ValueError):
+                    completed_driver_profile_id = 0
+                    receipt_driver_profile_id = 0
+                receipt_number = raw_receipt.get("receipt_number")
+                if (
+                    completed_driver_profile_id > 0
+                    and receipt_driver_profile_id == completed_driver_profile_id
+                    and raw_receipt.get("collection_channel") == "direct_cash_to_driver"
+                    and isinstance(receipt_number, str)
+                    and receipt_number.startswith("TRC-")
+                    and raw_receipt.get("booking_reference") == booking.booking_reference
+                ):
+                    # The driver sees only the verified receipt fields needed
+                    # for history; the full Wallet/Booking metadata is not copied.
+                    cash_receipt = {
+                        "receipt_number": receipt_number,
+                        "receipt_type": raw_receipt.get("receipt_type"),
+                        "amount": str(raw_receipt.get("amount") or ""),
+                        "currency": str(raw_receipt.get("currency") or ""),
+                        "confirmed_at": raw_receipt.get("confirmed_at"),
+                        "receipt_issued_at": raw_receipt.get("receipt_issued_at"),
+                        "collection_channel": "direct_cash_to_driver",
+                    }
         pickup_schedule = metadata.get("pickup_schedule")
         if not isinstance(pickup_schedule, dict) or not pickup_schedule.get("timezone_name"):
             # Legacy compatibility: derive display timezone from the already
@@ -2295,6 +2336,7 @@ class BookingService:
             # booking metadata blob merely to show a post-trip cash action.
             "payment_method": booking.payment_method,
             "payment_status": payment_status,
+            "cash_receipt": cash_receipt,
             "completed_by_driver_profile_id": metadata.get(
                 "completed_by_driver_profile_id"
             ),
