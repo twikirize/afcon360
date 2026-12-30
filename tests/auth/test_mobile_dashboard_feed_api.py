@@ -3,8 +3,6 @@ from types import SimpleNamespace
 
 from sqlalchemy import or_
 
-from app.auth.mobile_api import mobile_api_bp
-
 
 def _authenticated_mobile_user(monkeypatch, user):
     from app.auth import mobile_api
