@@ -809,7 +809,7 @@ def tap_text(
                 break
             root = dump_tree(
                 retries=1,
-                command_timeout=min(4, max(1, int(remaining))),
+                command_timeout=min(8, max(2, int(remaining) + 1)),
             )
             parents = {
                 child: parent
@@ -1119,7 +1119,7 @@ def tap_text_scrolling(
         # timeout while the drawer itself is still open and the item is visible.
         # Give that observation a bounded window; a missing hierarchy is not
         # evidence that the item is off-screen and must never trigger another swipe.
-        observation_timeout = 8 if allow_drawer_navigation else 2
+        observation_timeout = 8
         try:
             tap_text(
                 value,
