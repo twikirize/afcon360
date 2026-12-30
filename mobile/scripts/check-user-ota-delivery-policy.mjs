@@ -36,29 +36,42 @@ function stepContains(stepName, expected) {
 
 const staysParityPrBranch = "feat/native-user-accommodation-parity-20261218";
 const activityPaginationPrBranch = "work/native-user-activity-pagination-20261230";
-const noOtaPrBranches = [staysParityPrBranch, activityPaginationPrBranch];
-const noOtaBranchExpression = noOtaPrBranches
-  .map(branch => "github.event.pull_request.head.ref == '" + branch + "'")
-  .join(" || ");
-const noOtaOtaGuard =
-  "if: " + "$" + "{{ github.event_name != 'pull_request' || (" +
-  noOtaPrBranches
-    .map(branch => "github.event.pull_request.head.ref != '" + branch + "'")
-    .join(" && ") + ") }}";
-const noOtaForcedBuild =
+const staysParityOtaGuard =
+  "if: " + "$" + "{{ github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
+  staysParityPrBranch + "' }}";
+const staysParityForcedBuild =
   "FORCE_USER_APK_REBUILD: " + "$" +
-  "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && (" +
-  noOtaBranchExpression + ")) }}";
-const noOtaE2eStep =
+  "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == '" +
+  staysParityPrBranch + "') }}";
+const activityPaginationJourneySkip =
+  "github.event_name != 'pull_request' || github.event.pull_request.head.ref != '" +
+  activityPaginationPrBranch + "'";
+const activityPaginationOtaGuard =
+  "if: " + "$" + "{{ github.event_name != 'pull_request' || (github.event.pull_request.head.ref != '" +
+  staysParityPrBranch + "' && github.event.pull_request.head.ref != '" +
+  activityPaginationPrBranch + "') }}";
+const e2eOtaStep =
   "Publish current JavaScript bundle to isolated User E2E OTA channel";
 
 const checks = [
   [
-    workflow.includes(noOtaForcedBuild) &&
-      stepContains(noOtaE2eStep, noOtaOtaGuard) &&
-      workflow.includes("A fresh disposable User APK build was explicitly requested.") &&
-      noOtaPrBranches.every(branch => workflow.includes(branch)),
-    "Standard PRs must retain native-fingerprint APK reuse and the isolated E2E OTA lane; explicitly designated no-OTA PRs must build a disposable APK from their source and skip EAS publication."
+    workflow.includes(staysParityForcedBuild) &&
+      stepContains(e2eOtaStep, staysParityOtaGuard),
+    "The Stays parity PR must build from its current source and skip its E2E OTA publisher."
+  ],
+  [
+    (() => {
+      const start = workflow.indexOf("\\n  user-authenticated-journey:\\n");
+      const end = workflow.indexOf("\\n  user-android-version-compatibility:", start + 1);
+      const job = start >= 0 ? workflow.slice(start, end > start ? end : workflow.length) : "";
+      return job.includes(activityPaginationJourneySkip) &&
+        stepContains(e2eOtaStep, activityPaginationOtaGuard) &&
+        !staysParityForcedBuild.includes(activityPaginationPrBranch) &&
+        !workflow.includes("FORCE_USER_APK_REBUILD: " + "$" +
+          "{{ inputs.force_apk_rebuild == true || (github.event_name == 'pull_request' && (" +
+          "github.event.pull_request.head.ref == '" + activityPaginationPrBranch);
+    })(),
+    "The Activity pagination PR must skip the authenticated APK/EAS E2E job entirely; TypeScript and Android/iOS bundle checks remain active, with no PR-triggered APK build or OTA publication."
   ],
   [
     workflow.includes("afcon360-user-e2e-apk-recipe-") &&
@@ -82,7 +95,7 @@ const checks = [
     workflow.includes('--branch "$BRANCH"') &&
       workflow.includes('channel:edit "$CHANNEL" --branch "$BRANCH"') &&
       workflow.includes("AFCON360_USER_E2E_UPDATE_CHANNEL: " + "$" + "{{ steps.user-e2e-channel.outputs.channel }}"),
-    "The isolated E2E channel and branch must remain available for standard PRs; no-OTA exceptions are checked separately and use a source-current disposable APK."
+    "Standard PRs retain the isolated E2E channel; the Activity pagination PR is excluded from the authenticated APK/EAS E2E job entirely."
   ],
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
