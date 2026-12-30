@@ -96,11 +96,17 @@ export function WorkspaceActivityView() {
       return;
     }
     if (item.domain === "accommodation") {
-      router.push("/(workspace)/stays" as never);
+      router.push({
+        pathname: "/(workspace)/stays",
+        params: { booking_reference: item.reference },
+      } as never);
       return;
     }
     if (item.domain === "events") {
-      router.push("/(workspace)/events" as never);
+      router.push({
+        pathname: "/(workspace)/events",
+        params: { registration_reference: item.reference },
+      } as never);
       return;
     }
     router.push("/(tabs)/wallet" as never);
