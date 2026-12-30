@@ -201,7 +201,7 @@ def test_legacy_media_can_be_backfilled_by_permanent_media_public_id(
             is_legacy=True,
         )
         media = Media(
-            public_id="stable-legacy-media-public-id",
+            public_id="4fef7ab1-e1ad-4db0-9c08-1d891ec9b78a",
             module="events",
             entity_id="11111111-1111-4111-8111-111111111111",
             uploaded_by=owner.id,
@@ -259,7 +259,7 @@ def test_legacy_upload_session_and_chunk_can_map_to_distinct_locations(
         db.session.flush()
 
         session = MediaUploadSession(
-            public_id="legacy-resumable-session-public-id",
+            public_id="d8b43fd7-2c15-4d2d-a0a2-cb2f68ea4a22",
             module="events",
             entity_id="11111111-1111-4111-8111-111111111111",
             filename="event-photo.jpg",
@@ -406,7 +406,7 @@ def test_gallery_delete_soft_deletes_without_purging_retained_original(
         db.session.add(location)
         db.session.flush()
         media = Media(
-            public_id="retained-media-public-id",
+            public_id="b99f4c90-f3ce-4a7e-9f6a-2a29ce76b0b4",
             module="accommodation",
             entity_id="11111111-1111-4111-8111-111111111111",
             uploaded_by=owner.id,

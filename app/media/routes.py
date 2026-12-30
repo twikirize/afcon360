@@ -10,6 +10,15 @@ from app.extensions import limiter, db
 media_bp = Blueprint('media', __name__, url_prefix='/api/media')
 
 
+def _is_platform_media_admin(user) -> bool:
+    """Only platform owner/admin roles can inspect or operate media globally."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    from app.auth.helpers import has_global_role
+
+    return bool(has_global_role(user, "owner", "super_admin", "admin"))
+
+
 def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
     """Authorize media writes against the canonical owner of a real module entity."""
     if not getattr(user, "is_authenticated", False):
@@ -49,38 +58,74 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
 
     if module == "transport":
         from app.identity.models.user import User
-        from app.transport.models import DriverProfile
-        from app.auth.helpers import has_global_role, has_org_role
+        from app.identity.models.organisation import Organisation
+        from app.identity.services.organization_permissions import OrganizationPermissionService
+        from app.transport.models import (
+            DriverProfile,
+            OrganisationTransportProfile,
+            Vehicle,
+        )
+        from app.auth.helpers import has_global_role
 
-        driver_user = User.query.filter_by(
+        is_platform_transport_admin = has_global_role(
+            user, "owner", "super_admin", "admin", "transport_admin"
+        )
+
+        # Vehicle currently has no public_id. Media therefore uses the stable
+        # public owner ID (User.public_id or Organisation.org_id), and only
+        # owners with a real non-deleted vehicle may manage that owner scope.
+        owner_user = User.query.filter_by(
             public_id=entity_id,
             is_deleted=False,
         ).first()
-        if driver_user is None:
+        if owner_user is not None:
+            personal_vehicle = Vehicle.query.filter_by(
+                owner_type="user",
+                owner_id=owner_user.id,
+                is_deleted=False,
+            ).first()
+            driver_profile = DriverProfile.query.filter_by(
+                user_id=owner_user.id,
+                is_deleted=False,
+            ).first()
+            driver_vehicle = None
+            if driver_profile is not None:
+                driver_vehicle = Vehicle.query.filter_by(
+                    owner_type="driver",
+                    owner_id=driver_profile.id,
+                    is_deleted=False,
+                ).first()
+            if personal_vehicle is None and driver_vehicle is None:
+                return False
+            return bool(owner_user.id == user.id or is_platform_transport_admin)
+
+        organisation = Organisation.query.filter_by(
+            org_id=entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        if organisation is None:
             return False
-        driver_profile = DriverProfile.query.filter_by(
-            user_id=driver_user.id,
+        transport_profile = OrganisationTransportProfile.query.filter_by(
+            organisation_id=organisation.id,
             is_deleted=False,
         ).first()
-        if driver_profile is None:
+        if transport_profile is None:
             return False
-
-        if user.id == driver_user.id:
+        fleet_vehicle = Vehicle.query.filter_by(
+            owner_type="organisation",
+            owner_id=organisation.id,
+            is_deleted=False,
+        ).first()
+        if fleet_vehicle is None:
+            return False
+        if is_platform_transport_admin:
             return True
-        if has_global_role(
-            user, "owner", "super_admin", "admin", "transport_admin"
-        ):
-            return True
-
-        # An organisation may manage media for drivers actually associated
-        # with its transport provider profile, via current organisation roles.
-        for provider_profile in driver_profile.organisations or []:
-            organisation_id = getattr(provider_profile, "organisation_id", None)
-            if organisation_id and has_org_role(
-                user, organisation_id, "org_owner", "org_admin"
-            ):
-                return True
-        return False
+        return bool(
+            OrganizationPermissionService.has_permission(
+                user, organisation, "org.transport.manage"
+            )
+        )
 
     # Tourism has no shipped domain resource with canonical ownership yet.
     # A capability/role or arbitrary UUID is not ownership evidence.
@@ -343,26 +388,10 @@ def _media_record_is_public(media) -> bool:
         return bool(event and str(status_value).lower() == "published")
 
     if media.module == "transport":
-        from app.identity.models.user import User
-        from app.transport.models import DriverProfile
-
-        driver_user = User.query.filter_by(
-            public_id=media.entity_id,
-            is_deleted=False,
-            is_active=True,
-        ).first()
-        if driver_user is None:
-            return False
-        driver_profile = DriverProfile.query.filter_by(
-            user_id=driver_user.id,
-            is_deleted=False,
-        ).first()
-        compliance = getattr(
-            getattr(driver_profile, "compliance_status", None),
-            "value",
-            getattr(driver_profile, "compliance_status", None),
-        )
-        return bool(driver_profile and str(compliance).lower() == "approved")
+        # Vehicle has no stable public_id, so owner-scoped media cannot be
+        # published safely per vehicle. Keep private until Media references a
+        # specific public Vehicle identity.
+        return False
 
     # KYC is private by configuration. Tourism has no shipped resource/visibility
     # model yet; unknown modules must never inherit public access.
@@ -645,6 +674,9 @@ def media_health():
     Health check endpoint for media system.
     Returns system status, queue health, and processing metrics.
     """
+    if not _is_platform_media_admin(current_user):
+        abort(403)
+
     from sqlalchemy import func, select
     from datetime import datetime, timezone
     from app.media.models import Media
@@ -726,6 +758,9 @@ def retry_failed_media():
     """
     Admin endpoint to manually retry failed media.
     """
+    if not _is_platform_media_admin(current_user):
+        abort(403)
+
     from app.media.tasks import process_media_task
     from app.media.models import Media
 
@@ -804,8 +839,12 @@ def serve_local_file(filename: str):
     if (
         media_record is None
         or getattr(media_record, "is_deleted", False)
-        or not _media_record_can_be_read(media_record)
     ):
+        abort(404)
+    media_is_public = _media_record_is_public(media_record)
+    if not (media_is_public or _can_manage_entity_media(
+        media_record.module, media_record.entity_id, current_user
+    )):
         abort(404)
 
     from app.media.storage import get_storage_backend_for_location, get_storage_backend_for_media
@@ -867,7 +906,7 @@ def serve_local_file(filename: str):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if lower_name.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
         response.headers['Content-Disposition'] = 'inline'
-    if private_module or private_record:
+    if not media_is_public:
         response.headers['Cache-Control'] = 'private, no-store'
     return response
 

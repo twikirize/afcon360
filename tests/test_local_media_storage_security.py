@@ -1817,25 +1817,65 @@ def test_events_media_uses_canonical_event_permission(app, monkeypatch):
         assert not _can_manage_entity_media("events", event_id, user)
 
 
-def test_transport_media_requires_a_real_driver_and_current_owner_or_org_role(
-    app, monkeypatch
-):
+def test_transport_media_requires_real_user_vehicle_owner(app, monkeypatch):
     from types import SimpleNamespace
     from app.identity.models.user import User
-    from app.transport.models import DriverProfile
+    from app.transport.models import DriverProfile, Vehicle
     from app.auth import helpers
     from app.media.routes import _can_manage_entity_media
     import uuid
 
-    driver_public_id = str(uuid.uuid4())
-    driver_user = SimpleNamespace(
-        id=501, public_id=driver_public_id, is_deleted=False, is_active=True
+    owner_public_id = str(uuid.uuid4())
+    owner = SimpleNamespace(id=501, public_id=owner_public_id, is_deleted=False)
+    driver = SimpleNamespace(id=81, user_id=501, is_deleted=False)
+    vehicle = SimpleNamespace(owner_type="driver", owner_id=81, is_deleted=False)
+
+    class Query:
+        def __init__(self, values):
+            self.values = values
+            self.filters = None
+        def filter_by(self, **kwargs):
+            self.filters = kwargs
+            return self
+        def first(self):
+            return self.values.get(tuple(sorted(self.filters.items())))
+
+    with app.app_context():
+        monkeypatch.setattr(User, "query", Query({
+            tuple(sorted({"public_id": owner_public_id, "is_deleted": False}.items())): owner
+        }))
+        monkeypatch.setattr(DriverProfile, "query", Query({
+            tuple(sorted({"user_id": 501, "is_deleted": False}.items())): driver
+        }))
+        monkeypatch.setattr(Vehicle, "query", Query({
+            tuple(sorted({"owner_type": "user", "owner_id": 501, "is_deleted": False}.items())): None,
+            tuple(sorted({"owner_type": "driver", "owner_id": 81, "is_deleted": False}.items())): vehicle,
+        }))
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+
+        owner_actor = SimpleNamespace(id=501, is_authenticated=True)
+        other_actor = SimpleNamespace(id=502, is_authenticated=True)
+        assert _can_manage_entity_media("transport", owner_public_id, owner_actor)
+        assert not _can_manage_entity_media("transport", owner_public_id, other_actor)
+
+
+def test_transport_media_requires_organisation_fleet_and_transport_permission(
+    app, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.identity.models.organisation import Organisation
+    from app.identity.services.organization_permissions import OrganizationPermissionService
+    from app.transport.models import OrganisationTransportProfile, Vehicle
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    org_public_id = str(uuid.uuid4())
+    organisation = SimpleNamespace(
+        id=701, org_id=org_public_id, is_deleted=False, is_active=True
     )
-    driver_profile = SimpleNamespace(
-        user_id=501,
-        is_deleted=False,
-        organisations=[SimpleNamespace(organisation_id=7001)],
-    )
+    profile = SimpleNamespace(organisation_id=701, is_deleted=False)
+    vehicle = SimpleNamespace(owner_type="organisation", owner_id=701, is_deleted=False)
 
     class Query:
         def __init__(self, value):
@@ -1846,23 +1886,74 @@ def test_transport_media_requires_a_real_driver_and_current_owner_or_org_role(
             return self.value
 
     with app.app_context():
-        monkeypatch.setattr(User, "query", Query(driver_user))
-        monkeypatch.setattr(DriverProfile, "query", Query(driver_profile))
+        monkeypatch.setattr(Organisation, "query", Query(organisation))
+        monkeypatch.setattr(OrganisationTransportProfile, "query", Query(profile))
+        monkeypatch.setattr(Vehicle, "query", Query(vehicle))
         monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
-        manager = SimpleNamespace(id=502, is_authenticated=True)
+        actor = SimpleNamespace(id=800, is_authenticated=True)
         monkeypatch.setattr(
-            helpers, "has_org_role",
-            lambda actor, organisation_id, *roles: (
-                actor.id == 502 and organisation_id == 7001
-            ),
+            OrganizationPermissionService,
+            "has_permission",
+            staticmethod(lambda user, org, permission: (
+                user.id == 800 and org.id == 701 and permission == "org.transport.manage"
+            )),
         )
-        assert _can_manage_entity_media("transport", driver_public_id, manager)
-        driver = SimpleNamespace(id=501, is_authenticated=True)
-        assert _can_manage_entity_media("transport", driver_public_id, driver)
+        assert _can_manage_entity_media("transport", org_public_id, actor)
+        monkeypatch.setattr(
+            OrganizationPermissionService,
+            "has_permission",
+            staticmethod(lambda *_args: False),
+        )
+        assert not _can_manage_entity_media("transport", org_public_id, actor)
 
-        # A guessed UUID with no driver profile is not a transport resource.
-        monkeypatch.setattr(DriverProfile, "query", Query(None))
-        assert not _can_manage_entity_media("transport", driver_public_id, manager)
+
+def test_transport_media_fails_closed_without_vehicle_or_provider_profile(
+    app, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.identity.models.organisation import Organisation
+    from app.identity.models.user import User
+    from app.transport.models import (
+        DriverProfile,
+        OrganisationTransportProfile,
+        Vehicle,
+    )
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    entity_id = str(uuid.uuid4())
+
+    class Query:
+        def filter_by(self, **kwargs):
+            return self
+        def first(self):
+            return None
+
+    with app.app_context():
+        monkeypatch.setattr(User, "query", Query())
+        monkeypatch.setattr(Organisation, "query", Query())
+        monkeypatch.setattr(DriverProfile, "query", Query())
+        monkeypatch.setattr(OrganisationTransportProfile, "query", Query())
+        monkeypatch.setattr(Vehicle, "query", Query())
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+        actor = SimpleNamespace(id=900, is_authenticated=True)
+        assert not _can_manage_entity_media("transport", entity_id, actor)
+
+
+def test_transport_media_is_not_public_without_vehicle_public_identity(app):
+    from types import SimpleNamespace
+    from app.media.routes import _media_record_is_public
+
+    media = SimpleNamespace(
+        module="transport",
+        entity_id="11111111-1111-4111-8111-111111111111",
+        is_public=True,
+    )
+    with app.app_context():
+        assert _media_record_is_public(media) is False
+
+
 
 
 def test_tourism_and_unknown_media_modules_fail_closed(app):
@@ -1896,3 +1987,19 @@ def test_historical_uploader_does_not_retain_private_media_access(app, monkeypat
     with app.app_context():
         assert media_routes._media_record_can_be_read(media) is False
 
+
+def test_global_media_operations_require_platform_admin(app, monkeypatch):
+    from types import SimpleNamespace
+    from app.auth import helpers
+    from app.media.routes import _is_platform_media_admin
+
+    user = SimpleNamespace(is_authenticated=True, id=10)
+    monkeypatch.setattr(
+        helpers, "has_global_role",
+        lambda actor, *roles: actor.id == 10 and "admin" in roles,
+    )
+    with app.app_context():
+        assert _is_platform_media_admin(user)
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+        assert not _is_platform_media_admin(user)
+        assert not _is_platform_media_admin(SimpleNamespace(is_authenticated=False))
