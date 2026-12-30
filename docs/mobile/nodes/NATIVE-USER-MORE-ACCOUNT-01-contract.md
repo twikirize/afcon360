@@ -126,14 +126,16 @@ Explicitly excluded:
 | Fifth bottom tab | /(tabs)/account | Label becomes More; route key remains account. |
 | Home header → Account (signed in) | /(workspace)/account | Remains the user Account entry point. |
 | Home header → Sign in (signed out) | /login | Reuse existing sign-in and recovery flow. |
-| Workspace drawer → Account | /(workspace)/account | Remains session-protected. |
-| More → Version & updates | /(service)/settings | Reuse existing updater. |
+| Workspace drawer → Account | /(workspace)/account | Remains session-protected; any signed-out workspace route returns to public tabs. |
+| More → Version & updates | /(service)/settings | Reuse existing updater; app/device-only settings remain public before sign-in. |
 | More → Connection settings | /server-settings | Only when SERVER_SELECTION_ENABLED is true. |
 | More → Metro connection | /connection | Developer builds only. |
 | More → Privacy notice | https://www.pamoja.space/apps/privacy | Public external page; not represented as legally approved. |
 | More → Official downloads | https://www.pamoja.space/download | Use only the verified public destination. |
 | Dashboard Account → Verification | /(service)/verification | Existing protected route and secure handoff remain. |
 | Dashboard Account → Account deletion | /(service)/delete-account | Existing native reauthentication and confirmation remain. |
+
+Unauthenticated workspace routes remain protected and redirect to `/(tabs)`, preserving public Home/Wallet/More access after logout. The Home header provides the signed-out `/login` entry point. The Version & Updates screen is public because it contains app/device controls only; verification, notifications, account deletion, and trip-specific routes remain protected.
 
 ### Local preferences
 
@@ -222,6 +224,7 @@ The work is complete only with evidence on the exact PR head:
 - [ ] No unverified donor website route is exposed as a working link.
 - [ ] Existing user Account functionality is preserved in the authenticated Dashboard workspace without broader redesign.
 - [ ] Home header and workspace drawer Account entry points still target Dashboard Account.
+- [ ] Signed-out workspace routes remain protected and return to public tabs; sign-in remains available from the Home header.
 - [ ] Unsettled user-facing features and existing Dashboard behavior remain unchanged/deferred.
 - [ ] Strict typecheck, navigation contracts, applicable mobile E2E checks, and visual review pass on exact PR head.
 - [ ] No backend, Driver, Wallet, or release/publishing scope has been touched.
