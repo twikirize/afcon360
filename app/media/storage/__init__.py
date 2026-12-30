@@ -85,11 +85,10 @@ def get_storage_backend_for_location(
 
 
 def get_storage_backend_for_media(media) -> StorageBackend:
-    """Resolve the exact location recorded on an individual Media row."""
-    return get_storage_backend_for_location(
-        getattr(media, "storage_location_key", None),
-        backend_type=getattr(media, "storage_backend", None) or "local",
-    )
+    """Resolve only the media row's persisted location; never infer a legacy one."""
+    from app.media.storage.registry import get_storage_backend_for_media as resolve_media
+
+    return resolve_media(media)
 
 
 def get_storage_backend() -> StorageBackend:
