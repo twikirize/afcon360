@@ -498,6 +498,7 @@ const dashboardOfflineSource = fs.readFileSync(
 
 const dashboardContracts = [
   [dashboardHomeSource.includes("dashboardClient.getNextUp()"), "Home Next Up must use the backend commitment selector."],
+  [dashboardHomeSource.includes('params: { booking_reference: item.booking_reference }') && dashboardHomeSource.includes('params: { registration_reference: item.registration_reference }'), "Home Activity preview must open selected Stay and Event details, not only domain overviews."],
   [dashboardHomeSource.includes('router.push("/(workspace)/activity" as never)'), "Home See all must open the full cursor-paginated Activity screen."],
   [dashboardHomeSource.includes("readHomeDomain<") && dashboardHomeSource.includes("saveHomeDomain("), "Dashboard must hydrate and refresh each domain from its account-scoped snapshot."],
   [dashboardHomeSource.includes('refreshDomain("rides", ownerId)') && dashboardHomeSource.includes('refreshDomain("stays", ownerId)') && dashboardHomeSource.includes('refreshDomain("events", ownerId)') && dashboardHomeSource.includes('refreshDomain("wallet", ownerId)'), "Rides, Stays, Events and Wallet must refresh independently."],
