@@ -2410,6 +2410,7 @@ class MarketplaceInvoiceService:
                         if (requestor.has_global_role('owner') or 
                             requestor.has_global_role('super_admin') or
                             requestor.has_global_role('finance') or
+                            requestor.has_global_role('wallet_finance') or
                             requestor.has_global_role('auditor')):
                             allowed = True
                     except Exception:
