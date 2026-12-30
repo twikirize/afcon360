@@ -62,6 +62,7 @@
   </div>
 
   <div style="display:flex; flex-direction:column; gap:16px;">
+    {% if can_operate_transport %}
     <div class="card">
       <div class="card-header">
         <span class="card-title">Admin Online Override</span>
@@ -122,6 +123,7 @@
         </div>
       </div>
     </div>
+    {% endif %}
     <div class="card">
       <div class="card-header"><span class="card-title">Driver Payout Policy — Future Trips</span></div>
       <div style="padding:16px;">
@@ -150,7 +152,6 @@
               ('weekly', 'Weekly — 7 days'),
               ('biweekly', 'Biweekly — 14 days'),
               ('deferred', 'Deferred — custom 1–90 days'),
-              ('manual', 'Manual — finance approval required')
             ] %}
             <option value="{{ value }}" {% if payout_policy.schedule == value %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
@@ -167,7 +168,7 @@
           </button>
         </form>
         <p style="font-size:.78rem;color:var(--text-muted);margin:12px 0 0;">
-          The policy is snapshotted when each trip starts. Changes never alter an existing trip or an already-recorded release date. Instant payout is still blocked until platform commission and cash-recovery obligations are paid.
+          The policy is snapshotted when each trip starts. Changes never alter an existing trip or an already-recorded release date. Instant payout is still blocked until platform commission and cash-recovery obligations are paid. Manual release is not selectable until its dedicated finance release workflow is available.
         </p>
       </div>
     </div>

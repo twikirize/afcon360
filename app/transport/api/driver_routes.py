@@ -305,6 +305,11 @@ class DriverDetailResource(Resource):
         data = request.get_json()
         if not data:
             return {"success": False, "error": "JSON body required"}, 400
+        if "payout_schedule" in data or "payout_delay_days" in data:
+            return {
+                "success": False,
+                "error": "Payout policy changes must use the audited Transport Finance control.",
+            }, 403
 
         updatable_fields = [
             "languages_spoken", "vehicle_classes", "service_types",
@@ -321,52 +326,6 @@ class DriverDetailResource(Resource):
             if not commission_rate.is_finite() or commission_rate < 0 or commission_rate > 100:
                 return {"success": False, "error": "commission_rate must be between 0 and 100"}, 400
             data["commission_rate"] = commission_rate
-
-        payout_schedule = data.get("payout_schedule")
-        payout_delay_days = data.get("payout_delay_days")
-        if payout_schedule is not None or payout_delay_days is not None:
-            allowed_schedules = {"instant", "daily", "weekly", "biweekly", "deferred", "manual"}
-            existing_metadata = (
-                driver.driver_metadata if isinstance(driver.driver_metadata, dict)
-                else {}
-            )
-            selected_schedule = str(
-                payout_schedule or existing_metadata.get("payout_schedule") or "weekly"
-            ).strip().lower()
-            if selected_schedule not in allowed_schedules:
-                return {
-                    "success": False,
-                    "error": "payout_schedule must be instant, daily, weekly, biweekly, deferred, or manual",
-                }, 400
-            if selected_schedule == "deferred":
-                delay = (
-                    payout_delay_days
-                    if payout_delay_days is not None
-                    else existing_metadata.get("payout_delay_days")
-                )
-                try:
-                    delay = int(delay)
-                except (TypeError, ValueError):
-                    return {
-                        "success": False,
-                        "error": "deferred payout_schedule requires payout_delay_days between 1 and 90",
-                    }, 400
-                if delay < 1 or delay > 90:
-                    return {
-                        "success": False,
-                        "error": "payout_delay_days must be between 1 and 90",
-                    }, 400
-            else:
-                delay = None
-            driver_metadata = dict(existing_metadata)
-            driver_metadata["payout_schedule"] = selected_schedule
-            if delay is not None:
-                driver_metadata["payout_delay_days"] = delay
-            else:
-                driver_metadata.pop("payout_delay_days", None)
-            driver_metadata["payout_policy_updated_at"] = datetime.now(timezone.utc).isoformat()
-            driver_metadata["payout_policy_updated_by"] = int(current_user.id)
-            driver.driver_metadata = driver_metadata
 
         # SUPPLY-00c: enforce is_online => is_available against the projected
         # end state before applying any field.
@@ -1330,6 +1289,26 @@ def _execute_driver_trip_action(booking, profile, action, actor):
                     profile_metadata.get("payout_schedule") or "weekly"
                 ).strip().lower()
                 payout_delay_days = profile_metadata.get("payout_delay_days")
+                allowed_payout_schedules = {
+                    "instant", "daily", "weekly", "biweekly", "deferred"
+                }
+                if payout_schedule not in allowed_payout_schedules:
+                    # Legacy/manual values without an authenticated release
+                    # queue must not strand already-collected ride proceeds.
+                    payout_schedule = "weekly"
+                    payout_delay_days = None
+                elif payout_schedule == "deferred":
+                    try:
+                        if isinstance(payout_delay_days, bool):
+                            raise ValueError("boolean delay")
+                        payout_delay_days = int(payout_delay_days)
+                    except (TypeError, ValueError):
+                        payout_delay_days = None
+                    if payout_delay_days is None or not 1 <= payout_delay_days <= 90:
+                        payout_schedule = "weekly"
+                        payout_delay_days = None
+                else:
+                    payout_delay_days = None
                 contract_snapshot = None
                 snapshot_vehicle_id = booking.assigned_vehicle_id
                 if snapshot_vehicle_id is not None:

@@ -4116,9 +4116,20 @@ def reject_driver(driver_id):
 @transport_admin_bp.route("/drivers/<string:driver_code>/detail", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
 def admin_driver_detail(driver_code):
     """Admin driver detail page resolved by the public driver code."""
+    from flask import abort
+    from app.auth.helpers import has_global_role
+
+    can_operate_transport = has_global_role(
+        current_user, "owner", "super_admin", "admin", "transport_admin"
+    )
+    can_manage_payout_policy = has_global_role(
+        current_user, "finance", "super_admin", "owner"
+    )
+    if not (can_operate_transport or can_manage_payout_policy):
+        abort(403)
+
     driver = DriverProfile.query.filter_by(
         driver_code=driver_code,
         is_deleted=False,
@@ -4133,7 +4144,7 @@ def admin_driver_detail(driver_code):
     override_active = bool(isinstance(override, dict) and override.get("enabled"))
 
     payout_schedule = str(meta.get("payout_schedule") or "weekly").strip().lower()
-    if payout_schedule not in {"instant", "daily", "weekly", "biweekly", "deferred", "manual"}:
+    if payout_schedule not in {"instant", "daily", "weekly", "biweekly", "deferred"}:
         payout_schedule = "weekly"
     payout_policy = {
         "schedule": payout_schedule,
@@ -4149,15 +4160,21 @@ def admin_driver_detail(driver_code):
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
         payout_policy=payout_policy,
+        can_operate_transport=can_operate_transport,
+        can_manage_payout_policy=can_manage_payout_policy,
     )
 
 
 @transport_admin_bp.post("/drivers/<string:driver_code>/payout-policy")
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
 def admin_update_driver_payout_policy(driver_code):
-    """Finance/admin payout timing policy for future trips by one driver."""
+    """Finance-controlled payout timing policy for future trips by one driver."""
+    from flask import abort
+    from app.auth.helpers import has_global_role
+    if not has_global_role(current_user, "finance", "super_admin", "owner"):
+        abort(403)
+
     driver = (
         DriverProfile.query.filter_by(
             driver_code=driver_code,
@@ -4171,7 +4188,8 @@ def admin_update_driver_payout_policy(driver_code):
     schedule = str(data.get("payout_schedule") or "").strip().lower()
     reason = str(data.get("reason") or "").strip()
 
-    allowed_schedules = {"instant", "daily", "weekly", "biweekly", "deferred", "manual"}
+    # Manual release remains unavailable until its dedicated finance release queue/API exists.
+    allowed_schedules = {"instant", "daily", "weekly", "biweekly", "deferred"}
     if schedule not in allowed_schedules:
         flash("Choose a valid driver payout schedule.", "warning")
         return redirect(url_for("transport_admin.admin_driver_detail", driver_code=driver_code))
