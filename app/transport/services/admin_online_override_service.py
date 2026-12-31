@@ -214,14 +214,18 @@ class AdminOnlineOverrideService:
 
     @staticmethod
     def _duration(value: Any) -> int:
+        # Accept only exact integer choices (or their exact string values).
+        # Never truncate a float such as 24.5 to a valid-looking 24-hour grant.
         if isinstance(value, bool):
-            raise ValidationError("Choose 24, 72, or 168 hours.", field="duration_hours")
-        try:
-            duration = int(value)
-        except (TypeError, ValueError):
-            raise ValidationError("Choose 24, 72, or 168 hours.", field="duration_hours")
+            raise ValidationError("Choose exactly 24, 72, or 168 hours.", field="duration_hours")
+        if isinstance(value, int):
+            duration = value
+        elif isinstance(value, str) and value.strip() in {"24", "72", "168"}:
+            duration = int(value.strip())
+        else:
+            raise ValidationError("Choose exactly 24, 72, or 168 hours.", field="duration_hours")
         if duration not in OVERRIDE_DURATIONS_HOURS:
-            raise ValidationError("Choose 24, 72, or 168 hours.", field="duration_hours")
+            raise ValidationError("Choose exactly 24, 72, or 168 hours.", field="duration_hours")
         return duration
 
     @classmethod
@@ -702,7 +706,9 @@ class AdminOnlineOverrideService:
             notices = cls._stage_notifications(
                 driver=driver, event="revoke", grant=grant,
                 reason=clean_reason, admin_user_ids=admin_ids,
-                now=current_time, forced_offline=True,
+                now=current_time,
+                forced_offline=True,
+                allow_unavailable_recipients=True,
             )
             db.session.commit()
             cls._invalidate(driver.id)
@@ -1131,8 +1137,7 @@ class AdminOnlineOverrideService:
     ) -> list:
         """Record the first real offline -> online use under one active grant."""
         if (
-            not cls.ttl_enabled()
-            or was_online
+            was_online
             or not is_online
             or not cls.is_active(driver, now=now)
         ):
@@ -1157,7 +1162,11 @@ class AdminOnlineOverrideService:
             old_state=old_state,
             new_state={
                 "grant_id": override.get("grant_id"),
-                "grantor_user_id": int(override["by"]),
+                "grantor_user_id": (
+                    int(override["by"])
+                    if str(override.get("by") or "").isdigit()
+                    else None
+                ),
                 "first_used_at": current_time.isoformat(),
                 "is_online": True,
             },
@@ -1168,6 +1177,7 @@ class AdminOnlineOverrideService:
             reason=str(override.get("reason") or ""),
             admin_user_ids=[override.get("by")],
             now=current_time,
+            allow_unavailable_recipients=True,
         )
 
     @classmethod
