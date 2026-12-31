@@ -188,9 +188,13 @@ def test_pdf_upload_rejects_document_open_javascript():
     try:
         DocumentProcessor.validate_pdf(io.BytesIO(output.getvalue()))
     except ValueError as exc:
-        assert "automatic actions" in str(exc).lower()
+        message = str(exc).lower()
+        assert (
+            "automatic actions" in message
+            or "scripts or embedded files" in message
+        )
     else:
-        raise AssertionError("PDF open action should be rejected")
+        raise AssertionError("PDF active content should be rejected")
 
 
 def test_pdf_upload_does_not_close_the_callers_stream():
