@@ -88,18 +88,33 @@ def _pointer_record(
     }
 
 
+def _looks_like_pointer(value: str) -> bool:
+    text = value.strip()
+    kind, _media_id = _pointer_kind(text)
+    return kind != "opaque_reference" or bool(
+        re.search(r"\\.(?:jpe?g|png|webp|gif|pdf|heic|docx?|xlsx?)$", text, re.IGNORECASE)
+    )
+
+
 def _string_leaves(value, prefix: str = ""):
-    """Yield string leaves from JSON URL collections without serialising PII."""
+    """Yield pointer-like string leaves, excluding unrelated JSON labels/captions."""
     if isinstance(value, str):
-        if value.strip():
+        if value.strip() and _looks_like_pointer(value):
             yield prefix or "$", value
     elif isinstance(value, (list, tuple)):
         for index, child in enumerate(value):
             yield from _string_leaves(child, f"{prefix}[{index}]")
     elif isinstance(value, dict):
+        pointer_key = re.compile(
+            r"(?:url|uri|path|file|image|photo|document|storage|src)",
+            re.IGNORECASE,
+        )
         for key, child in value.items():
             child_path = f"{prefix}.{key}" if prefix else str(key)
-            yield from _string_leaves(child, child_path)
+            if pointer_key.search(str(key)) or (
+                isinstance(child, str) and _looks_like_pointer(child)
+            ):
+                yield from _string_leaves(child, child_path)
 
 
 def _build_legacy_pointer_inventory() -> list[dict]:
