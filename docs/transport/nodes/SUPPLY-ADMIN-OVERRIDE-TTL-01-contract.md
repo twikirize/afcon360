@@ -1,6 +1,7 @@
 # SUPPLY-ADMIN-OVERRIDE-TTL-01 — Time-Bound Driver Administrative Online Override
 
-**Status:** PROPOSED — awaiting explicit human / product-owner approval.  
+**Status:** APPROVED — implementation in progress.
+**Approval:** Product owner authorized implementation on 31 December 2026; the platform-verification / event-certification clarification is recorded in §2.2.  
 **Domain:** Transport / Driver Supply  
 **Node:** SUPPLY-ADMIN-OVERRIDE-TTL-01  
 **Prepared:** 31 December 2026  
@@ -8,7 +9,7 @@
 **Revision:** Amendment to the initial proposal merged by PR #344; this revision adds moderator authorization and records the complete audited gap/closure matrix.  
 **Related approved contracts:** [SUPPLY-ELIGIBILITY-v1](./SUPPLY-ELIGIBILITY-v1.md) and [DRIVER-REVIEW-WORKFLOW-01](./DRIVER-REVIEW-WORKFLOW-01-contract.md).
 
-> **Approval boundary:** This is a contract proposal only. It does not authorize implementation, production data changes, migrations, deployment, or changes to the already-merged Driver Review workflow. No runtime code or tests are changed by this proposal. Implementation may begin only after explicit human approval of this contract.
+> **Approval boundary:** Product-owner approval authorizes implementation on the dedicated PR branch under this contract. It does not authorize production data changes, production inventory/transition, migrations, deployment, merge, or release. Any schema-backed event-organiser certification capability remains a separate Events-owned node and must not be smuggled into this Transport override change.
 
 ## 1. Guarantee and policy decision
 
