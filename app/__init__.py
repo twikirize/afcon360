@@ -1766,7 +1766,7 @@ def create_app(config_object=None) -> Flask:
                         seed_post_install(verbose=False)
                         logger.info("✅ Post-install seed complete (deferred)")
                 except Exception as exc:
-                    logger.warning(f"Deferred post-install seed failed: {exc}")
+                    logger.exception("Deferred post-install seed failed")
 
             threading.Thread(target=_auto_seed_post_install, daemon=True).start()
 
