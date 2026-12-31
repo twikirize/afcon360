@@ -233,7 +233,14 @@ class AdminOnlineOverrideService:
         if actor is None or not getattr(actor, "is_authenticated", True):
             raise OverrideAuthorizationError("Authentication is required.")
         try:
-            actor_id = int(actor.id)
+            # SQLAlchemy keeps a mapped object's primary-key identity available
+            # even after its session expires or detaches it. Read that identity
+            # first instead of dereferencing an expired actor.id attribute.
+            from sqlalchemy import inspect as sa_inspect
+            actor_state = sa_inspect(actor, raiseerr=False)
+            identity = getattr(actor_state, "identity", None)
+            raw_actor_id = identity[0] if identity else getattr(actor, "id", None)
+            actor_id = int(raw_actor_id)
         except (TypeError, ValueError, AttributeError):
             raise OverrideAuthorizationError("Authenticated actor is invalid.")
 
@@ -872,7 +879,9 @@ class AdminOnlineOverrideService:
                 "compliance_status": _value(driver.compliance_status),
                 "blocked_or_deleted": blocked,
                 "active_vehicle_assignment_count": active_assignment_count,
-                "organisation_ids": sorted(cls._driver_organisation_ids(driver)),
+                "organisation_ids": sorted(
+                    review_service._driver_organisation_ids(driver)
+                ),
                 "first_use_established": first_use_audit is not None,
                 "first_used_at": (
                     (first_use_audit.new_value or {}).get("first_used_at")
