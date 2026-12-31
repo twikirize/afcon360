@@ -83,6 +83,7 @@ class DriverReviewService:
                 organisation_drivers.c.organisation_id == OrganisationTransportProfile.id,
             )
             .filter(
+                OrganisationTransportProfile.is_deleted.is_(False),
                 organisation_drivers.c.driver_id == driver.id,
                 organisation_drivers.c.is_active.is_(True),
                 organisation_drivers.c.left_at.is_(None),
@@ -543,6 +544,7 @@ class DriverReviewService:
                 Role.scope == "global",
                 Permission.name == REVIEW_PERMISSION,
                 User.is_active.is_(True),
+                User.is_deleted.is_(False),
                 User.id != driver.user_id,
             )
             .distinct()
@@ -551,6 +553,7 @@ class DriverReviewService:
             members = db.session.query(OrganisationMember.user_id).filter(
                 OrganisationMember.organisation_id.in_(org_ids),
                 OrganisationMember.is_active.is_(True),
+                OrganisationMember.is_deleted.is_(False),
             )
             # Core platform reviewers can act cross-organisation; specialist
             # reviewers must hold an active membership in this driver's org.
