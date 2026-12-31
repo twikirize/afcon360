@@ -134,7 +134,7 @@ def test_native_backend_request_shapes_and_versioned_operations(
 
         def get_object(self, *args, **kwargs):
             self.get_calls.append((args, kwargs))
-            return SimpleNamespace(data=SimpleNamespace(content=b"historical version"))
+            return SimpleNamespace(data=SimpleNamespace(raw=io.BytesIO(b"historical version")))
 
         def head_object(self, *args, **kwargs):
             self.head_calls.append((args, kwargs))
@@ -736,3 +736,314 @@ def test_native_backend_source_read_failure_occurs_before_multipart_session(
         )
     assert manager_created == []
     assert stream.tell() == 12
+
+
+def test_native_backend_get_raw_returns_incremental_stream_without_content_buffer(
+    storage_app, monkeypatch
+):
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class LargeStreamingBody:
+        def __init__(self, size):
+            self.remaining = size
+            self.read_sizes = []
+            self.closed = False
+
+        @property
+        def content(self):
+            raise AssertionError("The complete OCI object must never be buffered.")
+
+        def read(self, size=-1):
+            self.read_sizes.append(size)
+            if size is None or size < 0:
+                raise AssertionError("OCI media reads must be bounded.")
+            count = min(size, self.remaining)
+            self.remaining -= count
+            return b"x" * count
+
+        def close(self):
+            self.closed = True
+
+    body = LargeStreamingBody(32 * 1024 * 1024)
+
+    class FakeClient:
+        def get_object(self, *args, **kwargs):
+            return SimpleNamespace(data=SimpleNamespace(raw=body))
+
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
+
+    stream = backend.get_raw("accommodation/entity/raw/large.bin")
+    assert stream is body
+    first = stream.read(1024 * 1024)
+    second = stream.read(1024 * 1024)
+    assert len(first) == 1024 * 1024
+    assert len(second) == 1024 * 1024
+    assert body.remaining == 30 * 1024 * 1024
+    assert body.read_sizes == [1024 * 1024, 1024 * 1024]
+    stream.close()
+    assert body.closed is True
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("ObjectNotFound", "idempotent"),
+        ("BucketNotFound", "raise"),
+        ("NamespaceNotFound", "raise"),
+        ("NotAuthorizedOrNotFound", "raise"),
+    ],
+)
+def test_native_backend_delete_only_suppresses_confirmed_missing_object(
+    storage_app, monkeypatch, code, expected
+):
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class FakeClient:
+        def delete_object(self, *args, **kwargs):
+            raise ServiceError(404, code, {}, "simulated OCI not-found response")
+
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
+
+    if expected == "idempotent":
+        assert backend.delete("accommodation/entity/raw/file.jpg") is True
+    else:
+        with pytest.raises(ServiceError) as error:
+            backend.delete("accommodation/entity/raw/file.jpg")
+        assert error.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("ObjectNotFound", "absent"),
+        ("BucketNotFound", "raise"),
+        ("NamespaceNotFound", "raise"),
+    ],
+)
+def test_native_backend_exists_does_not_mask_bucket_or_namespace_errors(
+    storage_app, monkeypatch, code, expected
+):
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class FakeClient:
+        def head_object(self, *args, **kwargs):
+            raise ServiceError(404, code, {}, "simulated OCI not-found response")
+
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
+
+    if expected == "absent":
+        assert backend.exists("accommodation/entity/raw/file.jpg") is False
+    else:
+        with pytest.raises(ServiceError) as error:
+            backend.exists("accommodation/entity/raw/file.jpg")
+        assert error.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("operation", "code", "expected"),
+    [
+        ("get_object", "ObjectNotFound", "file-not-found"),
+        ("get_object", "BucketNotFound", "raise"),
+        ("get_object", "NamespaceNotFound", "raise"),
+        ("head_object", "ObjectNotFound", "file-not-found"),
+        ("head_object", "BucketNotFound", "raise"),
+        ("head_object", "NamespaceNotFound", "raise"),
+    ],
+)
+def test_native_backend_reads_only_translate_confirmed_object_not_found(
+    storage_app, monkeypatch, operation, code, expected
+):
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class FakeClient:
+        def get_object(self, *args, **kwargs):
+            raise ServiceError(404, code, {}, "simulated OCI not-found response")
+
+        def head_object(self, *args, **kwargs):
+            raise ServiceError(404, code, {}, "simulated OCI not-found response")
+
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
+
+    if expected == "file-not-found":
+        with pytest.raises(FileNotFoundError):
+            if operation == "get_object":
+                backend.get_raw("accommodation/entity/raw/file.jpg")
+            else:
+                backend.get_metadata("accommodation/entity/raw/file.jpg")
+    else:
+        with pytest.raises(ServiceError) as error:
+            if operation == "get_object":
+                backend.get_raw("accommodation/entity/raw/file.jpg")
+            else:
+                backend.get_metadata("accommodation/entity/raw/file.jpg")
+        assert error.value.code == code
+
+
+class _NonSeekableMediaStream:
+    def __init__(self, payload):
+        self._source = io.BytesIO(payload)
+        self.read_sizes = []
+        self.closed = False
+
+    def seekable(self):
+        return False
+
+    def read(self, size=-1):
+        self.read_sizes.append(size)
+        if size is None or size < 0:
+            raise AssertionError("Storage source reads must be bounded.")
+        return self._source.read(size)
+
+    def close(self):
+        self.closed = True
+        self._source.close()
+
+
+class _ProcessingStorageBackend:
+    def __init__(self, source):
+        self.source = source
+        self.get_calls = []
+        self.saved = {}
+
+    def get_raw(self, storage_key, version_id=None):
+        self.get_calls.append((storage_key, version_id))
+        return self.source
+
+    def save(self, file_obj, storage_key, content_type):
+        self.saved[storage_key] = {
+            "content": file_obj.read(),
+            "content_type": content_type,
+        }
+        return storage_key
+
+
+def _processing_media(**overrides):
+    values = {
+        "storage_key": "accommodation/entity/raw/original.bin",
+        "storage_version_id": "version-42",
+        "module": "accommodation",
+        "entity_id": "11111111-1111-4111-8111-111111111111",
+        "public_id": "22222222-2222-4222-8222-222222222222",
+        "is_public": True,
+        "width": 8,
+        "height": 8,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_processing_adapter_spools_large_non_seekable_stream_with_bounded_reads(
+    storage_app,
+):
+    from app.media.tasks import (
+        MEDIA_PROCESSING_SOURCE_READ_SIZE,
+        _open_media_original_for_processing,
+    )
+
+    payload = b"z" * (5 * 1024 * 1024 + 31)
+    source = _NonSeekableMediaStream(payload)
+    backend = _ProcessingStorageBackend(source)
+    media = _processing_media()
+
+    with _open_media_original_for_processing(backend, media) as processing_file:
+        assert processing_file.seekable()
+        assert getattr(processing_file, "_rolled", False) is True
+        assert processing_file.read(7) == payload[:7]
+        processing_file.seek(0)
+        assert processing_file.read() == payload
+
+    assert source.closed is True
+    assert backend.get_calls == [(media.storage_key, media.storage_version_id)]
+    assert source.read_sizes
+    assert all(0 < size <= MEDIA_PROCESSING_SOURCE_READ_SIZE for size in source.read_sizes)
+
+
+def test_photo_processing_accepts_non_seekable_version_pinned_oci_stream(
+    storage_app,
+):
+    from PIL import Image
+    from app.media.tasks import _process_photo
+
+    png = io.BytesIO()
+    Image.new("RGB", (8, 8), (20, 40, 60)).save(png, format="PNG")
+    payload = png.getvalue()
+    source = _NonSeekableMediaStream(payload)
+    backend = _ProcessingStorageBackend(source)
+    media = _processing_media(storage_key="accommodation/entity/raw/photo.png")
+
+    result = _process_photo(media, backend)
+
+    assert set(result["urls"]) == {"tiny", "small", "medium", "large", "original"}
+    assert len(backend.saved) == 5
+    assert all(item["content"] for item in backend.saved.values())
+    assert source.closed is True
+    assert backend.get_calls == [(media.storage_key, media.storage_version_id)]
+    assert all(0 < size <= 1024 * 1024 for size in source.read_sizes)
+
+
+def test_document_processing_accepts_non_seekable_version_pinned_oci_stream(
+    storage_app,
+):
+    from app.media.tasks import _process_document
+
+    payload = b"%PDF-1.4\n" + (b"safe-document-body\n" * 180000)
+    source = _NonSeekableMediaStream(payload)
+    backend = _ProcessingStorageBackend(source)
+    media = _processing_media(
+        storage_key="accommodation/entity/raw/document.pdf",
+        width=None,
+        height=None,
+    )
+
+    result = _process_document(media, backend)
+
+    assert set(result["urls"]) == {"original", "tiny"}
+    assert len(backend.saved) == 1
+    saved = next(iter(backend.saved.values()))
+    assert saved["content"] == payload
+    assert saved["content_type"] == "application/pdf"
+    assert source.closed is True
+    assert backend.get_calls == [(media.storage_key, media.storage_version_id)]
+    assert all(0 < size <= 1024 * 1024 for size in source.read_sizes)
+
+
+def test_processing_adapter_closes_non_seekable_source_when_consumer_fails(
+    storage_app,
+):
+    from app.media.tasks import _open_media_original_for_processing
+
+    source = _NonSeekableMediaStream(b"stream data")
+    backend = _ProcessingStorageBackend(source)
+    media = _processing_media()
+
+    with pytest.raises(RuntimeError, match="processor failed"):
+        with _open_media_original_for_processing(backend, media) as processing_file:
+            assert processing_file.seekable()
+            raise RuntimeError("processor failed")
+
+    assert source.closed is True
+
+
+def test_processing_adapter_closes_non_seekable_source_when_spooling_fails(
+    storage_app,
+):
+    from app.media.tasks import _open_media_original_for_processing
+
+    class BrokenStream(_NonSeekableMediaStream):
+        def read(self, size=-1):
+            self.read_sizes.append(size)
+            raise OSError("OCI response stream interrupted")
+
+    source = BrokenStream(b"unused")
+    backend = _ProcessingStorageBackend(source)
+    media = _processing_media()
+
+    with pytest.raises(OSError, match="OCI response stream interrupted"):
+        with _open_media_original_for_processing(backend, media):
+            pytest.fail("A broken OCI response must not reach the processor.")
+
+    assert source.closed is True

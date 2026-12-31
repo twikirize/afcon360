@@ -39,6 +39,14 @@ OCI_UPLOAD_PARALLEL_PROCESSES = 3
 OCI_UPLOAD_SOURCE_READ_SIZE = 1024 * 1024
 OCI_UPLOAD_SPOOL_MEMORY_LIMIT = 2 * 1024 * 1024
 
+
+def _is_object_not_found(exc: ServiceError) -> bool:
+    """Return True only for an absent object, never for a missing bucket/namespace."""
+    return (
+        getattr(exc, "status", None) == 404
+        and str(getattr(exc, "code", "") or "").strip().lower() == "objectnotfound"
+    )
+
 _instance_principal_signer = None
 _instance_principal_clients: dict[str, ObjectStorageClient] = {}
 
@@ -325,7 +333,9 @@ class OCIInstancePrincipalBackend(StorageBackend):
             )
             return True
         except ServiceError as exc:
-            if exc.status == 404:
+            if _is_object_not_found(exc):
+                # Deleting an already-absent object is idempotent. A missing
+                # bucket or namespace is a configuration failure and must surface.
                 return True
             logger.error("OCI delete_object failed for %s: %s", storage_key, exc)
             raise
@@ -383,7 +393,7 @@ class OCIInstancePrincipalBackend(StorageBackend):
             )
             return True
         except ServiceError as exc:
-            if exc.status == 404:
+            if _is_object_not_found(exc):
                 return False
             logger.error("OCI head_object failed for %s: %s", storage_key, exc)
             raise
@@ -398,11 +408,22 @@ class OCIInstancePrincipalBackend(StorageBackend):
                 self._namespace(), self._bucket(), storage_key, **kwargs
             )
         except ServiceError as exc:
-            if exc.status == 404:
+            if _is_object_not_found(exc):
                 raise FileNotFoundError(storage_key) from exc
             logger.error("OCI get_object failed for %s: %s", storage_key, exc)
             raise
-        return io.BytesIO(response.data.content)
+
+        # OCI SDK GetObject returns a streaming response. Its raw body is
+        # file-like and can be consumed incrementally by Flask or media workers.
+        # Never access response.data.content here: that eagerly buffers the
+        # complete object in process memory.
+        stream = getattr(response.data, "raw", response.data)
+        if not callable(getattr(stream, "read", None)):
+            close = getattr(response.data, "close", None)
+            if callable(close):
+                close()
+            raise RuntimeError("OCI GetObject did not return a readable response stream.")
+        return stream
 
     def get_metadata(
         self, storage_key: str, version_id: str | None = None
@@ -416,7 +437,7 @@ class OCIInstancePrincipalBackend(StorageBackend):
                 self._namespace(), self._bucket(), storage_key, **kwargs
             )
         except ServiceError as exc:
-            if exc.status == 404:
+            if _is_object_not_found(exc):
                 raise FileNotFoundError(storage_key) from exc
             logger.error("OCI head_object failed for %s: %s", storage_key, exc)
             raise
