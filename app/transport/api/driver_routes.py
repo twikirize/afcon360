@@ -300,10 +300,16 @@ class DriverDetailResource(Resource):
 
     @transport_admin_required
     def put(self, driver_id):
-        """Update driver fields"""
-        driver = DriverProfile.query.get_or_404(driver_id)
+        """Update driver fields without bypassing the authoritative go-live gate."""
+        driver = (
+            DriverProfile.query
+            .filter_by(id=driver_id, is_deleted=False)
+            .with_for_update()
+            .populate_existing()
+            .first_or_404()
+        )
         data = request.get_json()
-        if not data:
+        if not isinstance(data, dict):
             return {"success": False, "error": "JSON body required"}, 400
         if "payout_schedule" in data or "payout_delay_days" in data:
             return {
@@ -315,7 +321,7 @@ class DriverDetailResource(Resource):
             "languages_spoken", "vehicle_classes", "service_types",
             "operational_zones", "preferred_zones",
             "max_passenger_capacity", "max_luggage_capacity",
-            "commission_rate", "is_online", "is_available",
+            "commission_rate",
         ]
         if "commission_rate" in data:
             from decimal import Decimal, InvalidOperation
@@ -327,30 +333,94 @@ class DriverDetailResource(Resource):
                 return {"success": False, "error": "commission_rate must be between 0 and 100"}, 400
             data["commission_rate"] = commission_rate
 
-        # SUPPLY-00c: enforce is_online => is_available against the projected
-        # end state before applying any field.
-        projected_online = data.get("is_online", driver.is_online)
-        projected_available = data.get("is_available", driver.is_available)
-        if projected_online and not projected_available:
-            return {
-                "success": False,
-                "error": "Driver cannot be online without being available",
-            }, 422
+        requested_online = None
+        requested_available = None
+        try:
+            if "is_online" in data:
+                requested_online = parse_bool(str(data["is_online"]))
+            if "is_available" in data:
+                requested_available = parse_bool(str(data["is_available"]))
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}, 400
+
+        # Apply non-operational profile edits before evaluating the projected
+        # go-live state, but keep them in this transaction so a failed gate
+        # rolls the entire request back.
         for field in updatable_fields:
             if field in data:
                 setattr(driver, field, data[field])
 
+        projected_online = (
+            bool(requested_online) if requested_online is not None else bool(driver.is_online)
+        )
+        projected_available = (
+            bool(requested_available)
+            if requested_available is not None else bool(driver.is_available)
+        )
+        if projected_online:
+            from app.transport.services.go_live_service import can_go_live
+            checklist = can_go_live(driver)
+            if not checklist.ready:
+                db.session.rollback()
+                return {
+                    "success": False,
+                    "error": "Driver is not eligible to go live.",
+                    "go_live": checklist.to_dict(),
+                }, 422
+            if not projected_available:
+                if requested_available is None:
+                    # Normal eligibility passed. This safely restores
+                    # qualification after expiry/revocation forced both flags off.
+                    projected_available = True
+                else:
+                    db.session.rollback()
+                    return {
+                        "success": False,
+                        "error": "Driver cannot be online without being available",
+                    }, 422
+
+        was_online = bool(driver.is_online)
+        if requested_online is not None:
+            driver.is_online = bool(requested_online)
+            if driver.is_online:
+                driver.last_seen_at = datetime.now(timezone.utc)
+        if requested_available is not None or (
+            requested_online is True and projected_available != bool(driver.is_available)
+        ):
+            driver.is_available = projected_available
+
+        notifications = []
+        if requested_online is True:
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            notifications = AdminOnlineOverrideService.record_first_online_transition(
+                driver=driver,
+                was_online=was_online,
+                is_online=True,
+            )
+            AdminOnlineOverrideService.record_normal_go_live(driver)
+
         try:
             db.session.commit()
-            logger.info(f"Driver {driver_id} updated")
+            from app.transport.services.provider_service import get_provider_service
+            provider = get_provider_service()
+            provider._invalidate_driver_caches(driver_id)
+            provider._invalidate_available_drivers_cache()
+            if notifications:
+                from app.transport.services.admin_online_override_service import (
+                    AdminOnlineOverrideService,
+                )
+                AdminOnlineOverrideService._dispatch(notifications)
+            logger.info("Driver %s updated", driver_id)
             return {
                 "success": True,
                 "data": driver.to_dict(exclude=["license_number_encrypted"]),
             }
-        except Exception as e:
+        except Exception as exc:
             db.session.rollback()
-            logger.error(f"Error updating driver {driver_id}: {e}", exc_info=True)
-            return {"success": False, "error": str(e)}, 500
+            logger.error("Error updating driver %s: %s", driver_id, exc, exc_info=True)
+            return {"success": False, "error": "Could not update driver"}, 500
 
     @admin_required
     def delete(self, driver_id):
