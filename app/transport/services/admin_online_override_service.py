@@ -230,12 +230,13 @@ class AdminOnlineOverrideService:
 
     @classmethod
     def _authorized_actor(cls, actor):
-        if actor is None or not getattr(actor, "is_authenticated", True):
+        if actor is None:
             raise OverrideAuthorizationError("Authentication is required.")
         try:
             # SQLAlchemy keeps a mapped object's primary-key identity available
-            # even after its session expires or detaches it. Read that identity
-            # first instead of dereferencing an expired actor.id attribute.
+            # even after its session expires or detaches it. Do not evaluate
+            # Flask-Login is_authenticated/is_active properties on that object:
+            # they may refresh a detached ORM instance before we can query it.
             from sqlalchemy import inspect as sa_inspect
             actor_state = sa_inspect(actor, raiseerr=False)
             identity = getattr(actor_state, "identity", None)
