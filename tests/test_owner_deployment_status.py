@@ -79,9 +79,21 @@ def test_deployment_tracker_branch_validation_and_comparison_direction():
     assert "matches the reference branch" in message
 
 
-def test_deployment_tracker_page_requires_owner_or_super_admin(client):
+def test_deployment_tracker_page_requires_owner_login(client):
     response = client.get("/admin/owner/deployment-status/")
     assert response.status_code in (302, 401, 403)
+
+
+def test_deployment_tracker_page_is_not_available_to_super_admin(
+    app, client, db_session
+):
+    super_admin_public_id = _create_user_with_global_role(
+        db_session, "super_admin", "deploy_tracker_super", "deploy-tracker-super@example.test"
+    )
+    _login(client, super_admin_public_id)
+
+    response = client.get("/admin/owner/deployment-status/")
+    assert response.status_code == 403
 
 
 def test_owner_can_save_deployment_record_and_invalid_sha_is_rejected(
