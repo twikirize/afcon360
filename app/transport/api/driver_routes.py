@@ -379,17 +379,79 @@ class DriverVerificationResource(Resource):
 
     @admin_required
     def post(self, driver_id):
-        """Update driver verification status"""
-        # Exclude soft-deleted drivers
-        driver = DriverProfile.query.filter_by(
-            id=driver_id, is_deleted=False
-        ).first_or_404()
-        
+        """Update driver verification status through its owning authority."""
         data = request.get_json()
         if not data:
             return {"success": False, "error": "JSON body required"}, 400
 
         action = data.get("action")
+
+        if action == "update_compliance":
+            # Legacy API compatibility: compliance lifecycle changes must use
+            # the canonical review service, not write DriverProfile directly.
+            from app.transport.services.driver_review_service import (
+                DriverReviewAuthorizationError,
+                DriverReviewService,
+            )
+            from app.utils.exceptions import ValidationError
+
+            driver = DriverReviewService.scope_driver_query(
+                DriverProfile.query.filter_by(is_deleted=False), current_user
+            ).filter(DriverProfile.id == driver_id).first_or_404()
+            status = str(data.get("status") or "").strip().lower()
+            review_action = {
+                "approved": "approve",
+                "rejected": "reject",
+                "revoked": "reject",
+                "suspended": "suspend",
+            }.get(status)
+            if review_action is None:
+                return {
+                    "success": False,
+                    "error": (
+                        "Direct compliance status updates are disabled. "
+                        "Use a supported driver review decision."
+                    ),
+                }, 400
+
+            try:
+                result = DriverReviewService.act(
+                    driver_code=driver.driver_code,
+                    action=review_action,
+                    actor=current_user,
+                    reason=data.get("reason", ""),
+                    priority=data.get("priority", "medium"),
+                )
+                db.session.refresh(driver)
+                return {
+                    "success": True,
+                    "data": driver.to_dict(exclude=["license_number_encrypted"]),
+                    "review": result,
+                }
+            except DriverReviewAuthorizationError as exc:
+                return {"success": False, "error": str(exc)}, 403
+            except ValidationError as exc:
+                db.session.rollback()
+                return {
+                    "success": False,
+                    "error": getattr(exc, "message", str(exc)),
+                }, 400
+            except Exception:
+                db.session.rollback()
+                logger.exception(
+                    "Canonical driver review API action failed for driver_id=%s",
+                    driver_id,
+                )
+                return {
+                    "success": False,
+                    "error": "Driver review action could not be completed.",
+                }, 500
+
+        # The remaining actions verify individual credentials/documents; they
+        # do not change the driver's compliance lifecycle.
+        driver = DriverProfile.query.filter_by(
+            id=driver_id, is_deleted=False
+        ).first_or_404()
 
         if action == "verify_license":
             driver.license_verified = True
@@ -414,16 +476,6 @@ class DriverVerificationResource(Resource):
                     "error": f"Invalid tier. Valid: {VerificationTier.values()}",
                 }, 400
             driver.verification_tier = verification_tier
-
-        elif action == "update_compliance":
-            # Validate compliance status against enum
-            status = data.get("status")
-            try:
-                compliance_status = ComplianceStatus(status)
-            except (TypeError, ValueError):
-                valid_statuses = [s.value for s in ComplianceStatus]
-                return {"success": False, "error": f"Invalid compliance status. Valid: {valid_statuses}"}, 400
-            driver.compliance_status = compliance_status
 
         else:
             return {"success": False, "error": f"Unknown action: {action}"}, 400
