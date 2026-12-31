@@ -29,10 +29,10 @@ def _create_user(db_session, tag, role_names=()):
     for role_name in role_names:
         role = Role.query.filter_by(name=role_name, scope="global").first()
         assert role is not None, f"seeded global role {role_name!r} is required"
-        db_session.add(UserRole(user_id=user._review_user_id, role_id=role.id))
+        db_session.add(UserRole(user_id=user.id, role_id=role.id))
     # Cache scalar identifiers before the ORM instance crosses Flask's
     # request-context boundary. Request teardown removes its scoped session.
-    review_user_id = user._review_user_id
+    review_user_id = user.id
     review_public_id = user.public_id
     review_display_name = user.display_name
     # Persist the actor and role links so authorization resolves the same
@@ -70,8 +70,8 @@ def _create_driver(db_session, *, status="pending_review", online=False, availab
     )
     db_session.add(driver)
     db_session.flush()
-    review_driver_id = driver._review_driver_id
-    review_driver_code = driver._review_driver_code
+    review_driver_id = driver.id
+    review_driver_code = driver.driver_code
     db_session.commit()
     # Store stable scalar identifiers; route requests can detach this ORM row.
     driver._review_driver_id = review_driver_id
