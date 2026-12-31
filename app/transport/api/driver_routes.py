@@ -7,7 +7,7 @@ from app.extensions import db
 from app.transport.models import DriverProfile, DriverVehicleHistory, Booking, BookingPayment, Vehicle
 from app.utils.enums import BookingStatus, PaymentStatus, ComplianceStatus, VerificationTier
 from app.auth.decorators import admin_required
-from app.transport.decorator import transport_admin_required
+from app.transport.decorator import transport_admin_required, module_enabled_required
 from app.transport.utils.helpers import paginate, filter_query, sort_query
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -2205,9 +2205,66 @@ class DriverVehicleSwitchResource(Resource):
 # ===========================================================================
 
 class DriverAdminOnlineOverrideResource(Resource):
-    """POST /api/transport/drivers/<string:driver_code>/admin-online-override.
+    """POST /api/transport/drivers/<public-driver-code>/admin-online-override."""
 
-    The public driver code is resolved to the internal profile ID inside
+    @module_enabled_required("transport")
+    @login_required
+    def post(self, driver_code):
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+            OverrideAuthorizationError,
+            OverrideConflictError,
+            OverrideFeatureDisabledError,
+        )
+        from app.utils.exceptions import NotFoundError as _NotFound
+        from app.utils.exceptions import ValidationError as _Validation
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {"success": False, "error": "JSON body required"}, 400
+
+        action = str(data.get("action") or "").strip().lower()
+        if not action:
+            if "enabled" not in data:
+                return {
+                    "success": False,
+                    "error": "action (grant, renew, revoke) is required",
+                }, 400
+            try:
+                action = "grant" if parse_bool(str(data.get("enabled"))) else "revoke"
+            except ValueError as exc:
+                return {"success": False, "error": str(exc)}, 400
+
+        try:
+            result = AdminOnlineOverrideService.transition(
+                driver_code=driver_code,
+                action=action,
+                actor=current_user,
+                reason=data.get("reason"),
+                duration_hours=data.get("duration_hours"),
+            )
+            # The service response is deliberately public-code-only. Internal
+            # profile/user/grantor database identifiers are not returned.
+            return result, 200
+        except OverrideAuthorizationError as exc:
+            return {"success": False, "error": str(exc)}, 403
+        except OverrideFeatureDisabledError as exc:
+            return {"success": False, "error": str(exc)}, 503
+        except _NotFound:
+            return {"success": False, "error": "driver not found"}, 404
+        except OverrideConflictError as exc:
+            return {"success": False, "error": str(exc)}, 409
+        except _Validation as exc:
+            db.session.rollback()
+            return {"success": False, "error": str(exc)}, 422
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Admin override error for driver %s",
+                driver_code,
+            )
+            return {"success": False, "error": "could not set override"}, 500
+
     this resource. Internal database IDs are not part of the API contract.
     """
 
