@@ -257,11 +257,8 @@ def android_error_dialog_has_focus(window_dump: str) -> bool:
     )
 
 
-def is_home_launcher_anr_dialog(root: ET.Element) -> bool:
-    """Recognize an Android ANR dialog only when the recorded ANR belongs to HOME."""
-    if not HOME_LAUNCHER_PACKAGE:
-        return False
-
+def is_android_anr_dialog(root: ET.Element) -> bool:
+    """Recognize Android's native App-Not-Responding dialog accessibility structure."""
     has_anr_title = any(
         node.attrib.get("resource-id") == "android:id/alertTitle"
         and "isn't responding" in node.attrib.get("text", "").casefold()
@@ -274,9 +271,13 @@ def is_home_launcher_anr_dialog(root: ET.Element) -> bool:
         and node.attrib.get("enabled", "").casefold() == "true"
         for node in root.iter("node")
     )
-    if not (has_anr_title and has_wait_action):
-        return False
+    return has_anr_title and has_wait_action
 
+
+def last_anr_belongs_to_home_package() -> bool:
+    """Return whether Android's recorded last ANR belongs to the resolved HOME app."""
+    if not HOME_LAUNCHER_PACKAGE:
+        return False
     last_anr = run_adb(
         "shell", "dumpsys", "activity", "lastanr",
         check=False,
@@ -287,7 +288,6 @@ def is_home_launcher_anr_dialog(root: ET.Element) -> bool:
         last_anr,
     )
     return bool(last_anr_packages and last_anr_packages[0] == HOME_LAUNCHER_PACKAGE)
-
 
 def resolve_android_home_package() -> str:
     """Resolve the configured HOME app without assuming a Pixel or AOSP package name."""
@@ -495,7 +495,7 @@ def wait_for_text(
         # UIAutomator can retain an old system-dialog accessibility root after
         # Window Manager has already returned focus to Pamoja. Never tap a stale
         # "Wait" node: consult the authoritative focused window first.
-        if is_home_launcher_anr_dialog(root):
+        if is_android_anr_dialog(root):
             window_dump = run_adb(
                 "shell", "dumpsys", "window", "windows",
                 check=False,
@@ -526,6 +526,21 @@ def wait_for_text(
                         "ANDROID_SYSTEM_DIALOG_NOT_FOCUSED: the launcher ANR text "
                         "is present in UIAutomator, but the focused window is "
                         f"{last_focused_window or 'unknown'}. Refusing to tap it.",
+                        flush=True,
+                    )
+                    unfocused_launcher_dialog_reported = True
+                time.sleep(0.5)
+                continue
+
+            # A focused system ANR dialog is dismissible here only when Android's
+            # own last-ANR record identifies the configured HOME package. Never
+            # dismiss an unrelated app's ANR just because it uses the same dialog.
+            if not last_anr_belongs_to_home_package():
+                if not unfocused_launcher_dialog_reported:
+                    print(
+                        "ANDROID_UNRELATED_SYSTEM_ANR_DIALOG: Android's focused "
+                        "ANR dialog is not recorded against the configured HOME "
+                        "launcher. Refusing to dismiss it.",
                         flush=True,
                     )
                     unfocused_launcher_dialog_reported = True
