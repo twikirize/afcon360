@@ -597,7 +597,12 @@ class AdminOnlineOverrideService:
         now: Optional[datetime] = None,
     ) -> list:
         """Record the first real offline -> online use under one active grant."""
-        if was_online or not is_online or not cls.is_active(driver, now=now):
+        if (
+            not cls.ttl_enabled()
+            or was_online
+            or not is_online
+            or not cls.is_active(driver, now=now)
+        ):
             return []
         override = cls.override_snapshot(driver)
         if override.get("first_used_at"):
