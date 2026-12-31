@@ -172,3 +172,43 @@ def test_pdf_upload_enforces_page_limit():
         assert "page limit" in str(exc).lower()
     else:
         raise AssertionError("PDF over the page limit should be rejected")
+
+
+def test_pdf_upload_rejects_document_open_javascript():
+    from pypdf import PdfWriter
+    from pypdf.actions import JavaScript
+    from app.media.processors.document import DocumentProcessor
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.add_open_action(JavaScript("app.alert('unsafe');"))
+    output = io.BytesIO()
+    writer.write(output)
+
+    try:
+        DocumentProcessor.validate_pdf(io.BytesIO(output.getvalue()))
+    except ValueError as exc:
+        assert "automatic actions" in str(exc).lower()
+    else:
+        raise AssertionError("PDF open action should be rejected")
+
+
+def test_pdf_upload_does_not_close_the_callers_stream():
+    from app.media.processors.document import DocumentProcessor
+
+    source = io.BytesIO(_valid_pdf_bytes())
+    assert DocumentProcessor.validate_pdf(source) == 1
+    source.seek(0)
+    assert source.read(5) == b"%PDF-"
+
+
+def test_pdf_upload_enforces_actual_byte_limit():
+    from app.media.processors.document import DocumentProcessor
+
+    payload = _valid_pdf_bytes()
+    try:
+        DocumentProcessor.validate_pdf(io.BytesIO(payload), max_bytes=len(payload) - 1)
+    except ValueError as exc:
+        assert "exceeds the allowed size" in str(exc).lower()
+    else:
+        raise AssertionError("PDF over the byte limit should be rejected")
