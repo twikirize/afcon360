@@ -3167,16 +3167,43 @@ def transport_moderation():
     """Transport moderation dashboard with drivers, vehicles, and bookings"""
     from app.transport.models import DriverProfile, Vehicle, Booking
     from app.admin.models import ContentFlag
-    
+    from app.auth.policy import can
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    # Driver application data is shown only to users with the dedicated review
+    # capability and is constrained by the server-resolved active organisation.
+    try:
+        can_review_drivers = bool(can(current_user, "transport.driver_review"))
+    except Exception:
+        logger.exception("Could not resolve driver-review capability for dashboard")
+        can_review_drivers = False
+
+    if can_review_drivers:
+        scoped_drivers = DriverReviewService.scope_driver_query(
+            DriverProfile.query.filter_by(is_deleted=False), current_user
+        )
+        pending_driver_query = scoped_drivers.filter(
+            DriverProfile.compliance_status.in_(["pending_review", "under_review"])
+        )
+        total_drivers = scoped_drivers.count()
+        pending_driver_count = pending_driver_query.count()
+        verified_driver_count = scoped_drivers.filter(
+            DriverProfile.verification_tier == VerificationTier.PLATFORM_VERIFIED
+        ).count()
+        pending_drivers = pending_driver_query.order_by(
+            DriverProfile.created_at.desc()
+        ).limit(5).all()
+    else:
+        total_drivers = 0
+        pending_driver_count = 0
+        verified_driver_count = 0
+        pending_drivers = []
+
     # Get transport statistics
     transport_stats = {
-        'total_drivers': DriverProfile.query.filter_by(is_deleted=False).count(),
-        'pending_drivers': DriverProfile.query.filter_by(
-            verification_tier=VerificationTier.PENDING, is_deleted=False
-        ).count(),
-        'verified_drivers': DriverProfile.query.filter_by(
-            verification_tier=VerificationTier.PLATFORM_VERIFIED, is_deleted=False
-        ).count(),
+        'total_drivers': total_drivers,
+        'pending_drivers': pending_driver_count,
+        'verified_drivers': verified_driver_count,
         'total_vehicles': Vehicle.query.filter_by(is_deleted=False).count(),
         'pending_vehicles': Vehicle.query.filter_by(
             status='pending', is_deleted=False
@@ -3199,11 +3226,7 @@ def transport_moderation():
         ContentFlag.entity_type.like('transport_%')
     ).order_by(ContentFlag.created_at.desc()).limit(10).all()
     
-    # Get pending items for review
-    pending_drivers = DriverProfile.query.filter_by(
-        verification_tier=VerificationTier.PENDING, is_deleted=False
-    ).order_by(DriverProfile.created_at.desc()).limit(5).all()
-    
+    # Get pending vehicle and booking items for their existing moderation flow.
     pending_vehicles = Vehicle.query.filter_by(
         status='pending', is_deleted=False
     ).order_by(Vehicle.created_at.desc()).limit(5).all()
@@ -3213,7 +3236,6 @@ def transport_moderation():
     ).order_by(Booking.created_at.desc()).limit(5).all()
     
     try:
-        from app.auth.policy import can
         from app.transport.models import get_setting
 
         vehicle_verification_required = bool(
@@ -3229,6 +3251,7 @@ def transport_moderation():
     return render_template(
         'admin/moderator/transport.html',
         transport_stats=transport_stats,
+        can_review_drivers=can_review_drivers,
         vehicle_verification_required=vehicle_verification_required,
         can_manage_transport_settings=can_manage_transport_settings,
         transport_flags=transport_flags,
