@@ -3801,11 +3801,18 @@ def view_transport_driver(driver_code):
         )
         review_metadata[metadata_key] = record
     
-    # Get organisation memberships for context
-    org_memberships = OrganisationMember.query.filter_by(
+    # Show only the selected organisation to organisation-scoped reviewers.
+    # Platform reviewers with no active organisation retain the full context.
+    active_org_id = DriverReviewService._active_organisation_id(current_user)
+    org_membership_query = OrganisationMember.query.filter_by(
         user_id=driver.user_id,
-        is_deleted=False
-    ).join(Organisation).all()
+        is_deleted=False,
+    )
+    if active_org_id is not None:
+        org_membership_query = org_membership_query.filter(
+            OrganisationMember.organisation_id == active_org_id
+        )
+    org_memberships = org_membership_query.join(Organisation).all()
     
     # Get document uploads
     from app.kyc.models import IndividualKYCDocument
