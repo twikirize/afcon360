@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NativeScrollEvent, NativeSyntheticEvent, RefreshControl, ScrollView, StyleSheet, Text, View, StatusBar } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaFrame } from '@afcon360/mobile-ui';
 import { useRouter } from 'expo-router';
 import { userOfflineRepository } from '../../src/offline/repositories';
 import { useAuth } from '../../src/auth/AuthProvider';
@@ -74,7 +74,7 @@ export default function UserHome() {
   }, [query, router]);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+    <SafeAreaFrame style={styles.safe} edges={['top', 'left', 'right']}>
       <StatusBar barStyle="dark-content" />
       <ScrollView
         onScroll={onScroll}
