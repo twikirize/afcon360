@@ -1,23 +1,21 @@
 # app/media/storage/oci_native.py
-"""Oracle Cloud Object Storage backend using the native OCI SDK and Instance Principals.
+"""Private OCI Object Storage backend using Instance Principal authentication.
 
-The bucket stays private (NoPublicAccess). Application code authorizes every
-read, and this backend classifies each storage key into the Pamoja media
-visibility tiers:
-
-- PUBLIC: delivery through MEDIA_PUBLIC_ENDPOINT, CDN_BASE_URL, or direct URL
-- OWNER_PRIVATE: signed URL only; owner authorization is required by the caller
-- RESTRICTED: signed URL only; compliance/finance authorization is required
-- SYSTEM_INTERNAL: backend-only staging/chunk objects; no external delivery
+Object bytes remain in a private bucket. The application-owned media-ID route
+is the only delivery boundary: it re-checks ownership, permissions and current
+publication state on every request. Storage-key classification is defence in
+depth, not an authorization decision.
 """
 
 from __future__ import annotations
 
 import io
 import logging
-from datetime import datetime, timedelta, timezone
+from importlib.metadata import PackageNotFoundError, version as package_version
 from typing import Any
 from urllib.parse import quote
+
+from packaging.version import InvalidVersion, Version
 
 from flask import current_app
 from oci.auth.signers import InstancePrincipalsSecurityTokenSigner
@@ -25,17 +23,18 @@ from oci.exceptions import ServiceError
 from oci.object_storage import (
     ObjectStorageClient,
     ObjectStorageClientCompositeOperations,
+    UploadManager,
 )
-from oci.object_storage.models import (
-    CopyObjectDetails,
-    CreatePreauthenticatedRequestDetails,
-)
+from oci.object_storage.models import CopyObjectDetails
 
 from app.media.storage import MediaVisibility, StorageBackend
 
 logger = logging.getLogger(__name__)
 
 INSTANCE_PRINCIPAL_PROFILE = "instance-principal"
+OCI_UPLOAD_STREAM_MIN_VERSION = Version("2.54.0")
+OCI_UPLOAD_PART_SIZE = 10 * 1024 * 1024
+OCI_UPLOAD_PARALLEL_PROCESSES = 3
 
 _instance_principal_signer = None
 _instance_principal_clients: dict[str, ObjectStorageClient] = {}
@@ -71,6 +70,27 @@ def _get_instance_principal_client(region: str) -> ObjectStorageClient:
         )
         _instance_principal_clients[region] = client
     return client
+
+
+def _installed_oci_sdk_version() -> Version:
+    """Return the installed OCI SDK version or fail closed when unknown."""
+    try:
+        return Version(package_version("oci"))
+    except (PackageNotFoundError, InvalidVersion) as exc:
+        raise RuntimeError(
+            "The installed OCI Python SDK version could not be verified."
+        ) from exc
+
+
+def _ensure_upload_stream_sdk_compatibility() -> Version:
+    """Reject SDK releases affected by OCI's multipart stream corruption issue."""
+    installed = _installed_oci_sdk_version()
+    if installed < OCI_UPLOAD_STREAM_MIN_VERSION:
+        raise RuntimeError(
+            "OCI UploadManager.upload_stream requires OCI Python SDK "
+            f">={OCI_UPLOAD_STREAM_MIN_VERSION}; found {installed}."
+        )
+    return installed
 
 
 class OCIInstancePrincipalBackend(StorageBackend):
@@ -123,66 +143,82 @@ class OCIInstancePrincipalBackend(StorageBackend):
         if not module_config:
             raise ValueError(f"Unknown media module: {module}")
 
+        # Transport keys are currently scoped to owners/drivers/organisations,
+        # not to a stable public Vehicle identity. Never promote them to public
+        # based only on the module's upload configuration.
+        if module == "transport":
+            return "restricted"
+
         if not bool(module_config.get("is_public", True)):
             return "restricted"
 
         if len(parts) >= 3 and parts[2] == "private":
             return "owner_private"
 
+        # "public" is only a storage-key classification. The application media
+        # route must still check Media.is_public and the current entity state.
         return "public"
 
-    def _object_url(self, storage_key: str) -> str:
-        cdn_base = (
-            self._location_value("cdn_base_url", "CDN_BASE_URL") or ""
-        ).rstrip("/")
-        if cdn_base:
-            return f"{cdn_base}/{quote(storage_key)}"
-
-        endpoint = (
-            self._location_value("oci_endpoint", "OCI_ENDPOINT_URL") or ""
-        ).rstrip("/")
-        if not endpoint:
-            raise RuntimeError("OCI endpoint is required for the media location.")
-        return f"{endpoint}/{self._bucket()}/{quote(storage_key)}"
-
-    def _public_delivery_url(self, storage_key: str) -> str:
-        public_endpoint = (
-            current_app.config.get("MEDIA_PUBLIC_ENDPOINT") or ""
-        ).rstrip("/")
-        if public_endpoint:
-            return f"{public_endpoint}/{quote(storage_key)}"
-        return self._object_url(storage_key)
-
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
-        """Upload an object with Instance Principal authentication."""
-        # Unknown namespaces fail closed before a write reaches the bucket.
-        visibility = self.resolve_visibility(storage_key)
+        """Stream an object into the private bucket using OCI UploadManager."""
+        self.resolve_visibility(storage_key)
 
-        client = self._get_client()
-        if hasattr(file_obj, "seek"):
-            file_obj.seek(0)
-        data = file_obj.read() if hasattr(file_obj, "read") else file_obj
-        if hasattr(file_obj, "seek"):
-            file_obj.seek(0)
+        # Do not buffer a whole upload with file_obj.read(). OCI's UploadManager
+        # streams non-empty objects as multipart uploads and uses a single empty
+        # object PUT only when the source stream is empty.
+        _ensure_upload_stream_sdk_compatibility()
+
+        if hasattr(file_obj, "read"):
+            stream = file_obj
+        elif isinstance(file_obj, (bytes, bytearray, memoryview)):
+            stream = io.BytesIO(bytes(file_obj))
+        else:
+            raise TypeError("Media uploads require a readable stream or bytes.")
+
+        original_position = None
+        seek = getattr(stream, "seek", None)
+        tell = getattr(stream, "tell", None)
+        if callable(seek):
+            try:
+                if callable(tell):
+                    original_position = tell()
+                seek(0)
+            except (OSError, ValueError, io.UnsupportedOperation):
+                original_position = None
 
         try:
-            client.put_object(
-                namespace_name=self._namespace(),
-                bucket_name=self._bucket(),
-                object_name=storage_key,
-                put_object_body=data,
+            upload_manager = UploadManager(
+                self._get_client(),
+                allow_multipart_uploads=True,
+                allow_parallel_uploads=True,
+                parallel_process_count=OCI_UPLOAD_PARALLEL_PROCESSES,
+            )
+            upload_manager.upload_stream(
+                self._namespace(),
+                self._bucket(),
+                storage_key,
+                stream,
+                part_size=OCI_UPLOAD_PART_SIZE,
                 content_type=content_type,
             )
-        except ServiceError as exc:
-            logger.error("OCI put_object failed for %s: %s", storage_key, exc)
+        except Exception:
+            # UploadManager aborts a failed multipart session where OCI IAM
+            # permits AbortMultipartUpload. Never report success or create a
+            # Media record after an upload failure.
+            logger.exception("OCI streaming media upload failed for %s", storage_key)
             raise
+        finally:
+            if original_position is not None and callable(seek):
+                try:
+                    seek(original_position)
+                except (OSError, ValueError, io.UnsupportedOperation):
+                    logger.warning(
+                        "Could not restore media stream position after OCI upload",
+                        exc_info=True,
+                    )
 
-        # Private and system-internal objects must not yield provider URLs.
-        return (
-            self._public_delivery_url(storage_key)
-            if visibility == "public"
-            else storage_key
-        )
+        # MediaService persists the application-owned Media-ID URL separately.
+        return storage_key
 
     def promote_upload(
         self,
@@ -197,7 +233,7 @@ class OCIInstancePrincipalBackend(StorageBackend):
         staged object was uploaded with its declared Content-Type, which the
         server-side copy preserves on the final object.
         """
-        final_visibility = self.resolve_visibility(final_key)
+        self.resolve_visibility(final_key)
 
         client = self._get_client()
         namespace = self._namespace()
@@ -249,11 +285,9 @@ class OCIInstancePrincipalBackend(StorageBackend):
                 f"work-request status was {copy_status or 'unknown'}."
             )
 
-        return (
-            self._public_delivery_url(final_key)
-            if final_visibility == "public"
-            else final_key
-        )
+        # Delivery is generated later from the Media public ID and is always
+        # authorized by the application route, never by a bucket/CDN URL.
+        return final_key
 
     def delete(self, storage_key: str, version_id: str | None = None) -> bool:
         client = self._get_client()
@@ -271,78 +305,47 @@ class OCIInstancePrincipalBackend(StorageBackend):
             logger.error("OCI delete_object failed for %s: %s", storage_key, exc)
             raise
 
+    def _get_media_record_for_key(self, storage_key: str):
+        """Resolve a key to its active Media row in this exact location."""
+        from app.media.models import Media
+
+        query = Media.query.filter_by(storage_key=storage_key, is_deleted=False)
+        location_key = getattr(self.storage_location, "location_key", None)
+        if location_key:
+            query = query.filter_by(storage_location_key=location_key)
+        media = query.first()
+        if media is None:
+            raise LookupError(
+                "Media storage keys are not addressable without an active Media record."
+            )
+        return media
+
     def get_url(
         self,
         storage_key: str,
         expires_in: int = None,
         version_id: str | None = None,
     ) -> str:
-        """Return a public delivery URL or a signed pre-authenticated URL.
+        """Return an application-owned media-ID route, never a provider URL.
 
-        Public visibility objects use the public delivery endpoint. Other
-        tiers require ``expires_in`` and return a read-only Pre-Authenticated
-        Request URL. Pre-Authenticated Requests cannot pin a historical object
-        version, so a caller needing version-pinned retrieval must use
-        ``get_raw(storage_key, version_id=...)``.
+        expires_in is retained for interface compatibility; it does not mint
+        a bearer URL. Each request to the route is authorized against the
+        current Media row and its current owning entity. Restricted compliance
+        evidence must use its separate case-scoped application route.
         """
         visibility = self.resolve_visibility(storage_key)
         if visibility == "system_internal":
             raise ValueError(
                 "System-internal media objects cannot be exposed through an external URL."
             )
-        if version_id:
-            raise NotImplementedError(
-                "OCI Pre-Authenticated Request URLs cannot be pinned to an "
-                "object version; use get_raw with version_id instead."
-            )
 
-        if visibility == "public":
-            return self._public_delivery_url(storage_key)
-
-        if (
-            not isinstance(expires_in, int)
-            or isinstance(expires_in, bool)
-            or expires_in <= 0
-        ):
+        media = self._get_media_record_for_key(storage_key)
+        recorded_version_id = getattr(media, "storage_version_id", None)
+        if version_id and str(version_id) != str(recorded_version_id or ""):
             raise ValueError(
-                "A positive expires_in value is required for non-public media."
+                "The requested object version does not match the active Media record."
             )
-        return self._create_preauthenticated_request(storage_key, expires_in)
-
-    def _create_preauthenticated_request(self, storage_key: str, expires_in: int) -> str:
-        client = self._get_client()
-        details = CreatePreauthenticatedRequestDetails(
-            name=f"pamoja-read-{storage_key.replace('/', '-')[:64]}",
-            object_name=storage_key,
-            access_type="ObjectRead",
-            time_expires=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
-        )
-        try:
-            response = client.create_preauthenticated_request(
-                namespace_name=self._namespace(),
-                bucket_name=self._bucket(),
-                create_preauthenticated_request_details=details,
-            )
-        except ServiceError as exc:
-            logger.error(
-                "OCI create_preauthenticated_request failed for %s: %s",
-                storage_key, exc,
-            )
-            if exc.status in (401, 403, 404) or exc.code in {
-                "BucketNotFound", "NotAuthorized", "NotAuthenticated",
-            }:
-                raise NotImplementedError(
-                    "Pre-Authenticated Request URLs require the PAR_MANAGE "
-                    "permission on the media bucket."
-                ) from exc
-            raise
-
-        access_uri = response.data.access_uri
-        base_client = getattr(client, "base_client", None)
-        endpoint = getattr(base_client, "endpoint", None)
-        if not endpoint:
-            endpoint = f"https://objectstorage.{self._region()}.oraclecloud.com"
-        return f"{str(endpoint).rstrip('/')}{access_uri}"
+        return f"/api/media/{quote(str(media.public_id), safe='')}/original"
 
     def exists(self, storage_key: str, version_id: str | None = None) -> bool:
         client = self._get_client()
