@@ -3406,7 +3406,9 @@ def transport_drivers():
             ),
             DriverProfile.is_deleted == False
         ).count()
-        stats['kyc_none'] = db.session.query(DriverProfile).filter(
+        stats['kyc_none'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).filter(
             ~DriverProfile.user.has(db.exists().where(KycRecord.user_id == User.id)),
             DriverProfile.is_deleted == False
         ).count()
