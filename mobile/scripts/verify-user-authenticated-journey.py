@@ -229,11 +229,20 @@ def resumed_activity_from_dump(activity_dump: str) -> str:
 
 
 def focused_window_line(window_dump: str) -> str:
-    """Return Window Manager's authoritative focused-window record."""
+    """Return Window Manager's focused-window/input-target record across API formats."""
+    lines = window_dump.splitlines()
     for marker in ("mCurrentFocus=", "mFocusedWindow="):
-        for line in window_dump.splitlines():
+        for line in lines:
             if marker in line:
                 return line.split(marker, 1)[1].strip()
+
+    # Recent Android emulator images may omit mCurrentFocus/mFocusedWindow from
+    # dumpsys window windows while still exposing the active input target. This
+    # is the actual target record seen in API 36 evidence:
+    # imeInputTarget in display# 0 Window{... u0 package/activity}.
+    for line in lines:
+        if "imeInputTarget in display" in line:
+            return line.strip()
     return ""
 
 
