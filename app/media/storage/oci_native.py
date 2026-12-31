@@ -22,7 +22,10 @@ from urllib.parse import quote
 from flask import current_app
 from oci.auth.signers import InstancePrincipalsSecurityTokenSigner
 from oci.exceptions import ServiceError
-from oci.object_storage import ObjectStorageClient
+from oci.object_storage import (
+    ObjectStorageClient,
+    ObjectStorageClientCompositeOperations,
+)
 from oci.object_storage.models import (
     CopyObjectDetails,
     CreatePreauthenticatedRequestDetails,
@@ -205,17 +208,41 @@ class OCIInstancePrincipalBackend(StorageBackend):
             copy_details.source_version_id = source_version_id
 
         try:
-            client.copy_object(
+            copy_result = ObjectStorageClientCompositeOperations(
+                client
+            ).copy_object_and_wait_for_state(
                 namespace_name=namespace,
                 bucket_name=bucket,
                 copy_object_details=copy_details,
+                wait_for_states=["COMPLETED", "FAILED", "CANCELED"],
+                waiter_kwargs={
+                    "max_interval_seconds": 2,
+                    "max_wait_seconds": 120,
+                },
             )
-        except ServiceError as exc:
+        except Exception as exc:
             logger.error(
-                "OCI copy_object failed from %s to %s: %s",
+                "OCI object-copy work request failed from %s to %s: %s",
                 staging_key, final_key, exc,
             )
-            raise
+            raise RuntimeError(
+                "OCI object copy did not complete; its work request could not be verified."
+            ) from exc
+
+        copy_work_request = getattr(copy_result, "data", None)
+        copy_status = str(
+            getattr(copy_work_request, "status", "") or ""
+        ).upper()
+        if copy_status != "COMPLETED":
+            logger.error(
+                "OCI object-copy work request ended in status %s for %s",
+                copy_status or "unknown",
+                final_key,
+            )
+            raise RuntimeError(
+                "OCI object copy did not reach COMPLETED; "
+                f"work-request status was {copy_status or 'unknown'}."
+            )
 
         return self._public_delivery_url(final_key)
 
@@ -250,6 +277,10 @@ class OCIInstancePrincipalBackend(StorageBackend):
         ``get_raw(storage_key, version_id=...)``.
         """
         visibility = self.resolve_visibility(storage_key)
+        if visibility == "system_internal":
+            raise ValueError(
+                "System-internal media objects cannot be exposed through an external URL."
+            )
         if version_id:
             raise NotImplementedError(
                 "OCI Pre-Authenticated Request URLs cannot be pinned to an "
