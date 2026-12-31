@@ -2302,6 +2302,13 @@ class DriverAdminOnlineOverrideResource(Resource):
         from app.utils.exceptions import NotFoundError as _NotFound
         from app.utils.exceptions import ValidationError as _Validation
 
+        try:
+            # Route-boundary check; transition() repeats this at the service
+            # boundary so direct/internal callers cannot bypass authorization.
+            AdminOnlineOverrideService.authorize_actor(current_user)
+        except OverrideAuthorizationError as exc:
+            return {"success": False, "error": str(exc)}, 403
+
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return {"success": False, "error": "JSON body required"}, 400
