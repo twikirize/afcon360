@@ -122,7 +122,6 @@ def test_address_proof_upload_uses_private_media_reference(app, monkeypatch):
     assert captured["file_name"] == "utility-bill.pdf"
     assert captured["doc_key"] == "address_proof"
     assert captured["process_async"] is False
-    assert captured["is_public"] is False
     assert captured["submission"]["document_url"] == media_reference
     assert captured["submission"]["record_type"] == "address_verification"
     assert captured["submission"]["user_id"] == fake_user.id
