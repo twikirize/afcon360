@@ -38,7 +38,64 @@ const workflow = fs.readFileSync(
   "utf8"
 );
 
+function extractTopLevelPythonFunction(source, name) {
+  const declarations = /^def ([A-Za-z_]\w*)\s*\(/gm;
+  let target = null;
+
+  for (let match; (match = declarations.exec(source));) {
+    if (target === null) {
+      if (match[1] === name) target = match;
+      continue;
+    }
+
+    // Require the next top-level function boundary. If it is missing, fail
+    // closed rather than letting this contract scan the rest of the file.
+    return source.slice(target.index, match.index);
+  }
+
+  return "";
+}
+
+const pythonFunctionScopeRegression = (() => {
+  const fixture = [
+    "def wait_for_workspace_drawer_state(timeout):",
+    '    wait_for_text_scrolling("Your Activity")',
+    "    wait_for_text_scrolling(",
+    '        "Your Activity"',
+    "    )",
+    '    return "observer-only"',
+    "def open_workspace_navigation(timeout):",
+    '    return "drawer-only"',
+    "def later_helper():",
+    '    return "later-only"',
+  ].join("\n");
+  const observer = extractTopLevelPythonFunction(
+    fixture,
+    "wait_for_workspace_drawer_state"
+  );
+  const drawer = extractTopLevelPythonFunction(
+    fixture,
+    "open_workspace_navigation"
+  );
+  const activityPattern = /wait_for_text_scrolling\(\s*"Your Activity"/g;
+  const activityMatches = fixture.match(activityPattern) || [];
+
+  return (
+    observer.includes('return "observer-only"') &&
+    !observer.includes("drawer-only") &&
+    drawer.includes('return "drawer-only"') &&
+    !drawer.includes("later-only") &&
+    activityMatches.length === 2 &&
+    extractTopLevelPythonFunction(fixture, "missing_helper") === "" &&
+    extractTopLevelPythonFunction("def final_helper():\n    pass", "final_helper") === ""
+  );
+})();
+
 const checks = [
+  [
+    pythonFunctionScopeRegression,
+    "The activity matcher handles single-line and multiline calls, and Python helper scans stop at the next top-level function or fail closed."
+  ],
   [
     header.includes("rgba(4, 32, 21, 0.90)") &&
       header.includes("rgba(11, 75, 47, 0.82)") &&
@@ -176,16 +233,14 @@ const checks = [
   ],
   [
     (() => {
-      const observerStart = journey.indexOf("def wait_for_workspace_drawer_state(");
-      const observerEnd = journey.indexOf("\ndef ", observerStart + 1);
-      const drawerStart = journey.indexOf("def open_workspace_navigation(");
-      const drawerEnd = journey.indexOf("\ndef ", drawerStart + 1);
-      const observer = observerStart >= 0
-        ? journey.slice(observerStart, observerEnd > observerStart ? observerEnd : undefined)
-        : "";
-      const drawer = drawerStart >= 0
-        ? journey.slice(drawerStart, drawerEnd > drawerStart ? drawerEnd : undefined)
-        : "";
+      const observer = extractTopLevelPythonFunction(
+        journey,
+        "wait_for_workspace_drawer_state"
+      );
+      const drawer = extractTopLevelPythonFunction(
+        journey,
+        "open_workspace_navigation"
+      );
       return (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
         observer.includes("root = dump_tree(retries=1, command_timeout=command_timeout)") &&
         observer.includes("deadline = time.monotonic() + timeout") &&
