@@ -3975,9 +3975,23 @@ def _audit_moderation_reason(entity_type, entity_id, reason, action="rejected"):
 
 @moderator_bp.route('/transport/action/<entity_type>/<int:entity_id>/<action>', methods=['POST'])
 @login_required
-@require_role(*_MOD)
+@module_enabled_required("transport")
 def transport_moderate_action(entity_type, entity_id, action):
-    """Compatibility route; driver actions delegate to the canonical service."""
+    """Compatibility route; driver actions use the dedicated review capability.
+
+    Keep the former moderator-role gate for vehicle and booking actions; do not
+    expand those unrelated moderation powers to transport_admin.
+    """
+    if entity_type == 'driver':
+        from app.auth.policy import can
+
+        if not can(current_user, 'transport.driver_review'):
+            abort(403)
+    else:
+        # Preserve require_role's legacy global-role and dynamic-transport
+        # permission fallback for non-driver moderation.
+        require_role(*_MOD)(lambda: None)()
+
     from app.transport.models import DriverProfile, Vehicle, Booking
     from app.utils.enums import VerificationTier
 
