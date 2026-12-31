@@ -142,21 +142,48 @@ def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
     last_exception: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
-            run_adb("shell", "rm", "-f", UI_XML, check=False, timeout=command_timeout)
-            result = run_adb(
-                "shell", "uiautomator", "dump", UI_XML,
-                check=False, timeout=command_timeout,
-            )
-            if "dumped to:" not in result.lower():
+            # Removing the destination successfully before invoking UIAutomator
+            # is essential: a later read must never accidentally accept a stale
+            # hierarchy from an earlier observation.
+            run_adb("shell", "rm", "-f", UI_XML, timeout=command_timeout)
+
+            dump_completed_marker = f"dumped to: {UI_XML}".casefold()
+            try:
+                result = run_adb(
+                    "shell", "uiautomator", "dump", UI_XML,
+                    check=False, timeout=command_timeout,
+                )
+            except RuntimeError as error:
+                # On loaded hosted emulators, UIAutomator can write the complete
+                # XML and print its destination, but the adb subprocess can
+                # exceed its host-side deadline while waiting for shell exit.
+                # Accept only that narrow case, then independently read and
+                # parse the just-created file. A timeout without the exact path
+                # marker remains an infrastructure failure.
+                message = str(error)
+                if (
+                    "adb shell uiautomator dump" not in message.casefold()
+                    or dump_completed_marker not in message.casefold()
+                ):
+                    raise
+                result = message
+                print(
+                    "ANDROID_UI_TREE_DUMP_COMPLETED_AFTER_ADB_TIMEOUT: "
+                    f"UIAutomator reported the fresh hierarchy at {UI_XML}; "
+                    "verifying it by reading and parsing the remote file.",
+                    flush=True,
+                )
+
+            if dump_completed_marker not in result.casefold():
                 last_error = (
-                    "Android did not create a fresh UI hierarchy: "
-                    + result[-1000:]
+                    "Android did not create the expected fresh UI hierarchy "
+                    f"at {UI_XML}: " + result[-1000:]
                 )
                 last_exception = None
             else:
                 raw = run_adb(
                     "shell", "cat", UI_XML,
-                    check=False, timeout=command_timeout,
+                    timeout=command_timeout,
                 )
                 start = raw.find("<?xml")
                 if start < 0:
