@@ -257,7 +257,7 @@
         {% endif %}
 
         {% if dual_caps and dual_caps.consumer.needs_venue_booking %}
-        <a class="module-card" href="{{ url_for('venue.search') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('org.events', org_id=org.slug) }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-building"></i></div>
           <h3 class="module-title">Venues</h3>
           <p class="module-desc">Book venues and spaces for your events</p>
@@ -638,7 +638,7 @@
           <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-building"></i></div>
           <h3 class="module-title">Venues</h3>
           <p class="module-desc">Manage venues, halls, and spaces</p>
-          <a class="btn btn-dark btn-sm" href="{{ url_for('org.venues', org_id=org.slug) }}">Manage Venues</a>
+          <a class="btn btn-dark btn-sm" href="{{ url_for('org.events', org_id=org.slug) }}">Manage Venues</a>
         </div>
         {% endif %}
 
@@ -1035,7 +1035,7 @@ function createRoute() { window.location.href = '{{ url_for("org.transport", org
 function assignDriver() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#drivers'; }
 function manageTickets() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#tickets'; }
 function viewAttendees() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#attendees'; }
-function manageVenue() { window.location.href = '{{ url_for("org.venues", org_id=org.slug) }}'; }
+function manageVenue() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
 function createTour() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}'; }
 function managePackages() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#packages'; }
 function viewItineraries() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#itineraries'; }
