@@ -278,7 +278,7 @@ export function UserWorkspaceShell() {
       <View style={styles.contentPane}>
         {wideLayout && !isWorkspaceHome ? (
           <WorkspaceHeaderBand
-            topInset={insets.top}
+            topInset={topInset}
             title={activeLabel === "Home" ? "Pamoja" : activeLabel}
             tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
             avatarInitial={avatarInitial}
@@ -317,7 +317,7 @@ export function UserWorkspaceShell() {
               onSignOut={() => void handleSignOut()}
               onClose={() => setDrawerOpen(false)}
             />
-          </SafeAreaView>
+          </SafeAreaFrame>
         </View>
       ) : null}
       </View>
