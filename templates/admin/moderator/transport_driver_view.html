@@ -9,6 +9,7 @@
 {% set review_tier = driver.verification_tier.value if driver.verification_tier.value is defined else driver.verification_tier %}
 {% set review_rejection = review_metadata.rejection if review_metadata and review_metadata.rejection else none %}
 {% set review_suspension = review_metadata.suspension if review_metadata and review_metadata.suspension else none %}
+{% set open_clarification = review_metadata.clarification if review_metadata and review_metadata.clarification else none %}
 <div class="breadcrumbs">
   <a href="{{ url_for('admin.moderator.dashboard') }}">Dashboard</a>
   <span class="sep">/</span>
@@ -40,6 +41,7 @@
         <i class="fas fa-times"></i> Reject Driver
       </button>
     </form>
+    {% if not open_clarification or not open_clarification.open %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='request_clarification') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Clarification Request *</label>
@@ -48,6 +50,7 @@
         <i class="fas fa-comment-dots"></i> Request Clarification
       </button>
     </form>
+    {% endif %}
     {% elif review_status == 'approved' %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='suspend') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -92,7 +95,6 @@
   </div>
 </div>
 
-{% set open_clarification = review_metadata.clarification if review_metadata and review_metadata.clarification else none %}
 {% if review_rejection and review_rejection.reason %}
 <div class="panel" style="margin-bottom:18px;">
   <div class="panel-header">
