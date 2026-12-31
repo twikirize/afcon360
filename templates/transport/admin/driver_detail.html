@@ -134,8 +134,22 @@
             {% if override_status == 'legacy' %}Legacy override requires explicit transition review.
             {% else %}Time-bound override controls are not yet enabled.{% endif %}
           </strong>
-          The legacy override inventory and separately approved transition must be completed before new grants or renewals are allowed. Do not treat a legacy enabled flag without a verified expiry as a time-limited grant.
+          New grants and renewals remain disabled until the read-only legacy inventory and separately approved transition are complete. Do not treat an indefinite legacy enabled flag as a time-limited grant.
         </div>
+        {% if override_status == 'legacy' and override and override.enabled %}
+        <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+          <label style="font-size:0.82rem; font-weight:600;" for="ovReason">
+            Reason for ending this legacy override (10–500 characters)
+            <input type="text" id="ovReason" class="form-control" minlength="10" maxlength="500"
+                   placeholder="Explain why this legacy exception is being revoked"
+                   value="" style="margin-top:4px;">
+          </label>
+          <button type="button" class="btn btn-danger" data-override-action="revoke"
+                  data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
+            <i class="fa-solid fa-ban"></i> Revoke legacy override
+          </button>
+        </div>
+        {% endif %}
         {% else %}
         <div style="display:flex; flex-direction:column; gap:10px;">
           <label style="font-size:0.82rem; font-weight:600;" for="ovDuration">
