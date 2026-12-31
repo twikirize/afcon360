@@ -68,30 +68,60 @@ class HermesGwpAsanSamplingTests(unittest.TestCase):
         with self.assertRaisesRegex(preflight.PreflightFailure, "Could not enable forced GWP-ASan"):
             preflight.configure_forced_gwp_asan_sampling(fake_adb)
 
-    def test_detects_the_known_hermes_frame_walker_signature(self) -> None:
-        logcat = (
-            "Fatal signal 11 (SIGSEGV)\\n"
-            "android_unsafe_frame_pointer_chase\\n"
-            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace\\n"
-            "gwp_asan::GuardedPoolAllocator::deallocate\\n"
-            "hoost_make_fcontext"
-        )
+    def test_detects_the_known_hermes_frame_walker_signature_for_pamoja(self) -> None:
+        logcat = "\\n".join([
+            "Process: " + preflight.PACKAGE + ", PID: 9001",
+            "Fatal signal 11 (SIGSEGV)",
+            "android_unsafe_frame_pointer_chase",
+            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace",
+            "gwp_asan::GuardedPoolAllocator::deallocate",
+            "hoost_make_fcontext",
+        ])
         self.assertTrue(preflight.is_hermes_gwp_asan_frame_walker_crash(logcat))
 
-    def test_does_not_mislabel_unrelated_logcat_as_the_known_crash(self) -> None:
-        self.assertFalse(
-            preflight.is_hermes_gwp_asan_frame_walker_crash(
-                "ActivityManager: displayed space.pamoja.afcon360.user.preview"
-            )
+    def test_rejects_the_same_hermes_signature_from_an_unrelated_process(self) -> None:
+        logcat = "\\n".join([
+            "Process: com.android.systemui, PID: 7001",
+            "Fatal signal 11 (SIGSEGV)",
+            "android_unsafe_frame_pointer_chase",
+            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace",
+            "gwp_asan::GuardedPoolAllocator::deallocate",
+            "hoost_make_fcontext",
+        ])
+        self.assertFalse(preflight.is_hermes_gwp_asan_frame_walker_crash(logcat))
+
+    def test_does_not_call_a_normal_force_stop_a_native_crash(self) -> None:
+        logcat = (
+            "ActivityManager: Process " + preflight.PACKAGE +
+            " (pid 9001) has died: fg"
         )
+        self.assertFalse(preflight.is_target_process_fatal_crash(logcat))
+
+    def test_detects_a_target_package_sigsegv(self) -> None:
+        logcat = "\\n".join([
+            "Process: " + preflight.PACKAGE + ", PID: 9001",
+            "Fatal signal 11 (SIGSEGV), code 1",
+            "backtrace:",
+        ])
+        self.assertTrue(preflight.is_target_process_fatal_crash(logcat))
+
+    def test_unrelated_system_sigsegv_does_not_fail_pamoja_preflight(self) -> None:
+        logcat = "\\n".join([
+            "Process: com.android.systemui, PID: 7001",
+            "Fatal signal 11 (SIGSEGV), code 1",
+        ])
+        self.assertFalse(preflight.is_target_process_fatal_crash(logcat))
 
 
 class HermesGwpAsanColdStartTests(unittest.TestCase):
-    def _fake_adb(self, *, crash_log: str = "", keep_process: bool = True):
+    def _fake_adb(self, *, crash_log: str = "", keep_process: bool = True, calls=None):
         properties = {}
         pid_counter = {"value": 9000}
+        if calls is None:
+            calls = []
 
         def fake_adb(*args, **kwargs):
+            calls.append(args)
             if args == ("root",):
                 return "restarting adbd as root"
             if args == ("wait-for-device",):
@@ -151,6 +181,14 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
             self.assertEqual(result["result"], "success")
             self.assertEqual(result["apk_sha256"], digest)
             self.assertEqual(len(result["attempts"]), 2)
+            first_stop = calls.index(("shell", "am", "force-stop", preflight.PACKAGE))
+            first_logcat_clear = calls.index(("logcat", "-c"))
+            first_launch = next(
+                index for index, command in enumerate(calls)
+                if command[:3] == ("shell", "monkey", "-p")
+            )
+            self.assertLess(first_stop, first_logcat_clear)
+            self.assertLess(first_logcat_clear, first_launch)
             saved = json.loads((evidence_dir / "result.json").read_text())
             self.assertEqual(saved["result"], "success")
             self.assertEqual(saved["android_api"], 34)
@@ -170,13 +208,14 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
         return apk
 
     def test_known_hermes_gwp_asan_crash_fails_immediately_and_saves_logcat(self) -> None:
-        logcat = (
-            "Fatal signal 11 (SIGSEGV)\\n"
-            "android_unsafe_frame_pointer_chase\\n"
-            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace\\n"
-            "gwp_asan::GuardedPoolAllocator::deallocate\\n"
-            "hoost_make_fcontext"
-        )
+        logcat = "\\n".join([
+            "Process: " + preflight.PACKAGE + ", PID: 9001",
+            "Fatal signal 11 (SIGSEGV)",
+            "android_unsafe_frame_pointer_chase",
+            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace",
+            "gwp_asan::GuardedPoolAllocator::deallocate",
+            "hoost_make_fcontext",
+        ])
         with tempfile.TemporaryDirectory() as temp:
             evidence_dir = Path(temp)
             with self.assertRaisesRegex(
