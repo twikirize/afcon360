@@ -260,7 +260,6 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
         media_id = result.get("media_id")
         if media_id:
             from app.media.models import Media
-            from app.media.service import MediaService
             from app.extensions import db
             media = db.session.query(Media).filter(
                 Media.public_id == media_id, Media.is_deleted == False
