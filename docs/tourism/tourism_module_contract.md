@@ -678,3 +678,40 @@ All concurrency and money tests must run against PostgreSQL with failure/retry s
 - Do not write the human-owned register or mark a phase PASS without evidence and owner confirmation.
 
 **Pilot gate:** Tourism may be enabled for real customers only after the legal role, operator verification, safety process, customer terms, Wallet collection/refund, UGX escrow, operational support and all mandatory acceptance tests are approved and evidenced.
+
+
+---
+
+## 17. Media storage integration handoff — intentionally deferred
+
+Tourism media is deliberately **not enabled by the Media Storage Portability work**. The shared Media module now has an explicit future integration point, but Tourism must connect through its own canonical domain ownership and permission model when that implementation is authorised.
+
+### Connection point in the shared Media module
+
+After PR #331 is accepted and its changes are present on the implementation baseline, the Tourism implementation must connect through:
+
+- `app/media/routes.py::_can_manage_entity_media()` — the module-specific write/manage authorization decision. The final Tourism branch is deliberately fail-closed and marked with `TODO(Tourism media integration)`.
+- `app/media/routes.py::_media_record_is_public()` — the public-read decision. Tourism is deliberately not public until the canonical listing/publication and readiness rules are enforced here too.
+- `app/config.py::MEDIA_MODULE_CONFIG["tourism"]` — `is_public` remains `False` until the read-side resolver is implemented and proved. Do not flip this flag as a substitute for authorization.
+
+These are the connection points, not a request to duplicate Tourism ownership logic in the shared Media module. The shared route should delegate to Tourism's canonical domain authorization service once that service exists.
+
+### Required Tourism-side work before connecting
+
+1. Complete the approved Phase 0/Phase 1 Tourism model decision. Select the canonical persisted resource that owns the media (for example, the approved tour project/listing resource); do not assume a proposed class name is already implemented. Use its stable public ID at the external boundary.
+2. Implement a Tourism-owned resolver/permission service under `app/tourism`. Resolve the real resource by public ID and derive the owner from persisted records. Support the approved individual-operator and organisation-owner cases; prove provider participation/eligibility, organisation membership and the exact scoped permission through the canonical Identity services.
+3. Connect that service from the Tourism branch in `_can_manage_entity_media()`. A global `tourism_admin` role, role label, organisation ID supplied by the client, arbitrary UUID or historical uploader is not proof of ownership.
+4. Connect the public-read decision in `_media_record_is_public()`. Public delivery must require the real listing's approved/published state and all applicable credential, safety/readiness and module-enabled gates. Draft, suspended, unapproved, deleted or otherwise private resources must remain private. Media's own `is_public` bit cannot override the domain decision.
+5. Enforce the canonical Tourism module flag (`MODULE_FLAGS["tourism"]`) for every Tourism-facing media read/write path. A disabled Tourism module must not expose data through shared Media routes.
+6. Add PostgreSQL-backed tests for individual and organisation owners, permitted and denied organisation members, other operators, role-only users, forged IDs, deleted/suspended/unapproved listings, public/private visibility, and module-disabled behavior. Re-run shared Media, Events, Accommodation, Transport, KYC/KYB and storage portability regressions.
+
+### Current behavior and acceptance boundary
+
+Until all of the above is implemented and tested:
+
+- Tourism media upload/manage requests remain denied by the shared Media authorization resolver.
+- Tourism media is not publicly retrievable, even if a historic row has `Media.is_public = true`.
+- The Tourism Media configuration remains non-public.
+- Do not add a permissive fallback, reuse another module's ownership rules, invent a Tourism entity, or claim that PR #331 delivers Tourism media support.
+
+This is a separate Tourism implementation task. It does not expand PR #331 into Tourism domain implementation, and it does not authorise Tourism schema, payment, Wallet or production changes.
