@@ -108,7 +108,7 @@ function patchHermesGradleScript(contents) {
       '  append("-fno-omit-frame-pointer" CMAKE_CXX_FLAGS CMAKE_C_FLAGS)',
       'endif()',
       '""".trimIndent()',
-      ""
+      "",
       "        if (!source.contains(framePointerBlock)) {",
       "          if (!source.contains(marker)) {",
       '            throw GradleException("AFCON360 cannot find the reviewed Hermes CMake insertion point.")',
