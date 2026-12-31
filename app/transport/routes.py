@@ -4197,6 +4197,13 @@ def admin_driver_detail(driver_code):
         driver_code=driver_code,
         is_deleted=False,
     ).first_or_404()
+    if can_manage_override:
+        try:
+            AdminOnlineOverrideService._enforce_active_organisation(
+                driver, current_user
+            )
+        except OverrideAuthorizationError:
+            abort(403)
 
     meta = (
         driver.driver_metadata
