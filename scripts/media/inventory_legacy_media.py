@@ -118,16 +118,19 @@ def _string_leaves(value, prefix: str = ""):
 
 
 def _build_legacy_pointer_inventory() -> list[dict]:
+    from app.accommodation.models.guest_identity import GuestIdentityProfile
     from app.accommodation.models.guest_registration import GuestRegistration
     from app.accommodation.models.property import Property, PropertyPhoto
     from app.accommodation.models.property_document import PropertyDocument
+    from app.feed.models import Advertisement, Post
     from app.identity.individuals.individual_document import IndividualKYCDocument
     from app.identity.models.kyb import OrganisationKYBDocument
     from app.identity.models.licence_document import OrganisationDocument
     from app.identity.models.user import User
+    from app.events.models import Event
     from app.kyc.models import KycRecord
     from app.profile.models import UserProfile
-    from app.transport.models import Vehicle
+    from app.transport.models import DriverProfile, Vehicle
 
     records: list[dict] = []
 
@@ -182,12 +185,34 @@ def _build_legacy_pointer_inventory() -> list[dict]:
         ("id_document_url",),
         ("booking_id", "guest_user_id"),
     )
+    add_direct(
+        GuestIdentityProfile,
+        ("document_image",),
+        ("user_id",),
+    )
     add_direct(OrganisationDocument, ("storage_key",), ("organisation_id",))
     add_direct(OrganisationKYBDocument, ("storage_key",), ("organisation_id",))
     add_direct(
         PropertyDocument,
         ("file_url",),
         ("property_id", "host_user_id"),
+    )
+    add_direct(
+        Post,
+        ("media_url",),
+        ("author_id", "author_type", "source_module", "source_item_id"),
+    )
+    add_direct(
+        Advertisement,
+        ("image_url",),
+        ("advertiser_id", "source_module"),
+    )
+
+    # Events may carry older poster/gallery references inside their JSON metadata.
+    add_json(
+        Event,
+        ("event_metadata",),
+        ("public_id", "current_owner_type", "current_owner_id", "organizer_id"),
     )
 
     # Transport and accommodation galleries/documents held in JSON or columns.
@@ -196,20 +221,19 @@ def _build_legacy_pointer_inventory() -> list[dict]:
     add_json(Property, ("gallery",), ("owner_user_id", "owner_org_id"))
     add_direct(PropertyPhoto, ("storage_key",), ("property_id",))
 
-    # Driver licence metadata is a nested legacy JSON field on User.
-    for row in db.session.query(User).yield_per(500):
-        metadata = getattr(row, "driver_metadata", None)
-        if isinstance(metadata, dict):
-            pointer = metadata.get("licence_document_url")
-            if isinstance(pointer, str) and pointer.strip():
-                records.append(_pointer_record(
-                    table=User.__tablename__,
-                    record_id=row.id,
-                    owners={"public_id": row.public_id},
-                    field="driver_metadata",
-                    value_path="licence_document_url",
-                    value=pointer,
-                ))
+    # Driver licence evidence is nested on DriverProfile, not User.
+    for row in db.session.query(DriverProfile).yield_per(500):
+        metadata = row.driver_metadata if isinstance(row.driver_metadata, dict) else {}
+        pointer = metadata.get("licence_document_url")
+        if isinstance(pointer, str) and pointer.strip():
+            records.append(_pointer_record(
+                table=DriverProfile.__tablename__,
+                record_id=row.id,
+                owners={"user_id": row.user_id},
+                field="driver_metadata",
+                value_path="licence_document_url",
+                value=pointer,
+            ))
 
     records.sort(key=lambda item: (
         item["table"], str(item["record_id"]), item["field"], item["value_path"]
