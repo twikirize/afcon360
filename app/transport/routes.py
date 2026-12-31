@@ -4065,29 +4065,22 @@ def list_drivers():
 @transport_admin_bp.route("/drivers/filter", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
+@require_permission("transport.driver_review")
 def drivers_filter():
-    """Filtered drivers list - used for ?status=pending, ?online=true"""
-    page, per_page = _paginate_args()
-    status = request.args.get("status")
+    """Compatibility filter entry point redirected to the scoped review queue."""
+    values = {}
+    status = request.args.get("status", "").strip().lower()
+    if status:
+        values["status"] = (
+            "pending_review" if status in {"pending", "pending_review"} else status
+        )
     online = request.args.get("online")
-    try:
-        drivers_list = get_provider_service().list_drivers(
-            page=page,
-            per_page=per_page,
-            status=status,
-            online=online
-        )
-        return _json_or_template(
-            "transport/drivers/index.html",
-            drivers=drivers_list, page=page, per_page=per_page,
-            status_filter=status, online_filter=online
-        )
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error filtering drivers for user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to load drivers", "danger")
-        return redirect(url_for("transport_admin.list_drivers"))
+    if online not in (None, ""):
+        values["online"] = online
+    page = request.args.get("page")
+    if page:
+        values["page"] = page
+    return redirect(url_for("admin.moderator.transport_drivers", **values))
 
 
 @transport_admin_bp.route("/drivers/<int:driver_id>/approve", methods=["POST"])
