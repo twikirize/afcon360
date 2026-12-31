@@ -191,6 +191,14 @@ const checks = [
     workflow.includes("outputs.runner_image") &&
       workflow.includes("ImageVersion") &&
       workflow.includes("Verify static runner matches qualification fingerprint") &&
+      workflow.includes("Verify pre-build runner matches qualification fingerprint") &&
+      workflow.includes("Android lane runner image differs from the qualification fingerprint."),
+    "Static, backend and Android test-result caches are bound to the exact runner image that executed the tests."
+  ],
+  [
+    workflow.includes("outputs.runner_image") &&
+      workflow.includes("ImageVersion") &&
+      workflow.includes("Verify static runner matches qualification fingerprint") &&
       workflow.includes("Verify pre-build runner matches qualification fingerprint"),
     "Static and backend result reuse is tied to the exact hosted-runner image on which the suites execute."
   ],
