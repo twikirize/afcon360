@@ -56,13 +56,17 @@ def test_oci_upload_copy_and_presign_never_send_object_acl(app, monkeypatch):
             OCI_ENDPOINT_URL="https://object.example.test",
             CDN_BASE_URL="",
         )
-        backend.save(io.BytesIO(b"original"), "events/entity/raw/original.jpg", "image/jpeg")
-        backend.promote_upload(
+        assert backend.save(
+            io.BytesIO(b"original"),
+            "events/entity/raw/original.jpg",
+            "image/jpeg",
+        ) == "events/entity/raw/original.jpg"
+        assert backend.promote_upload(
             "events/entity/staging/upload",
             "events/entity/raw/final.jpg",
             "image/jpeg",
             source_version_id="staged-version-42",
-        )
+        ) == "events/entity/raw/final.jpg"
         backend.create_presigned_upload(
             "events/entity/staging/upload",
             "image/jpeg",
@@ -122,12 +126,27 @@ def test_oci_reads_and_deletes_the_recorded_object_version(app, monkeypatch):
         assert metadata["VersionId"] == "version-42"
         assert client.get_args["VersionId"] == "version-42"
         assert client.head_args["VersionId"] == "version-42"
+        media_record = SimpleNamespace(
+            public_id="12345678-1234-4234-8234-123456789abc",
+            storage_version_id="version-42",
+        )
+        monkeypatch.setattr(
+            backend,
+            "_get_media_record_for_key",
+            lambda storage_key: media_record,
+        )
         assert backend.get_url(
             "users/u/raw/file.txt",
             expires_in=60,
             version_id="version-42",
-        ) == "https://object.example.test/signed"
-        assert client.sign_args[1]["VersionId"] == "version-42"
+        ) == "/api/media/12345678-1234-4234-8234-123456789abc/original"
+        assert client.sign_args is None
+        with pytest.raises(ValueError, match="does not match"):
+            backend.get_url(
+                "users/u/raw/file.txt",
+                expires_in=60,
+                version_id="wrong-version",
+            )
         backend.delete("users/u/raw/file.txt", version_id="version-42")
         assert client.delete_args["VersionId"] == "version-42"
 
