@@ -20,6 +20,7 @@ Proves:
   * organisation context / default-org behaviour is preserved
 """
 
+import hashlib
 import uuid
 from types import SimpleNamespace
 
@@ -870,7 +871,10 @@ class TestEndToEndOrganisationOnboarding:
             assert doc is not None, "registration document row not persisted"
             assert doc.document_type == "registration_certificate"
             assert doc.verification_status == "pending"
-            assert doc.checksum
+            assert doc.checksum == hashlib.sha256(
+                doc.storage_key.encode("utf-8")
+            ).hexdigest()
+            assert len(doc.checksum) == 64
             assert doc.storage_key
             # storage_key is a servable local URL holding the raw object
             assert doc.storage_key.startswith("/"), doc.storage_key

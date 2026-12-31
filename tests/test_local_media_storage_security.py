@@ -21,6 +21,10 @@ def local_backend(app, tmp_path):
             STORAGE_TYPE="local",
         )
         backend = LocalStorageBackend()
+        from app.media.storage.registry import get_active_storage_location
+        storage_location = get_active_storage_location()
+        db.session.commit()
+        backend.storage_location_key = storage_location.location_key
 
     # Do not hold an application context across HTTP requests. Flask-Login
     # caches current_user on app-context g; retaining this context would let
@@ -357,6 +361,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     with app.app_context():
         owner = db.session.merge(test_user)
         owner_public_id = str(owner.public_id)
+        owner_id = int(owner.id)
         other_user = User(
             username=f"media_other_{uuid.uuid4().hex[:8]}",
             email=f"media_other_{uuid.uuid4().hex[:8]}@test.example.com",
@@ -367,6 +372,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
         db.session.add(other_user)
         db.session.commit()
         other_public_id = str(other_user.public_id)
+        other_user_id = int(other_user.id)
 
     storage_key = (
         f"kyc/{uuid.UUID(owner_public_id).hex}/raw/private-identity-document.pdf"
@@ -386,6 +392,24 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
             assert stored.read() == b"private identity evidence"
         finally:
             stored.close()
+        from app.media.models import Media
+        db.session.add(Media(
+            public_id=str(uuid.uuid4()),
+            module="kyc",
+            entity_id=owner_public_id,
+            uploaded_by=owner_id,
+            media_type="document",
+            storage_key=storage_key,
+            storage_backend="local",
+            storage_location_key=backend.storage_location_key,
+            original_filename="private-identity-document.pdf",
+            file_size=len(b"private identity evidence"),
+            mime_type="application/pdf",
+            status="ready",
+            urls={},
+            is_public=False,
+        ))
+        db.session.commit()
     url = f"/api/media/files/{storage_key}"
 
     # Anonymous access is denied.
@@ -400,14 +424,18 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
     # Reuse the fixture-backed client and change only its login identity. This
     # avoids a second manually-created test client whose cookie session was not
     # being restored consistently by this application's test configuration.
-    _login_client(owner_client, other_user)
+    with app.app_context():
+        other_user = db.session.get(User, other_user_id)
+        _login_client(owner_client, other_user)
     assert owner_client.get(
         f"/api/media/entity/kyc/{other_public_id}"
     ).status_code == 200
     assert owner_client.get(url).status_code == 404
 
     # Restore the owner and prove the authorized private download is cache-safe.
-    _login_client(owner_client, test_user)
+    with app.app_context():
+        owner = db.session.get(User, owner_id)
+        _login_client(owner_client, owner)
     response = owner_client.get(url)
     assert response.status_code == 200
     assert response.data == b"private identity evidence"
@@ -415,7 +443,7 @@ def test_private_kyc_local_file_requires_owner_and_is_not_cacheable(
 
 
 def test_media_status_never_exposes_raw_processing_exception_details(
-    authenticated_client, test_user
+    authenticated_client, test_user, local_backend
 ):
     from app.extensions import db
     from app.media.models import Media
@@ -434,6 +462,7 @@ def test_media_status_never_exposes_raw_processing_exception_details(
             media_type='document',
             storage_key=f'kyc/{uuid.UUID(str(owner.public_id)).hex}/raw/evidence.pdf',
             storage_backend='local',
+            storage_location_key=local_backend[0].storage_location_key,
             original_filename='evidence.pdf',
             file_size=64,
             mime_type='application/pdf',
@@ -659,6 +688,8 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
     with authenticated_client.application.app_context():
         owner = db.session.merge(test_user)
         upload_id = str(uuid.uuid4())
+        from app.media.storage.registry import get_active_storage_location
+        upload_location = get_active_storage_location()
         upload_session = MediaUploadSession(
             public_id=upload_id,
             module="kyc",
@@ -670,6 +701,7 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
             uploaded_by=owner.id,
             status="uploading",
             expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            storage_location_key=upload_location.location_key,
         )
         db.session.add(upload_session)
         db.session.flush()
@@ -686,6 +718,7 @@ def test_chunk_upload_completion_does_not_expose_validation_exception_details(
             storage_key=storage_key,
             file_size=len(chunk_payload),
             sha256_hash=sha256(chunk_payload).hexdigest(),
+            storage_location_key=upload_location.location_key,
         ))
         db.session.commit()
 
@@ -755,8 +788,8 @@ def test_media_service_marks_public_module_upload_private_when_requested(
             return f"https://signed.example.test/{storage_key}?expires={expires_in}"
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: FakeStorage(),
+        "app.media.storage.registry.build_storage_backend",
+        lambda _location: FakeStorage(),
     )
     monkeypatch.setattr(
         UploadValidator,
@@ -805,6 +838,7 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         stream=BytesIO(png),
         filename="private-evidence.png",
         content_type="image/png",
+        content_length=1,
     )
 
     with app.app_context():
@@ -820,14 +854,15 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         media = Media.query.filter_by(public_id=result["media_id"]).one()
 
         assert media.is_public is False
+        assert media.file_size == len(png)
         assert "/private/raw/" in media.storage_key
         assert saved[0][0] == media.storage_key
-        assert raw_url_requests == [(media.storage_key, 300)]
-        assert result["raw_url"].endswith("?expires=300")
+        assert raw_url_requests == []
+        assert result["raw_url"] == f"/api/media/{media.public_id}/original"
 
 
 
-def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch):
+def test_oci_storage_uses_bucket_policy_without_object_acls(app, monkeypatch):
     """OCI objects are private during direct upload; final ACL follows module policy."""
     from app.media.storage.oci import OCIStorageBackend
 
@@ -877,8 +912,8 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             "image/webp",
         )
 
-        assert client.uploads[0][2]["ACL"] == "private"
-        assert client.uploads[1][2]["ACL"] == "public-read"
+        assert client.uploads[0][2] == {"ContentType": "application/pdf"}
+        assert client.uploads[1][2] == {"ContentType": "image/webp"}
         private_item_key = (
             f"{public_module}/{uuid.uuid4().hex}/private/raw/private-evidence.pdf"
         )
@@ -887,7 +922,7 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             private_item_key,
             "application/pdf",
         )
-        assert client.uploads[2][2]["ACL"] == "private"
+        assert client.uploads[2][2] == {"ContentType": "application/pdf"}
 
         staging_key = f"{public_module}/{uuid.uuid4().hex}/staging/scan-first.pdf"
         presigned = backend.create_presigned_upload(
@@ -897,15 +932,19 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             max_size=10 * 1024 * 1024,
         )
         assert presigned["method"] == "POST"
-        assert client.presigned_posts[0]["Fields"]["acl"] == "private"
-        assert {"acl": "private"} in client.presigned_posts[0]["Conditions"]
+        assert "acl" not in {key.lower() for key in client.presigned_posts[0]["Fields"]}
+        assert not any(
+            isinstance(condition, dict)
+            and any(key.lower() == "acl" for key in condition)
+            for condition in client.presigned_posts[0]["Conditions"]
+        )
         assert ["content-length-range", 1024, 1024] in client.presigned_posts[0]["Conditions"]
 
         # The final public URL is not granted until after a server-side copy
         # following a clean ClamAV verdict.
         final_key = f"{public_module}/{uuid.uuid4().hex}/raw/approved.pdf"
         backend.promote_upload(staging_key, final_key, "application/pdf")
-        assert client.copies[-1]["ACL"] == "public-read"
+        assert "ACL" not in client.copies[-1]
         assert client.copies[-1]["CopySource"]["Key"] == staging_key
         assert client.copies[-1]["Key"] == final_key
 
@@ -914,12 +953,12 @@ def test_oci_storage_uses_module_visibility_and_private_staging(app, monkeypatch
             f"{uuid.uuid4().hex}_approved.pdf"
         )
         backend.promote_upload(staging_key, private_item_final, "application/pdf")
-        assert client.copies[-1]["ACL"] == "private"
+        assert "ACL" not in client.copies[-1]
 
         private_staging = f"kyc/{uuid.uuid4().hex}/staging/private.pdf"
         private_final = f"kyc/{uuid.uuid4().hex}/raw/approved.pdf"
         backend.promote_upload(private_staging, private_final, "application/pdf")
-        assert client.copies[-1]["ACL"] == "private"
+        assert "ACL" not in client.copies[-1]
 
 
 def test_oci_refuses_unbounded_put_fallback_when_secure_post_is_unavailable(app, monkeypatch):
@@ -952,7 +991,12 @@ def test_oci_storage_reports_authoritative_object_metadata(app, monkeypatch):
         def head_object(self, **kwargs):
             assert kwargs["Bucket"] == "test-bucket"
             assert kwargs["Key"] == "kyc/private/staging/identity.pdf"
-            return {"ContentLength": 2048, "ContentType": "application/pdf"}
+            return {
+                "ContentLength": 2048,
+                "ContentType": "application/pdf",
+                "VersionId": "version-123",
+                "ETag": '"etag-123"',
+            }
 
     backend = OCIStorageBackend()
     monkeypatch.setattr(backend, "_get_client", lambda: FakeOCIClient())
@@ -961,6 +1005,9 @@ def test_oci_storage_reports_authoritative_object_metadata(app, monkeypatch):
         assert backend.get_metadata("kyc/private/staging/identity.pdf") == {
             "ContentLength": 2048,
             "ContentType": "application/pdf",
+            "VersionId": "version-123",
+            "ETag": '"etag-123"',
+            "ChecksumSHA256": None,
         }
 
 
@@ -1004,6 +1051,7 @@ def test_private_media_file_in_public_module_is_not_publicly_served(
             media_type="document",
             storage_key=storage_key,
             storage_backend="local",
+            storage_location_key=backend.storage_location_key,
             original_filename="private-evidence.pdf",
             file_size=len(b"private evidence"),
             mime_type="application/pdf",
@@ -1074,6 +1122,7 @@ def test_staff_uploader_cannot_read_kyc_evidence_from_generic_file_url(
             media_type="document",
             storage_key=storage_key,
             storage_backend="local",
+            storage_location_key=backend.storage_location_key,
             original_filename="identity-evidence.pdf",
             file_size=len(b"%PDF-1.4\nprivate identity evidence\n%%EOF"),
             mime_type="application/pdf",
@@ -1130,11 +1179,11 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
         owner_public_id = owner.public_id
         media = Media(
             public_id=str(uuid.uuid4()),
-            module="tourism",
+            module="user",
             entity_id=owner_public_id,
             uploaded_by=owner.id,
             media_type="photo",
-            storage_key=f"tourism/{uuid.UUID(owner_public_id).hex}/raw/private.jpg",
+            storage_key=f"user/{uuid.UUID(owner_public_id).hex}/raw/private.jpg",
             storage_backend="local",
             original_filename="private.jpg",
             file_size=10,
@@ -1151,29 +1200,21 @@ def test_private_media_status_does_not_disclose_urls_to_unrelated_users(
     response = client.get(f"/api/media/status/{media_public_id}")
     assert response.status_code == 404
 
-    class SignedStorage:
-        def get_url(self, key, expires_in=None):
-            assert key.endswith("/raw/private.jpg")
-            assert expires_in == 300
-            return "https://signed.example.test/private.jpg?expires=300"
-
-    monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: SignedStorage(),
-    )
     _login_client(client, test_user)
     owner_response = client.get(f"/api/media/status/{media_public_id}")
     assert owner_response.status_code == 200
-    signed_urls = {
-        "original": "https://signed.example.test/private.jpg?expires=300"
+    stable_urls = {
+        "original": f"/api/media/{media_public_id}/original"
     }
-    assert owner_response.get_json()["urls"] == signed_urls
+    assert owner_response.get_json()["urls"] == stable_urls
+    assert "private.example.test" not in owner_response.get_data(as_text=True)
 
     owner_listing = client.get(
-        f"/api/media/entity/tourism/{owner_public_id}"
+        f"/api/media/entity/user/{owner_public_id}"
     )
     assert owner_listing.status_code == 200
-    assert owner_listing.get_json()[0]["urls"] == signed_urls
+    assert owner_listing.get_json()[0]["urls"] == stable_urls
+    assert "private.example.test" not in owner_listing.get_data(as_text=True)
 
 
 def test_local_file_route_rejects_unknown_media_module(app, local_backend):
@@ -1320,30 +1361,45 @@ def _create_presigned_kyc_media(
 
 
 class _FakeObjectStorage:
-    def __init__(self, payload=b"private evidence", content_type="application/pdf"):
+    def __init__(
+        self,
+        payload=b"private evidence",
+        content_type="application/pdf",
+        version_id=None,
+    ):
         self.payload = payload
         self.content_type = content_type
+        self.version_id = version_id
+        self.read_versions = []
         self.deleted = []
         self.promoted = []
 
     def exists(self, _key):
         return True
 
-    def get_metadata(self, _key):
+    def get_metadata(self, _key, version_id=None):
+        if version_id is not None:
+            assert version_id == self.version_id
         return {
             "ContentLength": len(self.payload),
             "ContentType": self.content_type,
+            "VersionId": self.version_id,
         }
 
-    def get_raw(self, _key):
+    def get_raw(self, _key, version_id=None):
+        self.read_versions.append(version_id)
         return io.BytesIO(self.payload)
 
-    def promote_upload(self, staging_key, final_key, content_type):
-        self.promoted.append((staging_key, final_key, content_type))
+    def promote_upload(
+        self, staging_key, final_key, content_type, source_version_id=None
+    ):
+        self.promoted.append(
+            (staging_key, final_key, content_type, source_version_id)
+        )
         return final_key
 
-    def delete(self, key):
-        self.deleted.append(key)
+    def delete(self, key, version_id=None):
+        self.deleted.append((key, version_id))
         return True
 
 
@@ -1376,8 +1432,8 @@ def test_kyc_presign_creates_private_staging_media_record(
             }
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: PresignStorage(),
+        "app.media.storage.registry.build_storage_backend",
+        lambda _location: PresignStorage(),
     )
     monkeypatch.setattr(
         QuotaManager,
@@ -1497,7 +1553,7 @@ def test_presigned_upload_rejects_actual_size_mismatch_before_scanning(
     backend = _FakeObjectStorage(payload)
     scanner_calls = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         "app.media.utils.virus_scanner.VirusScanner.scan",
         lambda *_args, **_kwargs: scanner_calls.append(True) or (True, ""),
@@ -1510,7 +1566,7 @@ def test_presigned_upload_rejects_actual_size_mismatch_before_scanning(
     assert scanner_calls == []
     assert backend.promoted == []
     assert backend.deleted == [
-        f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
+        (f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf", None)
     ]
 
 
@@ -1524,7 +1580,7 @@ def test_presigned_upload_rejects_content_signature_mismatch_before_promotion(
     backend = _FakeObjectStorage(payload, content_type="application/pdf")
     queued = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         "app.media.utils.virus_scanner.VirusScanner.scan",
         lambda *_args, **_kwargs: (True, ""),
@@ -1543,7 +1599,7 @@ def test_presigned_upload_rejects_content_signature_mismatch_before_promotion(
     assert not queued
     assert backend.promoted == []
     assert backend.deleted == [
-        f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
+        (f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf", None)
     ]
 
 
@@ -1561,7 +1617,9 @@ def test_presigned_upload_is_scanned_before_processing(
     media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
         app, test_user, file_size=len(payload)
     )
-    backend = _FakeObjectStorage(payload)
+    backend = _FakeObjectStorage(
+        payload, version_id="test-oci-version-42"
+    )
     scanner_calls = []
     queued = []
 
@@ -1569,7 +1627,7 @@ def test_presigned_upload_is_scanned_before_processing(
         scanner_calls.append((stream.read(), filename))
         return True, ""
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(virus_scanner.VirusScanner, "scan", scan_stream)
     monkeypatch.setattr(
         media_tasks.process_media_task,
@@ -1589,13 +1647,17 @@ def test_presigned_upload_is_scanned_before_processing(
         f"{uuid.UUID(media_public_id).hex}_evidence.pdf"
     )
     assert backend.promoted == [
-        (staging_key, final_key, "application/pdf")
+        (staging_key, final_key, "application/pdf", "test-oci-version-42")
     ]
-    assert backend.deleted == [staging_key]
+    assert backend.deleted == [(staging_key, "test-oci-version-42")]
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "pending"
         assert media.storage_key == final_key
+        assert media.storage_version_id == "test-oci-version-42"
+        import hashlib
+        assert media.sha256_hash == hashlib.sha256(payload).hexdigest()
+        assert backend.read_versions == ["test-oci-version-42"] * 4
 
 
 def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
@@ -1614,7 +1676,7 @@ def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
     backend = _FakeObjectStorage(payload)
     queued = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         virus_scanner.VirusScanner,
         "scan",
@@ -1655,7 +1717,7 @@ def test_presigned_upload_rejects_and_removes_infected_object(
     backend = _FakeObjectStorage(payload)
     queued = []
 
-    monkeypatch.setattr("app.media.storage.get_storage_backend", lambda: backend)
+    monkeypatch.setattr("app.media.storage.get_storage_backend_for_media", lambda _media: backend)
     monkeypatch.setattr(
         virus_scanner.VirusScanner,
         "scan",
@@ -1674,10 +1736,386 @@ def test_presigned_upload_rejects_and_removes_infected_object(
     assert not queued
     staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
     assert backend.promoted == []
-    assert backend.deleted == [staging_key]
+    assert backend.deleted == [(staging_key, None)]
     with app.app_context():
         media = Media.query.filter_by(public_id=media_public_id).one()
         assert media.status == "failed"
         assert media.error_message == "File rejected by security scanning."
 
 
+def test_base_model_setattr_uses_declared_id_kinds_for_real_assignments(app):
+    """The actual model setter accepts provider tokens but guards real identities."""
+    from app.media.models import Media
+    from app.utils.id_guard import IDGuard
+    from app.utils.id_kinds import IDKind, id_kind_of
+    import pytest
+
+    with app.app_context():
+        IDGuard.enable()
+        assert id_kind_of(Media.__table__.columns["storage_version_id"]) == IDKind.EXTERNAL_STRING_ID
+        assert id_kind_of(Media.__table__.columns["public_id"]) == IDKind.PUBLIC_ID
+
+        media = Media()
+        media.storage_version_id = "test-oci-version-42"
+        media.entity_id = "opaque-module-entity-reference"
+        media.storage_version_id = ""  # Empty external tokens remain strings, not UUIDs.
+        assert media.storage_version_id == ""
+        media.storage_version_id = "test-oci-version-42"
+        assert media.storage_version_id == "test-oci-version-42"
+        assert media.entity_id == "opaque-module-entity-reference"
+
+        with pytest.raises(RuntimeError, match="Public ID is not a valid UUID"):
+            media.public_id = "not-a-public-uuid"
+
+        with pytest.raises(RuntimeError, match=r"Expected int \(BIGINT\)"):
+            media.uploaded_by = "not-an-internal-foreign-key"
+
+        # bool subclasses int in Python but must never pass as a BIGINT ID.
+        with pytest.raises(RuntimeError, match=r"Expected int \(BIGINT\)"):
+            media.uploaded_by = True
+
+        with pytest.raises(RuntimeError, match=r"Expected int \(BIGINT\)"):
+            IDGuard.check_internal_id(True, "BaseModel.__setattr__ regression")
+
+
+def test_media_module_ownership_is_self_scoped_for_user_and_kyc(app, test_user):
+    from app.extensions import db
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        assert _can_manage_entity_media("user", user.public_id, user)
+        assert _can_manage_entity_media("kyc", user.public_id, user)
+        other_id = str(uuid.uuid4())
+        assert not _can_manage_entity_media("user", other_id, user)
+        assert not _can_manage_entity_media("kyc", other_id, user)
+
+
+def test_events_media_uses_canonical_event_permission(app, monkeypatch):
+    from types import SimpleNamespace
+    from app.events.models import Event
+    from app.events import permissions
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    event_id = str(uuid.uuid4())
+    event = SimpleNamespace(public_id=event_id, is_deleted=False)
+
+    class Query:
+        def filter_by(self, **kwargs):
+            assert kwargs == {"public_id": event_id, "is_deleted": False}
+            return self
+        def first(self):
+            return event
+
+    with app.app_context():
+        user = SimpleNamespace(id=991, is_authenticated=True)
+        monkeypatch.setattr(Event, "query", Query())
+        monkeypatch.setattr(
+            permissions, "can_manage_event",
+            lambda actor, row: (actor.id == 991, ""),
+        )
+        assert _can_manage_entity_media("events", event_id, user)
+        monkeypatch.setattr(
+            permissions, "can_manage_event",
+            lambda actor, row: (False, "denied"),
+        )
+        assert not _can_manage_entity_media("events", event_id, user)
+
+
+def test_transport_media_requires_real_user_vehicle_owner(app, monkeypatch):
+    from types import SimpleNamespace
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile, Vehicle
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    owner_public_id = str(uuid.uuid4())
+    owner = SimpleNamespace(id=501, public_id=owner_public_id, is_deleted=False)
+    driver = SimpleNamespace(id=81, user_id=501, is_deleted=False)
+    vehicle = SimpleNamespace(owner_type="driver", owner_id=81, is_deleted=False)
+
+    class Query:
+        def __init__(self, values):
+            self.values = values
+            self.filters = None
+        def filter_by(self, **kwargs):
+            self.filters = kwargs
+            return self
+        def first(self):
+            return self.values.get(tuple(sorted(self.filters.items())))
+
+    with app.app_context():
+        monkeypatch.setattr(User, "query", Query({
+            tuple(sorted({"public_id": owner_public_id, "is_deleted": False}.items())): owner
+        }))
+        monkeypatch.setattr(DriverProfile, "query", Query({
+            tuple(sorted({"user_id": 501, "is_deleted": False}.items())): driver
+        }))
+        monkeypatch.setattr(Vehicle, "query", Query({
+            tuple(sorted({"owner_type": "user", "owner_id": 501, "is_deleted": False}.items())): None,
+            tuple(sorted({"owner_type": "driver", "owner_id": 81, "is_deleted": False}.items())): vehicle,
+        }))
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+
+        owner_actor = SimpleNamespace(id=501, is_authenticated=True)
+        other_actor = SimpleNamespace(id=502, is_authenticated=True)
+        assert _can_manage_entity_media("transport", owner_public_id, owner_actor)
+        assert not _can_manage_entity_media("transport", owner_public_id, other_actor)
+
+
+def test_transport_media_requires_organisation_fleet_and_transport_permission(
+    app, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.identity.models.organisation import Organisation
+    from app.identity.services.organization_permissions import OrganizationPermissionService
+    from app.transport.models import OrganisationTransportProfile, Vehicle
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    org_public_id = str(uuid.uuid4())
+    organisation = SimpleNamespace(
+        id=701, org_id=org_public_id, is_deleted=False, is_active=True
+    )
+    profile = SimpleNamespace(organisation_id=701, is_deleted=False)
+    vehicle = SimpleNamespace(owner_type="organisation", owner_id=701, is_deleted=False)
+
+    class Query:
+        def __init__(self, value):
+            self.value = value
+        def filter_by(self, **kwargs):
+            return self
+        def first(self):
+            return self.value
+
+    with app.app_context():
+        monkeypatch.setattr(Organisation, "query", Query(organisation))
+        monkeypatch.setattr(OrganisationTransportProfile, "query", Query(profile))
+        monkeypatch.setattr(Vehicle, "query", Query(vehicle))
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+        actor = SimpleNamespace(id=800, is_authenticated=True)
+        monkeypatch.setattr(
+            OrganizationPermissionService,
+            "has_permission",
+            staticmethod(lambda user, org, permission: (
+                user.id == 800 and org.id == 701 and permission == "org.transport.manage"
+            )),
+        )
+        assert _can_manage_entity_media("transport", org_public_id, actor)
+        monkeypatch.setattr(
+            OrganizationPermissionService,
+            "has_permission",
+            staticmethod(lambda *_args: False),
+        )
+        assert not _can_manage_entity_media("transport", org_public_id, actor)
+
+
+def test_transport_media_fails_closed_without_vehicle_or_provider_profile(
+    app, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.identity.models.organisation import Organisation
+    from app.identity.models.user import User
+    from app.transport.models import (
+        DriverProfile,
+        OrganisationTransportProfile,
+        Vehicle,
+    )
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media
+    import uuid
+
+    entity_id = str(uuid.uuid4())
+
+    class Query:
+        def filter_by(self, **kwargs):
+            return self
+        def first(self):
+            return None
+
+    with app.app_context():
+        monkeypatch.setattr(User, "query", Query())
+        monkeypatch.setattr(Organisation, "query", Query())
+        monkeypatch.setattr(DriverProfile, "query", Query())
+        monkeypatch.setattr(OrganisationTransportProfile, "query", Query())
+        monkeypatch.setattr(Vehicle, "query", Query())
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+        actor = SimpleNamespace(id=900, is_authenticated=True)
+        assert not _can_manage_entity_media("transport", entity_id, actor)
+
+
+def test_transport_media_is_not_public_without_vehicle_public_identity(app):
+    from types import SimpleNamespace
+    from app.media.routes import _media_record_is_public
+
+    media = SimpleNamespace(
+        module="transport",
+        entity_id="11111111-1111-4111-8111-111111111111",
+        is_public=True,
+    )
+    with app.app_context():
+        assert _media_record_is_public(media) is False
+
+
+
+
+def test_tourism_and_unknown_media_modules_fail_closed(app):
+    from types import SimpleNamespace
+    from app.media.routes import _can_manage_entity_media, _media_record_is_public
+
+    admin = SimpleNamespace(
+        id=900,
+        is_authenticated=True,
+        public_id="11111111-1111-4111-8111-111111111111",
+    )
+    with app.app_context():
+        assert not _can_manage_entity_media("tourism", admin.public_id, admin)
+        assert not _can_manage_entity_media("unregistered-module", admin.public_id, admin)
+        tourism_media = SimpleNamespace(
+            module="tourism",
+            entity_id=admin.public_id,
+            is_public=True,
+        )
+        assert _media_record_is_public(tourism_media) is False
+        assert app.config["MEDIA_MODULE_CONFIG"]["tourism"]["is_public"] is False
+
+
+def test_historical_uploader_does_not_retain_private_media_access(app, monkeypatch):
+    from types import SimpleNamespace
+    import app.media.routes as media_routes
+
+    actor = SimpleNamespace(id=77, is_authenticated=True)
+    media = SimpleNamespace(
+        module="events",
+        entity_id="11111111-1111-4111-8111-111111111111",
+        uploaded_by=77,
+        is_public=False,
+    )
+    monkeypatch.setattr(media_routes, "current_user", actor)
+    monkeypatch.setattr(media_routes, "_media_record_is_public", lambda _media: False)
+    monkeypatch.setattr(media_routes, "_can_manage_entity_media", lambda *_args: False)
+    with app.app_context():
+        assert media_routes._media_record_can_be_read(media) is False
+
+
+def test_global_media_operations_require_platform_admin(app, monkeypatch):
+    from types import SimpleNamespace
+    from app.auth import helpers
+    from app.media.routes import _is_platform_media_admin
+
+    user = SimpleNamespace(is_authenticated=True, id=10)
+    monkeypatch.setattr(
+        helpers, "has_global_role",
+        lambda actor, *roles: actor.id == 10 and "admin" in roles,
+    )
+    with app.app_context():
+        assert _is_platform_media_admin(user)
+        monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+        assert not _is_platform_media_admin(user)
+        assert not _is_platform_media_admin(SimpleNamespace(is_authenticated=False))
+
+
+
+def test_organisation_kyb_internal_media_reference_is_submitter_owned(app, test_user):
+    """A member cannot attach another account's private KYC media as KYB evidence."""
+    from types import SimpleNamespace
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.kyc.routes import _validate_organisation_kyb_media_reference
+    from app.media.models import Media
+    import pytest
+    import uuid
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        media_public_id = str(uuid.uuid4())
+        media = Media(
+            public_id=media_public_id,
+            module="kyc",
+            entity_id=str(user.public_id),
+            uploaded_by=user.id,
+            media_type="document",
+            storage_key=f"kyc/{uuid.UUID(str(user.public_id)).hex}/raw/kyb-proof.pdf",
+            original_filename="kyb-proof.pdf",
+            file_size=32,
+            mime_type="application/pdf",
+            sha256_hash="a" * 64,
+            status="pending",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+        reference = f"/api/media/{media_public_id}/original"
+
+        assert _validate_organisation_kyb_media_reference(reference, user) == reference
+        unrelated_account = SimpleNamespace(
+            id=user.id + 100000,
+            public_id=str(uuid.uuid4()),
+        )
+        with pytest.raises(ValueError, match="must belong to the account submitting"):
+            _validate_organisation_kyb_media_reference(reference, unrelated_account)
+
+
+def test_organisation_kyb_media_download_requires_uploader_org_membership(app, monkeypatch):
+    """Compliance downloads cannot follow a KYB pointer to another tenant's media."""
+    from types import SimpleNamespace
+    from app.identity.models.organisation_member import OrganisationMember
+    from app.identity.models.user import User
+    from app.admin.compliance import routes as compliance_routes
+
+    uploader = SimpleNamespace(id=301, public_id="11111111-1111-4111-8111-111111111111")
+    organisation = SimpleNamespace(id=901)
+    media = SimpleNamespace(uploaded_by=uploader.id, entity_id=uploader.public_id)
+
+    class Query:
+        """Small query double that honours the filter predicates used by the route."""
+
+        def __init__(self, value):
+            self.value = value
+            self.filters = {}
+
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+
+        def first(self):
+            if self.value is None:
+                return None
+            if any(getattr(self.value, key, None) != expected for key, expected in self.filters.items()):
+                return None
+            return self.value
+
+    with app.app_context():
+        user_query = Query(uploader)
+        monkeypatch.setattr(User, "query", user_query)
+        monkeypatch.setattr(OrganisationMember, "query", Query(None))
+        assert not compliance_routes._kyb_media_belongs_to_organisation(media, organisation)
+        assert user_query.filters == {
+            "id": uploader.id,
+            "public_id": uploader.public_id,
+        }
+
+        membership = SimpleNamespace(
+            user_id=uploader.id,
+            organisation_id=organisation.id,
+        )
+        membership_query = Query(membership)
+        monkeypatch.setattr(OrganisationMember, "query", membership_query)
+        assert compliance_routes._kyb_media_belongs_to_organisation(media, organisation)
+        assert membership_query.filters == {
+            "user_id": uploader.id,
+            "organisation_id": organisation.id,
+        }
+
+        mismatched_media = SimpleNamespace(
+            uploaded_by=uploader.id,
+            entity_id="other-public-id",
+        )
+        assert not compliance_routes._kyb_media_belongs_to_organisation(
+            mismatched_media, organisation
+        )

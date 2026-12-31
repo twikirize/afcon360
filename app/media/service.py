@@ -78,9 +78,18 @@ class MediaService:
     @classmethod
     def get_original_url(cls, media):
         """Return the best usable URL from current and legacy media records."""
-        if not media:
+        if not media or getattr(media, "is_deleted", False):
             return None
 
+        # Keep the permanent application-owned media ID as the retrieval
+        # boundary. The endpoint resolves the recorded provider/location and
+        # authorizes each request before reading the original object.
+        storage_key = getattr(media, "storage_key", None)
+        public_id = getattr(media, "public_id", None)
+        if storage_key and public_id:
+            return f"/api/media/{public_id}/original"
+
+        # URL-only media (for example, YouTube) has no object-store identity.
         urls = getattr(media, 'urls', None)
         if isinstance(urls, str) and urls:
             return urls
@@ -93,17 +102,30 @@ class MediaService:
         thumbnail_url = getattr(media, 'thumbnail_url', None)
         if isinstance(thumbnail_url, str) and thumbnail_url.strip():
             return thumbnail_url
-
-        # Older rows may have retained the raw object but never received the
-        # processed URL JSON. It is still a valid source for the frontend.
-        storage_key = getattr(media, 'storage_key', None)
-        if storage_key:
-            try:
-                from app.media.storage import get_storage_backend
-                return get_storage_backend().get_url(storage_key)
-            except Exception:
-                pass
         return None
+
+    @classmethod
+    def get_access_urls(cls, media) -> dict:
+        """Return only application-owned delivery URLs for stored Media objects."""
+        urls = (
+            dict(media.urls or {})
+            if isinstance(getattr(media, "urls", None), dict)
+            else {}
+        )
+        if not getattr(media, "storage_key", None):
+            return urls
+
+        original_url = cls.get_original_url(media)
+        if original_url:
+            urls["original"] = original_url
+        public_id = getattr(media, "public_id", None)
+        if public_id:
+            for variant in ("tiny", "small", "medium", "large"):
+                if urls.get(variant):
+                    urls[variant] = (
+                        f"/api/media/{public_id}/variants/{variant}"
+                    )
+        return urls
 
     @classmethod
     def get_display_url(cls, media):
@@ -148,7 +170,8 @@ class MediaService:
                      uploader_user_id: int, caption: str = None,
                      is_cover: bool = False, upload_session_id: str = None,
                      category: str = 'other', process_async: bool = True,
-                     is_public: bool | None = None) -> dict:
+                     is_public: bool | None = None,
+                     storage_location_key: str | None = None) -> dict:
         """
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
@@ -161,7 +184,11 @@ class MediaService:
         from app.media.validators import UploadValidator
         from app.media.validators import sniff_type
         from app.media.processors.image import ImageProcessor
-        from app.media.storage import get_storage_backend
+        from app.media.storage import get_active_storage_backend
+        from app.media.storage.registry import (
+            build_storage_backend,
+            get_storage_location,
+        )
         from app.media.tasks import process_media_task
 
         category = cls.validate_photo_category(category)
@@ -189,16 +216,16 @@ class MediaService:
             getattr(file, 'filename', '') or ''
         )
 
-        # 2. Check quota
-        if file.content_length is not None:
-            file_size = file.content_length
-        else:
-            try:
-                file.seek(0, 2)
-                file_size = file.tell()
-                file.seek(0)
-            except Exception:
-                file_size = 0
+        # 2. Measure the bytes actually present in the stream. Do not trust
+        # multipart Content-Length metadata as the authoritative stored size.
+        try:
+            file.seek(0, 2)
+            file_size = file.tell()
+            file.seek(0)
+        except Exception as exc:
+            raise ValueError("The uploaded file size could not be verified.") from exc
+        if not isinstance(file_size, int) or file_size <= 0:
+            raise ValueError("The uploaded file is empty or its size is invalid.")
         QuotaManager.enforce_quota(uploader_user_id, file_size, module)
 
         # 3. Virus scan
@@ -223,10 +250,23 @@ class MediaService:
             Media.is_deleted == False
         ).first()
         if existing:
+            existing_urls = (
+                dict(existing.urls or {})
+                if isinstance(existing.urls, dict) else {}
+            )
+            existing_original = cls.get_original_url(existing)
+            if existing_original:
+                existing_urls["original"] = existing_original
+            for variant in ("tiny", "small", "medium", "large"):
+                if existing_urls.get(variant):
+                    existing_urls[variant] = (
+                        f"/api/media/{existing.public_id}/variants/{variant}"
+                    )
             return {
                 'media_id': existing.public_id,
                 'status': existing.status,
-                'urls': existing.urls,
+                'urls': existing_urls,
+                'raw_url': existing_original,
                 'deduplicated': True
             }
 
@@ -263,21 +303,44 @@ class MediaService:
         except Exception:
             pass
 
+        # Allocate the permanent media identity before writing its object.
+        # New raw keys include this ID so a retained, soft-deleted object's
+        # historical path can never collide with a later re-upload.
+        public_id = str(uuid_lib.uuid4())
+
         # 10. Save raw file to storage
-        backend = get_storage_backend()
+        if storage_location_key:
+            location = get_storage_location(storage_location_key)
+            backend = build_storage_backend(location)
+        else:
+            backend, location = get_active_storage_backend()
         storage_entity_id = uuid_lib.UUID(entity_id).hex
         private_segment = (
             "private/" if not media_is_public and module_public_default else ""
         )
         raw_key = (
             f"{module}/{storage_entity_id}/{private_segment}"
-            f"raw/{sha256[:16]}_{safe_filename}"
+            f"raw/{uuid_lib.UUID(public_id).hex}_{sha256[:16]}_{safe_filename}"
         )
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
+        storage_version_id = None
+        metadata_reader = getattr(backend, "get_metadata", None)
+        if callable(metadata_reader):
+            try:
+                storage_metadata = metadata_reader(raw_key)
+                storage_version_id = storage_metadata.get("VersionId")
+            except Exception:
+                # Do not lose a valid upload merely because a backend does not
+                # expose versions. OCI metadata is expected to provide it when
+                # bucket versioning is enabled; the field remains nullable.
+                current_app.logger.warning(
+                    "Could not read object version metadata for media %s",
+                    public_id,
+                    exc_info=True,
+                )
 
         # 11. Create Media record
-        public_id = str(uuid_lib.uuid4())
         media = Media(
             public_id=public_id,
             module=module,
@@ -285,7 +348,9 @@ class MediaService:
             uploaded_by=uploader_user_id,
             media_type=media_type,
             storage_key=raw_key,
-            storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
+            storage_backend=location.backend,
+            storage_location_key=location.location_key,
+            storage_version_id=storage_version_id,
             original_filename=safe_filename,
             file_size=file_size,
             mime_type=actual_mime_type,
@@ -324,16 +389,16 @@ class MediaService:
         from datetime import datetime, timezone
 
         media_id = media.id
-        raw_url = backend.get_url(
-            raw_key,
-            expires_in=300 if not media_is_public else None,
-        )
+        raw_url = f"/api/media/{public_id}/original"
         try:
             db.session.commit()
         except Exception:
             db.session.rollback()
             try:
-                backend.delete(raw_key)
+                if storage_version_id:
+                    backend.delete(raw_key, version_id=storage_version_id)
+                else:
+                    backend.delete(raw_key)
             except Exception:
                 current_app.logger.warning(
                     "Could not remove orphan media object %s after DB commit failure",
@@ -439,9 +504,8 @@ class MediaService:
 
     @classmethod
     def delete(cls, media_public_id: str, requesting_user_id: int) -> bool:
-        """Soft-delete a media record and remove from storage."""
+        """Soft-delete a media record while retaining its objects for recovery."""
         from app.media.models import Media
-        from app.media.storage import get_storage_backend
 
         media = db.session.query(Media).filter(
             Media.public_id == media_public_id,
@@ -450,13 +514,9 @@ class MediaService:
         if not media:
             return False
 
-        # Delete from storage backend (best effort)
-        if media.storage_key:
-            try:
-                get_storage_backend().delete(media.storage_key)
-            except Exception:
-                pass  # Log but don't fail
-
+        # Gallery deletion is a logical removal, not an immediate object purge.
+        # Preserve originals and derivatives for retention/recovery; any later
+        # purge job must use this record's storage_location_key.
         media.soft_delete()  # BaseModel method
         db.session.commit()
         return True

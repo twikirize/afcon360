@@ -239,7 +239,7 @@ def register_all_models():
     # Media domain
     try:
         from app.media.models import (
-            Media, MediaProcessingJob, MediaSettings,
+            Media, MediaProcessingJob, MediaSettings, MediaStorageLocation,
             MediaUploadSession, MediaUploadChunk,
         )
     except ImportError as e:

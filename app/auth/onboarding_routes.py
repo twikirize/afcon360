@@ -5,7 +5,6 @@ Users choose their path after OTP verification.
 from __future__ import annotations
 
 import uuid
-import hashlib
 import secrets
 from typing import Optional, Dict, Any, List
 from functools import wraps
@@ -707,7 +706,6 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
     """
     from app.media.models import Media
     from app.media.service import MediaService
-    from app.media.storage import get_storage_backend
 
     filename = getattr(file_storage, "filename", "") or ""
     if not filename:
@@ -719,10 +717,6 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             entity_id=str(current_user.public_id),
             uploader_user_id=current_user.id,
         )
-        urls = result.get("urls") or {}
-        url = urls.get("original") or (list(urls.values())[0] if urls else None)
-        if url:
-            return url
         media_id = result.get("media_id")
         if media_id:
             media = db.session.query(Media).filter(
@@ -730,10 +724,10 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend().get_url(media.storage_key)
+                    return MediaService.get_original_url(media)
                 except Exception:
                     pass
-        return None
+        return result.get("raw_url")
     except ValueError:
         raise
     except Exception as e:
@@ -886,15 +880,16 @@ def _commit_organisation_onboarding(
         # stored by MediaService before this transaction; only the reference
         # row is added here so the whole organisation commit stays atomic.
         if registration_document_ref:
-            from app.identity.models.kyb import OrganisationKYBDocument
+            from app.identity.models.kyb import (
+                OrganisationKYBDocument,
+                kyb_storage_reference_checksum,
+            )
             db.session.add(
                 OrganisationKYBDocument(
                     organisation_id=org.id,
                     document_type="registration_certificate",
                     storage_key=registration_document_ref,
-                    checksum=hashlib.md5(
-                        registration_document_ref.encode()
-                    ).hexdigest(),
+                    checksum=kyb_storage_reference_checksum(registration_document_ref),
                     verification_status="pending",
                 )
             )

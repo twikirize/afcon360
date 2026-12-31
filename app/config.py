@@ -519,7 +519,13 @@ class Config:
     PLATFORM_COMMISSION_PCT   = Decimal(os.getenv("PLATFORM_COMMISSION_PCT", "10.0"))
 
     # ── Media / Storage ────────────────────────────────────────────────────────
-    STORAGE_TYPE = os.getenv('STORAGE_TYPE', 'local')  # local | oci | s3
+    STORAGE_TYPE = os.getenv('STORAGE_TYPE', 'local')  # destination for new uploads
+    # Assign a new ID whenever a physical storage location changes. Existing
+    # IDs remain registered for historical retrieval.
+    MEDIA_STORAGE_LOCATION_ID = os.getenv("MEDIA_STORAGE_LOCATION_ID") or None
+    MEDIA_STORAGE_CREDENTIAL_PROFILE = os.getenv(
+        "MEDIA_STORAGE_CREDENTIAL_PROFILE", "default"
+    )
 
     # Local storage (dev)
     MEDIA_LOCAL_PATH = os.getenv('MEDIA_LOCAL_PATH', '/tmp/afcon360_media')
@@ -622,7 +628,10 @@ class Config:
             'max_size': 20 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'tourism_admin'],
-            'is_public': True,
+            # Tourism media authorization/visibility is intentionally deferred.
+            # Do not mark uploads public until the canonical Tourism resource
+            # and publication-read resolver is connected in app/media/routes.py.
+            'is_public': False,
         },
     }
 

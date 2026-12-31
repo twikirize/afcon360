@@ -24,7 +24,13 @@
           {% set request_data = reupload_requests.get(document.id|string) %}
           <div style="border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;">
             <strong>{{ document.document_type }}</strong>
-            <div style="font-size: 12px; color: var(--text-muted); word-break: break-word; margin: 6px 0;">{{ document.storage_key }}</div>
+            <div style="font-size: 12px; color: var(--text-muted); word-break: break-word; margin: 6px 0;">
+              {% if kyb_document_download_urls.get(document.id) %}
+                <a href="{{ kyb_document_download_urls[document.id] }}" target="_blank" rel="noopener">Open submitted document</a>
+              {% else %}
+                {{ document.storage_key }}
+              {% endif %}
+            </div>
             <span class="badge badge-{{ 'green' if document.verification_status == 'verified' else ('red' if document.verification_status == 'rejected' else 'orange') }}">{{ document.verification_status }}</span>
             {% if request_data %}
               <div style="margin-top: 10px; padding: 8px; background: rgba(245, 158, 11, 0.1); border-radius: 6px; font-size: 12px;">

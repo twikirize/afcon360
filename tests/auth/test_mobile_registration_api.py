@@ -1520,7 +1520,7 @@ def test_account_closure_scrubs_archived_posts_and_media_identifiers(app, monkey
         monkeypatch.setattr(model, "query", FakeQuery(), raising=False)
     monkeypatch.setattr(Post, "query", FakeQuery([post]), raising=False)
     monkeypatch.setattr(Media, "query", FakeQuery([media]), raising=False)
-    monkeypatch.setattr(storage, "get_storage_backend", lambda: FakeStorage())
+    monkeypatch.setattr(storage, "get_storage_backend_for_media", lambda _media: FakeStorage())
 
     with app.app_context():
         summary = _anonymize_supporting_profiles(

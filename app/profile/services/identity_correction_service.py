@@ -144,9 +144,14 @@ def _canonical_kyc_storage_key(media, target_public_id: str) -> str | None:
         and bool(module_config.get("is_public", True))
         else ""
     )
+    try:
+        media_public_id = uuid.UUID(str(getattr(media, "public_id", None))).hex
+    except (ValueError, TypeError, AttributeError):
+        return None
+
     canonical_key = (
         f"{module}/{uuid.UUID(canonical_entity_id).hex}/{private_segment}raw/"
-        f"{digest[:16]}_{safe_filename}"
+        f"{media_public_id}_{digest[:16]}_{safe_filename}"
     )
     stored_key = getattr(media, "storage_key", None)
     if not isinstance(stored_key, str) or stored_key != canonical_key:

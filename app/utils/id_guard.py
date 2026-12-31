@@ -16,6 +16,7 @@ from functools import wraps
 from flask import current_app, request, g, flash
 import traceback
 import re
+import logging
 import uuid as uuid_lib
 
 try:
@@ -126,8 +127,9 @@ class IDGuard:
             )
             return False
 
-        # Check 1: FK must be integer (BIGINT)
-        if not isinstance(value, int):
+        # bool is a subclass of int in Python, but it is never a valid database ID.
+        # Check 1: FK must be an integer BIGINT, not a boolean.
+        if isinstance(value, bool) or not isinstance(value, int):
             cls._log_violation(
                 f"Foreign key {model_name}.{fk_field} assigned non-integer {value}",
                 f"Expected int (BIGINT), got {type(value).__name__}",
@@ -145,6 +147,44 @@ class IDGuard:
             return False
 
         return True
+
+    @classmethod
+    def check_external_ref(cls, value, source: str) -> bool:
+        """Validate an opaque provider/external reference without UUID coercion."""
+        if not cls._enabled:
+            return True
+        if not isinstance(value, str) or len(value) > 512:
+            cls._log_violation(
+                f"Invalid external reference assigned: {value!r}",
+                "Expected a non-empty string no longer than 512 characters",
+                source,
+            )
+            return False
+        return True
+
+    @classmethod
+    def check_soft_reference(cls, value, source: str) -> bool:
+        """
+        Check an intentionally non-FK cross-module reference.
+
+        These references must never block a write when a remote module is
+        unavailable; invalid values are logged but deliberately not raised.
+        """
+        if not cls._enabled:
+            return True
+        valid = (
+            isinstance(value, int) and not isinstance(value, bool) and value > 0
+        ) or (
+            isinstance(value, str) and bool(value.strip()) and len(value) <= 512
+        )
+        if not valid:
+            logging.getLogger(__name__).warning(
+                "Invalid cross-module reference ignored by non-fatal ID guard: "
+                "value=%r source=%s",
+                value,
+                source,
+            )
+        return valid
 
     @classmethod
     def check_public_id(cls, value, source: str) -> bool:
@@ -200,7 +240,7 @@ class IDGuard:
         if value is None:
             return True
 
-        if not isinstance(value, int):
+        if isinstance(value, bool) or not isinstance(value, int):
             cls._log_violation(
                 f"Internal ID is not an integer: {value}",
                 f"Expected int (BIGINT), got {type(value).__name__}",
@@ -316,11 +356,17 @@ def guard_fk_assignment(f):
         for column in self.__table__.columns:
             should_check = False
 
-            # Check fields ending with '_id' (except 'id' itself)
-            if column.name.endswith('_id') and column.name != 'id':
-                should_check = True
-            # Check additional FK fields
-            elif column.name in IDGuard.ADDITIONAL_FK_FIELDS:
+            # Validate declared foreign keys, not every column whose name
+            # happens to end in "_id". Provider identifiers such as
+            # Media.storage_version_id are opaque object-store tokens, not
+            # database references and are not required to be UUIDs.
+            exception_key = (self.__class__.__name__, column.name)
+            if column.name != "id" and (
+                bool(column.foreign_keys)
+                or exception_key in IDGuard.STRING_FK_EXCEPTIONS
+                or exception_key in IDGuard.UUID_FK_EXCEPTIONS
+                or column.name in IDGuard.ADDITIONAL_FK_FIELDS
+            ):
                 should_check = True
 
             if should_check:
