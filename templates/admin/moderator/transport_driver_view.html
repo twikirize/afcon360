@@ -487,21 +487,10 @@
               </div>
               {% endif %}
             </div>
-            <div class="kyc-actions">
-              {% if kyc.status == 'pending' %}
-              <form method="POST" action="{{ url_for('admin.moderator.kyc_review', kyc_id=kyc.id, action='approve') }}" style="display:inline;">
-                <button type="submit" class="btn btn-xs btn-success" onclick="return confirm('Approve this KYC?')">
-                  <i class="fas fa-check"></i> Approve
-                </button>
-              </form>
-              <form method="POST" action="{{ url_for('admin.moderator.kyc_review', kyc_id=kyc.id, action='reject') }}" style="display:inline;">
-                <input type="text" name="reason" placeholder="Rejection reason" required style="margin-right:6px;">
-                <button type="submit" class="btn btn-xs btn-danger" onclick="return confirm('Reject this KYC?')">
-                  <i class="fas fa-times"></i> Reject
-                </button>
-              </form>
-              {% endif %}
-            </div>
+            <p class="text-muted small">
+              KYC evidence and decisions are displayed here for context. Any KYC decision
+              must be made through the dedicated KYC review workflow.
+            </p>
           </div>
           {% endfor %}
         </div>
