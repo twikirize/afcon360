@@ -4217,6 +4217,11 @@ def admin_driver_detail(driver_code):
         except (TypeError, ValueError):
             override_expiry_passed = True
     override_status = (
+        "legacy" if (
+            isinstance(override, dict)
+            and override.get("enabled")
+            and not override_ttl_enabled
+        ) else
         "active" if override_active else
         "revoked" if isinstance(override, dict) and override.get("revoked_at") else
         "expired" if (
