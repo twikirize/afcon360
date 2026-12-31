@@ -100,12 +100,7 @@
                   <input type="file" class="kyc-input-file" id="replacement_file" name="replacement_file" accept="image/*,application/pdf">
                   <span class="kyc-help">Upload a new, readable JPG, PNG, or PDF of the requested file, or use a secure link below.</span>
                 </div>
-                <div class="kyc-field-group">
-                  <button type="button" class="kyc-toggle-link" data-toggle-target="replacementUrlOption">Use a secure document link instead</button>
-                  <div id="replacementUrlOption" class="kyc-collapsible-area" style="display:none;">
-                    <input type="url" class="kyc-input mt-2" name="replacement_url" placeholder="https://storage.example.com/replacement.pdf">
-                  </div>
-                </div>
+                
                 <div class="kyc-submit-wrap">
                   <button type="submit" class="kyc-submit-btn"><i class="bi bi-cloud-upload me-1"></i> Submit Replacement</button>
                 </div>
@@ -174,13 +169,7 @@
                   </div>
                 </div>
 
-                <div class="kyc-field-group">
-                  <button type="button" class="kyc-toggle-link" data-toggle-target="selfieUrlOption">Have a selfie URL instead?</button>
-                  <div id="selfieUrlOption" class="kyc-collapsible-area" style="display:none;">
-                    <input type="url" class="kyc-input mt-2" id="selfie_url" name="selfie_url"
-                            placeholder="https://storage.example.com/selfies/user-123.jpg">
-                  </div>
-                </div>
+                
 
                 <div class="kyc-submit-wrap d-flex flex-column gap-2">
                   <button type="submit" class="kyc-submit-btn" id="kycSubmitBtn">
@@ -227,18 +216,11 @@
                 <div class="kyc-field-group">
                   <label for="kyc_doc_file" class="kyc-label">Document File <span class="kyc-req">*</span></label>
                   <input type="file" class="kyc-input-file" id="kyc_doc_file" name="kyc_doc_file"
-                         accept="image/*,application/pdf" capture="environment">
+                         accept="image/*,application/pdf" capture="environment" required>
                   <span class="kyc-help">Upload directly from your device (phone camera or computer). JPG, PNG or PDF.</span>
                 </div>
 
-                <div class="kyc-field-group">
-                  <button type="button" class="kyc-toggle-link" data-toggle-target="docUrlOption">Have a direct URL link instead?</button>
-                  <div id="docUrlOption" class="kyc-collapsible-area" style="display:none;">
-                    <input type="url" class="kyc-input mt-2" id="document_url" name="document_url"
-                           placeholder="https://storage.example.com/documents/passport-scan.pdf">
-                    <span class="kyc-help">Optional. If you don't upload a file, provide a secure link instead.</span>
-                  </div>
-                </div>
+                
 
                 <div class="kyc-field-group">
                   <label class="kyc-label">Selfie Capture <span class="kyc-req" id="selfieRequiredStar">*</span> <span id="selfieRequiredNote">(Required for identity verification)</span></label>
@@ -294,13 +276,7 @@
                   </ul>
                 </div>
 
-                <div class="kyc-field-group">
-                  <button type="button" class="kyc-toggle-link" data-toggle-target="selfieUrlOption">Have a selfie URL instead?</button>
-                  <div id="selfieUrlOption" class="kyc-collapsible-area" style="display:none;">
-                    <input type="url" class="kyc-input mt-2" id="selfie_url" name="selfie_url"
-                            placeholder="https://storage.example.com/selfies/user-123.jpg">
-                  </div>
-                </div>
+                
 
                 <div class="kyc-field-group">
                   <button type="button" class="kyc-advanced-btn" data-toggle-target="advancedDetails">
@@ -414,14 +390,7 @@
                   <span class="kyc-help">Upload directly from your device. JPG, PNG or PDF.</span>
                 </div>
 
-                <div class="kyc-field-group">
-                  <button type="button" class="kyc-toggle-link" data-toggle-target="orgUrlOption">Have a direct URL link instead?</button>
-                  <div id="orgUrlOption" class="kyc-collapsible-area" style="display:none;">
-                    <input type="url" class="kyc-input mt-2" id="org_document_url" name="org_document_url"
-                            placeholder="https://storage.example.com/kyb/reg-cert.pdf">
-                    <span class="kyc-help">Optional. If you don't upload a file, provide a secure link instead.</span>
-                  </div>
-                </div>
+                
 
                 <div class="kyc-submit-wrap">
                   <button type="submit" class="kyc-submit-btn">
@@ -821,179 +790,8 @@
     });
   });
 
-  // Client guard validation
-  function guard(form, fileId, urlId, btn) {
-    if (!form) return;
-    form.addEventListener('submit', function (e) {
-      var fileInput = document.getElementById(fileId);
-      var urlInput = urlId ? document.getElementById(urlId) : null;
-      var hasFile = fileInput && fileInput.files && fileInput.files[0];
-      var hasUrl = urlInput && urlInput.value.trim();
-      if (!hasFile && !hasUrl) {
-        e.preventDefault();
-        alert('Please upload a document file (or paste a document URL).');
-      }
-    });
-  }
-
-  // Presigned upload handler with XMLHttpRequest progress tracking and local fallback
-  async function handlePresignedUpload(event) {
-    const form = event.target;
-    const isIndividual = form.id === 'individualForm';
-
-    // Ensure any camera-captured selfie is attached as a real file before we
-    // decide which submission path to take.
-    if (isIndividual && typeof window.__attachSelfieToForm === 'function') {
-      await window.__attachSelfieToForm();
-    }
-
-    const fileInputId = form.id === 'organizationForm' ? 'org_doc_file' : 'kyc_doc_file';
-    const fileInput = document.getElementById(fileInputId);
-    if (!fileInput || !fileInput.files || !fileInput.files[0]) {
-      // Let regular form submission handle URL-only or empty validation
-      return;
-    }
-
-    // If the individual submission carries a selfie, the presigned path (which
-    // uploads only the document then redirects) would drop the selfie. Submit
-    // the form synchronously so both document and selfie reach the KYC route.
-    if (isIndividual && typeof window.__individualSelfie === 'function' && window.__individualSelfie()) {
-      event.preventDefault();
-      if (window.KycDraft) window.KycDraft.markSubmitted(kycDraftKey);
-      form.submit();
-      return;
-    }
-
-    const file = fileInput.files[0];
-    const entityId = '{{ current_user.public_id }}';
-    const csrfToken = form.querySelector('input[name="csrf_token"]').value;
-    const module = 'kyc';
-
-    // Prevent default form submit to run async presigned flow
-    event.preventDefault();
-
-    // Create or locate progress container
-    let submitWrap = form.querySelector('.kyc-submit-wrap');
-    let progressContainer = form.querySelector('.kyc-progress-container');
-    if (!progressContainer) {
-      progressContainer = document.createElement('div');
-      progressContainer.className = 'kyc-progress-container mt-3';
-      progressContainer.innerHTML = `
-        <div class="d-flex justify-content-between mb-1">
-          <small class="text-muted kyc-progress-text">Uploading securely...</small>
-          <small class="text-muted kyc-progress-pct">0%</small>
-        </div>
-        <div class="progress" style="height: 8px; border-radius: 4px; background: #e2e8f0;">
-          <div class="progress-bar bg-primary kyc-progress-bar" role="progressbar" style="width: 0%; transition: width 0.2s ease;"></div>
-        </div>
-      `;
-      submitWrap.appendChild(progressContainer);
-    }
-    const progressBar = progressContainer.querySelector('.kyc-progress-bar');
-    const progressPct = progressContainer.querySelector('.kyc-progress-pct');
-    const progressText = progressContainer.querySelector('.kyc-progress-text');
-    const submitBtn = form.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.disabled = true;
-
-    try {
-      progressText.textContent = 'Requesting secure upload target...';
-      const presignResp = await fetch(`/api/media/presign/${module}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': csrfToken
-        },
-        body: JSON.stringify({
-          entity_id: entityId,
-          filename: file.name,
-          content_type: file.type || 'application/octet-stream',
-          total_size: file.size
-        })
-      });
-
-      if (presignResp.status === 501) {
-        // Fallback for local storage (501 Not Implemented)
-        progressText.textContent = 'Using local upload backend...';
-        if (isIndividual && window.KycDraft) window.KycDraft.markSubmitted(kycDraftKey);
-        form.submit();
-        return;
-      }
-
-      if (!presignResp.ok) {
-        const errJson = await presignResp.json().catch(() => ({}));
-        throw new Error(errJson.error || 'Failed to initialize secure upload');
-      }
-
-      const presignData = await presignResp.json();
-      // presignData contains: { url, method, fields, headers, media_id, confirm_url }
-
-      progressText.textContent = 'Uploading file directly to storage...';
-      const uploadData = new FormData();
-      if (presignData.fields) {
-        for (const [key, value] of Object.entries(presignData.fields)) {
-          uploadData.append(key, value);
-        }
-      }
-      uploadData.append('file', file);
-
-      await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            const percent = Math.round((e.loaded / e.total) * 100);
-            progressBar.style.width = percent + '%';
-            progressPct.textContent = percent + '%';
-          }
-        };
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(xhr.response);
-          } else {
-            reject(new Error(`Direct upload failed with status ${xhr.status}`));
-          }
-        };
-        xhr.onerror = () => reject(new Error('Network error during direct upload'));
-        xhr.open(presignData.method || 'POST', presignData.url);
-        if (presignData.headers) {
-          for (const [key, value] of Object.entries(presignData.headers)) {
-            xhr.setRequestHeader(key, value);
-          }
-        }
-        xhr.send(uploadData);
-      });
-
-      progressText.textContent = 'Confirming upload and triggering verification...';
-      progressBar.style.width = '100%';
-      progressPct.textContent = '100%';
-
-      const confirmResp = await fetch(presignData.confirm_url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': csrfToken
-        }
-      });
-
-      if (!confirmResp.ok) {
-        throw new Error('Failed to confirm upload processing');
-      }
-
-      progressText.textContent = 'Upload complete! Redirecting...';
-      if (isIndividual && window.KycDraft) window.KycDraft.clear(kycDraftKey);
-      setTimeout(() => {
-        window.location.href = "{{ url_for('kyc.index') }}";
-      }, 600);
-
-    } catch (err) {
-      console.error(err);
-      progressText.textContent = 'Error: ' + err.message;
-      progressContainer.querySelector('.progress').classList.add('bg-danger');
-      if (submitBtn) submitBtn.disabled = false;
-      alert('Upload error: ' + err.message + '\nFalling back to standard upload.');
-      if (isIndividual && window.KycDraft) window.KycDraft.markSubmitted(kycDraftKey);
-      form.submit();
-    }
-  }
+    // KYC and KYB evidence forms post to the server so the Media reference
+  // and the owning compliance record are committed through one workflow.
 
 /* ── Selfie camera capture integration ────────────────────────────────── */
   var selfieAnchor = document.getElementById('selfie-capture');
@@ -1033,18 +831,16 @@
         .catch(function () { /* server reads selfie_data_url instead */ });
     };
 
-    // True when a selfie is present (camera capture, file or pasted URL).
+    // True when a selfie is present (camera capture, file or paired phone).
     window.__individualSelfie = function () {
       var capturedEl = document.getElementById('selfie_captured');
       var dataUrlEl = document.getElementById('selfie_data_url');
       var fileEl = document.getElementById('selfie_file');
-      var urlEl = document.getElementById('selfie_url');
       var viaCamera = capturedEl && capturedEl.value === '1' && dataUrlEl && dataUrlEl.value;
       var viaFile = fileEl && fileEl.files && fileEl.files.length > 0;
-      var viaUrl = urlEl && urlEl.value && urlEl.value.trim();
       // A selfie delivered through the cross-device phone pairing counts too.
       var viaPhone = window.__phonePairReady && pairNonceInput && pairNonceInput.value;
-      return !!(viaCamera || viaFile || viaUrl || viaPhone);
+      return !!(viaCamera || viaFile || viaPhone);
     };
   }
 
@@ -1081,103 +877,8 @@
       window.__phonePairReady = false;
       return;
     }
-    var indForm = document.getElementById('individualForm');
-    var csrfToken = indForm && indForm.querySelector('input[name="csrf_token"]');
-    csrfToken = csrfToken ? csrfToken.value : '';
-    fetch('/kyc/selfie/companion/status?nonce=' + encodeURIComponent(nonce), {
-      headers: { 'X-CSRFToken': csrfToken }
-    })
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
-        if (data.status === 'ready') {
-          stopPhonePairTimers();
-          window.__phonePairReady = true;
-          setPhonePairStatus('Selfie received on your phone. You can now submit the form.', '');
-          return;
-        }
-        if (data.status === 'expired' || data.status === 'consumed' || data.status === 'forbidden') {
-          stopPhonePairTimers();
-          window.__phonePairReady = false;
-          if (pairNonceInput) pairNonceInput.value = '';
-          setPhonePairStatus(
-            data.status === 'forbidden'
-              ? 'This pairing link is no longer valid. Tap the button to create a new one.'
-              : 'This pairing link has expired. Tap the button to create a new one.',
-            'error');
-          return;
-        }
-        phonePairTimer = setTimeout(function () { pollPairStatus(nonce, deadline); }, 3000);
-      })
-      .catch(function () {
-        phonePairTimer = setTimeout(function () { pollPairStatus(nonce, deadline); }, 3000);
-      });
-  }
-
-  if (phonePairBtn && phonePairPanel) {
-    phonePairBtn.addEventListener('click', function () {
-      stopPhonePairTimers();
-      phonePairPanel.style.display = 'block';
-      phonePairBtn.disabled = true;
-      setPhonePairStatus('Preparing a secure link for your phone…', 'waiting');
-
-      var indForm = document.getElementById('individualForm');
-      var csrfToken = indForm && indForm.querySelector('input[name="csrf_token"]');
-      csrfToken = csrfToken ? csrfToken.value : '';
-
-      fetch('/kyc/selfie/pair', {
-        method: 'POST',
-        headers: {
-          'X-CSRFToken': csrfToken,
-          'Accept': 'application/json'
-        }
-      })
-        .then(function (res) { return res.json().then(function (d) { return { ok: res.ok, status: res.status, data: d }; }); })
-        .then(function (r) {
-          if (!r.ok) {
-            phonePairBtn.disabled = false;
-            setPhonePairStatus(r.data.error || 'Pairing is temporarily unavailable. Use the on-device camera or upload a selfie photo.', 'error');
-            return;
-          }
-          var nonce = r.data.nonce;
-          if (pairNonceInput) pairNonceInput.value = nonce;
-          window.__phonePairReady = false;
-          var qrImg = document.createElement('img');
-          qrImg.src = r.data.qr_svg_data_uri;
-          qrImg.alt = 'Scan this QR code with your phone to take the selfie';
-          qrImg.width = 160; qrImg.height = 160;
-          var code = document.createElement('div');
-          code.className = 'kyc-phone-pair-code';
-          code.textContent = 'Code: ' + r.data.pairing_code;
-          var timer = document.createElement('div');
-          timer.className = 'kyc-phone-pair-timer';
-          timer.textContent = 'Expires in ' + r.data.expires_in + ' seconds';
-          phonePairStatus.parentElement.querySelectorAll('.kyc-phone-pair-qr').forEach(function (el) { el.remove(); });
-          var qrWrap = document.createElement('div');
-          qrWrap.className = 'kyc-phone-pair-qr';
-          qrWrap.appendChild(qrImg);
-          qrWrap.appendChild(code);
-          qrWrap.appendChild(timer);
-          phonePairStatus.insertAdjacentElement('afterend', qrWrap);
-          setPhonePairStatus('Scan the QR code with your phone, take the selfie there, and it will be sent to this computer automatically.', 'waiting');
-          var deadline = Date.now() + (r.data.expires_in * 1000);
-          phonePairTimer = setTimeout(function () { pollPairStatus(nonce, deadline); }, 3000);
-        })
-        .catch(function () {
-          phonePairBtn.disabled = false;
-          setPhonePairStatus('Network error. Tap the button to try again.', 'error');
-        });
-    });
-  }
-
-  var indForm = document.getElementById('individualForm');
-  if (indForm) {
-    indForm.addEventListener('submit', handlePresignedUpload);
-  }
-
-  var orgForm = document.getElementById('organizationForm');
-  if (orgForm) {
-    orgForm.addEventListener('submit', handlePresignedUpload);
-  }
+    // Native form submission is intentional: KYC/KYB records must store
+  // the returned Media ID rather than create unlinked direct-upload objects.
 
   /* ── KYC form: document-type prefill + single-entry lock ────────────────
      The draft itself is handled client-only by static/js/modules/user/
@@ -1248,15 +949,12 @@
     // document_file fields, and adjust required attributes.
     var idNumField = document.getElementById('id_number');
     var docFileField = document.getElementById('kyc_doc_file');
-    var docUrlField = document.getElementById('document_url');
     var idNumLabel = idNumField ? idNumField.closest('.kyc-field-group') : null;
     var docFileLabel = docFileField ? docFileField.closest('.kyc-field-group') : null;
-    var docUrlLabel = docUrlField ? docUrlField.closest('.kyc-field-group') : null;
     function syncSelfieOnlyMode() {
       var isSelfieOnly = (idTypeSel.value || '').toLowerCase() === 'selfie';
       if (idNumLabel) idNumLabel.style.display = isSelfieOnly ? 'none' : '';
       if (docFileLabel) docFileLabel.style.display = isSelfieOnly ? 'none' : '';
-      if (docUrlLabel) docUrlLabel.style.display = isSelfieOnly ? 'none' : '';
       if (idNumField) idNumField.required = !isSelfieOnly;
       if (docFileField) docFileField.required = !isSelfieOnly;
       // Ensure selfie fields are visible and required when selfie-only
