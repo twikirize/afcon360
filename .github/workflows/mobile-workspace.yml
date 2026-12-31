@@ -302,7 +302,7 @@ jobs:
         run: |
           python -m py_compile scripts/verify-user-authenticated-journey.py
           python scripts/test-user-authenticated-journey.py
-          python -m py_compile scripts/verify-user-hermes-gwp-asan-preflight.py
+          python -m py_compile scripts/verify-user-hermes-gwp-asan-preflight.py scripts/test-user-hermes-gwp-asan-preflight.py
           python scripts/test-user-hermes-gwp-asan-preflight.py
 
       - name: Parse Windows User App development helpers
