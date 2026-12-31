@@ -3732,16 +3732,74 @@ def view_transport_driver(driver_code):
     # authoritative timeline rather than a swallowed call to a missing method.
     from app.transport.services.driver_review_service import DriverReviewService
     review_events = DriverReviewService.history(driver_id, limit=100)
-    audit_trail = [
-        {
-            'action': entry.operation,
-            'details': entry.new_value or {},
-            'timestamp': entry.created_at.isoformat() if entry.created_at else '',
-            'user_id': entry.changed_by,
-        }
-        for entry in review_events
-    ]
     review_metadata = DriverReviewService.review_metadata(driver)
+
+    # Resolve reviewer display names once and keep internal database keys out
+    # of the rendered audit/clarification payload.
+    actor_ids = {
+        int(entry.changed_by)
+        for entry in review_events
+        if entry.changed_by is not None
+    }
+    metadata_actor_fields = (
+        ("rejection", "by"),
+        ("suspension", "by"),
+        ("reinstatement", "by"),
+        ("clarification", "requested_by"),
+        ("last_decision", "by"),
+    )
+    for metadata_key, actor_field in metadata_actor_fields:
+        record = review_metadata.get(metadata_key)
+        if isinstance(record, dict) and record.get(actor_field) is not None:
+            try:
+                actor_ids.add(int(record[actor_field]))
+            except (TypeError, ValueError):
+                pass
+
+    review_actors = (
+        {
+            int(user.id): (
+                getattr(user, "display_name", None)
+                or getattr(user, "username", None)
+                or "Reviewer account unavailable"
+            )
+            for user in User.query.filter(User.id.in_(actor_ids)).all()
+        }
+        if actor_ids else {}
+    )
+
+    audit_trail = []
+    for entry in review_events:
+        details = dict(entry.new_value or {})
+        actor_id = details.pop("actor_user_id", None)
+        details.pop("flag_id", None)
+        details.pop("by", None)
+        try:
+            actor_id = int(actor_id if actor_id is not None else entry.changed_by)
+        except (TypeError, ValueError):
+            actor_id = None
+        audit_trail.append({
+            "action": entry.operation,
+            "details": details,
+            "timestamp": entry.created_at.isoformat() if entry.created_at else "",
+            "actor_label": review_actors.get(
+                actor_id, "Reviewer account unavailable"
+            ),
+        })
+
+    for metadata_key, actor_field in metadata_actor_fields:
+        record = review_metadata.get(metadata_key)
+        if not isinstance(record, dict):
+            continue
+        record = dict(record)
+        try:
+            actor_id = int(record.pop(actor_field, None))
+        except (TypeError, ValueError):
+            actor_id = None
+        record["reviewer_name"] = review_actors.get(
+            actor_id, "Reviewer account unavailable"
+        )
+        review_metadata[metadata_key] = record
     
     # Get organisation memberships for context
     org_memberships = OrganisationMember.query.filter_by(
