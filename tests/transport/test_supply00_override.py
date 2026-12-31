@@ -542,9 +542,8 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
         assert ov["expires_at"]
         assert ov["by"] is not None
         assert ov["at"] is not None
-        from dateutil.parser import isoparse
-        granted_at = isoparse(ov["granted_at"])
-        expires_at = isoparse(ov["expires_at"])
+        granted_at = datetime.fromisoformat(ov["granted_at"].replace("Z", "+00:00"))
+        expires_at = datetime.fromisoformat(ov["expires_at"].replace("Z", "+00:00"))
         assert granted_at.tzinfo is not None
         assert expires_at - granted_at == timedelta(hours=24)
         assert drv.is_online is False
@@ -1156,3 +1155,276 @@ def test_T19_admin_can_set_audited_driver_payout_policy_for_future_trips(app, ad
         (Vehicle, vehicle_id),
         (User, user_id),
     )
+
+
+# ============================================================================
+# T18-T22: time-bound override authorization, expiry, and dispatch gates
+# ============================================================================
+
+def test_T18_wallet_admin_cannot_manage_override_even_directly(app, client):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideAuthorizationError,
+    )
+
+    user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "ovrT18")
+    role_user_id = _make_role_user(app, "walletOnly", "wallet_admin")
+    with app.app_context():
+        wallet_user = db.session.get(User, role_user_id)
+        driver_user = db.session.get(User, user_id)
+        _login_client(client, wallet_user)
+
+        with pytest.raises(OverrideAuthorizationError):
+            AdminOnlineOverrideService.transition(
+                driver_code=_driver_code(app, drv_id),
+                action="grant",
+                actor=driver_user,
+                reason="Unauthorized direct service attempt",
+                duration_hours=24,
+            )
+
+    response = client.post(
+        _admin_override_url(app, drv_id),
+        json={
+            "action": "grant",
+            "duration_hours": 24,
+            "reason": "Unauthorized wallet-only grant attempt",
+        },
+    )
+    assert response.status_code == 403
+    with app.app_context():
+        driver = db.session.get(DriverProfile, drv_id)
+        override = (driver.driver_metadata or {}).get("admin_online_override")
+        assert not (override and override.get("enabled"))
+
+    _delete(
+        app,
+        (DriverVehicleHistory, hist_id),
+        (DriverProfile, drv_id),
+        (Vehicle, veh_id),
+        (User, user_id),
+        (User, role_user_id),
+    )
+
+
+def test_T19_reason_and_duration_are_validated_server_side(app, admin_client):
+    user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "ovrT19")
+    bad_reason = admin_client.post(
+        _admin_override_url(app, drv_id),
+        json={"action": "grant", "duration_hours": 24, "reason": "   "},
+    )
+    assert bad_reason.status_code == 422
+
+    bad_duration = admin_client.post(
+        _admin_override_url(app, drv_id),
+        json={"action": "grant", "duration_hours": 25, "reason": "A meaningful reason for the exception"},
+    )
+    assert bad_duration.status_code == 422
+
+    arbitrary_expiry = admin_client.post(
+        _admin_override_url(app, drv_id),
+        json={
+            "action": "grant",
+            "duration_hours": 168,
+            "reason": "A meaningful reason for the exception",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+        },
+    )
+    # The API ignores no caller-supplied expiry: it must reject it.
+    assert arbitrary_expiry.status_code == 422
+
+    with app.app_context():
+        driver = db.session.get(DriverProfile, drv_id)
+        override = (driver.driver_metadata or {}).get("admin_online_override")
+        assert not (override and override.get("enabled"))
+
+    _delete(
+        app,
+        (DriverVehicleHistory, hist_id),
+        (DriverProfile, drv_id),
+        (Vehicle, veh_id),
+        (User, user_id),
+    )
+
+
+def test_T20_expired_override_is_not_active_or_available_supply(app):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    from app.transport.services.availability_service import available_candidates
+
+    _user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT20")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+    expired_at = granted_at + timedelta(hours=24)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-expired-{uuid.uuid4().hex}",
+            "by": 1,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Test-only expired override record",
+            "duration_hours": 24,
+            "expires_at": expired_at.isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.is_active(driver, now=now) is False
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver, now=now) is True
+
+        candidates = available_candidates(service_type="on_demand", passenger_count=1)
+        assert all(int(item["driver_id"]) != int(driver_id) for item in candidates)
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, _user_id),
+    )
+
+
+def test_T21_expiry_worker_forces_offline_and_notifies_driver_and_grantor(app):
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.notifications.models import Notification
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT21")
+    grantor_id = _make_role_user(app, "ttlGrantor", "super_admin")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+    grant_id = f"test-expiry-{uuid.uuid4().hex}"
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": grant_id,
+            "by": grantor_id,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Test-only expired override worker case",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        result = AdminOnlineOverrideService.run_expiry_sweep(now=now)
+        assert result["expired"] == 1, result
+
+        driver = db.session.get(DriverProfile, driver_id)
+        override = driver.driver_metadata["admin_online_override"]
+        assert override["enabled"] is False
+        assert override["expired_at"]
+        assert driver.is_online is False
+        assert driver.is_available is False
+
+        audit_rows = DataChangeLog.query.filter_by(
+            entity_type="transport_driver",
+            entity_id=str(driver_id),
+            operation="driver_admin_online_override_expire",
+        ).all()
+        assert len(audit_rows) == 1
+        assert audit_rows[0].new_value["actor_type"] == "system"
+
+        notices = Notification.query.filter(
+            Notification.user_id.in_([user_id, grantor_id])
+        ).all()
+        expiry_notices = [
+            row for row in notices
+            if isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_expire"
+        ]
+        assert {row.user_id for row in expiry_notices} == {user_id, grantor_id}
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, grantor_id),
+    )
+
+
+def test_T22_force_claim_cannot_bypass_expired_override(app):
+    from app.transport.services.assignment_service import DispatchClaimError
+
+    passenger_id = _create_user(app, "paxExpiredOverride")
+    driver_user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, "ovrT22"
+    )
+    owner_id = _make_role_user(app, "ttlForceOwner", "owner")
+    booking_id, booking_ref = _create_booking(app, passenger_id, "expiredOverride")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-force-expired-{uuid.uuid4().hex}",
+            "by": owner_id,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Test-only expired override force-claim case",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+        owner = db.session.get(User, owner_id)
+
+        with pytest.raises(DispatchClaimError) as caught:
+            AssignmentService.claim(
+                booking_ref,
+                driver_id,
+                vehicle_id,
+                actor=owner,
+                force=True,
+            )
+        assert caught.value.code == "driver_unavailable"
+        booking = db.session.get(Booking, booking_id)
+        assert booking.assigned_driver_id is None
+        assert booking.assigned_vehicle_id is None
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (Booking, booking_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, passenger_id),
+        (User, driver_user_id),
+        (User, owner_id),
+    )
+
