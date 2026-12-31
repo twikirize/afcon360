@@ -14,7 +14,7 @@ from flask_login import login_required, current_user
 from app.core.context import RequestContext
 from datetime import datetime, timezone
 
-from app.extensions import db
+from app.extensions import db, limiter
 from app.kyc.nira_verification import verify_national_id, check_id_against_watchlist, generate_nira_report
 from app.kyc.models import KycRecord
 from app.kyc.services import KycService
@@ -421,6 +421,7 @@ def limits():
 @kyc_bp.route("/verify/address", methods=["GET", "POST"])
 @login_required
 @require_fresh_user
+@limiter.limit("5 per hour", methods=["POST"])
 def verify_address():
     """Submit proof of address through the private, portable KYC media pipeline."""
     if request.method == 'POST':
@@ -1329,6 +1330,7 @@ def _validate_organisation_kyb_media_reference(reference, user):
 @kyc_bp.route('/verify/upload', methods=['GET', 'POST'], endpoint='upload')
 @login_required
 @require_fresh_user
+@limiter.limit("8 per hour", methods=["POST"])
 def verify_upload():
     """Upload KYC documents for individuals or organization KYB."""
     user_orgs = _get_user_organisations()
