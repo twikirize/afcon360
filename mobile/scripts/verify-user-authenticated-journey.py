@@ -26,6 +26,7 @@ UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
 
 PROGRESS = EVIDENCE / "journey-progress.json"
 LAUNCHER_ANR_MAX_RECOVERIES = 4
+HOME_LAUNCHER_PACKAGE = ""
 
 
 def mark_stage(stage: str) -> None:
@@ -256,6 +257,38 @@ def android_error_dialog_has_focus(window_dump: str) -> bool:
     )
 
 
+def is_home_launcher_anr_dialog(root: ET.Element) -> bool:
+    """Recognize an Android ANR dialog only when the recorded ANR belongs to HOME."""
+    if not HOME_LAUNCHER_PACKAGE:
+        return False
+
+    has_anr_title = any(
+        node.attrib.get("resource-id") == "android:id/alertTitle"
+        and "isn't responding" in node.attrib.get("text", "").casefold()
+        for node in root.iter("node")
+    )
+    has_wait_action = any(
+        node.attrib.get("resource-id") == "android:id/aerr_wait"
+        and node.attrib.get("text", "").strip().casefold() == "wait"
+        and node.attrib.get("clickable", "").casefold() == "true"
+        and node.attrib.get("enabled", "").casefold() == "true"
+        for node in root.iter("node")
+    )
+    if not (has_anr_title and has_wait_action):
+        return False
+
+    last_anr = run_adb(
+        "shell", "dumpsys", "activity", "lastanr",
+        check=False,
+        timeout=20,
+    )
+    last_anr_packages = re.findall(
+        r"(?m)\\bpackageName=([A-Za-z0-9_.]+)",
+        last_anr,
+    )
+    return bool(last_anr_packages and last_anr_packages[0] == HOME_LAUNCHER_PACKAGE)
+
+
 def resolve_android_home_package() -> str:
     """Resolve the configured HOME app without assuming a Pixel or AOSP package name."""
     result = run_adb(
@@ -331,6 +364,8 @@ def wait_for_android_launcher_ready(
     restart the dynamically resolved HOME package, never the emulator or Pamoja.
     """
     launcher_package = resolve_android_home_package()
+    global HOME_LAUNCHER_PACKAGE
+    HOME_LAUNCHER_PACKAGE = launcher_package
     ready, resumed, focused = wait_for_android_home_stability(
         launcher_package,
         timeout=initial_timeout,
@@ -460,7 +495,7 @@ def wait_for_text(
         # UIAutomator can retain an old system-dialog accessibility root after
         # Window Manager has already returned focus to Pamoja. Never tap a stale
         # "Wait" node: consult the authoritative focused window first.
-        if "pixel launcher isn't responding" in last.casefold():
+        if is_home_launcher_anr_dialog(root):
             window_dump = run_adb(
                 "shell", "dumpsys", "window", "windows",
                 check=False,
@@ -473,7 +508,7 @@ def wait_for_text(
                 if not stale_launcher_hierarchy_reported:
                     print(
                         "ANDROID_STALE_SYSTEM_DIALOG_HIERARCHY: UIAutomator reported "
-                        "the old Pixel Launcher ANR while Window Manager reports "
+                        "the old HOME launcher ANR while Window Manager reports "
                         "Pamoja owns input focus. Ignoring the stale Wait node and "
                         "requesting a fresh hierarchy.",
                         flush=True,
@@ -500,7 +535,7 @@ def wait_for_text(
             if launcher_anr_wait_recoveries >= LAUNCHER_ANR_MAX_RECOVERIES:
                 app_pid, resumed = require_user_app_foreground()
                 raise AssertionError(
-                    f"Pixel Launcher repeatedly reported an ANR while waiting for {label} "
+                    f"Android HOME launcher repeatedly reported an ANR while waiting for {label} "
                     f"(recoveries={LAUNCHER_ANR_MAX_RECOVERIES}; Pamoja pid={app_pid}; "
                     f"resumed={resumed}; focused window={last_focused_window}). "
                     f"The expected app UI was still not verified. "
@@ -511,7 +546,7 @@ def wait_for_text(
                 tap_text("Wait", timeout=4)
             except Exception as error:
                 raise AssertionError(
-                    f"Pixel Launcher ANR dialog owned system input focus while Pamoja "
+                    f"Android HOME launcher ANR dialog owned system input focus while Pamoja "
                     f"remained top-resumed (pid={app_pid}; resumed={resumed}; "
                     f"focused window={last_focused_window}), but its exact Wait action "
                     f"could not be safely selected: {error}"
