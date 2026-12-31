@@ -114,22 +114,30 @@ Every grant and renewal requires:
 
 Every manual revocation requires an authenticated authorized actor and a non-empty reason, trimmed and validated server-side. Missing, whitespace-only, unsupported, malformed or out-of-range values fail closed. Client-side validation is supplementary, never authoritative.
 
-The API must not accept an arbitrary caller-supplied `expires_at` that can exceed the seven-day cap or backdate a grant. It may return the server-computed timestamp. All persisted timestamps are timezone-aware UTC values in an unambiguous ISO-8601 representation.
+The API must not accept an arbitrary caller-supplied `expires_at` that can exceed the seven-day cap or backdate a grant. It must return the server-computed `grant_id`, `granted_at`, `duration_hours`, `expires_at` and current grant state in an unambiguous response. All persisted timestamps are timezone-aware UTC values in an unambiguous ISO-8601 representation.
 
 ## 4. Grant lifecycle and state model
 
 ### 4.1 Grant creation
 
-A successful grant creates a distinct grant identity and records:
+A successful grant creates a distinct grant identity and records the following current-grant projection in `driver_metadata.admin_online_override`:
 
-- Grant identity (opaque unique identifier).
-- Driver public code.
-- Granting actor identity and grant timestamp.
-- Required reason.
-- Selected duration.
-- Exact `expires_at` in UTC.
-- Current state (active, manually revoked, or expired).
-- Whether and when the driver first actually went online while this grant was active.
+- `enabled`: current active-state projection.
+- `grant_id`: opaque unique identifier for this grant.
+- `by`: authenticated grantor identity.
+- `at` / `granted_at`: authoritative UTC grant timestamp.
+- `reason`: validated reason supplied by the administrator.
+- `duration_hours`: exactly 24, 72 or 168.
+- `expires_at`: server-computed UTC expiry.
+- `first_used_at`: UTC timestamp of first successful online use, or null.
+- `previous_grant_id`: prior grant identity for a renewal, or null for an initial grant.
+- `legacy_transition`: true only for a separately approved one-time legacy conversion.
+
+Retain terminal state fields after revocation/expiry (for example `revoked_at`, `revoked_by`, `revocation_reason`, `expired_at`). Do not overwrite the prior grant projection until its required audit record and the replacement grant are safely committed.
+
+The JSONB object is the current-state projection, not an unbounded history ledger. The existing durable audit mechanism remains authoritative for all grant, first-use, renewal, revocation, expiry and legacy-transition history.
+
+A successful grant records the driver public code, authenticated grantor, reason, selected duration, exact expiry and whether/when the driver actually went online under that specific grant.
 
 A grant becomes active only when its metadata, required audit record and mandatory in-app notifications have been durably persisted as one successful business operation. A failed required audit or notification persistence must roll back the grant and must not return success.
 
@@ -188,7 +196,7 @@ An expired grant cannot be reactivated by changing `enabled` back to true. Any l
 
 A scheduled worker should scan due grants at approximately one-minute cadence. Processing must be idempotent and safe under duplicate execution, worker restart, retry, and concurrent renewal/revocation.
 
-The worker must lock or otherwise atomically claim the relevant driver/grant state, check the current grant identity and expiry again, then apply the offline/unavailable transition once. A stale worker must never expire a newer replacement grant.
+The worker must lock or otherwise atomically claim the relevant driver/grant state, check the current grant identity and expiry again, then apply the offline/unavailable transition once. A stale worker must never expire a newer replacement grant. Worker backlog, repeated failures and last successful execution must be observable through the existing operational monitoring; a stalled expiry worker must raise an operational alert rather than silently leaving cleanup work pending.
 
 ### 5.2 Synchronous fail-closed enforcement
 
@@ -198,7 +206,9 @@ The worker is a cleanup and notification mechanism, not the security boundary. T
 - Admin override grant, renewal and revocation.
 - Driver-review approval and reinstatement eligibility checks.
 - Driver available-supply and availability queries.
-- Matching/candidate generation and offer freshness checks.
+- Matching/candidate generation and offer creation/refresh freshness checks.
+- Rider quote/confirmation supply revalidation.
+- Driver offer acceptance, including request-first offer acceptance where the offered driver/vehicle is recorded separately.
 - Assignment/trip claim, including administrative/forced claim paths.
 
 A delayed, stopped or failed worker must not leave an expired override usable. Matching and claim must independently revalidate the active grant at the decision boundary; a candidate that was valid when first offered must not remain claimable after its exception expires.
@@ -227,9 +237,11 @@ Every grant, renewal, revocation and expiry must invalidate the driver's status/
 
 ### 6.1 Persistence
 
-Prefer the existing `DriverProfile.driver_metadata` JSONB `admin_online_override` object for the current grant snapshot, with an explicit `expires_at` and grant identity. Do not store an unbounded renewal history array in that JSON object; the existing durable audit mechanism is the history authority.
+Prefer the existing `DriverProfile.driver_metadata` JSONB `admin_online_override` object for the current grant snapshot, with the exact projection fields in §4.1. Do not store an unbounded renewal history array in that JSON object; the existing durable audit mechanism is the history authority.
 
-The grant snapshot must not contain secrets or private KYC evidence. User-facing references use the driver's public driver code, not internal database IDs.
+The grant snapshot must not contain secrets or private KYC evidence. User-facing references use the driver's public driver code, not internal database IDs. Never expose internal database IDs in client-visible response payloads, visible notification text or links.
+
+The scheduled expiry worker must use the audit system's established system-actor representation. It must not impersonate the grantor, a platform owner or an arbitrary user ID. If the existing audit mechanism cannot represent a system actor reliably, implementation must stop and seek a separate contract amendment rather than fabricate an actor identity.
 
 ### 6.2 Audit events
 
@@ -310,16 +322,29 @@ Existing deployments may contain `admin_online_override` records with no expiry.
 
 Before enabling strict expiry enforcement in a live environment:
 
-1. Run and preserve a **read-only** inventory of all enabled legacy overrides, including driver public code, original grantor, original timestamp, reason, online/available state, compliance state and organisation/tenant context where applicable. Do not expose private evidence.
+1. Run and preserve a **read-only, dry-run-capable** inventory of all enabled legacy overrides, including driver public code, original grantor, original timestamp, reason, online/available state, compliance state, current active-assignment state, current metadata validity, whether prior first-use can be established from audit history, and organisation/tenant context where applicable. Report totals and malformed/missing-field exceptions. Do not expose private evidence and do not mutate records, turn drivers offline or send notifications during inventory.
 2. Review the inventory with the product owner and authorized Transport administrators. Resolve malformed, missing or unverifiable grant records explicitly.
 3. Obtain explicit human approval for the one-time transition set and start time. No record may be silently converted by an unreviewed deploy hook.
-4. For each approved legacy grant, preserve its original grant metadata and audit trail and assign one one-time grace expiry **no later than seven days after the approved transition start**. Record who authorized the conversion, when it happened, the selected expiry and the reason for the transition. This is a migration of the old grant's expiry boundary, not a fabricated fresh grant or automatic renewal.
+4. For each approved legacy grant, preserve its original grant metadata and audit trail and assign one one-time grace expiry **no later than seven days after the approved transition start**. Record who authorized the conversion, when it happened, the selected expiry and the reason for the transition. Mark the projection with `legacy_transition=true`, assign a unique transition grant identity, link it to the preserved legacy metadata, and record the transition audit event. This is a migration of the old grant's expiry boundary, not a fabricated fresh grant or automatic renewal.
 5. Notify each affected driver and original grantor of the transition and exact expiry. Give administrators a way to review and revoke a legacy grant before that date.
-6. At the grace expiry, apply the same offline/unavailable, audit, notification and fail-closed behavior as a newly granted override.
+6. Make conversion idempotent: rerunning the inventory or transition job must never reset an existing grace `expires_at` or grant an additional seven days. Malformed, deleted or blocked records must be reported for explicit disposition and fail closed under the active-override evaluator.
+7. At the grace expiry, apply the same offline/unavailable, audit, notification and fail-closed behavior as a newly granted override.
 
 If there are no enabled legacy records, record that result and proceed without a conversion. If an original grantor or reason is missing, do not invent it; require explicit review and a documented decision. No production inventory, conversion, mass update or deployment is authorized by this contract-only PR.
 
-## 10. Driver Review integration and closure evidence
+## 10. Rollback and compatibility
+
+The pre-expiry implementation treats `enabled=true` as sufficient and does not understand `expires_at`. Rolling back to that code while any time-bound grant remains enabled could reactivate an already-expired override indefinitely.
+
+Therefore:
+
+1. Do not roll back directly to a pre-TTL application version while any time-bound `enabled=true` grant remains in metadata.
+2. Before such a rollback, either deploy a rollback-compatible guard that continues to honor `expires_at`, or complete a separately authorized and audited reconciliation that disables every active time-bound grant and forces affected drivers offline/unavailable.
+3. Verify that the rollback target cannot interpret an expired grant as an indefinite exception.
+4. Do not delete or rewrite grant history to make rollback appear safe.
+5. This contract does not authorize production rollback, deployment or metadata mutation; each remains a separate approval gate.
+
+## 11. Driver Review integration and closure evidence
 
 The already-merged DRIVER-REVIEW-WORKFLOW-01 implementation remains the canonical review workflow. This node adds a dependency: every approval/reinstatement eligibility check must consult the shared active-override evaluator, including expiry. Do not reopen or redesign unrelated review functionality.
 
@@ -386,7 +411,7 @@ Keep evidence for the override node separate from the existing Driver Review evi
 
 A green selected Transport suite alone does not close this node. The earlier successful Driver Review regression run is useful evidence for the merged baseline but does not prove these new TTL, expiry, notification, live-supply or browser acceptance requirements.
 
-## 11. Implementation boundaries
+## 12. Implementation boundaries
 
 - This proposal authorizes no change to Wallet, payments, payouts, bookings/fare policy, vehicle marketplace policy, KYC internals, identity correction, Native Driver, Native User, PWA/mobile, APK/EAS/OTA or moderator features outside the explicit override authorization and review closure scope above.
 - No production database/configuration mutation, live legacy conversion, deployment, migration, merge or release is authorized before explicit human approval and the relevant later implementation gate.
@@ -394,7 +419,7 @@ A green selected Transport suite alone does not close this node. The earlier suc
 - No implementation PR may claim this node is complete until every applicable proof in §10 and the override-specific proof in this contract passes.
 - If a requested behavior conflicts with the approved Supply or Driver Review contracts, stop and obtain a human-approved contract amendment rather than silently changing semantics.
 
-## 12. Proof of Done — override node
+## 13. Proof of Done — override node
 
 The override node is PASS only when all applicable items below are evidenced:
 
@@ -413,8 +438,9 @@ The override node is PASS only when all applicable items below are evidenced:
 13. Caches are invalidated and concurrency tests cover expiry/renewal/claim races.
 14. Legacy inventory and any one-time grace conversion follow §9 with explicit human authorization; no unreviewed bulk change occurs.
 15. Focused tests, full required Transport CI, non-production browser walkthrough and evidence record pass. No unrelated scope is introduced.
+16. **Rollback safety:** tests and the release/rollback runbook prove an older application version cannot treat an expired time-bound grant as an indefinite active override.
 
-## 13. Human approval record
+## 14. Human approval record
 
 **Decision:** PENDING.  
 **Approver:** Product owner / authorized human approver.  
