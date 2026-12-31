@@ -929,6 +929,7 @@ def _processing_media(**overrides):
         "entity_id": "11111111-1111-4111-8111-111111111111",
         "public_id": "22222222-2222-4222-8222-222222222222",
         "is_public": True,
+        "file_size": 10 * 1024 * 1024,
         "width": 8,
         "height": 8,
     }
@@ -990,13 +991,21 @@ def test_document_processing_accepts_non_seekable_version_pinned_oci_stream(
 ):
     from app.media.tasks import _process_document
 
-    payload = b"%PDF-1.4\n" + (b"safe-document-body\n" * 180000)
+    from io import BytesIO
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    pdf_buffer = BytesIO()
+    writer.write(pdf_buffer)
+    payload = pdf_buffer.getvalue()
     source = _NonSeekableMediaStream(payload)
     backend = _ProcessingStorageBackend(source)
     media = _processing_media(
         storage_key="accommodation/entity/raw/document.pdf",
         width=None,
         height=None,
+        file_size=len(payload),
     )
 
     result = _process_document(media, backend)
