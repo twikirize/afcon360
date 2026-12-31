@@ -298,13 +298,40 @@ const checks = [
       !/router\.(replace|push)\("\/login"\)/.test(signOut) &&
       !/router\.(replace|push)\("\/login"\)/.test(signInForm);
   })()],
-  ["CI runs the complete authenticated User journey in one Android emulator session", (() => {
+  ["CI runs the complete authenticated User journey in the same Android emulator session as the Hermes preflight", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
-    return workflow.includes("Authenticate and verify User journeys") &&
-      workflow.includes("id: android_journey") &&
-      workflow.includes("script: python mobile/scripts/verify-user-authenticated-journey.py") &&
+    const stepStart = workflow.indexOf("- name: Authenticate and verify User journeys");
+    const nextStep = workflow.indexOf("\n      - name:", stepStart + 1);
+    const step = stepStart >= 0
+      ? workflow.slice(stepStart, nextStep < 0 ? workflow.length : nextStep)
+      : "";
+    const scriptStart = step.indexOf("script:");
+    const script = scriptStart >= 0 ? step.slice(scriptStart) : "";
+    const hermesPreflight = "python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py";
+    const authenticatedJourney = "python mobile/scripts/verify-user-authenticated-journey.py";
+    return step.includes("id: android_journey") &&
+      step.includes("uses: reactivecircus/android-emulator-runner@") &&
+      script.includes(hermesPreflight) &&
+      script.includes(authenticatedJourney) &&
+      script.indexOf(hermesPreflight) < script.indexOf(authenticatedJourney) &&
       !workflow.includes("login_navigation_journey") &&
       !workflow.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY=1");
+  })()],
+  ["Newer commits supersede stale same-PR runs while the shared EAS channel remains serialized", (() => {
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    const concurrencyStart = workflow.indexOf("concurrency:");
+    const permissionsStart = workflow.indexOf("\npermissions:", concurrencyStart);
+    const workflowConcurrency = concurrencyStart >= 0
+      ? workflow.slice(concurrencyStart, permissionsStart < 0 ? workflow.length : permissionsStart)
+      : "";
+    const journeyStart = workflow.indexOf("  user-authenticated-journey:");
+    const journeyEnd = workflow.indexOf("  user-android-version-compatibility:", journeyStart);
+    const journey = journeyStart >= 0
+      ? workflow.slice(journeyStart, journeyEnd < 0 ? workflow.length : journeyEnd)
+      : "";
+    return workflowConcurrency.includes("cancel-in-progress: true") &&
+      journey.includes("group: afcon360-user-e2e-shared-channel") &&
+      journey.includes("cancel-in-progress: false");
   })()],
   ["Android E2E selects Explore through the FAB accessibility label, not the obsolete five-equal-tab coordinate fallback", read("scripts/verify-user-authenticated-journey.py").includes('tap_text("Explore Pamoja", last=True, allow_tab_bar=True)') && /accessibilityLabel="Explore Pamoja"/.test(read("apps/user/src/components/home/PamojaTabBar.tsx"))],
   ["Android-version matrix runs only after the primary journey succeeds", /needs\.user-authenticated-journey\.result == 'success'[\s\S]*?needs\.user-authenticated-journey\.outputs\.apk_rebuilt == 'true'/.test(read("../.github/workflows/mobile-workspace.yml"))],
