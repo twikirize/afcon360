@@ -111,9 +111,10 @@ def _string_leaves(value, prefix: str = ""):
         )
         for key, child in value.items():
             child_path = f"{prefix}.{key}" if prefix else str(key)
-            if pointer_key.search(str(key)) or (
-                isinstance(child, str) and _looks_like_pointer(child)
-            ):
+            if isinstance(child, str):
+                if pointer_key.search(str(key)) or _looks_like_pointer(child):
+                    yield from _string_leaves(child, child_path)
+            elif isinstance(child, (dict, list, tuple)):
                 yield from _string_leaves(child, child_path)
 
 
