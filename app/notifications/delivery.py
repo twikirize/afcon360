@@ -62,9 +62,15 @@ def deliver_driver_review_notification(notification_id):
 
     context = dict(notification.context or {})
     channels = context.get("_driver_review_delivery_channels") or ["in_app"]
+    idempotency_key = context.get("_driver_review_idempotency_key")
     if not isinstance(channels, list) or not channels:
         channels = ["in_app"]
+    if not idempotency_key:
+        raise ValueError("Driver review notification is missing its logical idempotency key")
 
+    # Let NotificationService find the pre-created transactional inbox row by
+    # its recipient-scoped digest. This also lets it skip channels already
+    # confirmed by a previous attempt, rather than sending duplicates.
     result = NotificationService.send(
         user_id=notification.user_id,
         notification_type=notification.type,
@@ -75,7 +81,7 @@ def deliver_driver_review_notification(notification_id):
         link=notification.link,
         priority=notification.priority or "normal",
         module=notification.module,
-        existing_notification=notification,
+        idempotency_key=idempotency_key,
     )
     if result is None or result.status == NotificationStatus.FAILED:
         raise RuntimeError(
