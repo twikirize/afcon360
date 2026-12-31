@@ -148,14 +148,22 @@ const checks = [
       const matrixJob = matrixStart >= 0 && matrixEnd > matrixStart
         ? workflow.slice(matrixStart, matrixEnd)
         : "";
-      const usesPinnedCanonicalBackend = (job) =>
-        job.includes("ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
-        job.includes("path: backend-under-test") &&
+      const prebuildStart = workflow.indexOf("  user-prebuild-tests:");
+      const prebuildEnd = workflow.indexOf("  record-user-qualification-caches:", prebuildStart);
+      const prebuildJob = prebuildStart >= 0 && prebuildEnd > prebuildStart
+        ? workflow.slice(prebuildStart, prebuildEnd)
+        : "";
+      const usesPinnedCanonicalBackend = (job, checkoutPath) =>
+        job.includes("ref: main") &&
+        job.includes("path: " + checkoutPath) &&
+        job.includes("EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
+        job.includes('[[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]') &&
         !job.includes("ref: ${{ github.sha }}");
       return workflow.includes('BACKEND_MAIN_SHA="$(git rev-parse origin/main)"') &&
         workflow.includes("backend_main_sha: ${{ steps.qualification-keys.outputs.backend_main_sha }}") &&
-        usesPinnedCanonicalBackend(primaryJob) &&
-        usesPinnedCanonicalBackend(matrixJob);
+        usesPinnedCanonicalBackend(prebuildJob, "backend-main") &&
+        usesPinnedCanonicalBackend(primaryJob, "backend-under-test") &&
+        usesPinnedCanonicalBackend(matrixJob, "backend-under-test");
     })(),
     "The primary and Android compatibility journeys both check out canonical backend main rather than the older Native User PR merge snapshot."
   ],

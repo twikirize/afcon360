@@ -108,6 +108,8 @@ const checks = [
     workflow.includes('LANE="pr-$PR_NUMBER"') &&
       workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
       workflow.includes('BRANCH="$CHANNEL"') &&
+      workflow.includes('[[ ! "$CHANNEL" =~ ^afcon360-user-e2e-(pr-[0-9]+|ref-[0-9a-f]{10})$ ]]') &&
+      workflow.includes('[[ "$BRANCH" != "$CHANNEL" ]]') &&
       workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
       !workflow.includes("group: afcon360-user-e2e-shared-channel"),
     "Each PR owns an isolated EAS E2E channel; same-PR runs remain serialized."

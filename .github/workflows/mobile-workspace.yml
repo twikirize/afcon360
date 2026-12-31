@@ -792,13 +792,26 @@ jobs:
       - name: Check out backend main for disposable integration tests
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          ref: main
           path: backend-main
 
       - name: Record backend revision under test
         working-directory: backend-main
+        env:
+          EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+        shell: bash
         run: |
-          echo "Backend source: $(git rev-parse HEAD)"
+          set -euo pipefail
+          ACTUAL_BACKEND_SHA="$(git rev-parse HEAD)"
+          [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::The captured canonical backend SHA is invalid."
+            exit 1
+          }
+          [[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
+            echo "::error::Canonical backend main moved after classification; rerun to keep one backend revision."
+            exit 1
+          }
+          echo "Backend source: $ACTUAL_BACKEND_SHA"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Set up Python
@@ -1060,13 +1073,26 @@ jobs:
           # Native User changes consume the canonical backend API contract. The PR
           # merge snapshot is based on the Native User feature baseline and can
           # omit User endpoints that already exist on backend main.
-          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          ref: main
           path: backend-under-test
 
       - name: Record canonical backend revision under test
         working-directory: backend-under-test
+        env:
+          EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+        shell: bash
         run: |
-          echo "Canonical backend source: $(git rev-parse HEAD)"
+          set -euo pipefail
+          ACTUAL_BACKEND_SHA="$(git rev-parse HEAD)"
+          [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::The captured canonical backend SHA is invalid."
+            exit 1
+          }
+          [[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
+            echo "::error::Canonical backend main moved after classification; rerun to keep one backend revision."
+            exit 1
+          }
+          echo "Canonical backend source: $ACTUAL_BACKEND_SHA"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Set up Node.js for native fingerprinting and APK reuse
@@ -1540,6 +1566,8 @@ jobs:
           key: ${{ steps.user-apk-key.outputs.key }}
       - name: Stage and verify cached User APK for this journey
         id: stage_user_apk
+        env:
+          USER_APK_CACHE_HIT: ${{ steps.user-apk-cache.outputs['cache-hit'] }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1554,7 +1582,7 @@ jobs:
           cp "$APK" mobile-e2e-evidence/user-e2e.apk
           cp "$INFO" mobile-e2e-evidence/user-e2e-build-info.txt
           printf '%s  %s\n' "$ACTUAL_SHA" "user-e2e.apk" | tee mobile-e2e-evidence/user-e2e-apk.sha256
-          echo "Verified reusable User APK (cache_hit=${{ steps.user-apk-cache.outputs['cache-hit'] }}): $ACTUAL_SHA"
+          echo "Verified reusable User APK (cache_hit=$USER_APK_CACHE_HIT): $ACTUAL_SHA"
           cat mobile-e2e-evidence/user-e2e-build-info.txt
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Publish current JavaScript bundle to isolated User E2E OTA channel
@@ -1576,12 +1604,12 @@ jobs:
             exit 1
           }
           CHANNEL="$AFCON360_USER_E2E_UPDATE_CHANNEL"
-          BRANCH="${{ steps.user-e2e-channel.outputs.branch }}"
-          [[ "$CHANNEL" == "afcon360-user-e2e" && "$BRANCH" == afcon360-user-e2e-* ]] || {
-            echo "::error::Refusing to publish outside the isolated User E2E channel/branch."
+          BRANCH="$CHANNEL"
+          if [[ ! "$CHANNEL" =~ ^afcon360-user-e2e-(pr-[0-9]+|ref-[0-9a-f]{10})$ ]] || [[ "$BRANCH" != "$CHANNEL" ]]; then
+            echo "::error::Refusing to publish outside a validated PR/ref-isolated User E2E channel."
             exit 1
-          }
-          # The stable channel is embedded in reusable APKs; each PR uses its own EAS branch.
+          fi
+          # The channel is embedded in reusable APKs; every PR/ref has its own EAS branch.
           if ! npx --yes eas-cli@latest channel:view "$CHANNEL" --json >/dev/null 2>&1; then
             npx --yes eas-cli@latest channel:create "$CHANNEL" --non-interactive
           fi
@@ -1961,15 +1989,26 @@ jobs:
       - name: Check out canonical backend main for Android compatibility journeys
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          ref: main
           path: backend-under-test
 
       - name: Record canonical backend revision under test
         id: backend-revision
         working-directory: backend-under-test
+        env:
+          EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
         shell: bash
         run: |
+          set -euo pipefail
           BACKEND_SHA="$(git rev-parse HEAD)"
+          [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::The captured canonical backend SHA is invalid."
+            exit 1
+          }
+          [[ "$BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
+            echo "::error::Canonical backend main moved after classification; rerun to keep one backend revision."
+            exit 1
+          }
           echo "backend_sha=$BACKEND_SHA" >> "$GITHUB_OUTPUT"
           echo "Canonical backend source: $BACKEND_SHA"
           echo "Backend branch: $(git branch --show-current)"
@@ -1982,6 +2021,8 @@ jobs:
 
       - name: Verify exact APK provenance and checksum
         id: verify-apk
+        env:
+          ANDROID_LABEL: ${{ matrix.android-label }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1994,7 +2035,7 @@ jobs:
           ACTUAL_SHA="$(sha256sum "$AFCON360_USER_E2E_APK" | awk '{ print $1 }')"
           test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$ACTUAL_SHA"
           echo "apk_sha256=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
-          echo "Verified the same source APK ($ACTUAL_SHA) for ${{ matrix.android-label }}."
+          echo "Verified the same source APK ($ACTUAL_SHA) for $ANDROID_LABEL."
 
       - name: Calculate Android lane qualification fingerprint
         id: android-lane-key
@@ -2145,6 +2186,8 @@ jobs:
 
       - name: Start this version's isolated Flask API
         if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
+        env:
+          ANDROID_LABEL: ${{ matrix.android-label }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2155,7 +2198,7 @@ jobs:
           for attempt in $(seq 1 60); do
             : "$attempt"
             if curl --silent --show-error --fail http://127.0.0.1:5000/api/health/ping >/dev/null; then
-              echo "Isolated API is healthy for ${{ matrix.android-label }}."
+              echo "Isolated API is healthy for $ANDROID_LABEL."
               exit 0
             fi
             sleep 2
@@ -2284,9 +2327,13 @@ jobs:
       - name: Check Android system image completeness for caching
         id: android-image-ready
         if: ${{ always() && steps.lane-qualification-reuse.outputs.reuse != 'true' && steps.user-matrix-image-cache.outputs.cache-hit != 'true' }}
+        env:
+          ANDROID_SDK_ROOT_FOR_MATRIX: ${{ steps.user-matrix-sdk-location.outputs.root }}
+          SYSTEM_IMAGE_API_LEVEL: ${{ matrix.system-image-api-level }}
+          SYSTEM_IMAGE_TARGET: ${{ matrix.target || 'google_apis' }}
         shell: bash
         run: |
-          IMAGE_DIR="${{ steps.user-matrix-sdk-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target || 'google_apis' }}/x86_64"
+          IMAGE_DIR="$ANDROID_SDK_ROOT_FOR_MATRIX/system-images/android-$SYSTEM_IMAGE_API_LEVEL/$SYSTEM_IMAGE_TARGET/x86_64"
           if [[ -s "$IMAGE_DIR/system.img" && -s "$IMAGE_DIR/source.properties" && -s "$IMAGE_DIR/package.xml" ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
@@ -2563,6 +2610,7 @@ jobs:
           EXPECTED_FINGERPRINT: ${{ steps.dev-apk-key.outputs.fingerprint }}
           EXPECTED_PROFILE_SHA256: ${{ steps.dev-apk-key.outputs.profile_sha256 }}
           EXPECTED_VERSION_NAME: ${{ steps.dev-apk-key.outputs.version_name }}
+          EXPECTED_CACHE_KEY: ${{ steps.dev-apk-key.outputs.key }}
           FORCE_REBUILD: ${{ inputs.force_apk_rebuild == true }}
         run: |
           set -euo pipefail
@@ -2571,7 +2619,7 @@ jobs:
             echo "A Metro development-client APK rebuild was explicitly requested."
             exit 0
           fi
-          [ "$CACHE_MATCHED_KEY" = "${{ steps.dev-apk-key.outputs.key }}" ] || {
+          [ "$CACHE_MATCHED_KEY" = "$EXPECTED_CACHE_KEY" ] || {
             echo "No exact signed developer APK cache entry was restored."
             exit 0
           }
@@ -2654,10 +2702,13 @@ jobs:
       - name: Download signed User development APK from EAS
         if: steps.validate-dev-apk.outputs.reusable != 'true'
         working-directory: mobile/apps/user
+        env:
+          EAS_BUILD_ID: ${{ steps.eas-build.outputs.build_id }}
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes eas-cli@latest build:view "${{ steps.eas-build.outputs.build_id }}" --json > "$RUNNER_TEMP/afcon360-user-dev-build-details.json"
+          test -n "$EAS_BUILD_ID"
+          npx --yes eas-cli@latest build:view "$EAS_BUILD_ID" --json > "$RUNNER_TEMP/afcon360-user-dev-build-details.json"
           node - "$RUNNER_TEMP/afcon360-user-dev-build-details.json" > "$RUNNER_TEMP/afcon360-user-dev-apk-url.txt" <<'NODE'
           const fs = require("node:fs");
           const d = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
