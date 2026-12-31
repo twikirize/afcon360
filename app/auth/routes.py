@@ -1127,7 +1127,7 @@ def login():
         ip_key = f"login_ip:{ip}"
         try:
             ip_attempts = login_rate_client.get(ip_key) if login_rate_client is not None else None
-            if ip_attempts and int(ip_attempts) >= 3:
+            if ip_attempts and int(ip_attempts) >= 5:
                 ttl = login_rate_client.ttl(ip_key)
                 minutes = max(1, ttl // 60 + 1)
                 current_app.logger.warning(f"IP rate limit exceeded: {ip} ({ip_attempts} attempts)")
