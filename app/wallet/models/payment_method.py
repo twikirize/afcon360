@@ -274,17 +274,47 @@ class PaymentMethodConfig(BaseModel):
             }
         ]
 
-        for default_config in defaults:
-            existing = cls.query.filter_by(method_id=default_config['method_id']).first()
-            if not existing:
-                config = cls(**default_config)
-                db.session.add(config)
-
         try:
+            # Defaults can be initialized by multiple workers at once (for
+            # example, a deployment command overlapping first-request setup).
+            # A SELECT-then-INSERT sequence races on the unique method_id
+            # constraint. Use the database's atomic conflict handling so one
+            # worker creates each method and the others leave it untouched.
+            dialect_name = db.session.get_bind().dialect.name
+            if dialect_name == "postgresql":
+                from sqlalchemy.dialects.postgresql import insert as dialect_insert
+            elif dialect_name == "sqlite":
+                from sqlalchemy.dialects.sqlite import insert as dialect_insert
+            else:
+                dialect_insert = None
+
+            if dialect_insert is not None:
+                for default_config in defaults:
+                    values = dict(default_config)
+                    values.setdefault("is_deleted", False)
+                    values.setdefault("deleted_at", None)
+                    statement = (
+                        dialect_insert(cls.__table__)
+                        .values(**values)
+                        .on_conflict_do_nothing(
+                            index_elements=[cls.__table__.c.method_id]
+                        )
+                    )
+                    db.session.execute(statement)
+            else:
+                # Retain compatibility with other supported SQL dialects.
+                # These adapters do not expose a common portable upsert API.
+                for default_config in defaults:
+                    existing = cls.query.filter_by(
+                        method_id=default_config["method_id"]
+                    ).first()
+                    if not existing:
+                        db.session.add(cls(**default_config))
+
             db.session.commit()
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            raise e
+            raise
 
 
 class EventPaymentPreference(BaseModel):
