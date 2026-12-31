@@ -1303,23 +1303,13 @@ class ProviderService:
     @rate_limit("driver_status_update", limit=60, period=60)
     def update_driver_status(self, driver_id: int, status_data,
                              user_id: Optional[int] = None) -> Dict[str, Any]:
-        """Update driver status.
+        """Update operational driver availability fields.
 
-        Accepts either a dict of field updates (``{'is_online': True}``) or a
-        plain string representing a compliance/approval action
-        (``"approved"`` / ``"rejected"``).  The string form is a convenience
-        used by the admin approve/reject web routes.
-
-        Authorization (DRIVER_GATE-3): this method intentionally carries NO
-        RBAC permission decorator.  The ``driver:update_status`` permission was
-        never granted to any role, so the removed decorator denied every
-        legitimate admin approve/reject while solving nothing.  The single
-        authorization boundary is the calling route's guard: the transport
-        admin ``approve_driver`` / ``reject_driver`` web routes are gated by
-        ``@module_enabled_required`` + ``@login_required`` +
-        ``@role_required("admin")``.  Partial-status keys that carry their own
-        lifecycle checks (e.g. ``is_available`` requires ``is_online``) remain
-        enforced in the body below.
+        Compliance lifecycle decisions are exclusively owned by
+        ``DriverReviewService.act()``. This method remains available for
+        operational availability updates, but rejects both legacy string
+        decisions and direct ``compliance_status`` writes so callers cannot
+        bypass review eligibility, reason, audit, notification, or tenant rules.
         """
         try:
             driver = db.session.get(DriverProfile, driver_id)
@@ -1338,43 +1328,39 @@ class ProviderService:
 
             updates = {}
 
-            # --- String shorthand for compliance approve / reject -----------
+            # Compliance lifecycle mutations must never bypass the canonical
+            # review service, regardless of whether a legacy caller supplies a
+            # shorthand string or a dict field.
             if isinstance(status_data, str):
                 action = status_data.lower().strip()
-                if action == 'approved':
-                    driver.compliance_status = ComplianceStatus.APPROVED
-                    updates['compliance_status'] = driver.compliance_status.value
-                elif action == 'rejected':
-                    driver.compliance_status = ComplianceStatus.REVOKED
-                    updates['compliance_status'] = driver.compliance_status.value
-                elif action == 'suspended':
-                    driver.compliance_status = ComplianceStatus.SUSPENDED
-                    updates['compliance_status'] = driver.compliance_status.value
-                else:
+                if action in {"approved", "rejected", "revoked", "suspended"}:
                     raise ValidationError(
-                        message=f"Unknown driver status action: {action}",
+                        message=(
+                            "Driver compliance lifecycle decisions must use "
+                            "DriverReviewService."
+                        ),
                         field="compliance_status",
                     )
-                db.session.commit()
-                self._invalidate_driver_caches(driver_id)
-                self._invalidate_available_drivers_cache()
-                return {
-                    'success': True,
-                    'message': f'Driver status updated to {action}',
-                    'data': {'driver_id': driver_id, 'updates': updates}
-                }
+                raise ValidationError(
+                    message=f"Unknown driver status action: {action}",
+                    field="compliance_status",
+                )
 
-            # --- Dict form (online / availability toggles) -----------------
-            if 'compliance_status' in status_data:
-                raw = status_data['compliance_status']
-                try:
-                    driver.compliance_status = ComplianceStatus(raw)
-                except ValueError:
-                    raise ValidationError(
-                        message=f"Invalid compliance_status: {raw}",
-                        field="compliance_status",
-                    )
-                updates['compliance_status'] = driver.compliance_status.value
+            if not isinstance(status_data, dict):
+                raise ValidationError(
+                    message="Driver operational status updates must be an object.",
+                    field="status_data",
+                )
+            if "compliance_status" in status_data:
+                raise ValidationError(
+                    message=(
+                        "Direct compliance status updates are disabled. "
+                        "Use DriverReviewService."
+                    ),
+                    field="compliance_status",
+                )
+
+            # --- Operational availability / online toggles -----------------
 
             # SUPPLY-00b: corrected invariant — is_online ⇒ is_available.
             # Validate the projected end state before writing either field.
