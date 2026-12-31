@@ -3282,7 +3282,10 @@ def transport_drivers():
     elif status_filter and status_filter != 'all':
         query = query.filter(DriverProfile.verification_tier == status_filter)
     
-    # Compliance status filter
+    # Compliance status filter. Keep the retired UI label as an alias;
+    # the canonical lifecycle value is revoked, not rejected.
+    if compliance_filter == 'rejected':
+        compliance_filter = 'revoked'
     if compliance_filter and compliance_filter != 'all':
         query = query.filter(DriverProfile.compliance_status == compliance_filter)
     
@@ -3358,7 +3361,9 @@ def transport_drivers():
     # Stats for filter tabs
     stats = {}
     try:
-        base_q = DriverProfile.query.filter_by(is_deleted=False)
+        base_q = DriverReviewService.scope_driver_query(
+            DriverProfile.query.filter_by(is_deleted=False), current_user
+        )
         stats['total'] = base_q.count()
         stats['pending'] = base_q.filter_by(verification_tier='pending').count()
         stats['basic_verified'] = base_q.filter_by(verification_tier='basic_verified').count()
@@ -3366,23 +3371,31 @@ def transport_drivers():
         stats['event_certified'] = base_q.filter_by(verification_tier='event_certified').count()
         
         stats['compliance_approved'] = base_q.filter_by(compliance_status='approved').count()
-        stats['compliance_pending'] = base_q.filter_by(compliance_status='pending_review').count()
+        stats['compliance_pending'] = base_q.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review'])
+        ).count()
         stats['compliance_suspended'] = base_q.filter_by(compliance_status='suspended').count()
         
         # KYC stats
-        stats['kyc_verified'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+        stats['kyc_verified'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).join(User, DriverProfile.user_id == User.id).filter(
             db.exists().where(
                 db.and_(KycRecord.user_id == User.id, KycRecord.status == 'verified')
             ),
             DriverProfile.is_deleted == False
         ).count()
-        stats['kyc_pending'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+        stats['kyc_pending'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).join(User, DriverProfile.user_id == User.id).filter(
             db.exists().where(
                 db.and_(KycRecord.user_id == User.id, KycRecord.status == 'pending')
             ),
             DriverProfile.is_deleted == False
         ).count()
-        stats['kyc_rejected'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+        stats['kyc_rejected'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).join(User, DriverProfile.user_id == User.id).filter(
             db.exists().where(
                 db.and_(KycRecord.user_id == User.id, KycRecord.status == 'rejected')
             ),
@@ -3407,9 +3420,10 @@ def transport_drivers():
         ('all', 'All Compliance'),
         ('approved', 'Approved'),
         ('pending_review', 'Pending Review'),
+        ('under_review', 'Under Review'),
         ('suspended', 'Suspended'),
-        ('rejected', 'Rejected'),
-        ('expired', 'Expired'),
+        ('revoked', 'Rejected'),
+        ('blacklisted', 'Blacklisted'),
     ]
     kyc_options = [
         ('all', 'All KYC'),
