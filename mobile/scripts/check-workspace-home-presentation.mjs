@@ -16,6 +16,13 @@ const home = read("src/components/workspace/WorkspaceHomeView.tsx");
 const wallet = read("src/components/home/WalletCard.tsx");
 const feed = read("src/components/home/AdventureFeed.tsx");
 const notificationScreen = read("app/(service)/notifications.tsx");
+const appHome = read("app/(tabs)/index.tsx");
+const pamojaScreen = read("src/components/PamojaScreen.tsx");
+const rideScreen = read("src/components/ride/RideScreen.tsx");
+const mobileUi = fs.readFileSync(
+  path.join(mobileRoot, "packages/ui/src/index.tsx"),
+  "utf8"
+);
 const headerConfig = read("src/components/workspace/workspaceHeaderConfig.ts");
 const journey = fs.readFileSync(
   path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
@@ -184,6 +191,8 @@ const checks = [
         observer.includes("deadline = time.monotonic() + timeout") &&
         observer.includes('if "Close navigation" in current:') &&
         observer.includes("return current, root") &&
+        observer.includes("command_timeout = min(8, max(2, int(remaining)))") &&
+        drawer.includes("observe_budget = min(10, int(remaining - retry_reserve))") &&
         drawer.includes("attempts = 2") &&
         drawer.includes("opened_text, observed_root = wait_for_workspace_drawer_state(observe_budget)") &&
         drawer.includes('if opened_text and "Close navigation" in opened_text:') &&
@@ -193,7 +202,21 @@ const checks = [
         journey.includes("anchor_label=value") &&
         journey.includes("clickable_descendants >= 2");
     })(),
-    "Dashboard checks verify both real scroll positions; drawer opening is confirmed from fresh UI snapshots, retries are bounded and allowed only while the enabled trigger remains visible, and failure stays closed unless Close navigation appears."
+    "Dashboard checks verify both real scroll positions; drawer opening is confirmed from fresh UI snapshots, snapshot retries have a bounded observation budget, physical retries require a fresh enabled trigger, and failure stays closed unless Close navigation appears."
+  ],
+  [
+    mobileUi.includes("StatusBar.currentHeight") &&
+      mobileUi.includes("Math.max(0, safeAreaTop, statusBarHeight)") &&
+      mobileUi.includes("export function SafeAreaFrame") &&
+      mobileUi.includes("const nonTopEdges = edges.filter((edge) => edge !== \"top\")") &&
+      shell.includes("getEffectiveTopInset(insets.top)") &&
+      shell.includes("topInset={topInset}") &&
+      home.includes("getEffectiveTopInset(insets.top)") &&
+      appHome.includes("<SafeAreaFrame") &&
+      pamojaScreen.includes("<SafeAreaFrame") &&
+      notificationScreen.includes("<SafeAreaFrame") &&
+      rideScreen.includes("<SafeAreaFrame"),
+    "All User top-level screens share one safe-area frame; Android status-bar height is a lower-bound fallback when native safe-area metrics are missing, while iOS and the measured inset retain their normal behavior."
   ],
   [
     journey.includes('bell_match = re.search(r"Notifications,\\s+(\\d+)\\s+unread"') &&
