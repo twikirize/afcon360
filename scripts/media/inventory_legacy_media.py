@@ -248,7 +248,9 @@ def _build_inventory(database_name: str, environment: str) -> dict:
 
     unresolved_media = []
     for row in db.session.query(Media).filter(
-        Media.storage_location_key.is_(None)
+        Media.storage_location_key.is_(None),
+        Media.storage_backend.in_(("local", "oci")),
+        Media.storage_key.isnot(None),
     ).yield_per(500):
         unresolved_media.append({
             "public_id": row.public_id,
@@ -261,6 +263,24 @@ def _build_inventory(database_name: str, environment: str) -> dict:
             "mime_type": row.mime_type,
             "sha256": row.sha256_hash,
             "status": row.status,
+        })
+
+    non_object_media = []
+    for row in db.session.query(Media).filter(
+        Media.storage_location_key.is_(None),
+    ).filter(
+        (Media.storage_backend.notin_(("local", "oci")))
+        | (Media.storage_key.is_(None))
+    ).yield_per(500):
+        non_object_media.append({
+            "public_id": row.public_id,
+            "module": row.module,
+            "entity_id": row.entity_id,
+            "storage_backend": row.storage_backend,
+            "media_type": row.media_type,
+            "status": row.status,
+            "has_legacy_urls": bool(row.urls),
+            "classification": "not_mappable_as_object_without_additional_evidence",
         })
 
     unresolved_sessions = []
@@ -327,6 +347,7 @@ def _build_inventory(database_name: str, environment: str) -> dict:
         "registered_locations": locations,
         "unmapped_storage_rows": {
             "media": unresolved_media,
+            "non_object_media": non_object_media,
             "upload_sessions": unresolved_sessions,
             "chunks": unresolved_chunks,
             "property_photos": unresolved_photos,
@@ -334,7 +355,8 @@ def _build_inventory(database_name: str, environment: str) -> dict:
         "legacy_pointer_inventory": legacy_pointers,
         "counts": {
             "registered_locations": len(locations),
-            "unmapped_media": len(unresolved_media),
+            "unmapped_media_objects": len(unresolved_media),
+            "non_object_media": len(non_object_media),
             "unmapped_upload_sessions": len(unresolved_sessions),
             "unmapped_chunks": len(unresolved_chunks),
             "unmapped_property_photos": len(unresolved_photos),
