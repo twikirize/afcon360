@@ -14,7 +14,8 @@ Only the official downloaded template is accepted.
 """
 from flask import Blueprint, request, render_template, jsonify, session, current_app, send_file
 from flask_login import login_required, current_user
-from app.extensions import db, redis_client
+from app.extensions import db, redis_client, limiter
+from app.utils.bounded_imports import decode_bounded_tabular_upload
 from app.events.constants import MAX_BULK_GROUP_SIZE
 from app.events.services import EventService, SoldOutException
 from app.events.models import Event, TicketType, EventRegistration
@@ -178,6 +179,7 @@ def download_template(identifier):
 
 @bulk_bp.route('/<identifier>/upload', methods=['POST'])
 @login_required
+@limiter.limit("5 per minute")
 def upload_bulk(identifier):
     """
     Upload and validate a bulk registration file.
@@ -186,8 +188,6 @@ def upload_bulk(identifier):
       - file
       - bulk_mode: external_group | coordinator_managed
     """
-    import pandas as pd
-
     try:
         event = Event.query.filter_by(slug=identifier).first()
         if not event:
@@ -218,16 +218,18 @@ def upload_bulk(identifier):
         if file.filename == '':
             return jsonify({'success': False, 'error': 'No file selected'}), 400
 
-        # Parse file using only the official template format.
-        if file.filename.endswith('.xlsx'):
-            df = pd.read_excel(file)
-        elif file.filename.endswith('.csv'):
-            df = pd.read_csv(file)
-        else:
-            return jsonify({'success': False, 'error': 'Unsupported file type. Use .xlsx or .csv'}), 400
-
+        # Read bytes before parsing. The XLSX helper screens ZIP expansion,
+        # then both parsers stop at the configured row limit.
+        headers, rows = decode_bounded_tabular_upload(
+            file,
+            max_csv_bytes=2 * 1024 * 1024,
+            max_xlsx_bytes=5 * 1024 * 1024,
+            max_data_rows=MAX_BULK_GROUP_SIZE,
+        )
         expected_columns = ['Full Name', 'Email Address', 'Phone Number', 'Nationality']
-        missing_columns = [col for col in expected_columns if col not in df.columns]
+        if len(headers) != len(set(headers)):
+            return jsonify({'success': False, 'error': 'The upload contains duplicate columns.'}), 400
+        missing_columns = [col for col in expected_columns if col not in headers]
         if missing_columns:
             return jsonify({
                 'success': False,
@@ -237,32 +239,27 @@ def upload_bulk(identifier):
         attendees = []
         errors = []
 
-        for idx, row in df.iterrows():
-            name = str(row.get('Full Name', '')).strip()
-            email = str(row.get('Email Address', '')).strip().lower()
-            phone = str(row.get('Phone Number', '')).strip()
-            nationality = str(row.get('Nationality', '')).strip()
+        for row_index, values in enumerate(rows, start=2):
+            record = dict(zip(headers, values))
+            name = str(record.get('Full Name') or '').strip()
+            email = str(record.get('Email Address') or '').strip().lower()
+            phone = str(record.get('Phone Number') or '').strip()
+            nationality = str(record.get('Nationality') or '').strip()
 
             if not name or not email:
-                errors.append(f"Row {idx + 2}: Missing name or email")
+                errors.append(f"Row {row_index}: Missing name or email")
                 continue
 
             if '@' not in email or '.' not in email:
-                errors.append(f"Row {idx + 2}: Invalid email address")
+                errors.append(f"Row {row_index}: Invalid email address")
                 continue
 
             attendees.append({
                 'name': name,
                 'email': email,
-                'phone': phone if phone and phone != 'nan' else None,
-                'nationality': nationality if nationality and nationality != 'nan' else None,
+                'phone': phone if phone and phone.lower() != 'nan' else None,
+                'nationality': nationality if nationality and nationality.lower() != 'nan' else None,
             })
-
-        if len(attendees) > MAX_BULK_GROUP_SIZE:
-            return jsonify({
-                'success': False,
-                'error': f'File contains {len(attendees)} attendees. Maximum is {MAX_BULK_GROUP_SIZE}.'
-            }), 400
 
         upload_id = _store_bulk_upload(attendees, errors)
 
@@ -275,9 +272,11 @@ def upload_bulk(identifier):
             'preview': attendees[:10],
         })
 
-    except Exception as e:
-        logger.error(f"Bulk upload error: {e}")
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception:
+        logger.exception("Bulk event registration upload failed")
+        return jsonify({'success': False, 'error': 'Upload could not be processed.'}), 500
 
 
 # ============================================================================
