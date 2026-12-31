@@ -61,12 +61,33 @@ def deliver_driver_review_notification(notification_id):
         raise ValueError("Driver review notification must belong to Transport")
 
     context = dict(notification.context or {})
-    channels = context.get("_driver_review_delivery_channels") or ["in_app"]
     idempotency_key = context.get("_driver_review_idempotency_key")
-    if not isinstance(channels, list) or not channels:
-        channels = ["in_app"]
     if not idempotency_key:
         raise ValueError("Driver review notification is missing its logical idempotency key")
+
+    # Resolve external delivery channels at send time and include only explicit
+    # opt-ins. In-app remains mandatory and is backed by the committed inbox row.
+    channels = ["in_app"]
+    try:
+        from app.notifications.preferences import PreferenceService
+
+        notification_type = getattr(notification.type, "value", notification.type)
+        enabled_channels = set(
+            PreferenceService.get_enabled_channels(
+                int(notification.user_id), str(notification_type)
+            )
+        )
+        channels.extend(
+            channel
+            for channel in ("email", "push")
+            if channel in enabled_channels
+        )
+    except Exception:
+        logger.exception(
+            "Could not resolve optional driver-review delivery preferences"
+        )
+    context["_driver_review_delivery_channels"] = channels
+    notification.context = context
 
     # The inbox row itself is the in-app delivery. It was committed atomically
     # with the review decision, so do not route an in-app-only notice through
