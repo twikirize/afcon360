@@ -1943,7 +1943,21 @@ class ProviderService:
                     DriverProfile.id.in_(assigned_class_matches),
                 )
 
-            drivers = query.limit(limit).all()
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            if AdminOnlineOverrideService.ttl_enabled():
+                # In strict TTL mode filter before applying the pool cap; applying
+                # LIMIT first could let expired overrides consume the entire
+                # candidate window and hide valid drivers later in the result set.
+                drivers = query.all()
+                drivers = [
+                    driver for driver in drivers
+                    if not AdminOnlineOverrideService.requires_normal_reactivation(driver)
+                ][:max(1, int(limit))]
+            else:
+                # Preserve legacy query behavior until the approved cutover.
+                drivers = query.limit(limit).all()
 
             return [
                 {
