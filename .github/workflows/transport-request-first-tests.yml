@@ -12,6 +12,7 @@ on:
     paths:
       - "app/transport/**"
       - "app/auth/mobile_api.py"
+      - "tests/auth/test_mobile_driver_core_parity_api.py"
       - "app/auth/post_install_seed.py"
       - "scripts/seed_system_configs.py"
       - "app/wallet/**"
@@ -604,6 +605,7 @@ jobs:
               tests/transport/test_supply00_override.py
               # Raw SQL SystemConfig inserts must satisfy the migration-built NOT NULL schema.
               tests/test_post_install_system_config_seed.py
+              tests/test_deferred_startup_seed_policy.py
               tests/test_kyc_upgrade_display_contract.py
               tests/test_celery_small_batch_contracts.py
               tests/test_notification_type_schema_contract.py
