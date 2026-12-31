@@ -296,6 +296,8 @@ jobs:
           app/auth/onboarding_routes.py
           app/kyc/routes.py
           app/kyc/selfie_pair.py
+          scripts/media/backfill_storage_locations.py
+          scripts/media/inventory_legacy_media.py
           app/accommodation/routes.py
           app/identity/routes.py
           app/transport/routes.py
@@ -497,6 +499,7 @@ jobs:
                 -f tests/test_media_storage_portability.py &&
                 -f tests/test_oci_media_storage_contract.py &&
                 -f tests/test_kyc_upload_validation.py ]]; then
+                -f tests/test_media_storage_mapping_inventory.py ]]; then
             python -m pytest -q --continue-on-collection-errors \
               --timeout=120 --timeout-method=signal \
               --junitxml=artifacts/media-security-preflight.xml \
@@ -504,7 +507,8 @@ jobs:
               tests/test_virus_scanner.py \
               tests/test_media_storage_portability.py \
               tests/test_oci_media_storage_contract.py \
-              tests/test_kyc_upload_validation.py
+              tests/test_kyc_upload_validation.py \
+              tests/test_media_storage_mapping_inventory.py
           else
             echo "Media security preflight files are not present in this PR; skipping."
           fi
