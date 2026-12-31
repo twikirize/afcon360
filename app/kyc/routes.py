@@ -1241,6 +1241,71 @@ def _save_uploaded_file(file_storage, doc_key):
         return None
 
 
+def _validate_organisation_kyb_media_reference(reference, user):
+    """Reject application-owned KYB media references not owned by the submitter.
+
+    External legacy URLs remain supported. Internal media IDs and local media
+    routes must resolve to this user's own private KYC media record.
+    """
+    from urllib.parse import unquote, urlsplit
+    import uuid as uuid_lib
+    from app.media.models import Media
+
+    raw = str(reference or "").strip()
+    if not raw:
+        raise ValueError("An organisation document reference is required.")
+
+    path = urlsplit(raw).path or raw
+    parts = path.strip("/").split("/")
+    media_public_id = None
+    storage_key = None
+    is_internal_media_reference = False
+
+    if len(parts) >= 4 and parts[:3] == ["api", "media", "files"]:
+        storage_key = unquote("/".join(parts[3:]))
+        is_internal_media_reference = True
+    elif (
+        len(parts) >= 3
+        and parts[:2] == ["api", "media"]
+        and parts[2] not in {"files", "accommodation-photos"}
+    ):
+        media_public_id = parts[2]
+        is_internal_media_reference = True
+    elif "/" not in raw and "://" not in raw:
+        try:
+            media_public_id = str(uuid_lib.UUID(raw))
+            is_internal_media_reference = True
+        except (ValueError, TypeError, AttributeError):
+            # Non-ID values may be external legacy URLs/references.
+            return raw
+
+    if not is_internal_media_reference:
+        return raw
+
+    query = db.session.query(Media).filter(
+        Media.module == "kyc",
+        Media.is_deleted == False,
+    )
+    if media_public_id:
+        query = query.filter(Media.public_id == media_public_id)
+    else:
+        query = query.filter(Media.storage_key == storage_key)
+    media = query.first()
+
+    if (
+        not media
+        or not user
+        or media.uploaded_by != user.id
+        or str(media.entity_id) != str(user.public_id)
+    ):
+        raise ValueError(
+            "An application media reference for organisation KYB must belong "
+            "to the account submitting the document."
+        )
+
+    return raw
+
+
 @kyc_bp.route('/verify/upload', methods=['GET', 'POST'], endpoint='upload')
 @login_required
 @require_fresh_user
@@ -1289,6 +1354,9 @@ def verify_upload():
                     target.compliance_reviewed_by = None
                     target.rejection_reason = None
                 else:
+                    replacement_ref = _validate_organisation_kyb_media_reference(
+                        replacement_ref, current_user
+                    )
                     target.storage_key = replacement_ref
                     target.checksum = hashlib.md5(replacement_ref.encode()).hexdigest()
                     target.verification_status = 'pending'
@@ -1370,6 +1438,14 @@ def verify_upload():
                 flash_form_error('You are not authorized to submit documents for this organization.')
                 return redirect(url_for('kyc.upload'))
             org_id_int = selected_org.id
+
+            try:
+                org_document_ref = _validate_organisation_kyb_media_reference(
+                    org_document_ref, current_user
+                )
+            except ValueError as exc:
+                flash_form_error(str(exc))
+                return redirect(url_for('kyc.upload'))
 
             try:
                 checksum = hashlib.md5(org_document_ref.encode()).hexdigest()

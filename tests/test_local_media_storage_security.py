@@ -2010,3 +2010,80 @@ def test_global_media_operations_require_platform_admin(app, monkeypatch):
         monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
         assert not _is_platform_media_admin(user)
         assert not _is_platform_media_admin(SimpleNamespace(is_authenticated=False))
+
+
+
+def test_organisation_kyb_internal_media_reference_is_submitter_owned(app, test_user):
+    """A member cannot attach another account's private KYC media as KYB evidence."""
+    from types import SimpleNamespace
+    from app.extensions import db
+    from app.identity.models.user import User
+    from app.kyc.routes import _validate_organisation_kyb_media_reference
+    from app.media.models import Media
+    import pytest
+    import uuid
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        media_public_id = str(uuid.uuid4())
+        media = Media(
+            public_id=media_public_id,
+            module="kyc",
+            entity_id=str(user.public_id),
+            uploaded_by=user.id,
+            media_type="document",
+            storage_key=f"kyc/{uuid.UUID(str(user.public_id)).hex}/raw/kyb-proof.pdf",
+            original_filename="kyb-proof.pdf",
+            file_size=32,
+            mime_type="application/pdf",
+            sha256_hash="a" * 64,
+            status="pending",
+            is_public=False,
+            urls={},
+        )
+        db.session.add(media)
+        db.session.commit()
+        reference = f"/api/media/{media_public_id}/original"
+
+        assert _validate_organisation_kyb_media_reference(reference, user) == reference
+        unrelated_account = SimpleNamespace(
+            id=user.id + 100000,
+            public_id=str(uuid.uuid4()),
+        )
+        with pytest.raises(ValueError, match="must belong to the account submitting"):
+            _validate_organisation_kyb_media_reference(reference, unrelated_account)
+
+
+def test_organisation_kyb_media_download_requires_uploader_org_membership(app, monkeypatch):
+    """Compliance downloads cannot follow a KYB pointer to another tenant's media."""
+    from types import SimpleNamespace
+    from app.identity.models.organisation_member import OrganisationMember
+    from app.identity.models.user import User
+    from app.admin.compliance import routes as compliance_routes
+
+    uploader = SimpleNamespace(id=301, public_id="11111111-1111-4111-8111-111111111111")
+    organisation = SimpleNamespace(id=901)
+    media = SimpleNamespace(uploaded_by=uploader.id, entity_id=uploader.public_id)
+
+    class Query:
+        def __init__(self, value):
+            self.value = value
+            self.filters = None
+        def filter_by(self, **kwargs):
+            self.filters = kwargs
+            return self
+        def first(self):
+            return self.value
+
+    with app.app_context():
+        monkeypatch.setattr(User, "query", Query(uploader))
+        monkeypatch.setattr(OrganisationMember, "query", Query(None))
+        assert not compliance_routes._kyb_media_belongs_to_organisation(media, organisation)
+
+        monkeypatch.setattr(OrganisationMember, "query", Query(SimpleNamespace()))
+        assert compliance_routes._kyb_media_belongs_to_organisation(media, organisation)
+
+        mismatched_media = SimpleNamespace(uploaded_by=uploader.id, entity_id="other-public-id")
+        assert not compliance_routes._kyb_media_belongs_to_organisation(
+            mismatched_media, organisation
+        )

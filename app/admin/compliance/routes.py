@@ -916,6 +916,33 @@ def _kyb_document_media_public_id(reference: str | None):
     return row.public_id if row else None
 
 
+def _kyb_media_belongs_to_organisation(media, organisation) -> bool:
+    """Verify a KYB Media row was uploaded by an account linked to this org.
+
+    Membership rows are deliberately not filtered by active/deleted state so
+    evidence from a former member remains reviewable; the historical link must
+    still exist, and the Media entity must match its actual uploader.
+    """
+    from app.identity.models.organisation_member import OrganisationMember
+    from app.identity.models.user import User
+
+    if not media or not organisation or not media.uploaded_by or not media.entity_id:
+        return False
+
+    uploader = User.query.filter_by(
+        id=media.uploaded_by,
+        public_id=str(media.entity_id),
+    ).first()
+    if uploader is None:
+        return False
+
+    membership = OrganisationMember.query.filter_by(
+        user_id=uploader.id,
+        organisation_id=organisation.id,
+    ).first()
+    return membership is not None
+
+
 @compliance_bp.route(
     "/organisation/<int:org_id>/documents/<int:document_id>/original",
     methods=["GET"],
@@ -952,7 +979,11 @@ def organisation_kyb_document_original(org_id: int, document_id: int):
         Media.module == "kyc",
         Media.is_deleted == False,
     ).first()
-    if not media or not media.storage_key:
+    if (
+        not media
+        or not media.storage_key
+        or not _kyb_media_belongs_to_organisation(media, organisation)
+    ):
         abort(404)
 
     try:
