@@ -12,7 +12,7 @@
     <p class="page-subheading">Manage tours, packages, and attractions</p>
   </div>
   <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-    <a class="btn btn-primary" href="{{ url_for('org.tourism_create', org_id=org.slug) }}">
+    <a class="btn btn-primary" href="{{ url_for('org.tourism', org_id=org.slug) }}">
       <i class="bi bi-plus me-1"></i> Create Tour
     </a>
   </div>
@@ -81,7 +81,7 @@
       <i class="bi bi-map empty-icon"></i>
       <h6>No tours yet</h6>
       <p>Create your first tour to start accepting bookings.</p>
-      <a class="btn btn-primary mt-3" href="{{ url_for('org.tourism_create', org_id=org.slug) }}">
+      <a class="btn btn-primary mt-3" href="{{ url_for('org.tourism', org_id=org.slug) }}">
         <i class="bi bi-plus me-1"></i> Create Tour
       </a>
     </div>

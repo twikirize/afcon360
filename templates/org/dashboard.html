@@ -1026,17 +1026,17 @@ function buyTickets() { window.location.href = '{{ url_for("org.events", org_id=
 function bookTour() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}'; }
 
 // Provider actions
-function createProperty() { window.location.href = '{{ url_for("org.accommodation_create", org_id=org.slug) }}'; }
+function createProperty() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}'; }
 function manageRooms() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}#rooms'; }
 function viewBookings() { window.location.href = '{{ url_for("org.bookings", org_id=org.slug) }}'; }
 function scheduleTransfer() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#transfers'; }
-function addVehicle() { window.location.href = '{{ url_for("org.transport_create", org_id=org.slug) }}'; }
+function addVehicle() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}'; }
 function createRoute() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#routes'; }
 function assignDriver() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#drivers'; }
 function manageTickets() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#tickets'; }
 function viewAttendees() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#attendees'; }
 function manageVenue() { window.location.href = '{{ url_for("org.venues", org_id=org.slug) }}'; }
-function createTour() { window.location.href = '{{ url_for("org.tourism_create", org_id=org.slug) }}'; }
+function createTour() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}'; }
 function managePackages() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#packages'; }
 function viewItineraries() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#itineraries'; }
 </script>
