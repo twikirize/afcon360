@@ -1104,9 +1104,17 @@ def upload_chunk(upload_id: str):
     # Bound memory to this upload's declared chunk size before reading. The
     # request-wide body ceiling is defence in depth, not a replacement for a
     # per-session/per-chunk limit.
+    try:
+        declared_total_size = int(upload_session.total_size)
+        declared_total_chunks = int(upload_session.total_chunks)
+    except (TypeError, ValueError, OverflowError):
+        return jsonify({'error': 'Upload session size metadata is invalid'}), 409
+    if declared_total_size <= 0 or declared_total_chunks <= 0:
+        return jsonify({'error': 'Upload session size metadata is invalid'}), 409
+
     max_chunk_size = (
-        upload_session.total_size + upload_session.total_chunks - 1
-    ) // upload_session.total_chunks
+        declared_total_size + declared_total_chunks - 1
+    ) // declared_total_chunks
     payload = chunk.read(max_chunk_size + 1)
     if not payload:
         return jsonify({'error': 'Chunk is empty'}), 400
