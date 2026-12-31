@@ -1767,6 +1767,75 @@ def confirm_upload(media_public_id: str):
             "error": "The uploaded file content did not match its declared file type."
         }), 400
 
+    # Run the same structural image/PDF inspection and moderation as
+    # multipart/chunk uploads. A clean ClamAV scan and matching magic bytes
+    # alone are not enough to make a staged object processable.
+    validation_spool = None
+    try:
+        import tempfile
+        from app.media.content_validation import inspect_media_payload
+
+        validation_spool = tempfile.SpooledTemporaryFile(
+            max_size=2 * 1024 * 1024,
+            mode="w+b",
+        )
+        validation_stream = _open_media_object(
+            backend, media.storage_key, media.storage_version_id
+        )
+        copied_size = 0
+        try:
+            while True:
+                block = validation_stream.read(1024 * 1024)
+                if not block:
+                    break
+                copied_size += len(block)
+                if copied_size > min(actual_size, max_size):
+                    raise ValueError("Staged media exceeded its authorized byte limit.")
+                validation_spool.write(block)
+        finally:
+            close_validation_stream = getattr(validation_stream, "close", None)
+            if callable(close_validation_stream):
+                close_validation_stream()
+        if copied_size != actual_size:
+            raise ValueError("Staged media byte count changed during content inspection.")
+        content_metadata = inspect_media_payload(
+            validation_spool,
+            module_config,
+            expected_mime_type=declared_content_type,
+            max_bytes=actual_size,
+        )
+        media.width = content_metadata["width"]
+        media.height = content_metadata["height"]
+        media.is_animated = content_metadata["is_animated"]
+    except ValueError as exc:
+        media.status = "failed"
+        media.error_message = "Uploaded file failed structural content validation."
+        media.failed_at = datetime.now(timezone.utc)
+        db.session.commit()
+        try:
+            _delete_media_object(
+                backend, media.storage_key, media.storage_version_id
+            )
+        except Exception:
+            current_app.logger.error(
+                "Could not remove structurally invalid staged media %s",
+                media.public_id,
+                exc_info=True,
+            )
+        return jsonify({"error": str(exc)}), 400
+    except Exception:
+        current_app.logger.warning(
+            "Could not inspect staged media content for %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            "error": "The uploaded file could not be safely inspected yet. Please retry confirmation."
+        }), 503
+    finally:
+        if validation_spool is not None:
+            validation_spool.close()
+
     # Direct uploads live under a private staging key. Publish/copy to the
     # canonical raw namespace only after ClamAV has confirmed the bytes clean.
     storage_parts = media.storage_key.split("/")
