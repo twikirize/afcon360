@@ -1184,14 +1184,13 @@ def test_T18_wallet_admin_cannot_manage_override_even_directly(app, client):
     role_user_id = _make_role_user(app, "walletOnly", "wallet_admin")
     with app.app_context():
         wallet_user = db.session.get(User, role_user_id)
-        driver_user = db.session.get(User, user_id)
         _login_client(client, wallet_user)
 
         with pytest.raises(OverrideAuthorizationError):
             AdminOnlineOverrideService.transition(
                 driver_code=_driver_code(app, drv_id),
                 action="grant",
-                actor=driver_user,
+                actor=wallet_user,
                 reason="Unauthorized direct service attempt",
                 duration_hours=24,
             )
