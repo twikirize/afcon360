@@ -828,6 +828,15 @@ class ProviderService:
                     db_session=db.session,
                 )
 
+                # Reviewer inbox alerts are part of the same registration
+                # transaction. Only active holders of transport.driver_review
+                # receive them; the helper applies organisation membership
+                # scoping when this driver already belongs to a fleet.
+                from app.transport.services.driver_review_service import (
+                    DriverReviewService,
+                )
+                DriverReviewService.add_submission_reviewer_notifications(driver)
+
                 # Note: Vehicle registration is a SEPARATE, later operation
                 # (owner_type='driver'). Driver registration creates only the
                 # DriverProfile — never a Vehicle (scope gate T-1/T-5).
