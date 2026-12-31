@@ -46,20 +46,35 @@ This is the specific, later policy amendment for administrative override lifecyc
 
 DRIVER-REVIEW-WORKFLOW-01 remains the authority for reviewer access and review decisions. It must honor only an authorized, enabled, **unexpired** override when evaluating approval/reinstatement and go-live. The review decision itself remains mandatory: an override is not a substitute for explicit reviewer approval and must not make a pending, unreviewed driver dispatchable.
 
-The approved Driver Review lifecycle mapping (including its approved `APPROVED` / `PLATFORM_VERIFIED` result for approval and reinstatement) is not changed here. This contract does not manufacture identity or KYC documents, alter KYC evidence, or reinterpret the existing verification-tier policy. Any change to that policy requires a separate human-approved amendment.
+The approved Driver Review lifecycle mapping (including its approved `APPROVED` / `PLATFORM_VERIFIED` result for approval and reinstatement) is not changed here. This contract does not manufacture identity or KYC documents, alter KYC evidence, or silently reinterpret the existing verification-tier policy. Because the override can bypass ordinary eligibility checks while Driver Review currently records `PLATFORM_VERIFIED`, implementation must first trace every authorization, workspace, reporting, moderation and downstream consumer of that tier. It must prove that the tier does not falsely assert that skipped KYC/identity/licence checks were completed or grant privileges that assume those checks passed. If the tier's meaning is ambiguous or conflates review approval with KYC completion, stop and submit a separate explicit policy amendment for human approval before changing the tier or its consumers.
 
 ## 3. Authorization and input contract
 
 ### 3.1 Authorized actors
 
-The override grant, renew and revoke controls are restricted to the existing global administrative roles:
+The override grant, renew and revoke controls are restricted to these global roles:
 
 - `owner`
 - `super_admin`
 - `admin`
 - `transport_admin`
+- `moderator`
 
-This node does not grant override authority to `moderator`, `wallet_admin`, drivers, ordinary users, or any role merely because it can perform Driver Review actions. The existing Driver Review permission `transport.driver_review` is not override authorization.
+**Moderator is explicitly included as an override-authorized role by this proposal.** This is an override-specific authorization decision; it does not grant moderators unrelated `transport.manage`, payout, Wallet, KYC, identity, platform administration or other privileged capabilities. The existing Driver Review permission `transport.driver_review` remains separate: possessing that capability by itself does not confer override authority unless the actor also holds one of the global roles listed above.
+
+The following remain unauthorized unless they independently hold one of the five listed roles: `wallet_admin`-only users, drivers, ordinary users, and all other roles. A moderator must be authorized because the actor's current persisted global role is `moderator`; a client-supplied role claim or stale session claim is insufficient.
+
+| Global role | Grant | Renew | Revoke |
+|---|---:|---:|---:|
+| `owner` | Yes | Yes | Yes |
+| `super_admin` | Yes | Yes | Yes |
+| `admin` | Yes | Yes | Yes |
+| `transport_admin` | Yes | Yes | Yes |
+| `moderator` | Yes | Yes | Yes |
+| `wallet_admin` only | No | No | No |
+| Driver / ordinary user / other role | No | No | No |
+
+A role removal or permission change must take effect at the service boundary on the next request; authorization must not be based only on a role cached in the browser or session.
 
 The route and the authoritative service must both enforce authorization. The service must independently resolve and validate the authenticated actor and their current role/capability; route decorators or UI visibility alone are insufficient. Organisation/tenant scope must be derived from trusted server context. Client-supplied organisation, tenant, actor or grantor identifiers must never be accepted as proof of authority.
 
@@ -281,43 +296,70 @@ The already-merged DRIVER-REVIEW-WORKFLOW-01 implementation remains the canonica
 
 Before the combined override/review workstream is marked closed, the evidence record must cover the following outstanding edges:
 
-### 10.1 Required service and supply proofs
+### 10.1 Required service, state and supply proofs
 
-1. Active, valid override permits the already-approved review flow to reinstate a suspended driver only when the driver is otherwise in a reinstatable lifecycle state; after reinstatement the driver remains offline and unavailable.
-2. An incomplete application without an active valid override cannot be approved; an expired or malformed grant behaves as no override.
-3. Deleted profiles and blocked compliance states are denied at the DriverReview service action boundary, not just by a separate go-live unit test.
-4. A suspended driver is excluded by the real `availability_service.available_candidates()` / canonical supply query, not merely by checking stored flags.
-5. Reinstatement does not make a driver online or available automatically. Expiry/revocation forces offline/unavailable, and expired drivers are absent from supply even before the worker runs.
-6. Matching and claim revalidate expiry; a stale offer cannot be claimed after expiry. Test ordinary and administrative/forced claim paths.
-7. Repeated lifecycle actions are idempotent or rejected safely and cannot create duplicate state changes, audit entries or notifications.
-8. An expired/old worker cannot revoke a newer grant created by a concurrent renewal.
+1. **Override role matrix:** the service and every route/API mutation must allow `owner`, `super_admin`, `admin`, `transport_admin` and `moderator` to grant, renew and revoke. It must deny `wallet_admin`-only, drivers, ordinary users, unauthenticated actors, module-disabled contexts and any other role. Test the direct service boundary as well as HTTP routes; UI hiding alone is not proof.
+2. **Scope and role freshness:** prove the actor and current global role are resolved server-side on each operation. Tenant/organisation context must not be spoofable by request parameters. A removed/revoked role must lose access without requiring a client-side refresh. Verify moderator access does not grant unrelated Transport, Wallet, payout, KYC or platform permissions.
+3. **Input validation:** prove empty/whitespace-only grant, renewal and revocation reasons fail; unsupported duration, malformed timestamp, caller-supplied arbitrary expiry, backdated expiry, over-seven-day expiry and invalid driver reference all fail without partial mutation.
+4. **Grant lifecycle:** prove 24-hour, 72-hour and seven-day grants persist the correct server-computed UTC `granted_at` and `expires_at`, unique grant identity, actor, reason and duration. Test the exact boundary at `now == expires_at`, timezone conversion, malformed/missing expiry and clock-skew handling. Missing expiry is never active.
+5. **Approval without override:** an incomplete application without a current, valid override cannot be approved. An expired, revoked, malformed or legacy-unconverted override behaves exactly like no override.
+6. **Approval with override:** a valid active override permits only the already-approved Driver Review eligibility exception. It does not make a pending/unreviewed driver dispatchable. Test the entire review action boundary and the availability, candidate and claim boundaries.
+7. **Reinstatement:** a valid active override permits the existing approved reinstatement path from an allowed suspended lifecycle state only if the contract's absolute blocked-state rule permits that transition. Verify the state result and that `is_online=False` and `is_available=False` remain after reinstatement.
+8. **Absolute boundaries:** deleted profiles and `SUSPENDED`, `REVOKED` and `BLACKLISTED` states are denied at each applicable DriverReview, override, go-live, availability, matching and claim service boundary—not just by isolated go-live unit tests.
+9. **Operational state invariant:** test `is_online => is_available` for grant, online, disable, renewal, expiry and revocation. Expiry/revocation must persist both `is_online=False` and `is_available=False` and must not set compliance to `REVOKED` or undo an approved review.
+10. **Real supply query:** verify suspended/blocked drivers and expired-override drivers are absent from the actual availability query path (including `availability_service.available_by_class()`, `nearest_eta_minutes_for_class()` and the canonical provider/matching supply selector as applicable). Do not treat persisted flags alone as proof.
+11. **Offer and claim freshness:** prove candidates are revalidated at matching, offer acceptance and assignment claim. A candidate/offer created before expiry cannot be claimed after expiry. Test ordinary and administrative/forced claim paths; no force flag may resurrect an expired override or bypass the approved-compliance requirement.
+12. **First-online transition:** the first actual offline-to-online transition under a live grant records one first-use timestamp/event. Repeated online writes and already-online updates must not create a second event.
+13. **Repeated review decisions:** prove approve, reject, clarification, suspend, reinstate and flag actions are idempotent or rejected safely on replay, concurrency and retry. They must not create duplicate state changes, review history, audits or notifications. Include the existing duplicate-flag case explicitly.
+14. **Override replay:** duplicate grant/revoke requests, retried API calls and duplicate worker runs must return safe prior/current outcomes without extending expiry or duplicating audit/notifications.
+15. **Worker/renewal races:** an old expiry/reminder worker must not revoke, offline or notify expiry for a newer grant created by renewal. Test worker restart, multiple concurrent worker instances, renewal-at-expiry and revoke-at-expiry races.
+16. **Cache invalidation:** status, go-live, available-driver, candidate, search and supply caches must not continue to expose a driver after expiry/revocation. Simulate cache outage and prove fail-closed authorization/supply behavior.
+17. **Verification-tier semantics:** before implementing the override path, trace all consumers of `PLATFORM_VERIFIED`, including auth/workspace gating and moderator/reporting surfaces. Prove that review approval while bypassing ordinary eligibility does not cause consumers to interpret the tier as completed KYC/identity/licence verification or grant an unintended privilege. If proof is not possible, implementation stops for a human policy decision.
+18. **Schema and transaction safety:** prove grant, renew, revoke and expiry can use the existing metadata/audit/notification mechanisms transactionally and idempotently. If required uniqueness, query safety, or per-channel retries need schema/outbox changes, stop for a separate human-approved amendment.
 
 ### 10.2 Required notification proofs
 
-1. Grant, first-online, reminder, renewal, revocation, expiry and Driver Review notifications reach the correct driver and authorized grantor/reviewer recipients.
-2. Reviewer notifications are scoped to the correct organisation/tenant; unrelated reviewers receive none.
-3. Recipient-scoped idempotency prevents duplicate events.
-4. Failed email or push delivery can be retried without duplicating already-successful channels.
-5. Delivery failure and retry exhaustion are observable.
-6. Deep links resolve to the correct authorized destination and use public driver codes, never internal database IDs.
-7. First-online detection is tested against the exact prior-state mutation bug described in §7.4.
+1. **Grant:** persist an in-app event for the driver and the actual granting actor; include the reason, duration and exact expiry. Prove it is not only a best-effort post-commit send.
+2. **First online:** notify the driver and original grantor once, on the actual offline-to-online transition under that exact active grant. Pin the existing prior-state mutation bug and prove the notification is no longer silently skipped.
+3. **Reminder:** for 72-hour and seven-day grants, send one 24-hour warning to the driver and grantor. A 24-hour grant gets its exact expiry in the grant notice, not an immediate duplicate warning. Delayed workers must skip reminder after expiry and emit the expiry event instead.
+4. **Renewal:** notify both parties with the new grant identity/reference, reason and exact new expiry; no notification retry may itself renew a grant.
+5. **Manual revocation:** notify both parties; include the revocation reason and confirm the driver was taken offline/unavailable. This specifically covers the current missing manual-disable notification path.
+6. **Automatic expiry:** notify both parties after expiry processing; include the prior reason, exact expiry and return-to-normal-eligibility explanation.
+7. **Review decision messages:** driver notification type, title, message and reason must match the actual approve, reject, clarification, suspend or reinstate action. Clarification contains actionable instructions; rejection and suspension contain their reasons; reinstatement says the driver remains offline pending normal activation.
+8. **Review submission/reviewer alerts:** notify only active reviewers who hold `transport.driver_review` in the relevant organisation/tenant context. Prove correct recipients, no cross-organisation or global broadcast, and correct queue/detail deep link.
+9. **Persistence and transaction:** mandatory in-app notification rows are committed with the underlying business event and required audit. A failed mandatory notification persistence rolls back the corresponding transition; external delivery runs only after commit.
+10. **Channel preferences and partial retry:** optional email/push follows each recipient's preferences. Force one channel to fail after another succeeds; retry only the failed channel and prove the successful channel is not resent. Also test transient errors, permanent errors, retry scheduling, restart and retry exhaustion.
+11. **Recipient-scoped idempotency:** each event/recipient/channel has a stable idempotency identity. Duplicate requests, duplicate tasks, worker restarts and parallel dispatch cannot create duplicate in-app rows or duplicate successful external deliveries.
+12. **Observability:** record attempts, last error, next retry, exhausted state and an operator-visible alert/failed-delivery record. A log warning alone is insufficient. Distinguish a committed business event from failed external delivery.
+13. **Deep links and privacy:** links resolve to the correct authorized driver/reviewer screen; use public driver codes, never internal database IDs. Unauthorized recipients must not open another organisation's driver or private evidence.
+14. **No silent missing channels:** if the driver/grantor account is unavailable or delivery is permanently impossible, record the undeliverable recipient/event in an operator-visible state rather than dropping it silently.
 
-### 10.3 Required UI and browser proofs
+### 10.3 Required UI, navigation and browser proofs
 
-1. The numeric legacy driver-review URL safely redirects to the canonical public driver code route.
-2. Queue pagination retains status/search filters; empty states render correctly; the pending-driver Review action opens the correct review record.
-3. Complete a non-production browser walkthrough for each authorized Driver Review role (`owner`, `super_admin`, `admin`, `transport_admin`, `moderator`) and one unauthorized role. Prove server denial as well as hidden/absent controls.
-4. Complete an override administrator walkthrough for grant, first-online, reminder visibility, renewal, manual revocation, expiry and forced offline state.
+1. The numeric legacy driver-review URL safely redirects to the canonical public driver-code route, preserves the intended destination, and does not reveal another driver's record.
+2. `status=pending` and `status=pending_review` produce the same intended pending set; under-review and clarification-requested filters return their correct subsets.
+3. Queue pagination preserves status, search text and other active filters when moving forward/backward. Verify first/last/empty-page boundaries.
+4. Empty queue and empty search results render explicit useful states without broken controls or stale rows.
+5. The dashboard **Pending Approval** entry opens the pending-review subset; the pending driver's **Review** action opens that driver's canonical review detail, not merely the operational override page.
+6. Every review action shown in the UI is available only to an authorized reviewer, submits POST with CSRF protection, reports the actual server outcome, and cannot be made successful by client-side role or form manipulation.
+7. Override UI shows active/expired/revoked state, grantor, reason, selected duration, granted timestamp, exact UTC expiry, remaining time and whether the driver used the override to go online. Grant offers only 24h/72h/7d; renew is a fresh decision; revoke requires a reason.
+8. Complete a non-production Driver Review browser walkthrough for each allowed role (`owner`, `super_admin`, `admin`, `transport_admin`, `moderator`) and at least one unauthorized role. Verify queue, detail, history and all supported actions, then prove the unauthorized actor is denied server-side.
+9. Complete a non-production override browser/API walkthrough for each override-authorized role (`owner`, `super_admin`, `admin`, `transport_admin`, `moderator`) covering grant, first-online notification, warning, renewal, manual revocation and expiry/offline. Include `wallet_admin`-only or ordinary-user denial.
+10. Browser acceptance must run against a known non-production build whose deployed commit SHA is recorded. A generic error page, stale server, mocked route or hidden button is not a passing walkthrough.
 
-### 10.4 Evidence and closure rule
+### 10.4 Verification-tier policy gate
 
-Keep evidence for the override node separate from the existing Driver Review evidence. Record exact commit SHA, commands, test database (`afcon360_test` only), test totals, workflow run links, browser environment and role walkthrough results, notification retry evidence, legacy inventory/transition evidence where applicable, and residual risks.
+The `PLATFORM_VERIFIED` trace in §10.1 item 17 is a mandatory pre-implementation decision gate, not an optional test tidy-up. The evidence must enumerate every relevant consumer and explain whether `PLATFORM_VERIFIED` means platform review approval, successful KYC/identity verification, or both. In particular, inspect authentication/workspace eligibility and moderator/reporting counters. If a consumer grants access or displays a claim of completed KYC/identity because of this tier when those checks were bypassed, stop. Do not silently change the approved Driver Review lifecycle mapping inside this node; prepare a precise policy amendment for human approval.
+
+### 10.5 Evidence and closure rule
+
+Keep evidence for the override node separate from the existing Driver Review evidence. Record exact commit SHA, commands, test database (`afcon360_test` only), test totals, workflow run links, browser environment and role walkthrough results, notification retry evidence, legacy inventory/transition evidence where applicable, the verification-tier consumer trace, and residual risks.
 
 A green selected Transport suite alone does not close this node. The earlier successful Driver Review regression run is useful evidence for the merged baseline but does not prove these new TTL, expiry, notification, live-supply or browser acceptance requirements.
 
 ## 11. Implementation boundaries
 
-- This proposal authorizes no change to Wallet, payments, payouts, bookings/fare policy, vehicle marketplace policy, KYC internals, identity correction, Native Driver, Native User, PWA/mobile, APK/EAS/OTA or unrelated moderator features.
+- This proposal authorizes no change to Wallet, payments, payouts, bookings/fare policy, vehicle marketplace policy, KYC internals, identity correction, Native Driver, Native User, PWA/mobile, APK/EAS/OTA or moderator features outside the explicit override authorization and review closure scope above.
 - No production database/configuration mutation, live legacy conversion, deployment, migration, merge or release is authorized before explicit human approval and the relevant later implementation gate.
 - Prefer small PRs from the then-current `main`: first implement the time-bound override and focused tests; then complete only the Driver Review closure gaps that remain after verification. Do not branch from the historical review feature branch or reopen unrelated merged work.
 - No implementation PR may claim this node is complete until every applicable proof in §10 and the override-specific proof in this contract passes.
