@@ -30,7 +30,11 @@ def _create_user(db_session, tag, role_names=()):
         role = Role.query.filter_by(name=role_name, scope="global").first()
         assert role is not None, f"seeded global role {role_name!r} is required"
         db_session.add(UserRole(user_id=user.id, role_id=role.id))
-    db_session.flush()
+    # Route requests and direct service calls may run under a separate
+    # Flask application context and therefore a different scoped SQLAlchemy
+    # session. Commit the actor and role links so authorization resolves the
+    # same persisted identity in both contexts.
+    db_session.commit()
     return user
 
 
@@ -59,7 +63,7 @@ def _create_driver(db_session, *, status="pending_review", online=False, availab
         max_passenger_capacity=4,
     )
     db_session.add(driver)
-    db_session.flush()
+    db_session.commit()
     return driver, owner
 
 
@@ -496,7 +500,7 @@ def test_decision_rolls_back_when_required_notification_persistence_fails(
         raise RuntimeError("in-app inbox unavailable")
 
     monkeypatch.setattr(
-        DriverReviewService, "_add_in_app_notification", fail_notification
+        DriverReviewService, "_add_in_app_notification", classmethod(fail_notification)
     )
     with pytest.raises(RuntimeError, match="in-app inbox unavailable"):
         _act(app,
