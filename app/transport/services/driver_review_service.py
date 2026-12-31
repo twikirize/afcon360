@@ -74,13 +74,21 @@ class DriverReviewService:
     def _driver_organisation_ids(driver) -> set[int]:
         from app.transport.models import organisation_drivers
 
-        rows = db.session.execute(
-            select(organisation_drivers.c.organisation_id).where(
+        from app.transport.models import OrganisationTransportProfile
+
+        rows = (
+            db.session.query(OrganisationTransportProfile.organisation_id)
+            .join(
+                organisation_drivers,
+                organisation_drivers.c.organisation_id == OrganisationTransportProfile.id,
+            )
+            .filter(
                 organisation_drivers.c.driver_id == driver.id,
                 organisation_drivers.c.is_active.is_(True),
                 organisation_drivers.c.left_at.is_(None),
             )
-        ).all()
+            .all()
+        )
         return {int(row[0]) for row in rows if row[0] is not None}
 
     @classmethod
@@ -179,12 +187,19 @@ class DriverReviewService:
         from app.transport.services.go_live_service import can_go_live
 
         checklist = can_go_live(driver)
-        if not checklist.ready:
-            failures = [
-                item.hint or item.label
-                for item in checklist.checks
-                if item.required and not item.ok
-            ]
+        # Driver onboarding approval and reinstatement do not substitute for
+        # vehicle onboarding. A driver may be approved while a vehicle is
+        # still awaiting assignment/verification; the normal go-live endpoint
+        # continues to enforce both vehicle checks before the driver can go
+        # online. All driver-level KYC, licence and certification checks remain
+        # mandatory here.
+        vehicle_checks = {"vehicle", "vehicle_verification"}
+        failures = [
+            item.hint or item.label
+            for item in checklist.checks
+            if item.required and not item.ok and item.key not in vehicle_checks
+        ]
+        if failures:
             raise ValidationError(
                 message=(
                     "Driver cannot be approved or reinstated until the existing "
@@ -396,7 +411,7 @@ class DriverReviewService:
                     notification_type=notification_type,
                     title=titles[action],
                     message=messages[action],
-                    link=f"/admin/moderator/transport/driver/{driver.driver_code}",
+                    link="/user/dashboard",
                     idempotency_key=(
                         f"driver-review:{driver.driver_code}:{action}:"
                         f"{now.isoformat()}"
@@ -439,13 +454,21 @@ class DriverReviewService:
         if cls._value(driver.compliance_status) not in PENDING_REVIEW_STATES:
             return 0
 
-        org_rows = db.session.execute(
-            select(organisation_drivers.c.organisation_id).where(
+        from app.transport.models import OrganisationTransportProfile
+
+        org_rows = (
+            db.session.query(OrganisationTransportProfile.organisation_id)
+            .join(
+                organisation_drivers,
+                organisation_drivers.c.organisation_id == OrganisationTransportProfile.id,
+            )
+            .filter(
                 organisation_drivers.c.driver_id == driver.id,
                 organisation_drivers.c.is_active.is_(True),
                 organisation_drivers.c.left_at.is_(None),
             )
-        ).all()
+            .all()
+        )
         org_ids = {int(row[0]) for row in org_rows if row[0] is not None}
 
         query = (
