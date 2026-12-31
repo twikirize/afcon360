@@ -1965,7 +1965,7 @@ def test_transport_media_is_not_public_without_vehicle_public_identity(app):
 
 def test_tourism_and_unknown_media_modules_fail_closed(app):
     from types import SimpleNamespace
-    from app.media.routes import _can_manage_entity_media
+    from app.media.routes import _can_manage_entity_media, _media_record_is_public
 
     admin = SimpleNamespace(
         id=900,
@@ -1975,6 +1975,13 @@ def test_tourism_and_unknown_media_modules_fail_closed(app):
     with app.app_context():
         assert not _can_manage_entity_media("tourism", admin.public_id, admin)
         assert not _can_manage_entity_media("unregistered-module", admin.public_id, admin)
+        tourism_media = SimpleNamespace(
+            module="tourism",
+            entity_id=admin.public_id,
+            is_public=True,
+        )
+        assert _media_record_is_public(tourism_media) is False
+        assert app.config["MEDIA_MODULE_CONFIG"]["tourism"]["is_public"] is False
 
 
 def test_historical_uploader_does_not_retain_private_media_access(app, monkeypatch):
