@@ -294,6 +294,8 @@ jobs:
         run: node scripts/check-user-journey-ui-contracts.mjs
       - name: Verify native GEO road-route and service-area presentation
         run: node scripts/check-user-road-route-contract.mjs
+      - name: Test Hermes x86_64 GWP-ASan frame-pointer source patch
+        run: node scripts/test-user-hermes-frame-pointer-fix.mjs
       - name: Test mobile API auth refresh evidence contract
         run: python scripts/test-mobile-e2e-audit-contracts.py
       - name: Test Android authenticated-journey field scrolling
