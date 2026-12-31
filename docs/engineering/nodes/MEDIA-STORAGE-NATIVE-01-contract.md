@@ -96,3 +96,15 @@ Revert the feature branch commit (`b10f1c13`). No data rollback required — the
 - Object-copy service-principal permission required for `promote_upload`.
 - Production test artifacts in bucket pending cleanup approval.
 - Local test DB at revision `20261214010000` vs head `20261231103000` blocks full pytest suite.
+
+## 11. Post-Merge Implementation Clarification — 2026-12-31
+
+This addendum supersedes the earlier PAR/public-endpoint wording in this contract where it differs from the merged implementation:
+
+- Native `get_url()` resolves the active Media row in its recorded location and returns only `/api/media/<public_id>/original`. It does not return a public OCI object URL, CDN URL, or PAR URL.
+- Current ownership/publication authorization is enforced by the application media route. Restricted KYC/KYB evidence continues to use its dedicated scoped routes.
+- Native `create_presigned_upload()` validates the requested size and then returns the documented 501/NotImplemented fallback. Clients upload through the server-streamed media endpoint.
+- The native upload/read path does not require `PAR_MANAGE`. The Frankfurt Object Storage service-principal copy grant remains a separate requirement for server-side promotion.
+- Follow-up hardening must preserve the raw OCI response stream and only translate an explicit `ObjectNotFound` 404 to object absence. Missing bucket/namespace and ambiguous errors must propagate.
+
+The post-merge hardening PR covers those source and regression-test corrections. Live acceptance on a dedicated non-production bucket remains outstanding.
