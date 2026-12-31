@@ -3248,7 +3248,6 @@ def transport_drivers():
     from app.transport.models import DriverProfile
     from app.kyc.models import KycRecord
     from app.admin.models import ContentFlag
-    from app.identity.models.verification import IndividualVerification
     from sqlalchemy.orm import joinedload
     
     # Filters
