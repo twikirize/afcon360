@@ -77,7 +77,7 @@ def _auto_register_core():
                        review_url_fn=lambda id: url_for('admin.moderator.view_transport_vehicle', vehicle_id=id),
                        module_name='Transport', icon='fa-truck')
         register_module('driver', 'Driver',
-                       review_url_fn=lambda id: url_for('admin.moderator.view_transport_driver', driver_id=id),
+                       review_url_fn=lambda id: url_for('admin.moderator.view_transport_driver_legacy', driver_id=id),
                        module_name='Transport', icon='fa-id-card')
     except:
         pass
