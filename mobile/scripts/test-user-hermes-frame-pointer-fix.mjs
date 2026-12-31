@@ -139,13 +139,16 @@ assert.throws(
 );
 
 
+const appRequire = createRequire(path.join(appRoot, "package.json"));
+const reactNativeEntry = appRequire.resolve("react-native");
+const reactNativeRoot = path.dirname(reactNativeEntry);
 const installedHermesGradleFile = path.join(
-  appRoot,
-  "node_modules/react-native/ReactAndroid/hermes-engine/build.gradle.kts"
+  reactNativeRoot,
+  "ReactAndroid/hermes-engine/build.gradle.kts"
 );
 assert.ok(
   fs.existsSync(installedHermesGradleFile),
-  "The pinned React Native package must expose its actual Hermes Gradle build script."
+  "The app-resolved pinned React Native package must expose its actual Hermes Gradle build script."
 );
 const installedHermesGradle = fs.readFileSync(installedHermesGradleFile, "utf8");
 const patchedInstalledHermesGradle = helpers.patchHermesGradleScript(installedHermesGradle);
