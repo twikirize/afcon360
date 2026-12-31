@@ -388,7 +388,21 @@ class TestUpdateVehicleStatus:
     """T15-09: update_vehicle_status works."""
 
     def test_approve_vehicle(self, provider_service, vehicle, admin, req_ctx):
-        result = provider_service.update_vehicle_status(vehicle.id, 'approved')
+        from datetime import datetime, timedelta, timezone
+
+        vehicle_id = vehicle.id
+        approved_vehicle = db.session.get(Vehicle, vehicle_id)
+        assert approved_vehicle is not None
+        approved_vehicle.insurance_verified = True
+        approved_vehicle.insurance_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=365)
+        )
+        approved_vehicle.roadworthiness_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=365)
+        )
+        db.session.commit()
+
+        result = provider_service.update_vehicle_status(vehicle_id, 'approved')
         assert result['success'] is True
         assert result['data']['status'] == 'active'
 
