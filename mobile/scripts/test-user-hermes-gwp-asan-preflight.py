@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import tempfile
 import unittest
@@ -95,6 +96,10 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
                 return "restarting adbd as root"
             if args == ("wait-for-device",):
                 return ""
+            if args == ("reverse", "tcp:5000", "tcp:5000"):
+                return ""
+            if args[:2] == ("install", "--no-streaming"):
+                return "Success"
             if args == ("shell", "id", "-u"):
                 return "0"
             if args == ("shell", "getprop", "ro.build.version.sdk"):
@@ -121,22 +126,48 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
 
         return fake_adb
 
-    def test_clean_cold_start_is_recorded_as_a_pass(self) -> None:
+    def test_clean_cold_start_is_recorded_as_a_pass_for_the_exact_staged_apk(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             evidence_dir = Path(temp)
+            apk = Path(temp) / "user-e2e.apk"
+            apk.write_bytes(b"synthetic staged APK bytes")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            apk.with_name("user-e2e-apk.sha256").write_text(
+                digest + "  user-e2e.apk\n", encoding="utf-8"
+            )
+            apk.with_name("user-e2e-build-info.txt").write_text(
+                "app=user\npackage=" + preflight.PACKAGE + "\n",
+                encoding="utf-8",
+            )
+            adb = self._fake_adb()
             result = preflight.run_cold_start_preflight(
                 iterations=2,
                 hold_seconds=4,
                 evidence_dir=evidence_dir,
-                adb=self._fake_adb(),
+                apk_path=apk,
+                adb=adb,
                 sleep=lambda _duration: None,
             )
             self.assertEqual(result["result"], "success")
+            self.assertEqual(result["apk_sha256"], digest)
             self.assertEqual(len(result["attempts"]), 2)
             saved = json.loads((evidence_dir / "result.json").read_text())
             self.assertEqual(saved["result"], "success")
             self.assertEqual(saved["android_api"], 34)
             self.assertEqual(saved["abi"], "x86_64")
+
+    def _staged_apk(self, directory: Path) -> Path:
+        apk = directory / "user-e2e.apk"
+        apk.write_bytes(b"synthetic staged APK bytes")
+        digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+        apk.with_name("user-e2e-apk.sha256").write_text(
+            digest + "  user-e2e.apk\n", encoding="utf-8"
+        )
+        apk.with_name("user-e2e-build-info.txt").write_text(
+            "app=user\npackage=" + preflight.PACKAGE + "\n",
+            encoding="utf-8",
+        )
+        return apk
 
     def test_known_hermes_gwp_asan_crash_fails_immediately_and_saves_logcat(self) -> None:
         logcat = (
@@ -156,6 +187,7 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
                     iterations=20,
                     hold_seconds=4,
                     evidence_dir=evidence_dir,
+                    apk_path=self._staged_apk(evidence_dir),
                     adb=self._fake_adb(crash_log=logcat),
                     sleep=lambda _duration: None,
                 )
@@ -174,6 +206,7 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
                     iterations=1,
                     hold_seconds=4,
                     evidence_dir=Path(temp),
+                    apk_path=self._staged_apk(Path(temp)),
                     adb=self._fake_adb(keep_process=False),
                     sleep=lambda _duration: None,
                 )
