@@ -227,6 +227,174 @@ def resumed_activity_from_dump(activity_dump: str) -> str:
     return ""
 
 
+def focused_window_line(window_dump: str) -> str:
+    """Return Window Manager's authoritative focused-window record."""
+    for marker in ("mCurrentFocus=", "mFocusedWindow="):
+        for line in window_dump.splitlines():
+            if marker in line:
+                return line.split(marker, 1)[1].strip()
+    return ""
+
+
+def focused_window_package_from_dump(window_dump: str) -> str:
+    """Extract the package that owns the current focused Android window."""
+    line = focused_window_line(window_dump)
+    match = re.search(
+        r"\bu\d+\s+([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)(?:/|(?=\s|\}))",
+        line,
+    )
+    return match.group(1) if match else ""
+
+
+def android_error_dialog_has_focus(window_dump: str) -> bool:
+    """Require the system error dialog itself to own input focus before tapping it."""
+    line = focused_window_line(window_dump)
+    package = focused_window_package_from_dump(window_dump)
+    return (
+        package in {"android", "com.android.systemui"}
+        or "application error" in line.casefold()
+    )
+
+
+def resolve_android_home_package() -> str:
+    """Resolve the configured HOME app without assuming a Pixel or AOSP package name."""
+    result = run_adb(
+        "shell", "pm", "resolve-activity", "--brief",
+        "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.HOME",
+        check=False,
+        timeout=20,
+    )
+    components = re.findall(
+        r"(?m)^\s*([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)\s*$",
+        result,
+    )
+    if not components:
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: Android could not resolve its HOME activity. "
+            f"Package Manager output: {result[-1500:]}"
+        )
+    return components[-1][0]
+
+
+def wait_for_android_home_stability(
+    launcher_package: str,
+    timeout: int = 15,
+    stable_checks: int = 3,
+) -> tuple[bool, str, str]:
+    """Require the configured HOME Activity and its window to own focus repeatedly."""
+    if not launcher_package or timeout < 1 or stable_checks < 1:
+        raise ValueError("Launcher package, timeout and stable_checks must be valid.")
+
+    deadline = time.monotonic() + timeout
+    consecutive_ready = 0
+    last_resumed = ""
+    last_focused_window = ""
+
+    while time.monotonic() < deadline:
+        activity_dump = run_adb(
+            "shell", "dumpsys", "activity", "activities",
+            check=False,
+            timeout=20,
+        )
+        window_dump = run_adb(
+            "shell", "dumpsys", "window", "windows",
+            check=False,
+            timeout=20,
+        )
+        last_resumed = resumed_activity_from_dump(activity_dump)
+        last_focused_window = focused_window_line(window_dump)
+        focused_package = focused_window_package_from_dump(window_dump)
+
+        if launcher_package in last_resumed and focused_package == launcher_package:
+            consecutive_ready += 1
+            if consecutive_ready >= stable_checks:
+                return True, last_resumed, last_focused_window
+        else:
+            consecutive_ready = 0
+
+        time.sleep(1)
+
+    return False, last_resumed, last_focused_window
+
+
+def wait_for_android_launcher_ready(
+    initial_timeout: int = 15,
+    recovery_timeout: int = 25,
+    stable_checks: int = 3,
+) -> str:
+    """Stabilize Android HOME before Pamoja launch, with one launcher-only recovery.
+
+    Android can report boot and Package Manager readiness while the HOME app is
+    still drawing its first window. If that process stalls, the system can leave
+    an ANR/accessibility surface behind the subsequently launched app. We only
+    restart the dynamically resolved HOME package, never the emulator or Pamoja.
+    """
+    launcher_package = resolve_android_home_package()
+    ready, resumed, focused = wait_for_android_home_stability(
+        launcher_package,
+        timeout=initial_timeout,
+        stable_checks=stable_checks,
+    )
+    if ready:
+        print(
+            "ANDROID_HOME_READY: "
+            f"{launcher_package} is resumed and owns the focused window "
+            f"for {stable_checks} consecutive checks.",
+            flush=True,
+        )
+        return launcher_package
+
+    print(
+        "ANDROID_HOME_RECOVERY: HOME did not obtain a stable focused window; "
+        f"restarting only {launcher_package}. Last resumed={resumed or 'unknown'}; "
+        f"last focused window={focused or 'unknown'}.",
+        flush=True,
+    )
+    run_adb(
+        "shell", "am", "force-stop", launcher_package,
+        check=False,
+        timeout=20,
+    )
+    relaunch = run_adb(
+        "shell", "am", "start", "-W",
+        "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.HOME",
+        check=False,
+        timeout=45,
+    )
+    ready, resumed, focused = wait_for_android_home_stability(
+        launcher_package,
+        timeout=recovery_timeout,
+        stable_checks=stable_checks,
+    )
+    if ready:
+        print(
+            "ANDROID_HOME_RECOVERED: "
+            f"{launcher_package} restarted and owns the focused window "
+            f"for {stable_checks} consecutive checks.",
+            flush=True,
+        )
+        return launcher_package
+
+    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    (EVIDENCE / "android-home-readiness.txt").write_text(
+        f"launcher_package={launcher_package}\n"
+        f"initial_timeout={initial_timeout}\n"
+        f"recovery_timeout={recovery_timeout}\n"
+        f"last_resumed_activity={resumed}\n"
+        f"last_focused_window={focused}\n"
+        f"home_relaunch_output:\n{relaunch}\n",
+        encoding="utf-8",
+    )
+    raise RuntimeError(
+        "ANDROID_TEST_INFRA_FAILURE: Android HOME did not become stable after "
+        f"one launcher-only restart ({launcher_package}). "
+        f"Last resumed={resumed or 'unknown'}; "
+        f"last focused window={focused or 'unknown'}."
+    )
+
+
 def require_user_app_foreground() -> tuple[str, str]:
     """Fail closed unless the live Pamoja process is still the resumed Activity."""
     app_pid = run_adb("shell", "pidof", PACKAGE).strip()
@@ -263,6 +431,9 @@ def wait_for_text(
     """
     deadline = time.monotonic() + timeout
     last = ""
+    last_focused_window = ""
+    stale_launcher_hierarchy_reported = False
+    unfocused_launcher_dialog_reported = False
     launcher_anr_wait_recoveries = 0
     while time.monotonic() < deadline:
         try:
@@ -286,17 +457,52 @@ def wait_for_text(
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
 
-        # A Pixel Launcher ANR dialog can cover a still-running Pamoja Activity
-        # on overloaded Google APIs emulators. Dismiss only that exact system
-        # dialog, only while Pamoja is the top-resumed Activity, and only a
-        # bounded number of times. The requested app text assertion remains
-        # mandatory after recovery; "Wait" never counts as a screen pass.
+        # UIAutomator can retain an old system-dialog accessibility root after
+        # Window Manager has already returned focus to Pamoja. Never tap a stale
+        # "Wait" node: consult the authoritative focused window first.
         if "pixel launcher isn't responding" in last.casefold():
+            window_dump = run_adb(
+                "shell", "dumpsys", "window", "windows",
+                check=False,
+                timeout=20,
+            )
+            last_focused_window = focused_window_line(window_dump)
+            focused_package = focused_window_package_from_dump(window_dump)
+
+            if focused_package == PACKAGE:
+                if not stale_launcher_hierarchy_reported:
+                    print(
+                        "ANDROID_STALE_SYSTEM_DIALOG_HIERARCHY: UIAutomator reported "
+                        "the old Pixel Launcher ANR while Window Manager reports "
+                        "Pamoja owns input focus. Ignoring the stale Wait node and "
+                        "requesting a fresh hierarchy.",
+                        flush=True,
+                    )
+                    stale_launcher_hierarchy_reported = True
+                time.sleep(0.5)
+                continue
+
+            # A real system ANR surface must own focus. A background launcher's
+            # historical ANR record alone is not evidence that its dialog is
+            # currently blocking the app.
+            if not android_error_dialog_has_focus(window_dump):
+                if not unfocused_launcher_dialog_reported:
+                    print(
+                        "ANDROID_SYSTEM_DIALOG_NOT_FOCUSED: the launcher ANR text "
+                        "is present in UIAutomator, but the focused window is "
+                        f"{last_focused_window or 'unknown'}. Refusing to tap it.",
+                        flush=True,
+                    )
+                    unfocused_launcher_dialog_reported = True
+                time.sleep(0.5)
+                continue
+
             if launcher_anr_wait_recoveries >= LAUNCHER_ANR_MAX_RECOVERIES:
                 app_pid, resumed = require_user_app_foreground()
                 raise AssertionError(
                     f"Pixel Launcher repeatedly reported an ANR while waiting for {label} "
-                    f"(recoveries={LAUNCHER_ANR_MAX_RECOVERIES}; Pamoja pid={app_pid}; resumed={resumed}). "
+                    f"(recoveries={LAUNCHER_ANR_MAX_RECOVERIES}; Pamoja pid={app_pid}; "
+                    f"resumed={resumed}; focused window={last_focused_window}). "
                     f"The expected app UI was still not verified. "
                     f"Last visible hierarchy:\\n{last[:6000]}"
                 )
@@ -305,9 +511,10 @@ def wait_for_text(
                 tap_text("Wait", timeout=4)
             except Exception as error:
                 raise AssertionError(
-                    f"Pixel Launcher ANR overlay appeared while Pamoja remained top-resumed "
-                    f"(pid={app_pid}; resumed={resumed}), but its exact Wait action could "
-                    f"not be safely selected: {error}"
+                    f"Pixel Launcher ANR dialog owned system input focus while Pamoja "
+                    f"remained top-resumed (pid={app_pid}; resumed={resumed}; "
+                    f"focused window={last_focused_window}), but its exact Wait action "
+                    f"could not be safely selected: {error}"
                 ) from error
             launcher_anr_wait_recoveries += 1
             print(
@@ -318,14 +525,18 @@ def wait_for_text(
             )
             time.sleep(1.5)
             continue
-
         if resolve_location_prompt and resolve_android_location_prompt(root):
             # The sheet owned the window, so this hierarchy proved nothing about
             # the app screen. Take a fresh one immediately.
             continue
         time.sleep(1)
+    focus_detail = (
+        f"\nLast focused window: {last_focused_window}"
+        if last_focused_window else ""
+    )
     raise AssertionError(
-        f"Timed out waiting for {label}: {needles}. Last visible hierarchy:\n{last[:6000]}"
+        f"Timed out waiting for {label}: {needles}. "
+        f"Last visible hierarchy:\n{last[:6000]}{focus_detail}"
     )
 
 
@@ -2203,6 +2414,9 @@ def main() -> None:
     # Wait for emulator DNS before ON_LOAD so a transient boot-time resolver race
     # cannot silently leave the test running the older embedded JS bundle.
     wait_for_android_hostname_resolution("u.expo.dev")
+    # Do not launch Pamoja over a HOME process that has not drawn/focused its
+    # first window. Older Google APIs images can leave a stale launcher ANR root.
+    wait_for_android_launcher_ready()
     # Location is deliberately not pre-granted before launch. RideScreen raises
     # Android's while-in-use prompt when the booking screen first opens and the
     # journey answers that sheet on screen; see resolve_android_location_prompt.
