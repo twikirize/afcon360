@@ -247,11 +247,19 @@ def focused_window_line(window_dump: str) -> str:
 
 
 def _focused_package_from_line(line: str) -> str:
-    match = re.search(
+    # Window Manager can include a user handle ("u0 package/activity"),
+    # whereas InputDispatcher commonly emits the owning component directly.
+    user_handle = re.search(
         r"\bu\d+\s+([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)(?:/|(?=\s|\}))",
         line,
     )
-    return match.group(1) if match else ""
+    if user_handle:
+        return user_handle.group(1)
+    component = re.search(
+        r"\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)/[A-Za-z0-9_.$]+",
+        line,
+    )
+    return component.group(1) if component else ""
 
 
 def focused_window_package_from_dump(window_dump: str) -> str:
@@ -266,8 +274,18 @@ def focused_input_window_line(input_dump: str) -> str:
         if not re.search(r"\bfocused\s*windows?\s*[:=]", line, re.IGNORECASE):
             continue
         for candidate in [line, *lines[index + 1:index + 8]]:
-            if "Window{" in candidate and re.search(r"\bu\d+\s+", candidate):
-                return candidate.strip()
+            if (
+            "name=" in candidate
+            and "<none>" not in candidate.casefold()
+            and (
+                "Window{" in candidate
+                or re.search(
+                    r"\b[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+",
+                    candidate,
+                )
+            )
+        ):
+            return candidate.strip()
     return ""
 
 
@@ -407,7 +425,7 @@ def wait_for_android_home_stability(
             timeout=20,
         )
         window_dump = run_adb(
-            "shell", "dumpsys", "window", "windows",
+            "shell", "dumpsys", "window",
             check=False,
             timeout=20,
         )
