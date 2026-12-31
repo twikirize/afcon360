@@ -100,7 +100,7 @@
   </div>
   <div class="panel-body">
     <p class="text-danger">{{ review_rejection.reason }}</p>
-    <small class="text-muted">Recorded {{ review_rejection.at }} by reviewer {{ review_rejection.by }}</small>
+    <small class="text-muted">Recorded {{ review_rejection.at }} by {{ review_rejection.reviewer_name }}</small>
   </div>
 </div>
 {% endif %}
@@ -111,7 +111,7 @@
   </div>
   <div class="panel-body">
     <p>{{ review_suspension.reason }}</p>
-    <small class="text-muted">Recorded {{ review_suspension.at }} by reviewer {{ review_suspension.by }}</small>
+    <small class="text-muted">Recorded {{ review_suspension.at }} by {{ review_suspension.reviewer_name }}</small>
   </div>
 </div>
 {% endif %}
@@ -122,7 +122,7 @@
   </div>
   <div class="panel-body">
     <p>{{ open_clarification.message }}</p>
-    <small class="text-muted">Requested {{ open_clarification.requested_at }} by reviewer {{ open_clarification.requested_by }}</small>
+    <small class="text-muted">Requested {{ open_clarification.requested_at }} by {{ open_clarification.reviewer_name }}</small>
   </div>
 </div>
 {% endif %}
@@ -680,7 +680,7 @@
             <div class="audit-details">{{ entry.details|tojson }}</div>
             <div class="audit-meta">
               <small>{{ entry.timestamp }}</small>
-              <small>by {{ entry.user_id or 'system' }}</small>
+              <small>by {{ entry.actor_label }}</small>
             </div>
           </div>
           {% endfor %}
