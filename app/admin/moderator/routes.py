@@ -3269,6 +3269,11 @@ def transport_drivers():
     from app.transport.services.driver_review_service import DriverReviewService
     query = DriverReviewService.scope_driver_query(query, current_user)
 
+    online_filter = request.args.get('online')
+    if online_filter is not None:
+        online_value = online_filter.strip().lower() in {'true', '1', 'yes', 'online'}
+        query = query.filter(DriverProfile.is_online.is_(online_value))
+
     # Verification tier filter
     if status_filter in {'pending', 'pending_review'}:
         # Pending Approval is a lifecycle filter, not a verification-tier
