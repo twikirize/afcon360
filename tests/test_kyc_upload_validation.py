@@ -122,6 +122,7 @@ def test_address_proof_upload_uses_private_media_reference(app, monkeypatch):
     assert captured["file_name"] == "utility-bill.pdf"
     assert captured["doc_key"] == "address_proof"
     assert captured["process_async"] is False
+    assert captured["is_public"] is False
     assert captured["submission"]["document_url"] == media_reference
     assert captured["submission"]["record_type"] == "address_verification"
     assert captured["submission"]["user_id"] == fake_user.id
@@ -184,3 +185,36 @@ def test_kyc_upload_helper_sets_private_media_and_recorded_location_flags(app, m
     assert captured["uploader_user_id"] == fake_user.id
     assert captured["process_async"] is False
     assert captured["is_public"] is False
+
+
+
+def test_organisation_kyb_rejects_external_document_urls(app):
+    """New KYB submissions cannot persist provider URLs outside the Media registry."""
+    with app.app_context():
+        with pytest.raises(ValueError, match="external URLs are not accepted"):
+            kyc_routes._validate_organisation_kyb_media_reference(
+                "https://external.example/registration-certificate.pdf",
+                SimpleNamespace(id=77, public_id="kyb-submitter"),
+            )
+
+
+def test_kyc_upload_template_has_no_external_url_or_unlinked_presign_paths():
+    """All new KYC/KYB evidence is submitted with its owning compliance record."""
+    from pathlib import Path
+
+    template = (
+        Path(__file__).resolve().parents[1]
+        / "templates"
+        / "kyc"
+        / "verify_upload.html"
+    ).read_text(encoding="utf-8")
+
+    for field in (
+        'name="document_url"',
+        'name="selfie_url"',
+        'name="org_document_url"',
+        'name="replacement_url"',
+    ):
+        assert field not in template
+    assert "handlePresignedUpload" not in template
+    assert "presign/kyc" not in template
