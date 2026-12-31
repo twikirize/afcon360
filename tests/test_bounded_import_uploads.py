@@ -126,3 +126,14 @@ def test_tabular_parser_rejects_unknown_extension():
     upload = _file(b"name,email\nAlice,alice@example.com\n", "roster.xls")
     with pytest.raises(ValueError, match="CSV or XLSX"):
         decode_bounded_tabular_upload(upload, max_data_rows=10)
+
+
+def test_csv_parser_rejects_inconsistent_row_width():
+    with pytest.raises(ValueError, match="inconsistent column counts"):
+        decode_bounded_csv(b"name,email\nAlice,alice@example.com,unexpected\n", max_data_rows=10)
+
+
+def test_csv_parser_rejects_oversized_cell():
+    payload = ("name,email\n" + ("A" * (64 * 1024 + 1)) + ",a@example.com\n").encode()
+    with pytest.raises(ValueError, match="cell exceeds"):
+        decode_bounded_csv(payload, max_data_rows=10)
