@@ -1486,10 +1486,16 @@ class ProviderService:
         projected_online = bool(is_online) if is_online is not None else driver.is_online
         projected_available = bool(is_available) if is_available is not None else driver.is_available
         if projected_online and not projected_available:
-            raise ValidationError(
-                message="Driver must be available to become online",
-                field="is_online",
-            )
+            if is_online is True and is_available is None and checklist and checklist.ready:
+                # Expiry/revocation intentionally sets both flags false. A
+                # successful normal go-live checklist can restore qualification
+                # atomically; an explicit client is_available=False cannot.
+                projected_available = True
+            else:
+                raise ValidationError(
+                    message="Driver must be available to become online",
+                    field="is_online",
+                )
 
         previous_is_online = bool(driver.is_online)
         updates: Dict[str, Any] = {}
@@ -1498,8 +1504,11 @@ class ProviderService:
             driver.last_seen_at = datetime.now(timezone.utc)
             updates['is_online'] = driver.is_online
 
-        if is_available is not None:
+        if is_available is not None or (
+            is_online is True and projected_available != bool(driver.is_available)
+        ):
             driver.is_available = projected_available
+            updates["is_available"] = driver.is_available
 
         # Capture the pre-write state before deciding whether this is the
         # actual first offline -> online transition under a temporary grant.
