@@ -1303,42 +1303,32 @@ class ProviderService:
     @rate_limit("driver_status_update", limit=60, period=60)
     def update_driver_status(self, driver_id: int, status_data,
                              user_id: Optional[int] = None) -> Dict[str, Any]:
-        """Update operational driver availability fields.
-
-        Compliance lifecycle decisions are exclusively owned by
-        ``DriverReviewService.act()``. This method remains available for
-        operational availability updates, but rejects both legacy string
-        decisions and direct ``compliance_status`` writes so callers cannot
-        bypass review eligibility, reason, audit, notification, or tenant rules.
-        """
+        """Update operational state without bypassing go-live or review gates."""
         try:
-            driver = db.session.get(DriverProfile, driver_id)
+            driver = (
+                DriverProfile.query
+                .filter_by(id=driver_id, is_deleted=False)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
             if not driver:
                 raise NotFoundError(
                     message="Driver not found",
                     resource_type="driver",
-                    resource_id=driver_id
+                    resource_id=driver_id,
                 )
 
-            # Verify permission
             if user_id and driver.user_id != user_id:
                 raise PermissionError(
                     message="Cannot update another driver's status"
                 )
 
-            updates = {}
-
-            # Compliance lifecycle mutations must never bypass the canonical
-            # review service, regardless of whether a legacy caller supplies a
-            # shorthand string or a dict field.
             if isinstance(status_data, str):
                 action = status_data.lower().strip()
                 if action in {"approved", "rejected", "revoked", "suspended"}:
                     raise ValidationError(
-                        message=(
-                            "Driver compliance lifecycle decisions must use "
-                            "DriverReviewService."
-                        ),
+                        message="Driver compliance lifecycle decisions must use DriverReviewService.",
                         field="compliance_status",
                     )
                 raise ValidationError(
@@ -1353,56 +1343,78 @@ class ProviderService:
                 )
             if "compliance_status" in status_data:
                 raise ValidationError(
-                    message=(
-                        "Direct compliance status updates are disabled. "
-                        "Use DriverReviewService."
-                    ),
+                    message="Direct compliance status updates are disabled. Use DriverReviewService.",
                     field="compliance_status",
                 )
 
-            # --- Operational availability / online toggles -----------------
+            updates = {}
+            projected_online = bool(status_data.get("is_online", driver.is_online))
+            projected_available = bool(status_data.get("is_available", driver.is_available))
+            checklist = None
+            if projected_online:
+                from app.transport.services.go_live_service import can_go_live
+                checklist = can_go_live(driver)
+                if not checklist.ready:
+                    raise ValidationError(
+                        message="Driver is not eligible to go live.",
+                        field="is_online",
+                        details={"go_live": checklist.to_dict()},
+                    )
+                if not projected_available:
+                    if "is_available" not in status_data:
+                        projected_available = True
+                    else:
+                        raise ValidationError(
+                            message="Driver must be available to become online",
+                            field="is_online",
+                        )
 
-            # SUPPLY-00b: corrected invariant — is_online ⇒ is_available.
-            # Validate the projected end state before writing either field.
-            projected_online = bool(status_data.get('is_online', driver.is_online))
-            projected_available = bool(status_data.get('is_available', driver.is_available))
-            if projected_online and not projected_available:
-                raise ValidationError(
-                    message="Driver must be available to become online",
-                    field="is_online",
-                )
-
-            if 'is_online' in status_data:
+            previous_online = bool(driver.is_online)
+            if "is_online" in status_data:
                 driver.is_online = projected_online
-                driver.last_seen_at = datetime.now(timezone.utc)
-                updates['is_online'] = driver.is_online
-
-            if 'is_available' in status_data:
+                if projected_online:
+                    driver.last_seen_at = datetime.now(timezone.utc)
+                updates["is_online"] = driver.is_online
+            if "is_available" in status_data or (
+                projected_online and projected_available != bool(driver.is_available)
+            ):
                 driver.is_available = projected_available
-                updates['is_available'] = driver.is_available
+                updates["is_available"] = driver.is_available
+
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            notifications = []
+            if projected_online and "is_online" in status_data:
+                notifications = AdminOnlineOverrideService.record_first_online_transition(
+                    driver=driver,
+                    was_online=previous_online,
+                    is_online=True,
+                )
+                AdminOnlineOverrideService.record_normal_go_live(driver)
 
             db.session.commit()
-
-            # Invalidate driver cache
             self._invalidate_driver_caches(driver_id)
             self._invalidate_available_drivers_cache()
+            AdminOnlineOverrideService._dispatch(notifications)
 
             return {
-                'success': True,
-                'message': 'Driver status updated',
-                'data': {
-                    'driver_id': driver_id,
-                    'updates': updates
-                }
+                "success": True,
+                "message": "Driver status updated",
+                "data": {
+                    "driver_id": driver_id,
+                    "updates": updates,
+                    "go_live": checklist.to_dict() if checklist else None,
+                },
             }
 
-        except (NotFoundError, PermissionError, ValidationError) as e:
+        except (NotFoundError, PermissionError, ValidationError) as exc:
             db.session.rollback()
             raise
 
-        except SQLAlchemyError as e:
+        except SQLAlchemyError as exc:
             db.session.rollback()
-            logger.error(f"Database error: {e}", exc_info=True)
+            logger.error("Database error updating driver status: %s", exc, exc_info=True)
             raise ServiceUnavailableError(
                 message="Status update service unavailable",
                 service_name="driver_status",
