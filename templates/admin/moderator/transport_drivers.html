@@ -274,20 +274,20 @@
               </td>
               <td>
                 <div class="action-buttons">
-                  <a href="{{ url_for('admin.moderator.view_transport_driver', driver_id=driver.id) }}" 
-                     class="btn btn-xs btn-outline" title="View Details">
-                    <i class="fas fa-eye"></i>
+                  <a href="{{ url_for('admin.moderator.view_transport_driver', driver_code=driver.driver_code) }}"
+                     class="btn btn-xs btn-outline" title="Review Application">
+                    <i class="fas fa-eye"></i> Review
                   </a>
-                  {% if driver.verification_tier == 'pending' %}
-                  <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}" 
+                  {% if driver.compliance_status in ['pending_review', 'under_review'] %}
+                  <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}"
                         style="display:inline;" title="Approve Driver">
-                    <button type="submit" class="btn btn-xs btn-success" 
-                            onclick="return confirm('Approve this driver?')">
+                    <button type="submit" class="btn btn-xs btn-success"
+                            onclick="return confirm('Approve this driver application?')">
                       <i class="fas fa-check"></i>
                     </button>
                   </form>
                   {% endif %}
-                  <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}" 
+                  <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='flag') }}"
                         style="display:inline;" title="Flag for Review">
                     <input type="hidden" name="reason" value="Flagged for moderator review">
                     <input type="hidden" name="priority" value="medium">
