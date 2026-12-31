@@ -280,7 +280,10 @@ def test_reinstatement_fails_closed_when_go_live_checks_fail(
         "can_go_live",
         lambda profile: SimpleNamespace(
             ready=False,
-            checks=[SimpleNamespace(required=True, ok=False, hint="Licence verification is incomplete.")],
+            checks=[SimpleNamespace(
+                key="licence", required=True, ok=False,
+                hint="Licence verification is incomplete.",
+            )],
         ),
     )
 
