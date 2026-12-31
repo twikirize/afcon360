@@ -357,6 +357,17 @@ class DriverDetailResource(Resource):
             bool(requested_available)
             if requested_available is not None else bool(driver.is_available)
         )
+        if projected_online and not projected_available and requested_available is not None:
+            # Enforce the online => available invariant before the broader
+            # go-live checklist so callers receive the precise state error.
+            # Roll back profile edits made above and leave the persisted state
+            # untouched.
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "Driver cannot be online without being available",
+            }, 422
+
         if projected_online:
             from app.transport.services.go_live_service import can_go_live
             checklist = can_go_live(driver)
@@ -368,16 +379,10 @@ class DriverDetailResource(Resource):
                     "go_live": checklist.to_dict(),
                 }, 422
             if not projected_available:
-                if requested_available is None:
-                    # Normal eligibility passed. This safely restores
-                    # qualification after expiry/revocation forced both flags off.
-                    projected_available = True
-                else:
-                    db.session.rollback()
-                    return {
-                        "success": False,
-                        "error": "Driver cannot be online without being available",
-                    }, 422
+                # Normal eligibility passed. This safely restores qualification
+                # after expiry/revocation forced both flags off when the client
+                # did not explicitly request unavailable state.
+                projected_available = True
 
         was_online = bool(driver.is_online)
         if requested_online is not None:
