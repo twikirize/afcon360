@@ -2242,3 +2242,71 @@ def test_private_accommodation_documents_use_property_owner_permission(
             media_type="document",
         )
         assert not _media_record_is_public(media)
+
+
+def test_oci_native_presign_fails_closed_without_reserving_media_record(
+    app, authenticated_client, test_user, monkeypatch
+):
+    """Native OCI refuses unbounded PAR PUT and the route reserves no Media row."""
+    from types import SimpleNamespace
+
+    from app.media.models import Media
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+    from app.media.utils.quota_manager import QuotaManager
+
+    with app.app_context():
+        user = db.session.merge(test_user)
+        user_public_id = str(user.public_id)
+        uploader_id = user.id
+        filename = f"oci-native-no-presign-{uuid.uuid4().hex}.pdf"
+        before_ids = {
+            row.public_id
+            for row in Media.query.filter_by(
+                module="kyc",
+                entity_id=user_public_id,
+                uploaded_by=uploader_id,
+            ).all()
+        }
+
+    location = SimpleNamespace(
+        location_key="oci-native-presign-test",
+        backend="oci",
+        oci_namespace="test-namespace",
+        oci_bucket="private-test-bucket",
+        oci_endpoint="https://object.example.test",
+        oci_region="eu-frankfurt-1",
+        cdn_base_url=None,
+        credentials_profile="instance-principal",
+    )
+    backend = OCIInstancePrincipalBackend(storage_location=location)
+    monkeypatch.setattr(
+        "app.media.storage.get_active_storage_backend",
+        lambda: (backend, location),
+    )
+    monkeypatch.setattr(
+        QuotaManager,
+        "enforce_quota",
+        classmethod(lambda cls, *_args, **_kwargs: None),
+    )
+
+    response = authenticated_client.post(
+        "/api/media/presign/kyc",
+        json={
+            "entity_id": user_public_id,
+            "filename": filename,
+            "content_type": "application/pdf",
+            "total_size": 1024,
+        },
+    )
+
+    assert response.status_code == 501
+    with app.app_context():
+        after_ids = {
+            row.public_id
+            for row in Media.query.filter_by(
+                module="kyc",
+                entity_id=user_public_id,
+                uploaded_by=uploader_id,
+            ).all()
+        }
+    assert after_ids == before_ids
