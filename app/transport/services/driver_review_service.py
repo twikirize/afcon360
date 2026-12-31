@@ -338,8 +338,10 @@ class DriverReviewService:
                     raise ValidationError(
                         "Only pending or under-review applications can be approved."
                     )
-                # Evaluate projected approved state through the real gate. This
-                # never turns supply online and never bypasses KYC or licence checks.
+                # Evaluate the projected approved state through the real go-live
+                # authority. An active admin override waives normal eligibility
+                # requirements; deleted/blocked safeguards remain absolute.
+                # Review approval itself always leaves supply offline.
                 driver.compliance_status = ComplianceStatus.APPROVED
                 driver.verification_tier = VerificationTier.PLATFORM_VERIFIED
                 cls._assert_go_live_eligible(driver)
