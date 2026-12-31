@@ -1188,28 +1188,23 @@ def _save_selfie_data_url(data_url, doc_key="selfie"):
     environments where that is not possible, so the captured selfie still
     reaches the server instead of being silently dropped.
     """
-    if not data_url or not data_url.startswith("data:image/"):
+    if not data_url:
         return None
     try:
-        import base64 as _base64
-        from io import BytesIO
-        from werkzeug.datastructures import FileStorage
+        from app.kyc.upload_utils import decode_selfie_data_url
 
-        header, _, b64 = data_url.partition(",")
-        raw = _base64.b64decode(b64)
-        content_type = (
-            header[len("data:"):].split(";")[0]
-            if header.startswith("data:") else "image/jpeg"
-        )
-        ext = "png" if "png" in content_type else "jpg"
-        storage = FileStorage(
-            stream=BytesIO(raw),
-            filename=f"selfie-captured.{ext}",
-            content_type=content_type,
+        storage = decode_selfie_data_url(
+            data_url,
+            max_encoded_bytes=int(
+                current_app.config.get("MAX_SELFIE_DATA_URL_BYTES", 6 * 1024 * 1024)
+            ),
         )
         return _save_uploaded_file(storage, doc_key)
-    except Exception as exc:
-        current_app.logger.warning(f"KYC selfie data URL failed ({doc_key}): {exc}")
+    except ValueError as exc:
+        current_app.logger.info("KYC selfie data URL rejected (%s): %s", doc_key, exc)
+        return None
+    except Exception:
+        current_app.logger.exception("KYC selfie data URL processing failed (%s)", doc_key)
         return None
 
 
