@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+script_path = Path(__file__).with_name("verify-user-hermes-gwp-asan-preflight.py")
+spec = importlib.util.spec_from_file_location("hermes_gwp_asan_preflight", script_path)
+if spec is None or spec.loader is None:
+    raise RuntimeError("Could not import Hermes GWP-ASan preflight.")
+preflight = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preflight)
+
+
+class HermesGwpAsanDeviceAdmissionTests(unittest.TestCase):
+    def test_accepts_android_14_x86_64(self) -> None:
+        self.assertEqual(
+            preflight.require_qualifying_device("34", "x86_64"),
+            (34, "x86_64"),
+        )
+
+    def test_rejects_android_13_before_forced_sampling(self) -> None:
+        with self.assertRaisesRegex(preflight.PreflightFailure, "API 34+"):
+            preflight.require_qualifying_device("33", "x86_64")
+
+    def test_rejects_arm64_because_this_is_an_x86_64_runtime_check(self) -> None:
+        with self.assertRaisesRegex(preflight.PreflightFailure, "x86_64 ABI"):
+            preflight.require_qualifying_device("34", "arm64-v8a")
+
+    def test_rejects_unknown_api_level(self) -> None:
+        with self.assertRaisesRegex(preflight.PreflightFailure, "not numeric"):
+            preflight.require_qualifying_device("unknown", "x86_64")
+
+
+class HermesGwpAsanSamplingTests(unittest.TestCase):
+    def test_sets_and_verifies_all_forced_sampling_properties(self) -> None:
+        values = {
+            preflight.PROCESS_PROPERTY: "1",
+            preflight.SAMPLE_RATE_PROPERTY: "1",
+            preflight.MAX_ALLOCS_PROPERTY: "4096",
+        }
+        observed = {}
+
+        def fake_adb(*args, **kwargs):
+            if args[:2] == ("shell", "setprop"):
+                observed[args[2]] = args[3]
+                return ""
+            if args[:2] == ("shell", "getprop"):
+                return observed.get(args[2], "")
+            raise AssertionError("Unexpected ADB call: " + repr(args))
+
+        self.assertEqual(preflight.configure_forced_gwp_asan_sampling(fake_adb), values)
+        self.assertEqual(observed, values)
+
+    def test_fails_if_android_refuses_a_forced_sampling_property(self) -> None:
+        def fake_adb(*args, **kwargs):
+            if args[:2] == ("shell", "setprop"):
+                return ""
+            if args[:2] == ("shell", "getprop"):
+                return "0"
+            raise AssertionError("Unexpected ADB call: " + repr(args))
+
+        with self.assertRaisesRegex(preflight.PreflightFailure, "Could not enable forced GWP-ASan"):
+            preflight.configure_forced_gwp_asan_sampling(fake_adb)
+
+    def test_detects_the_known_hermes_frame_walker_signature(self) -> None:
+        logcat = (
+            "Fatal signal 11 (SIGSEGV)\\n"
+            "android_unsafe_frame_pointer_chase\\n"
+            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace\\n"
+            "gwp_asan::GuardedPoolAllocator::deallocate\\n"
+            "hoost_make_fcontext"
+        )
+        self.assertTrue(preflight.is_hermes_gwp_asan_frame_walker_crash(logcat))
+
+    def test_does_not_mislabel_unrelated_logcat_as_the_known_crash(self) -> None:
+        self.assertFalse(
+            preflight.is_hermes_gwp_asan_frame_walker_crash(
+                "ActivityManager: displayed space.pamoja.afcon360.user.preview"
+            )
+        )
+
+
+class HermesGwpAsanColdStartTests(unittest.TestCase):
+    def _fake_adb(self, *, crash_log: str = "", keep_process: bool = True):
+        properties = {}
+        pid_counter = {"value": 9000}
+
+        def fake_adb(*args, **kwargs):
+            if args == ("root",):
+                return "restarting adbd as root"
+            if args == ("wait-for-device",):
+                return ""
+            if args == ("shell", "id", "-u"):
+                return "0"
+            if args == ("shell", "getprop", "ro.build.version.sdk"):
+                return "34"
+            if args == ("shell", "getprop", "ro.product.cpu.abi"):
+                return "x86_64"
+            if args[:2] == ("shell", "setprop"):
+                properties[args[2]] = args[3]
+                return ""
+            if args[:2] == ("shell", "getprop"):
+                return properties.get(args[2], "")
+            if args == ("logcat", "-c"):
+                return ""
+            if args[:3] == ("shell", "am", "force-stop"):
+                pid_counter["value"] += 1
+                return ""
+            if args[:3] == ("shell", "monkey", "-p"):
+                return "Events injected: 1"
+            if args[:3] == ("shell", "pidof", preflight.PACKAGE):
+                return str(pid_counter["value"]) if keep_process else ""
+            if args[:4] == ("logcat", "-d", "-b", "all"):
+                return crash_log
+            raise AssertionError("Unexpected ADB call: " + repr(args))
+
+        return fake_adb
+
+    def test_clean_cold_start_is_recorded_as_a_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            evidence_dir = Path(temp)
+            result = preflight.run_cold_start_preflight(
+                iterations=2,
+                hold_seconds=4,
+                evidence_dir=evidence_dir,
+                adb=self._fake_adb(),
+                sleep=lambda _duration: None,
+            )
+            self.assertEqual(result["result"], "success")
+            self.assertEqual(len(result["attempts"]), 2)
+            saved = json.loads((evidence_dir / "result.json").read_text())
+            self.assertEqual(saved["result"], "success")
+            self.assertEqual(saved["android_api"], 34)
+            self.assertEqual(saved["abi"], "x86_64")
+
+    def test_known_hermes_gwp_asan_crash_fails_immediately_and_saves_logcat(self) -> None:
+        logcat = (
+            "Fatal signal 11 (SIGSEGV)\\n"
+            "android_unsafe_frame_pointer_chase\\n"
+            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace\\n"
+            "gwp_asan::GuardedPoolAllocator::deallocate\\n"
+            "hoost_make_fcontext"
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            evidence_dir = Path(temp)
+            with self.assertRaisesRegex(
+                preflight.PreflightFailure,
+                "known Hermes/GWP-ASan frame-walker SIGSEGV",
+            ):
+                preflight.run_cold_start_preflight(
+                    iterations=20,
+                    hold_seconds=4,
+                    evidence_dir=evidence_dir,
+                    adb=self._fake_adb(crash_log=logcat),
+                    sleep=lambda _duration: None,
+                )
+            self.assertTrue((evidence_dir / "failure-logcat.txt").is_file())
+            saved = json.loads((evidence_dir / "result.json").read_text())
+            self.assertEqual(saved["result"], "failure")
+            self.assertEqual(saved["failed_attempt"], 1)
+
+    def test_generic_process_death_also_fails_not_skips(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(
+                preflight.PreflightFailure,
+                "did not create a live",
+            ):
+                preflight.run_cold_start_preflight(
+                    iterations=1,
+                    hold_seconds=4,
+                    evidence_dir=Path(temp),
+                    adb=self._fake_adb(keep_process=False),
+                    sleep=lambda _duration: None,
+                )
+
+    def test_requires_root_so_sampling_is_not_silently_unverified(self) -> None:
+        def fake_adb(*args, **kwargs):
+            if args == ("root",):
+                return "adbd cannot run as root in production builds"
+            if args == ("wait-for-device",):
+                return ""
+            if args == ("shell", "id", "-u"):
+                return "2000"
+            raise AssertionError("Sampling must stop before other ADB calls.")
+
+        with self.assertRaisesRegex(preflight.PreflightFailure, "did not grant root"):
+            preflight.run_cold_start_preflight(
+                iterations=1,
+                hold_seconds=4,
+                adb=fake_adb,
+                sleep=lambda _duration: None,
+            )
+
+    def test_iteration_and_hold_limits_are_bounded(self) -> None:
+        with self.assertRaisesRegex(ValueError, "iterations must be between"):
+            preflight.run_cold_start_preflight(iterations=0)
+        with self.assertRaisesRegex(ValueError, "hold_seconds must be between"):
+            preflight.run_cold_start_preflight(iterations=1, hold_seconds=1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
