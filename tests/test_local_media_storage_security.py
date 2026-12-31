@@ -758,9 +758,9 @@ def test_media_service_marks_public_module_upload_private_when_requested(
     app, test_user, monkeypatch
 ):
     """An internal private-item request changes both the row and the object-key ACL namespace."""
-    import base64
     import uuid
     from io import BytesIO
+    from PIL import Image as PILImage
     from werkzeug.datastructures import FileStorage
     from app.extensions import db
     from app.media.service import MediaService
@@ -832,9 +832,11 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         classmethod(lambda _cls, *_args, **_kwargs: True),
     )
 
-    png = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cZcQAAAAASUVORK5CYII="
-    )
+    # Generate a real, CRC-valid PNG. A signature-only test payload is
+    # correctly rejected by the upload service's structural image verifier.
+    png_buffer = BytesIO()
+    PILImage.new("RGB", (1, 1), (255, 255, 255)).save(png_buffer, format="PNG")
+    png = png_buffer.getvalue()
     uploaded = FileStorage(
         stream=BytesIO(png),
         filename="private-evidence.png",
