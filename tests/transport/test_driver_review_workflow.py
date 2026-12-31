@@ -1444,6 +1444,7 @@ def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_off
 def test_driver_review_approval_without_valid_override_rejects_incomplete_eligibility(
     app, db_session, monkeypatch
 ):
+    from app.audit.comprehensive_audit import DataChangeLog
     from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
     from app.transport.services.driver_review_service import DriverReviewService
     from app.utils.exceptions import ValidationError
