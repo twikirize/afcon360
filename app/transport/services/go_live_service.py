@@ -123,9 +123,11 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     # --- 0. Admin online override (independently authorized + audited) --
     # An active override bypasses normal eligibility requirements. Profile
     # existence and blocked compliance states remain absolute safeguards.
-    meta = getattr(driver, "driver_metadata", None) or {}
-    _ov = meta.get("admin_online_override") if isinstance(meta, dict) else None
-    override_active = bool(isinstance(_ov, dict) and _ov.get("enabled"))
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    _ov = AdminOnlineOverrideService.override_snapshot(driver)
+    override_active = AdminOnlineOverrideService.is_active(driver, now=now)
 
     # --- 1. Participation / live profile ---------------------------------
     profile_ok = bool(getattr(driver, "id", None)) and not bool(
