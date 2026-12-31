@@ -103,11 +103,12 @@ function patchHermesGradleScript(contents) {
       "        }",
       "        val source = cmakeLists.readText()",
       '        val marker = "if(HERMES_CHECK_NATIVE_STACK)"',
-      "        val framePointerBlock = listOf(",
-      '            "if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL \\"x86_64\\")",',
-      '            "  append(\\"-fno-omit-frame-pointer\\" CMAKE_CXX_FLAGS CMAKE_C_FLAGS)",',
-      '            "endif()"',
-      '        ).joinToString("\\n")',
+      '        val framePointerBlock = """',
+      'if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")',
+      '  append("-fno-omit-frame-pointer" CMAKE_CXX_FLAGS CMAKE_C_FLAGS)',
+      'endif()',
+      '""".trimIndent()',
+      ""
       "        if (!source.contains(framePointerBlock)) {",
       "          if (!source.contains(marker)) {",
       '            throw GradleException("AFCON360 cannot find the reviewed Hermes CMake insertion point.")',
@@ -130,8 +131,8 @@ function patchHermesGradleScript(contents) {
   if (!updated.includes('tasks.matching { it.name.startsWith("configureCMake") }')) {
     const dependencies = [
       "afterEvaluate {",
-      "  tasks.getByName(\"configureBuildForHermes\").dependsOn(applyHermesX8664FramePointerPatch)",
-      "  tasks.getByName(\"configureBuildForHermesWithDebugger\").dependsOn(applyHermesX8664FramePointerPatch)",
+      '  tasks.getByName("configureBuildForHermes").dependsOn(applyHermesX8664FramePointerPatch)',
+      '  tasks.getByName("configureBuildForHermes").dependsOn(applyHermesX8664FramePointerPatch)',
       '  tasks.matching { it.name.startsWith("configureCMake") }.configureEach {',
       "    dependsOn(applyHermesX8664FramePointerPatch)",
       "  }"
