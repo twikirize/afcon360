@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Force-sampled Hermes/GWP-ASan cold-start qualification for Android x86_64."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Sequence
+
+PACKAGE = "space.pamoja.afcon360.user.preview"
+DEFAULT_ITERATIONS = 20
+DEFAULT_HOLD_SECONDS = 6
+PROCESS_PROPERTY = "libc.debug.gwp_asan.process_sampling." + PACKAGE
+SAMPLE_RATE_PROPERTY = "libc.debug.gwp_asan.sample_rate." + PACKAGE
+MAX_ALLOCS_PROPERTY = "libc.debug.gwp_asan.max_allocs." + PACKAGE
+
+CRASH_SIGNATURE = re.compile(
+    r"android_unsafe_frame_pointer_chase|"
+    r"AllocationMetadata::CallSiteInfo::RecordBacktrace|"
+    r"GuardedPoolAllocator::deallocate|"
+    r"hoost_make_fcontext",
+    re.IGNORECASE,
+)
+FATAL_SIGNATURE = re.compile(r"Fatal signal 11|SIGSEGV|Process .* has died", re.IGNORECASE)
+
+
+class PreflightFailure(RuntimeError):
+    """The target device or native runtime failed an admission assertion."""
+
+
+def run_adb(*args: str, check: bool = True, timeout: int = 30) -> str:
+    try:
+        result = subprocess.run(
+            ["adb", *args],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise PreflightFailure(
+            "ADB command timed out after "
+            + str(timeout)
+            + "s: adb "
+            + " ".join(args[:5])
+        ) from error
+    output = result.stdout or ""
+    if check and result.returncode != 0:
+        raise PreflightFailure(
+            "ADB command failed ("
+            + str(result.returncode)
+            + "): adb "
+            + " ".join(args[:5])
+            + "\n"
+            + output[-3000:]
+        )
+    return output.strip()
+
+
+def require_qualifying_device(api_level: str, abi: str) -> tuple[int, str]:
+    try:
+        api = int(api_level)
+    except ValueError as error:
+        raise PreflightFailure("Android API level is missing or not numeric.") from error
+    if api < 34:
+        raise PreflightFailure(
+            "This GWP-ASan preflight is only valid for Android API 34+; "
+            + "the configured device reports API "
+            + str(api)
+            + "."
+        )
+    normalized_abi = abi.strip().lower()
+    if normalized_abi != "x86_64":
+        raise PreflightFailure(
+            "This Hermes frame-pointer preflight requires the x86_64 ABI; "
+            + "the device reports "
+            + repr(abi)
+            + "."
+        )
+    return api, normalized_abi
+
+
+def configure_forced_gwp_asan_sampling(adb: Callable[..., str]) -> dict[str, str]:
+    values = {
+        PROCESS_PROPERTY: "1",
+        SAMPLE_RATE_PROPERTY: "1",
+        MAX_ALLOCS_PROPERTY: "4096",
+    }
+    for key, value in values.items():
+        adb("shell", "setprop", key, value)
+        observed = adb("shell", "getprop", key)
+        if observed != value:
+            raise PreflightFailure(
+                "Could not enable forced GWP-ASan sampling: "
+                + key
+                + " expected "
+                + value
+                + " but read "
+                + repr(observed)
+                + "."
+            )
+    return values
+
+
+def is_hermes_gwp_asan_frame_walker_crash(logcat: str) -> bool:
+    return bool(CRASH_SIGNATURE.search(logcat))
+
+
+def run_cold_start_preflight(
+    *,
+    package: str = PACKAGE,
+    iterations: int = DEFAULT_ITERATIONS,
+    hold_seconds: int = DEFAULT_HOLD_SECONDS,
+    evidence_dir: Path | None = None,
+    adb: Callable[..., str] = run_adb,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, object]:
+    if iterations < 1 or iterations > 100:
+        raise ValueError("iterations must be between 1 and 100")
+    if hold_seconds < 4 or hold_seconds > 30:
+        raise ValueError("hold_seconds must be between 4 and 30")
+
+    root_status = adb("root", check=False, timeout=15)
+    adb("wait-for-device", timeout=60)
+    uid = adb("shell", "id", "-u")
+    if uid.strip() != "0":
+        raise PreflightFailure(
+            "Android emulator did not grant root ADB access, so forced GWP-ASan "
+            "sampling cannot be verified. adb root response: "
+            + root_status[-500:]
+        )
+
+    api_level = adb("shell", "getprop", "ro.build.version.sdk")
+    abi = adb("shell", "getprop", "ro.product.cpu.abi")
+    api, normalized_abi = require_qualifying_device(api_level, abi)
+    properties = configure_forced_gwp_asan_sampling(adb)
+
+    evidence: dict[str, object] = {
+        "schema_version": 1,
+        "package": package,
+        "android_api": api,
+        "abi": normalized_abi,
+        "iterations_requested": iterations,
+        "hold_seconds": hold_seconds,
+        "gwp_asan_sampling": properties,
+        "attempts": [],
+        "result": "running",
+    }
+    if evidence_dir is not None:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        (evidence_dir / "device-and-sampling.json").write_text(
+            json.dumps(
+                {
+                    "android_api": api,
+                    "abi": normalized_abi,
+                    "package": package,
+                    "gwp_asan_sampling": properties,
+                    "adb_root_response": root_status,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    attempts: list[dict[str, object]] = []
+    for number in range(1, iterations + 1):
+        adb("logcat", "-c", check=False)
+        adb("shell", "am", "force-stop", package)
+        adb(
+            "shell",
+            "monkey",
+            "-p",
+            package,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+            timeout=20,
+        )
+
+        launched_pid = ""
+        for _ in range(30):
+            launched_pid = adb("shell", "pidof", package, check=False)
+            if launched_pid:
+                break
+            sleep(1)
+        if not launched_pid:
+            crash_log = adb("logcat", "-d", "-b", "all", "-v", "threadtime", check=False)
+            if evidence_dir is not None:
+                (evidence_dir / "failure-logcat.txt").write_text(
+                    crash_log[-1_500_000:], encoding="utf-8"
+                )
+            raise PreflightFailure(
+                "Cold-start attempt "
+                + str(number)
+                + " did not create a live "
+                + package
+                + " process.\n"
+                + crash_log[-6000:]
+            )
+
+        sleep(hold_seconds)
+        crash_log = adb("logcat", "-d", "-b", "all", "-v", "threadtime", check=False)
+        live_pid = adb("shell", "pidof", package, check=False)
+        frame_walker_crash = is_hermes_gwp_asan_frame_walker_crash(crash_log)
+        fatal_seen = bool(FATAL_SIGNATURE.search(crash_log))
+        attempt = {
+            "attempt": number,
+            "pid_after_launch": launched_pid,
+            "pid_after_hold": live_pid,
+            "live_after_hold": bool(live_pid),
+            "hermes_gwp_asan_frame_walker_crash": frame_walker_crash,
+            "fatal_signature_seen": fatal_seen,
+        }
+        attempts.append(attempt)
+        evidence["attempts"] = attempts
+        if evidence_dir is not None:
+            (evidence_dir / "attempts.json").write_text(
+                json.dumps(evidence, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+        if frame_walker_crash or fatal_seen or not live_pid:
+            evidence["result"] = "failure"
+            evidence["failed_attempt"] = number
+            if evidence_dir is not None:
+                (evidence_dir / "failure-logcat.txt").write_text(
+                    crash_log[-1_500_000:], encoding="utf-8"
+                )
+                (evidence_dir / "result.json").write_text(
+                    json.dumps(evidence, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+            category = (
+                "known Hermes/GWP-ASan frame-walker SIGSEGV"
+                if frame_walker_crash
+                else "fatal app process exit during cold start"
+            )
+            raise PreflightFailure(
+                "Native User cold-start preflight failed on attempt "
+                + str(number)
+                + ": "
+                + category
+                + ". See the saved failure-logcat.txt."
+            )
+
+        print(
+            "HERMES_GWP_ASAN_COLD_START_PASS: "
+            + str(number)
+            + "/"
+            + str(iterations)
+            + " (pid "
+            + live_pid
+            + ")",
+            flush=True,
+        )
+
+    evidence["result"] = "success"
+    if evidence_dir is not None:
+        (evidence_dir / "result.json").write_text(
+            json.dumps(evidence, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    return evidence
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", default=PACKAGE)
+    parser.add_argument(
+        "--iterations",
+        type=int,
+        default=int(os.environ.get("AFCON360_HERMES_GWP_ASAN_ITERATIONS", DEFAULT_ITERATIONS)),
+    )
+    parser.add_argument("--hold-seconds", type=int, default=DEFAULT_HOLD_SECONDS)
+    parser.add_argument(
+        "--evidence-dir",
+        default=os.environ.get(
+            "AFCON360_HERMES_GWP_ASAN_EVIDENCE_DIR",
+            "hermes-gwp-asan-evidence",
+        ),
+    )
+    args = parser.parse_args()
+    try:
+        result = run_cold_start_preflight(
+            package=args.package,
+            iterations=args.iterations,
+            hold_seconds=args.hold_seconds,
+            evidence_dir=Path(args.evidence_dir),
+        )
+    except (PreflightFailure, ValueError) as error:
+        print("HERMES_GWP_ASAN_PREFLIGHT_FAILURE: " + str(error), file=sys.stderr)
+        return 1
+    print(
+        "HERMES_GWP_ASAN_PREFLIGHT_PASS: "
+        + str(result["iterations_requested"])
+        + " forced-sampled Android x86_64 cold starts completed.",
+        flush=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
