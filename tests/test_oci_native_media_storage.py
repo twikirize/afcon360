@@ -176,6 +176,38 @@ def test_native_backend_request_shapes_and_versioned_operations(
             "text/plain",
         )
 
+    from app.media.storage import oci_native
+
+    wait_calls = []
+
+    class FakeCompositeOperations:
+        def __init__(self, sdk_client):
+            self.sdk_client = sdk_client
+
+        def copy_object_and_wait_for_state(
+            self, *, namespace_name, bucket_name, copy_object_details,
+            wait_for_states, waiter_kwargs
+        ):
+            wait_calls.append({
+                "namespace_name": namespace_name,
+                "bucket_name": bucket_name,
+                "copy_object_details": copy_object_details,
+                "wait_for_states": wait_for_states,
+                "waiter_kwargs": waiter_kwargs,
+            })
+            self.sdk_client.copy_object(
+                namespace_name=namespace_name,
+                bucket_name=bucket_name,
+                copy_object_details=copy_object_details,
+            )
+            return SimpleNamespace(data=SimpleNamespace(status="COMPLETED"))
+
+    monkeypatch.setattr(
+        oci_native,
+        "ObjectStorageClientCompositeOperations",
+        FakeCompositeOperations,
+    )
+
     staging_key = "accommodation/entity/staging/photo.jpg"
     final_key = "accommodation/entity/raw/final.jpg"
     backend.promote_upload(
@@ -184,6 +216,11 @@ def test_native_backend_request_shapes_and_versioned_operations(
         "image/jpeg",
         source_version_id="staged-version-42",
     )
+    assert wait_calls[0]["wait_for_states"] == ["COMPLETED", "FAILED", "CANCELED"]
+    assert wait_calls[0]["waiter_kwargs"] == {
+        "max_interval_seconds": 2,
+        "max_wait_seconds": 120,
+    }
     details = client.copy_kwargs["copy_object_details"]
     assert isinstance(details, CopyObjectDetails)
     assert client.copy_kwargs["namespace_name"] == "test-namespace"
@@ -210,6 +247,44 @@ def test_native_backend_request_shapes_and_versioned_operations(
     assert backend.exists(key) is True
     backend.delete(key, version_id="version-42")
     assert client.delete_calls[-1][1]["version_id"] == "version-42"
+
+
+@pytest.mark.parametrize("copy_status", ["FAILED", None, "TIMEOUT"])
+def test_native_backend_promotion_requires_completed_copy_work_request(
+    storage_app, monkeypatch, copy_status
+):
+    from app.media.storage import oci_native
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class FakeCompositeOperations:
+        def __init__(self, sdk_client):
+            self.sdk_client = sdk_client
+
+        def copy_object_and_wait_for_state(self, **kwargs):
+            if copy_status == "TIMEOUT":
+                raise TimeoutError("copy work request timed out")
+            if copy_status is None:
+                return SimpleNamespace()
+            return SimpleNamespace(data=SimpleNamespace(status=copy_status))
+
+    class FakeClient:
+        pass
+
+    monkeypatch.setattr(
+        oci_native,
+        "ObjectStorageClientCompositeOperations",
+        FakeCompositeOperations,
+    )
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
+
+    with pytest.raises(RuntimeError, match="OCI object copy"):
+        backend.promote_upload(
+            "accommodation/entity/staging/photo.jpg",
+            "accommodation/entity/raw/final.jpg",
+            "image/jpeg",
+            source_version_id="staged-version-42",
+        )
 
 
 def test_native_backend_metadata_and_404_behaviour(storage_app, monkeypatch):
@@ -266,14 +341,26 @@ def test_native_backend_visibility_tiers_and_urls(storage_app, monkeypatch):
         f"https://object.example.test/private-test-bucket/{public_key}"
     )
 
-    # Non-public media never returns an unsigned URL.
+    # Owner-private and restricted media require a signed read URL.
     for private_key in (
         "user/entity/private/raw/photo.jpg",
         "kyc/entity/raw/document.pdf",
-        "user/entity/staging/upload.jpg",
     ):
         with pytest.raises(ValueError, match="expires_in"):
             backend.get_url(private_key)
+
+    # Internal objects must never be converted into public or PAR URLs,
+    # even when a caller supplies a valid positive expiry.
+    def unexpected_par(*args, **kwargs):
+        pytest.fail("System-internal media must not create a pre-authenticated request.")
+
+    monkeypatch.setattr(backend, "_create_preauthenticated_request", unexpected_par)
+    for internal_key in (
+        "user/entity/staging/upload.jpg",
+        "chunks/upload/0/digest",
+    ):
+        with pytest.raises(ValueError, match="System-internal"):
+            backend.get_url(internal_key, expires_in=120)
 
     with pytest.raises(NotImplementedError, match="version"):
         backend.get_url(public_key, version_id="version-42")
