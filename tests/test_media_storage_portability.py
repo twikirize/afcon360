@@ -1065,3 +1065,66 @@ def test_event_media_publicity_requires_published_event_and_transport_stays_priv
         )
         assert app.config["MEDIA_MODULE_CONFIG"]["transport"]["is_public"] is True
         assert _media_record_is_public(transport_media) is False
+
+
+def test_media_id_route_never_serves_system_internal_staging_objects(
+    app, authenticated_client, test_user, tmp_path
+):
+    """Uploading records do not expose their unscanned staging bytes via Media IDs."""
+    import uuid
+
+    from app.media.models import Media
+    from app.media.service import MediaService
+    from app.media.storage.local import LocalStorageBackend
+    from app.media.storage.registry import register_storage_location
+
+    payload = b"unscanned KYC bytes"
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = str(owner.public_id)
+        media_public_id = str(uuid.uuid4())
+        location = register_storage_location(
+            backend="local",
+            location_key=f"media-staging-route-{uuid.uuid4().hex[:16]}",
+            local_root=str(tmp_path / "media-staging-route"),
+            local_url_prefix="/api/media/files",
+        )
+        backend = LocalStorageBackend(
+            base_path=location.local_root,
+            url_prefix=location.local_url_prefix,
+        )
+        staging_key = (
+            f"kyc/{uuid.UUID(owner_public_id).hex}/staging/"
+            f"{uuid.UUID(media_public_id).hex}_upload.pdf"
+        )
+        backend.save(BytesIO(payload), staging_key, "application/pdf")
+        media = Media(
+            public_id=media_public_id,
+            module="kyc",
+            entity_id=owner_public_id,
+            uploaded_by=owner.id,
+            media_type="document",
+            storage_key=staging_key,
+            storage_backend="local",
+            storage_location_key=location.location_key,
+            original_filename="upload.pdf",
+            file_size=len(payload),
+            mime_type="application/pdf",
+            status="uploading",
+            urls={"original": "https://stale-provider.example/unscanned.pdf"},
+            is_public=False,
+        )
+        db.session.add(media)
+        db.session.commit()
+
+        assert MediaService.is_system_internal_storage_key(staging_key) is True
+        assert MediaService.is_system_internal_storage_key(
+            "chunks/upload/0/digest"
+        ) is True
+        assert MediaService.get_original_url(media) is None
+        assert MediaService.get_access_urls(media) == {}
+
+    response = authenticated_client.get(
+        f"/api/media/{media_public_id}/original"
+    )
+    assert response.status_code == 404
