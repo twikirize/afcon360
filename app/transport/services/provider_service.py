@@ -1491,6 +1491,7 @@ class ProviderService:
                 field="is_online",
             )
 
+        previous_is_online = bool(driver.is_online)
         updates: Dict[str, Any] = {}
         if is_online is not None:
             driver.is_online = projected_online
@@ -1499,27 +1500,33 @@ class ProviderService:
 
         if is_available is not None:
             driver.is_available = projected_available
-            updates['is_available'] = driver.is_available
-
-        # Check if this is an override-driven online transition before commit
-        meta = dict(driver.driver_metadata or {})
-        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
-        override_active = bool(isinstance(override, dict) and override.get("enabled"))
-        went_online_via_override = (
-            is_online is True and
-            override_active and
-            not driver.is_online  # was offline, now going online
+               # Capture the pre-write state before deciding whether this is the
+        # actual first offline -> online transition under a temporary grant.
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
         )
-        override_reason = override.get("reason") if override_active else None
-        override_admin_id = override.get("by") if override_active else None
+        override_notifications = []
+        if is_online is True:
+            override_notifications = (
+                AdminOnlineOverrideService.record_first_online_transition(
+                    driver=driver,
+                    was_online=previous_is_online,
+                    is_online=projected_online,
+                )
+            )
+            # A grant expiry/revocation removes the bypass. If this online
+            # transition passed the normal go-live checklist, record that
+            # reactivation so a delayed expiry worker cannot take the driver
+            # offline after a valid normal activation.
+            AdminOnlineOverrideService.record_normal_go_live(driver)
+
+ = override.get("by") if override_active else None
 
         db.session.commit()
         self._invalidate_driver_caches(driver_id)
         self._invalidate_available_drivers_cache()
 
-        # Send notifications if driver went online via admin override
-        if went_online_via_override:
-            self._notify_override_online(driver, override_reason, override_admin_id)
+        AdminOnlineOverrideService._dispatch(override_notifications)
 
         return {
             'success': True,
@@ -1531,111 +1538,6 @@ class ProviderService:
             }
         }
 
-    def _notify_override_online(self, driver, override_reason: str, override_admin_id: int):
-        """Send notification when driver goes online via admin override."""
-        try:
-            from app.notifications.services import NotificationService
-            from app.notifications.models import NotificationType, NotificationChannel
-            
-            # Notify the driver
-            NotificationService.send(
-                user_id=driver.user_id,
-                notification_type=NotificationType.SYSTEM_ALERT,
-                title="Admin Override Active - You Are Online",
-                message=(
-                    "You are now online via an admin override. "
-                    "This bypasses normal KYC, vehicle, and license checks. "
-                    f"Reason: {override_reason or 'Not specified'}"
-                ),
-                data={
-                    "override_reason": override_reason,
-                    "override_admin_id": override_admin_id,
-                    "driver_id": driver.id,
-                },
-                channels=[NotificationChannel.IN_APP, NotificationChannel.PUSH],
-                priority="high",
-                module="transport",
-                link="/transport/driver-dashboard",
-            )
-            
-            # Also notify the admin who enabled the override
-            if override_admin_id:
-                NotificationService.send(
-                    user_id=override_admin_id,
-                    notification_type=NotificationType.ADMIN_NOTIFICATION,
-                    title="Driver Online via Your Override",
-                    message=(
-                        f"Driver {driver.driver_code} (ID: {driver.id}) is now online "
-                        f"via the override you enabled. Reason: {override_reason or 'Not specified'}"
-                    ),
-                    data={
-                        "driver_id": driver.id,
-                        "driver_code": driver.driver_code,
-                        "override_reason": override_reason,
-                    },
-                    channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
-                    priority="normal",
-                    module="transport",
-                    link=f"/transport/admin/drivers/{driver.driver_code}/detail",
-                )
-        except Exception as e:
-            # Log but don't fail the status update if notification fails
-            logger.warning(f"Failed to send override online notification: {e}")
-
-    def _notify_override_enabled(self, driver, reason: str, admin_id: int):
-        """Send notification when admin enables override for a driver."""
-        try:
-            from app.notifications.services import NotificationService
-            from app.notifications.models import NotificationType, NotificationChannel
-            
-            # Notify the driver that an override has been enabled for them
-            NotificationService.send(
-                user_id=driver.user_id,
-                notification_type=NotificationType.SYSTEM_ALERT,
-                title="Admin Override Enabled on Your Account",
-                message=(
-                    "An admin has enabled an online override for your driver account. "
-                    "You can now go online even if you don't meet all normal requirements. "
-                    f"Reason: {reason or 'Not specified'}"
-                ),
-                data={
-                    "override_reason": reason,
-                    "override_admin_id": admin_id,
-                    "driver_id": driver.id,
-                },
-                channels=[NotificationChannel.IN_APP, NotificationChannel.PUSH, NotificationChannel.EMAIL],
-                priority="high",
-                module="transport",
-                link="/transport/driver-dashboard",
-            )
-            
-            # Also notify the admin who enabled the override
-            from app.identity.models.user import User
-            admin_user = db.session.get(User, admin_id)
-            if admin_user:
-                NotificationService.send(
-                    user_id=admin_id,
-                    notification_type=NotificationType.ADMIN_NOTIFICATION,
-                    title="Admin Override Enabled",
-                    message=(
-                        f"You have enabled an admin online override for driver "
-                        f"{driver.driver_code} (ID: {driver.id}). "
-                        f"Reason: {reason or 'Not specified'}"
-                    ),
-                    data={
-                        "driver_id": driver.id,
-                        "driver_code": driver.driver_code,
-                        "override_reason": reason,
-                    },
-                    channels=[NotificationChannel.IN_APP, NotificationChannel.EMAIL],
-                    priority="normal",
-                    module="transport",
-                    link=f"/transport/admin/drivers/{driver.driver_code}/detail",
-                )
-        except Exception as e:
-            # Log but don't fail the status update if notification fails
-            logger.warning(f"Failed to send override enabled notification: {e}")
-
     @monitor_endpoint("driver_admin_online_override")
     @rate_limit("driver_status_update", limit=60, period=60)
     def set_admin_online_override(
@@ -1644,118 +1546,38 @@ class ProviderService:
         enabled: bool,
         actor_user_id: int,
         reason: str = "",
+        duration_hours: Optional[int] = None,
+        action: Optional[str] = None,
+        actor=None,
     ) -> Dict[str, Any]:
-        """Grant or revoke the per-driver admin online override.
+        """Compatibility wrapper; all override policy is owned by one service."""
+        from app.identity.models.user import User
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
 
-        When enabled: forces is_available=True and records the audit fields
-        under driver_metadata.admin_online_override.  can_go_live then
-        bypasses normal identity/KYC, compliance, licence, certification and
-        vehicle eligibility checks. Active-profile and blocked-state safeguards
-        remain absolute. The override does not itself change the compliance
-        lifecycle; the canonical DriverReviewService approval/reinstatement
-        action records that decision while leaving the driver offline.
-
-        When disabled: clears the flag, reverts is_available to the
-        compliance-driven state, and forces is_online=False if the driver
-        would no longer pass can_go_live.  All transitions are audited.
-
-        Intended for testing and controlled rollout when the standard
-        verification path is temporarily unavailable.
-        """
-        from sqlalchemy.orm.attributes import flag_modified
-        from app.transport.services.go_live_service import can_go_live
-
-        driver = db.session.get(DriverProfile, driver_id)
-        if not driver or driver.is_deleted:
+        driver = db.session.get(DriverProfile, int(driver_id))
+        if driver is None or driver.is_deleted:
             raise NotFoundError(
                 message="Driver not found",
                 resource_type="driver",
                 resource_id=driver_id,
             )
-
-        compliance_raw = (
-            driver.compliance_status.value
-            if hasattr(driver.compliance_status, "value")
-            else driver.compliance_status
-        )
-        compliance_lower = str(compliance_raw or "").lower()
-
-        # Safety gate -- blocked drivers cannot be override-enabled.
-        if enabled and compliance_lower in ("suspended", "revoked", "blacklisted"):
-            raise ValidationError(
-                message="Cannot enable override for a blocked driver. "
-                        "Clear the compliance block first.",
-                field="compliance_status",
+        if actor is None:
+            actor = (
+                db.session.query(User)
+                .filter(User.id == int(actor_user_id))
+                .populate_existing()
+                .first()
             )
-
-        meta = dict(driver.driver_metadata or {})
-        now_iso = datetime.now(timezone.utc).isoformat()
-
-        if enabled:
-            meta["admin_online_override"] = {
-                "enabled": True,
-                "by": actor_user_id,
-                "at": now_iso,
-                "reason": (reason or "").strip()[:200],
-            }
-            # Override vouches for qualification -- force is_available=True so
-            # the invariant is_online => is_available holds.
-            driver.is_available = True
-        else:
-            meta["admin_online_override"] = {
-                "enabled": False,
-                "by": actor_user_id,
-                "at": now_iso,
-                "reason": (reason or "").strip()[:200],
-            }
-            # Revert is_available to compliance-driven state.
-            driver.is_available = (compliance_lower == "approved")
-
-        driver.driver_metadata = meta
-        flag_modified(driver, "driver_metadata")
-
-        if not enabled:
-            # Flush so can_go_live sees the updated (disabled) metadata.
-            db.session.flush()
-            if driver.is_online and not can_go_live(driver).ready:
-                driver.is_online = False
-
-        # SUPPLY-00: audit row must precede the commit to persist in the
-        # same transaction as the metadata write (utility only adds).
-        audit_log(
-            action="driver_admin_online_override_set",
-            resource_type="driver",
-            resource_id=str(driver_id),
-            user_id=actor_user_id,
-            details={
-                "enabled": bool(enabled),
-                "reason": (reason or "").strip()[:200],
-                "is_available": driver.is_available,
-                "is_online": driver.is_online,
-            },
-            db_session=db.session,
+        resolved_action = action or ("grant" if bool(enabled) else "revoke")
+        return AdminOnlineOverrideService.transition(
+            driver_code=driver.driver_code,
+            action=resolved_action,
+            actor=actor,
+            reason=reason,
+            duration_hours=duration_hours,
         )
-
-        db.session.commit()
-        self._invalidate_driver_caches(driver_id)
-        self._invalidate_available_drivers_cache()
-
-        # Send notifications when override is enabled
-        if enabled:
-            self._notify_override_enabled(driver, reason, actor_user_id)
-
-        return {
-            "success": True,
-            "data": {
-                "driver_id": driver_id,
-                "admin_online_override": bool(enabled),
-                "admin_online_override_by": actor_user_id,
-                "admin_online_override_at": now_iso,
-                "admin_online_override_reason": (reason or "").strip()[:200],
-                "is_available": driver.is_available,
-                "is_online": driver.is_online,
-            },
-        }
 
     # ===========================================================================
     # VEHICLE STATUS MANAGEMENT
