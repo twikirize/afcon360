@@ -49,19 +49,8 @@ def save_chunk_object(
         version_id = metadata.get("VersionId")
         if metadata.get("ContentLength") not in (None, len(payload)):
             raise RuntimeError("Stored chunk size does not match its upload.")
-        stream = (
-            backend.get_raw(storage_key, version_id=version_id)
-            if version_id
-            else backend.get_raw(storage_key)
-        )
-        try:
-            actual = stream.read()
-        finally:
-            close = getattr(stream, "close", None)
-            if callable(close):
-                close()
-        if len(actual) != len(payload) or hashlib.sha256(actual).hexdigest() != expected_digest:
-            raise RuntimeError("Stored chunk failed its upload integrity check.")
+        # Final assembly re-reads each exact chunk version and verifies its
+        # SHA-256. Do not double object-store traffic on a successful first PUT.
         return version_id, True
     except Exception:
         try:

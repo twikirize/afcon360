@@ -22,4 +22,16 @@ def upgrade():
 
 
 def downgrade():
+    bind = op.get_bind()
+    has_version_ids = bind.execute(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM media_upload_chunks "
+            "WHERE storage_version_id IS NOT NULL)"
+        )
+    ).scalar()
+    if has_version_ids:
+        raise RuntimeError(
+            "Refusing to downgrade chunk object-version identity while upload "
+            "chunks still reference provider versions."
+        )
     op.drop_column("media_upload_chunks", "storage_version_id")
