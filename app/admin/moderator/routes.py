@@ -4072,7 +4072,6 @@ def transport_moderate_action(entity_type, entity_id, action):
         require_role(*_MOD)(lambda: None)()
 
     from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.utils.enums import VerificationTier
 
     if entity_type == 'driver':
         from app.transport.services.driver_review_service import (
