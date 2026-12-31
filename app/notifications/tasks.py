@@ -57,10 +57,6 @@ def send_notification_task(self, notification_id: int) -> dict:
                 self.retry(countdown=30)
                 return {"status": "deferred", "notification_id": notification_id}
 
-            notification.increment_attempts()
-            notification.status = NotificationStatus.PENDING
-            db.session.commit()
-
             notification_context = dict(notification.context or {})
             delivery_channels = notification_context.get(
                 "_driver_review_delivery_channels"
@@ -68,6 +64,28 @@ def send_notification_task(self, notification_id: int) -> dict:
             driver_review_key = notification_context.get(
                 "_driver_review_idempotency_key"
             )
+            if driver_review_key:
+                # Reuse the driver-review dispatcher so its in-app-first and
+                # current-preference policy is identical with or without Celery.
+                notification.increment_attempts()
+                db.session.commit()
+                from app.notifications.delivery import (
+                    deliver_driver_review_notification,
+                )
+
+                delivered = deliver_driver_review_notification(notification.id)
+                status_value = getattr(
+                    delivered.status, "value", delivered.status
+                )
+                return {
+                    "status": status_value,
+                    "notification_id": notification_id,
+                }
+
+            notification.increment_attempts()
+            notification.status = NotificationStatus.PENDING
+            db.session.commit()
+
             result = NotificationService.send(
                 user_id=notification.user_id,
                 notification_type=notification.type,
