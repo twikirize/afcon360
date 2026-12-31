@@ -76,12 +76,42 @@ def _load_mapping(path: Path) -> dict:
             location["backend"], str
         ):
             raise ValueError("location_key and backend must be text values.")
-        if location["backend"].strip().lower() not in {"local", "oci"}:
-            raise ValueError("Only local and oci storage locations can be mapped.")
-        if location["location_key"] in keys:
-            raise ValueError("Duplicate location_key in mapping document.")
-        keys.add(location["location_key"])
 
+        location_key = location["location_key"]
+        if (
+            location_key != location_key.strip()
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}", location_key) is None
+        ):
+            raise ValueError(f"Invalid storage location key: {location_key!r}.")
+        backend = location["backend"].strip().lower()
+        if backend not in {"local", "oci"}:
+            raise ValueError("Only local and oci storage locations can be mapped.")
+        if location_key in keys:
+            raise ValueError("Duplicate location_key in mapping document.")
+        keys.add(location_key)
+
+        if "is_legacy" in location and not isinstance(location["is_legacy"], bool):
+            raise ValueError("is_legacy must be a JSON boolean.")
+        if backend == "local":
+            if not isinstance(location.get("local_root"), str) or not location["local_root"].strip():
+                raise ValueError("A local mapping requires the exact historical local_root.")
+            if any(location.get(name) for name in (
+                "oci_namespace", "oci_bucket", "oci_endpoint", "oci_region",
+                "cdn_base_url", "credentials_profile",
+            )):
+                raise ValueError("Local locations cannot contain OCI location fields.")
+        else:
+            if not all(
+                isinstance(location.get(name), str) and location[name].strip()
+                for name in ("oci_namespace", "oci_bucket", "oci_endpoint", "oci_region")
+            ):
+                raise ValueError(
+                    "An OCI mapping requires namespace, bucket, endpoint and region."
+                )
+            if location.get("local_root") or location.get("local_url_prefix"):
+                raise ValueError("OCI locations cannot contain local filesystem fields.")
+
+    numeric_id_fields = {"chunk_location_by_id", "property_photo_location_by_id"}
     for field in (
         "media_location_by_public_id",
         "upload_session_location_by_public_id",
@@ -91,12 +121,26 @@ def _load_mapping(path: Path) -> dict:
         mapping = payload.get(field, {})
         if not isinstance(mapping, dict):
             raise ValueError(f"{field} must be a JSON object.")
-        if any(
-            not isinstance(key, (str, int))
-            or not isinstance(value, str)
-            for key, value in mapping.items()
-        ):
-            raise ValueError(f"{field} keys and location values must be text or integer IDs.")
+        canonical_ids = set()
+        for key, value in mapping.items():
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise ValueError(f"{field} location values must be exact non-empty location keys.")
+            if field in numeric_id_fields:
+                if isinstance(key, bool):
+                    raise ValueError(f"{field} keys must be positive database row IDs.")
+                try:
+                    canonical_id = int(key)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"{field} keys must be positive database row IDs.") from exc
+                if canonical_id <= 0 or str(canonical_id) != str(key):
+                    raise ValueError(f"{field} keys must be canonical positive integer IDs.")
+            else:
+                if not isinstance(key, str) or not key.strip() or key != key.strip():
+                    raise ValueError(f"{field} keys must be exact public ID strings.")
+                canonical_id = key
+            if canonical_id in canonical_ids:
+                raise ValueError(f"{field} contains duplicate identifiers after normalization.")
+            canonical_ids.add(canonical_id)
         unknown_locations = set(mapping.values()) - keys
         if unknown_locations:
             raise ValueError(
