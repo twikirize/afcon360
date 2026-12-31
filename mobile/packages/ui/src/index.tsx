@@ -56,7 +56,7 @@ export function AppScreen({ children, footer }: { children: ReactNode; footer?: 
         {children}
       </ScrollView>
       {footer ? <View style={styles.footer}>{footer}</View> : null}
-    </SafeAreaView>
+    </SafeAreaFrame>
   );
 }
 
