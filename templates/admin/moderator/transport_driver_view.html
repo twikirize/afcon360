@@ -24,11 +24,13 @@
     {% set review_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
     {% if review_status in ['pending_review', 'under_review'] %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-success" onclick="return confirm('Approve this driver application?')">
         <i class="fas fa-check"></i> Approve Driver
       </button>
     </form>
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='reject') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Rejection Reason *</label>
       <textarea name="reason" required maxlength="2000" rows="2" placeholder="Explain why the application is not approved"></textarea>
       <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this driver application?')">
@@ -36,6 +38,7 @@
       </button>
     </form>
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='request_clarification') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Clarification Request *</label>
       <textarea name="reason" required maxlength="2000" rows="2" placeholder="Tell the driver exactly what information or evidence is needed"></textarea>
       <button type="submit" class="btn btn-warning">
@@ -44,6 +47,7 @@
     </form>
     {% elif review_status == 'approved' %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='suspend') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Suspension Reason *</label>
       <textarea name="reason" required maxlength="2000" rows="2" placeholder="State the safety, compliance or operational reason"></textarea>
       <button type="submit" class="btn btn-danger" onclick="return confirm('Suspend this driver and take them offline?')">
@@ -52,6 +56,7 @@
     </form>
     {% elif review_status == 'suspended' %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='reinstate') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Reinstatement Reason *</label>
       <textarea name="reason" required maxlength="2000" rows="2" placeholder="Record the basis for reinstatement"></textarea>
       <button type="submit" class="btn btn-success" onclick="return confirm('Reinstate this driver? They will remain offline.')">
@@ -60,6 +65,7 @@
     </form>
     {% endif %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='flag') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Flag Reason *</label>
       <input type="text" name="reason" required maxlength="2000" placeholder="Reason for follow-up">
       <input type="hidden" name="priority" value="medium">
