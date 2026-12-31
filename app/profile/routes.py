@@ -1773,7 +1773,7 @@ def staff_identity_correction_evidence(case_id, media_id):
         _canonical_kyc_storage_key,
     )
     from app.media.models import Media
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_media
 
     actor = getattr(g, "fresh_user", current_user)
     if not _identity_correction_can_review(actor):
@@ -1818,22 +1818,24 @@ def staff_identity_correction_evidence(case_id, media_id):
         },
     )
 
-    backend = get_storage_backend()
-    if current_app.config.get("STORAGE_TYPE") == "local":
-        try:
-            response = send_file(
-                backend.get_raw(storage_key),
-                mimetype=media.mime_type or "application/octet-stream",
-                as_attachment=True,
-                download_name=media.original_filename or "identity-evidence",
-                max_age=0,
-            )
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["Cache-Control"] = "private, no-store"
-            return response
-        except FileNotFoundError:
-            abort(404)
-
-    # Production object storage is private. Issue a short-lived signed URL
-    # only after checking staff role, case membership and target ownership.
-    return redirect(backend.get_url(storage_key, expires_in=300))
+    backend = get_storage_backend_for_media(media)
+    try:
+        file_stream = (
+            backend.get_raw(storage_key, version_id=media.storage_version_id)
+            if getattr(media, "storage_version_id", None)
+            else backend.get_raw(storage_key)
+        )
+        response = send_file(
+            file_stream,
+            mimetype=media.mime_type or "application/octet-stream",
+            as_attachment=True,
+            download_name=media.original_filename or "identity-evidence",
+            max_age=0,
+            conditional=False,
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Pragma"] = "no-cache"
+        return response
+    except (FileNotFoundError, OSError, ValueError, LookupError):
+        abort(404)

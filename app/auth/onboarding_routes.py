@@ -5,7 +5,6 @@ Users choose their path after OTP verification.
 from __future__ import annotations
 
 import uuid
-import hashlib
 import secrets
 from typing import Optional, Dict, Any, List
 from functools import wraps
@@ -242,6 +241,29 @@ def standard_onboarding():
 # Driver onboarding (3-step wizard)
 # ---------------------------------------------------------------------------
 
+def _store_driver_licence_document(file_storage, user) -> str:
+    """Store driver licence evidence in the private, location-aware media registry."""
+    from app.media.service import MediaService
+
+    result = MediaService.upload_photo(
+        file=file_storage,
+        module="transport_documents",
+        entity_id=str(user.public_id),
+        uploader_user_id=user.id,
+        category="other",
+        process_async=False,
+        is_public=False,
+    )
+    raw_url = result.get("raw_url")
+    if (
+        not result.get("media_id")
+        or not isinstance(raw_url, str)
+        or not raw_url.startswith("/api/media/")
+    ):
+        raise RuntimeError("The media service did not return a permanent media reference.")
+    return raw_url
+
+
 @onboarding_bp.route("/driver", methods=["GET", "POST"])
 @onboarding_bp.route("/driver/step/<int:step>", methods=["GET", "POST"])
 @login_required
@@ -278,20 +300,31 @@ def driver_onboarding(step: int = 1):
                 "licence_class": request.form.get("licence_class", "").strip(),
                 "licence_document_url": None,
             }
-            # Handle file upload for licence
+            # Optional licence uploads must use private, portable media storage.
+            # Never persist a client filename or a legacy local filesystem URL.
+            session["driver_onboarding"] = data
             licence_file = request.files.get("licence_document")
             if licence_file and licence_file.filename:
-                # Save file - in production use a proper file storage service
                 try:
-                    from app.utils.file_upload import save_upload
-                    url = save_upload(licence_file, folder="driver_licences")
-                    data["step2"]["licence_document_url"] = url
-                except ImportError:
-                    # Fallback: store filename only for development
-                    data["step2"]["licence_document_url"] = f"/uploads/{licence_file.filename}"
-                except Exception as e:
-                    current_app.logger.warning(f"Licence upload failed: {e}")
-                    data["step2"]["licence_document_url"] = None
+                    data["step2"]["licence_document_url"] = (
+                        _store_driver_licence_document(licence_file, current_user)
+                    )
+                except ValueError:
+                    flash(
+                        "The licence file was rejected. Use a PDF, JPG or PNG up to 10 MB.",
+                        "danger",
+                    )
+                    return redirect(url_for("onboarding.driver_onboarding", step=2))
+                except Exception:
+                    current_app.logger.exception(
+                        "Driver licence media upload failed for user %s",
+                        current_user.id,
+                    )
+                    flash(
+                        "The licence file could not be stored securely. Please retry or continue without uploading it.",
+                        "danger",
+                    )
+                    return redirect(url_for("onboarding.driver_onboarding", step=2))
             session["driver_onboarding"] = data
             return redirect(url_for("onboarding.driver_onboarding", step=3))
 
@@ -707,7 +740,6 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
     """
     from app.media.models import Media
     from app.media.service import MediaService
-    from app.media.storage import get_storage_backend
 
     filename = getattr(file_storage, "filename", "") or ""
     if not filename:
@@ -719,10 +751,6 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             entity_id=str(current_user.public_id),
             uploader_user_id=current_user.id,
         )
-        urls = result.get("urls") or {}
-        url = urls.get("original") or (list(urls.values())[0] if urls else None)
-        if url:
-            return url
         media_id = result.get("media_id")
         if media_id:
             media = db.session.query(Media).filter(
@@ -730,10 +758,10 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend().get_url(media.storage_key)
+                    return MediaService.get_original_url(media)
                 except Exception:
                     pass
-        return None
+        return result.get("raw_url")
     except ValueError:
         raise
     except Exception as e:
@@ -886,15 +914,16 @@ def _commit_organisation_onboarding(
         # stored by MediaService before this transaction; only the reference
         # row is added here so the whole organisation commit stays atomic.
         if registration_document_ref:
-            from app.identity.models.kyb import OrganisationKYBDocument
+            from app.identity.models.kyb import (
+                OrganisationKYBDocument,
+                kyb_storage_reference_checksum,
+            )
             db.session.add(
                 OrganisationKYBDocument(
                     organisation_id=org.id,
                     document_type="registration_certificate",
                     storage_key=registration_document_ref,
-                    checksum=hashlib.md5(
-                        registration_document_ref.encode()
-                    ).hexdigest(),
+                    checksum=kyb_storage_reference_checksum(registration_document_ref),
                     verification_status="pending",
                 )
             )

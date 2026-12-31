@@ -130,18 +130,34 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
     user_public_id, _profile_id, _evidence_reference = _attach_verified_profile(app, test_user)
     storage_calls = []
     scanner_calls = []
+    stored_objects = {}
+    stored_content_types = {}
 
     class FakeStorage:
         def save(self, file_obj, storage_key, content_type):
-            storage_calls.append((storage_key, content_type, file_obj.read()))
+            payload = file_obj.read()
+            storage_calls.append((storage_key, content_type, payload))
+            stored_objects[storage_key] = payload
+            stored_content_types[storage_key] = content_type
             return f"/api/media/files/{storage_key}"
 
+        def get_raw(self, storage_key, version_id=None):
+            from io import BytesIO
+            return BytesIO(stored_objects[storage_key])
+
+        def get_metadata(self, storage_key, version_id=None):
+            return {
+                "ContentLength": len(stored_objects[storage_key]),
+                "ContentType": stored_content_types[storage_key],
+                "VersionId": None,
+            }
+
         def get_url(self, storage_key, expires_in=None):
-            return f"https://signed.example.test/{storage_key}?expires={expires_in}"
+            return f"/api/media/files/{storage_key}"
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: FakeStorage(),
+        "app.media.storage.registry.build_storage_backend",
+        lambda _location: FakeStorage(),
     )
     monkeypatch.setattr(
         virus_scanner.VirusScanner,
@@ -186,13 +202,19 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
 
     assert response.status_code == 302
     assert scanner_calls == ["identity-evidence.pdf"]
-    assert len(storage_calls) == 1
-    storage_key, mime_type, stored_bytes = storage_calls[0]
+    raw_uploads = [
+        item for item in storage_calls
+        if "/raw/" in item[0] and not item[0].endswith("_original.pdf")
+    ]
+    assert len(raw_uploads) == 1
+    storage_key, mime_type, stored_bytes = raw_uploads[0]
     assert storage_key.startswith(
         f"kyc/{uuid.UUID(user_public_id).hex}/raw/"
     )
     assert mime_type == "application/pdf"
     assert stored_bytes.startswith(b"%PDF-1.4")
+    # Upload is queued; this request-level contract asserts the private raw
+    # object and case reference. The media worker owns the later document preview.
 
     with app.app_context():
         media = Media.query.filter_by(
@@ -291,7 +313,7 @@ def test_identity_correction_accepts_private_scanned_pending_kyc_evidence(
             media_type="document",
             storage_key=(
                 f"kyc/{uuid.UUID(public_id).hex}/raw/"
-                f"{'a' * 16}_identity-evidence.pdf"
+                f"{uuid.UUID(media_id).hex}_{'a' * 16}_identity-evidence.pdf"
             ),
             sha256_hash="a" * 64,
             storage_backend="local",
@@ -963,7 +985,7 @@ def test_tampered_identity_evidence_storage_key_is_rejected(app, test_user):
         media_id = str(uuid.uuid4())
         canonical_key = (
             f"kyc/{uuid.UUID(public_id).hex}/raw/"
-            f"{'b' * 16}_identity-evidence.pdf"
+            f"{uuid.UUID(media_id).hex}_{'b' * 16}_identity-evidence.pdf"
         )
         media = Media(
             public_id=media_id,
@@ -1078,8 +1100,8 @@ def test_staff_evidence_http_endpoint_rejects_tampered_storage_key(
             raise AssertionError("Tampered evidence must never receive a signed URL")
 
     monkeypatch.setattr(
-        "app.media.storage.get_storage_backend",
-        lambda: (storage_accesses.append(("backend", None)) or FakeStorage()),
+        "app.media.storage.get_storage_backend_for_media",
+        lambda _media: (storage_accesses.append(("backend", None)) or FakeStorage()),
     )
 
     def case_for_review(_case_id):

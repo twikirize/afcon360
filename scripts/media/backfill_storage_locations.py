@@ -1,0 +1,325 @@
+"""Verify and explicitly backfill historical media storage locations.
+
+This command is deliberately inert unless --apply is supplied. It never copies,
+deletes, or rewrites media objects. It only assigns exact, operator-verified
+storage-location identities to database rows after confirming mapped objects
+exist at the specified physical location.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from app import create_app
+from app.extensions import db
+
+
+_ALLOWED_LOCATION_FIELDS = {
+    "location_key",
+    "backend",
+    "local_root",
+    "local_url_prefix",
+    "oci_namespace",
+    "oci_bucket",
+    "oci_endpoint",
+    "oci_region",
+    "cdn_base_url",
+    "credentials_profile",
+    "is_legacy",
+}
+
+
+def _load_mapping(path: Path) -> dict:
+    with path.open("r", encoding="utf-8") as file_obj:
+        payload = json.load(file_obj)
+    if not isinstance(payload, dict):
+        raise ValueError("Mapping document must be a JSON object.")
+    allowed_document_fields = {
+        "locations",
+        "media_location_by_public_id",
+        "upload_session_location_by_public_id",
+        "chunk_location_by_id",
+        "property_photo_location_by_id",
+    }
+    unknown_document_fields = set(payload) - allowed_document_fields
+    if unknown_document_fields:
+        raise ValueError(
+            "Unknown mapping-document fields (secrets are not accepted): "
+            + ", ".join(sorted(str(value) for value in unknown_document_fields))
+        )
+
+    locations = payload.get("locations")
+    if not isinstance(locations, list) or not locations:
+        raise ValueError("Mapping must contain a non-empty locations array.")
+
+    keys = set()
+    for location in locations:
+        if not isinstance(location, dict):
+            raise ValueError("Every location entry must be a JSON object.")
+        unknown = set(location) - _ALLOWED_LOCATION_FIELDS
+        if unknown:
+            raise ValueError(
+                "Unknown storage-location fields (credentials are never accepted): "
+                + ", ".join(sorted(unknown))
+            )
+        if not location.get("location_key") or not location.get("backend"):
+            raise ValueError("Every location requires location_key and backend.")
+        if not isinstance(location["location_key"], str) or not isinstance(
+            location["backend"], str
+        ):
+            raise ValueError("location_key and backend must be text values.")
+        if location["backend"].strip().lower() not in {"local", "oci"}:
+            raise ValueError("Only local and oci storage locations can be mapped.")
+        if location["location_key"] in keys:
+            raise ValueError("Duplicate location_key in mapping document.")
+        keys.add(location["location_key"])
+
+    for field in (
+        "media_location_by_public_id",
+        "upload_session_location_by_public_id",
+        "chunk_location_by_id",
+        "property_photo_location_by_id",
+    ):
+        mapping = payload.get(field, {})
+        if not isinstance(mapping, dict):
+            raise ValueError(f"{field} must be a JSON object.")
+        if any(
+            not isinstance(key, (str, int))
+            or not isinstance(value, str)
+            for key, value in mapping.items()
+        ):
+            raise ValueError(f"{field} keys and location values must be text or integer IDs.")
+        unknown_locations = set(mapping.values()) - keys
+        if unknown_locations:
+            raise ValueError(
+                f"{field} refers to locations not declared in locations: "
+                + ", ".join(sorted(unknown_locations))
+            )
+    return payload
+
+
+def _record_exists_in_location(backend, key: str, label: str) -> None:
+    if not key:
+        raise ValueError(f"{label} has no stored object key; refusing to map it.")
+    if not backend.exists(key):
+        raise RuntimeError(
+            f"{label} object was not found at the declared storage location: {key}"
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--mapping",
+        required=True,
+        type=Path,
+        help="Protected operator-generated JSON mapping file (never commit it).",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Persist the explicit mappings. Without this flag the command is read-only.",
+    )
+    parser.add_argument(
+        "--confirm-database",
+        help="Exact PostgreSQL database name required together with --apply.",
+    )
+    parser.add_argument(
+        "--allow-production",
+        action="store_true",
+        help="Additional explicit acknowledgement required when APP_ENV is prod.",
+    )
+    args = parser.parse_args()
+
+    try:
+        mapping = _load_mapping(args.mapping)
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        parser.error(str(exc))
+
+    app = create_app()
+    with app.app_context():
+        from sqlalchemy import text
+
+        database_name = db.session.execute(
+            text("SELECT current_database()")
+        ).scalar_one()
+        environment = str(
+            os.getenv("APP_ENV")
+            or app.config.get("APP_ENV")
+            or app.config.get("ENVIRONMENT")
+            or ""
+        ).strip().lower()
+
+        counts = {
+            "locations": len(mapping["locations"]),
+            "media_public_ids": len(mapping.get("media_location_by_public_id", {})),
+            "upload_sessions": len(
+                mapping.get("upload_session_location_by_public_id", {})
+            ),
+            "chunks": len(mapping.get("chunk_location_by_id", {})),
+            "property_photos": len(
+                mapping.get("property_photo_location_by_id", {})
+            ),
+        }
+        print(json.dumps({
+            "database": database_name,
+            "environment": environment or "unspecified",
+            "mode": "apply" if args.apply else "read-only-plan",
+            "mapping_counts": counts,
+            "object_changes": 0,
+        }, indent=2))
+
+        if not args.apply:
+            print(
+                "Read-only plan only. No location rows or media records were changed. "
+                "Add --apply and --confirm-database with the exact database name "
+                "only after the mapping and physical object locations have been reviewed."
+            )
+            return 0
+
+        if args.confirm_database != database_name:
+            raise RuntimeError(
+                "--confirm-database must exactly match the connected database name."
+            )
+        if environment in {"prod", "production"} and not args.allow_production:
+            raise RuntimeError(
+                "Production apply requires the additional --allow-production acknowledgement."
+            )
+
+        from app.accommodation.models.property import PropertyPhoto
+        from app.media.models import (
+            Media,
+            MediaUploadChunk,
+            MediaUploadSession,
+        )
+        from app.media.storage.registry import (
+            backfill_legacy_storage_locations,
+            build_storage_backend,
+            register_storage_location,
+        )
+
+        db.session.rollback()
+        registered = {}
+        try:
+            # Do not let LocalStorageBackend.exists() create a missing path as
+            # a side effect of verifying a historical mapping.
+            for location_data in mapping["locations"]:
+                if location_data["backend"].strip().lower() == "local":
+                    local_root = Path(
+                        os.path.expanduser(location_data.get("local_root") or "")
+                    )
+                    if not local_root.is_dir():
+                        raise RuntimeError(
+                            "Historical local media root is not an existing directory: "
+                            + str(local_root)
+                        )
+
+            for location_data in mapping["locations"]:
+                location = register_storage_location(**location_data)
+                registered[location.location_key] = location
+
+            for public_id, location_key in mapping.get(
+                "media_location_by_public_id", {}
+            ).items():
+                row = db.session.query(Media).filter_by(
+                    public_id=public_id
+                ).one_or_none()
+                if row is None:
+                    raise LookupError(f"Media row not found: {public_id}")
+                location = registered[location_key]
+                if str(row.storage_backend or "").lower() != location.backend:
+                    raise ValueError(
+                        f"Media backend mismatch for {public_id}: "
+                        f"{row.storage_backend!r} vs {location.backend!r}"
+                    )
+                if row.storage_key:
+                    _record_exists_in_location(
+                        build_storage_backend(location),
+                        row.storage_key,
+                        f"Media {public_id}",
+                    )
+
+            for chunk_id, location_key in mapping.get(
+                "chunk_location_by_id", {}
+            ).items():
+                row = db.session.get(MediaUploadChunk, int(chunk_id))
+                if row is None:
+                    raise LookupError(f"Upload chunk row not found: {chunk_id}")
+                _record_exists_in_location(
+                    build_storage_backend(registered[location_key]),
+                    row.storage_key,
+                    f"Upload chunk {chunk_id}",
+                )
+
+            for photo_id, location_key in mapping.get(
+                "property_photo_location_by_id", {}
+            ).items():
+                row = db.session.get(PropertyPhoto, int(photo_id))
+                if row is None:
+                    raise LookupError(
+                        f"Accommodation photo row not found: {photo_id}"
+                    )
+                _record_exists_in_location(
+                    build_storage_backend(registered[location_key]),
+                    row.storage_key,
+                    f"Accommodation photo {photo_id}",
+                )
+
+            session_map = mapping.get(
+                "upload_session_location_by_public_id", {}
+            )
+            for public_id in session_map:
+                row = db.session.query(MediaUploadSession).filter_by(
+                    public_id=public_id
+                ).one_or_none()
+                if row is None:
+                    raise LookupError(f"Upload session not found: {public_id}")
+
+            summary = backfill_legacy_storage_locations(
+                media_location_by_public_id=mapping.get(
+                    "media_location_by_public_id", {}
+                ),
+                upload_session_location_by_public_id=session_map,
+                chunk_location_by_id={
+                    int(key): value
+                    for key, value in mapping.get(
+                        "chunk_location_by_id", {}
+                    ).items()
+                },
+                property_photo_location_by_id={
+                    int(key): value
+                    for key, value in mapping.get(
+                        "property_photo_location_by_id", {}
+                    ).items()
+                },
+                assume_legacy_chunks_match_session=False,
+            )
+        except Exception:
+            db.session.rollback()
+            raise
+
+        print(json.dumps({
+            "database": database_name,
+            "result": summary,
+            "note": (
+                "Unmapped rows remain unchanged and fail closed. "
+                "No objects were copied, deleted, or rewritten."
+            ),
+        }, indent=2))
+        return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"Media storage backfill stopped: {exc}", file=sys.stderr)
+        raise SystemExit(1)

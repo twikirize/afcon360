@@ -9,6 +9,12 @@
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #
 # Back up the live copy with scripts/deploy/backup_server_config.sh before edits.
+#
+# MEDIA VOLUME CUTOVER WARNING:
+# The named media_data volume is shared by web and Celery. Before deploying
+# this overlay for the first time, existing container-local media must be
+# copied and hash-verified into media_data while the current services remain
+# untouched. Adding the mount without that pre-copy would hide the old path.
 
 services:
   db:
@@ -45,8 +51,10 @@ services:
       GUNICORN_THREADS: 2
       GUNICORN_TIMEOUT: 120
       PGPASSFILE: /run/secrets/pgpass
+      MEDIA_LOCAL_PATH: /tmp/afcon360_media
     volumes:
       - app_logs:/app/logs
+      - media_data:/tmp/afcon360_media
       - ./static:/app/static:ro
       - ./.env.runtime:/app/.env:ro
       - ./.env.docker.runtime:/app/.env.docker:ro
@@ -61,6 +69,9 @@ services:
     profiles: [background]
     environment:
       CELERY_CONCURRENCY: 1
+      MEDIA_LOCAL_PATH: /tmp/afcon360_media
+    volumes:
+      - media_data:/tmp/afcon360_media
     deploy:
       resources:
         limits:

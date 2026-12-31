@@ -519,7 +519,13 @@ class Config:
     PLATFORM_COMMISSION_PCT   = Decimal(os.getenv("PLATFORM_COMMISSION_PCT", "10.0"))
 
     # ── Media / Storage ────────────────────────────────────────────────────────
-    STORAGE_TYPE = os.getenv('STORAGE_TYPE', 'local')  # local | oci | s3
+    STORAGE_TYPE = os.getenv('STORAGE_TYPE', 'local')  # destination for new uploads
+    # Assign a new ID whenever a physical storage location changes. Existing
+    # IDs remain registered for historical retrieval.
+    MEDIA_STORAGE_LOCATION_ID = os.getenv("MEDIA_STORAGE_LOCATION_ID") or None
+    MEDIA_STORAGE_CREDENTIAL_PROFILE = os.getenv(
+        "MEDIA_STORAGE_CREDENTIAL_PROFILE", "default"
+    )
 
     # Local storage (dev)
     MEDIA_LOCAL_PATH = os.getenv('MEDIA_LOCAL_PATH', '/tmp/afcon360_media')
@@ -589,6 +595,14 @@ class Config:
             'allow_host': True,   # Hosts (org members) can upload their own property photos
             'is_public': True,
         },
+        'accommodation_documents': {
+            'max_size': 10 * 1024 * 1024,
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_roles': ['owner', 'super_admin', 'admin', 'accommodation_admin'],
+            'allow_host': True,
+            'is_public': False,
+            'audit_required': True,
+        },
         'user': {
             'max_size': 5 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
@@ -611,6 +625,23 @@ class Config:
             'allow_driver': True,
             'is_public': True,
         },
+        'transport_documents': {
+            'max_size': 10 * 1024 * 1024,
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin', 'compliance_officer'],
+            'allow_driver': True,
+            'is_public': False,
+            'audit_required': True,
+        },
+        'transport_vehicle_documents': {
+            'max_size': 10 * 1024 * 1024,
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin'],
+            'allow_driver': True,
+            'allow_org': True,
+            'is_public': False,
+            'audit_required': True,
+        },
         'events': {
             'max_size': 20 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
@@ -622,7 +653,10 @@ class Config:
             'max_size': 20 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'tourism_admin'],
-            'is_public': True,
+            # Tourism media authorization/visibility is intentionally deferred.
+            # Do not mark uploads public until the canonical Tourism resource
+            # and publication-read resolver is connected in app/media/routes.py.
+            'is_public': False,
         },
     }
 

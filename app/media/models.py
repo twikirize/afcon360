@@ -237,6 +237,28 @@ class MediaSettings(BaseModel):
         )
 
 
+class MediaStorageLocation(BaseModel):
+    """Immutable, non-secret identity for a physical media-storage location."""
+
+    __tablename__ = "media_storage_locations"
+
+    location_key = Column(String(64), nullable=False, unique=True)
+    backend = Column(String(20), nullable=False)
+    local_root = Column(String(1000), nullable=True)
+    local_url_prefix = Column(String(500), nullable=True)
+    oci_namespace = Column(String(255), nullable=True)
+    oci_bucket = Column(String(255), nullable=True)
+    oci_endpoint = Column(String(1000), nullable=True)
+    oci_region = Column(String(100), nullable=True)
+    cdn_base_url = Column(String(1000), nullable=True)
+    credentials_profile = Column(String(100), nullable=True)
+    is_legacy = Column(Boolean, nullable=False, default=False, server_default="false")
+
+    __table_args__ = (
+        Index("ix_media_storage_locations_backend", "backend"),
+    )
+
+
 class Media(BaseModel):
     """
     Unified media record for all modules.
@@ -279,6 +301,13 @@ class Media(BaseModel):
     # Storage
     storage_key = Column(String(500), nullable=True)
     storage_backend = Column(String(20), nullable=False, default="local")
+    storage_location_key = Column(
+        String(64),
+        ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    # Provider version identity pins reads to the exact uploaded object version.
+    storage_version_id = Column(String(255), nullable=True)
 
     # For video_url type: YouTube video ID
     video_url = Column(String(500), nullable=True)
@@ -324,6 +353,7 @@ class Media(BaseModel):
         Index("ix_media_module_entity", "module", "entity_id"),
         Index("ix_media_status_created", "status", "created_at"),
         Index("ix_media_sha256", "sha256_hash"),
+        Index("ix_media_storage_location_key", "storage_location_key"),
         UniqueConstraint("public_id", name="uq_media_public_id"),
     )
 
@@ -380,6 +410,11 @@ class MediaUploadSession(BaseModel):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     media_public_id = Column(String(64), nullable=True)
+    storage_location_key = Column(
+        String(64),
+        ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     chunks = relationship(
         "MediaUploadChunk",
@@ -396,6 +431,7 @@ class MediaUploadSession(BaseModel):
         ),
         Index("ix_media_upload_sessions_status_expiry", "status", "expires_at"),
         Index("ix_media_upload_sessions_media_public_id", "media_public_id"),
+        Index("ix_media_upload_sessions_storage_location_key", "storage_location_key"),
     )
 
 
@@ -413,10 +449,16 @@ class MediaUploadChunk(BaseModel):
     storage_key = Column(String(500), nullable=False)
     file_size = Column(Integer, nullable=False)
     sha256_hash = Column(String(64), nullable=False)
+    storage_location_key = Column(
+        String(64),
+        ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     __table_args__ = (
         UniqueConstraint(
             "session_id", "chunk_index",
             name="uq_media_upload_chunks_session_index",
         ),
+        Index("ix_media_upload_chunks_storage_location_key", "storage_location_key"),
     )
