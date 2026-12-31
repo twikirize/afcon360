@@ -3167,6 +3167,7 @@ def transport_moderation():
     """Transport moderation dashboard with drivers, vehicles, and bookings"""
     from app.transport.models import DriverProfile, Vehicle, Booking
     from app.admin.models import ContentFlag
+    from app.utils.enums import VerificationTier
     from app.auth.policy import can
     from app.transport.services.driver_review_service import DriverReviewService
 
