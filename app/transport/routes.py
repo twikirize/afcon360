@@ -4684,11 +4684,21 @@ def moderate_driver(id):
 
 @transport_bp.route("/moderate/<entity_type>/<int:id>/<action>", methods=['POST'])
 @login_required
-@require_moderator
+@module_enabled_required("transport")
 def moderate_action(entity_type, id, action):
-    """Legacy moderation action endpoint — delegates to the single
-    canonical implementation (BL-17/18). Guards preserved; behavior and
-    redirects are the canonical surface's."""
+    """Legacy moderation action endpoint delegated to the canonical handler.
+
+    Driver review uses its dedicated capability; vehicle and booking moderation
+    retain the historical moderator gate.
+    """
+    if entity_type == "driver":
+        from app.auth.policy import can
+
+        if not can(current_user, "transport.driver_review"):
+            abort(403)
+    else:
+        require_moderator(lambda: None)()
+
     from app.admin.moderator.routes import (
         transport_moderate_action as canonical_moderate_action,
     )
