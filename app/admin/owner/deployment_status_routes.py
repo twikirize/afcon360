@@ -18,7 +18,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user
 
 from app.admin.owner.audit import audit_owner_action
-from app.admin.owner.decorators import owner_or_superadmin_required, owner_required
+from app.admin.owner.decorators import owner_required
 from app.models.system_config import SystemConfig
 
 logger = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def _comparison_summary(reference_ahead_by: int, deployed_ahead_by: int) -> tupl
 
 
 @deployment_status_bp.route("/", methods=["GET"], endpoint="index")
-@owner_or_superadmin_required
+@owner_required
 @audit_owner_action("viewed_deployment_status", "deployment")
 def deployment_status_page():
     """Display the last recorded deployed revision and its last comparison."""
