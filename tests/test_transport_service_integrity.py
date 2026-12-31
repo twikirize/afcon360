@@ -126,6 +126,7 @@ def vehicle(driver_profile):
         passenger_capacity=4,
         status='active',
         is_available=True,
+        insurance_verified=True,
     )
     db.session.add(v)
     db.session.commit()
@@ -299,11 +300,14 @@ class TestUpdateDriverStatusString:
         from app.utils.exceptions import ValidationError
         from app.transport.models import ComplianceStatus
 
+        driver_profile_id = driver_profile.id
         with pytest.raises(ValidationError):
-            provider_service.update_driver_status(driver_profile.id, status)
+            provider_service.update_driver_status(driver_profile_id, status)
 
-        db_session.refresh(driver_profile)
-        assert driver_profile.compliance_status == ComplianceStatus.APPROVED
+        persisted_profile = db_session.get(DriverProfile, driver_profile_id)
+        assert persisted_profile is not None
+        db_session.refresh(persisted_profile)
+        assert persisted_profile.compliance_status == ComplianceStatus.APPROVED
 
     def test_invalid_string_raises(self, provider_service, driver_profile, admin, req_ctx):
         from app.utils.exceptions import ValidationError
@@ -318,13 +322,16 @@ class TestUpdateDriverStatusString:
         from app.utils.exceptions import ValidationError
         from app.transport.models import ComplianceStatus
 
+        driver_profile_id = driver_profile.id
         with pytest.raises(ValidationError):
             provider_service.update_driver_status(
-                driver_profile.id, {"compliance_status": "pending_review"}
+                driver_profile_id, {"compliance_status": "pending_review"}
             )
 
-        db_session.refresh(driver_profile)
-        assert driver_profile.compliance_status == ComplianceStatus.APPROVED
+        persisted_profile = db_session.get(DriverProfile, driver_profile_id)
+        assert persisted_profile is not None
+        db_session.refresh(persisted_profile)
+        assert persisted_profile.compliance_status == ComplianceStatus.APPROVED
 
 
 class TestUpdateDriverStatusErrorPaths:
