@@ -304,11 +304,13 @@ class ScheduledRouteAssignmentResource(Resource):
                     "error": f"Driver {driver_id} not found or unavailable"
                 }, 404
 
-            from app.transport.models import ComplianceStatus
+            compliance_value = str(
+                getattr(driver.compliance_status, "value", driver.compliance_status) or ""
+            ).strip().lower()
             from app.transport.services.admin_online_override_service import (
                 AdminOnlineOverrideService,
             )
-            if _value(driver.compliance_status) != ComplianceStatus.APPROVED.value:
+            if compliance_value != "approved":
                 return {
                     "success": False,
                     "error": "Only explicitly approved drivers may be assigned to a scheduled route",
