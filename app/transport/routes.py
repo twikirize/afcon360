@@ -4223,6 +4223,12 @@ def admin_driver_detail(driver_code):
         except (TypeError, ValueError):
             override_expiry_passed = True
     override_status = (
+        "transition" if (
+            isinstance(override, dict)
+            and override.get("enabled")
+            and override.get("legacy_transition")
+            and not override_ttl_enabled
+        ) else
         "legacy" if (
             isinstance(override, dict)
             and override.get("enabled")
