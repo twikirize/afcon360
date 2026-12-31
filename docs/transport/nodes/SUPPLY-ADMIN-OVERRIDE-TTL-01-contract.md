@@ -69,7 +69,7 @@ The following are the specific gaps observed in the merged baseline and the earl
 14. **Verification-tier semantic risk:** override-assisted review approval still follows the approved Driver Review mapping to `PLATFORM_VERIFIED`. All consumers of this tier must be traced to ensure the label does not incorrectly imply that bypassed KYC/identity/licence requirements were completed or grant unintended downstream access.
 15. **Legacy inventory unknown:** no live inventory has established the number, age, grantor, reason or online state of current indefinite overrides. This contract does not assume those records are absent.
 
-Every item above is mapped to one or more required proofs in §10. The contract is not PASS while a relevant item remains untested, unexplained or silently waived.
+Every item above is mapped to one or more required proofs in §11. The contract is not PASS while a relevant item remains untested, unexplained or silently waived.
 
 ## 3. Authorization and input contract
 
@@ -350,7 +350,7 @@ The already-merged DRIVER-REVIEW-WORKFLOW-01 implementation remains the canonica
 
 Before the combined override/review workstream is marked closed, the evidence record must cover the following outstanding edges:
 
-### 10.1 Required service, state and supply proofs
+### 11.1 Required service, state and supply proofs
 
 1. **Override role matrix:** the service and every route/API mutation must allow `owner`, `super_admin`, `admin`, `transport_admin` and `moderator` to grant, renew and revoke. It must deny `wallet_admin`-only, drivers, ordinary users, unauthenticated actors, module-disabled contexts and any other role. Test the direct service boundary as well as HTTP routes; UI hiding alone is not proof.
 2. **Scope and role freshness:** prove the actor and current global role are resolved server-side on each operation. Tenant/organisation context must not be spoofable by request parameters. A removed/revoked role must lose access without requiring a client-side refresh. Verify moderator access does not grant unrelated Transport, Wallet, payout, KYC or platform permissions.
@@ -371,7 +371,7 @@ Before the combined override/review workstream is marked closed, the evidence re
 17. **Verification-tier semantics:** before implementing the override path, trace all consumers of `PLATFORM_VERIFIED`, including auth/workspace gating and moderator/reporting surfaces. Prove that review approval while bypassing ordinary eligibility does not cause consumers to interpret the tier as completed KYC/identity/licence verification or grant an unintended privilege. If proof is not possible, implementation stops for a human policy decision.
 18. **Schema and transaction safety:** prove grant, renew, revoke and expiry can use the existing metadata/audit/notification mechanisms transactionally and idempotently. If required uniqueness, query safety, or per-channel retries need schema/outbox changes, stop for a separate human-approved amendment.
 
-### 10.2 Required notification proofs
+### 11.2 Required notification proofs
 
 1. **Grant:** persist an in-app event for the driver and the actual granting actor; include the reason, duration and exact expiry. Prove it is not only a best-effort post-commit send.
 2. **First online:** notify the driver and original grantor once, on the actual offline-to-online transition under that exact active grant. Pin the existing prior-state mutation bug and prove the notification is no longer silently skipped.
@@ -388,7 +388,7 @@ Before the combined override/review workstream is marked closed, the evidence re
 13. **Deep links and privacy:** links resolve to the correct authorized driver/reviewer screen; use public driver codes, never internal database IDs. Unauthorized recipients must not open another organisation's driver or private evidence.
 14. **No silent missing channels:** if the driver/grantor account is unavailable or delivery is permanently impossible, record the undeliverable recipient/event in an operator-visible state rather than dropping it silently.
 
-### 10.3 Required UI, navigation and browser proofs
+### 11.3 Required UI, navigation and browser proofs
 
 1. The numeric legacy driver-review URL safely redirects to the canonical public driver-code route, preserves the intended destination, and does not reveal another driver's record.
 2. `status=pending` and `status=pending_review` produce the same intended pending set; under-review and clarification-requested filters return their correct subsets.
@@ -401,11 +401,11 @@ Before the combined override/review workstream is marked closed, the evidence re
 9. Complete a non-production override browser/API walkthrough for each override-authorized role (`owner`, `super_admin`, `admin`, `transport_admin`, `moderator`) covering grant, first-online notification, warning, renewal, manual revocation and expiry/offline. Include `wallet_admin`-only or ordinary-user denial.
 10. Browser acceptance must run against a known non-production build whose deployed commit SHA is recorded. A generic error page, stale server, mocked route or hidden button is not a passing walkthrough.
 
-### 10.4 Verification-tier policy gate
+### 11.4 Verification-tier policy gate
 
-The `PLATFORM_VERIFIED` trace in §10.1 item 17 is a mandatory pre-implementation decision gate, not an optional test tidy-up. The evidence must enumerate every relevant consumer and explain whether `PLATFORM_VERIFIED` means platform review approval, successful KYC/identity verification, or both. In particular, inspect authentication/workspace eligibility and moderator/reporting counters. If a consumer grants access or displays a claim of completed KYC/identity because of this tier when those checks were bypassed, stop. Do not silently change the approved Driver Review lifecycle mapping inside this node; prepare a precise policy amendment for human approval.
+The `PLATFORM_VERIFIED` trace in §11.1 item 17 is a mandatory pre-implementation decision gate, not an optional test tidy-up. The evidence must enumerate every relevant consumer and explain whether `PLATFORM_VERIFIED` means platform review approval, successful KYC/identity verification, or both. In particular, inspect authentication/workspace eligibility and moderator/reporting counters. If a consumer grants access or displays a claim of completed KYC/identity because of this tier when those checks were bypassed, stop. Do not silently change the approved Driver Review lifecycle mapping inside this node; prepare a precise policy amendment for human approval.
 
-### 10.5 Evidence and closure rule
+### 11.5 Evidence and closure rule
 
 Keep evidence for the override node separate from the existing Driver Review evidence. Record exact commit SHA, commands, test database (`afcon360_test` only), test totals, workflow run links, browser environment and role walkthrough results, notification retry evidence, legacy inventory/transition evidence where applicable, the verification-tier consumer trace, and residual risks.
 
@@ -416,7 +416,7 @@ A green selected Transport suite alone does not close this node. The earlier suc
 - This proposal authorizes no change to Wallet, payments, payouts, bookings/fare policy, vehicle marketplace policy, KYC internals, identity correction, Native Driver, Native User, PWA/mobile, APK/EAS/OTA or moderator features outside the explicit override authorization and review closure scope above.
 - No production database/configuration mutation, live legacy conversion, deployment, migration, merge or release is authorized before explicit human approval and the relevant later implementation gate.
 - Prefer small PRs from the then-current `main`: first implement the time-bound override and focused tests; then complete only the Driver Review closure gaps that remain after verification. Do not branch from the historical review feature branch or reopen unrelated merged work.
-- No implementation PR may claim this node is complete until every applicable proof in §10 and the override-specific proof in this contract passes.
+- No implementation PR may claim this node is complete until every applicable proof in §11 and the override-specific proof in this contract passes.
 - If a requested behavior conflicts with the approved Supply or Driver Review contracts, stop and obtain a human-approved contract amendment rather than silently changing semantics.
 
 ## 13. Proof of Done — override node
