@@ -2040,6 +2040,7 @@ class DriverStatusResource(Resource):
         # SUPPLY-00b: corrected invariant -- is_online => is_available.
         # Project the end state so partial payloads are validated against the
         # resulting state, not only against fields present in the request.
+        checklist = None
         projected_online = is_online if is_online is not None else driver.is_online
         projected_available = is_available if is_available is not None else driver.is_available
         if projected_online and not projected_available:
@@ -2048,7 +2049,7 @@ class DriverStatusResource(Resource):
             # the payload, a successful normal eligibility check may restore
             # qualification after an expired/revoked override forced both
             # operational flags off. An explicit is_available=False still fails.
-            if is_online is True and is_available is None and checklist.ready:
+            if is_online is True and is_available is None and checklist and checklist.ready:
                 projected_available = True
             else:
                 return {
