@@ -2118,13 +2118,16 @@ class DriverStatusResource(Resource):
         )
         override = AdminOnlineOverrideService.override_snapshot(driver)
         override_active = AdminOnlineOverrideService.is_active(driver)
+        reactivation_required = (
+            AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        )
 
         return {
             "success": True,
             "data": {
                 "driver_id": driver_id,
-                "is_online": driver.is_online,
-                "is_available": driver.is_available,
+                "is_online": False if reactivation_required else driver.is_online,
+                "is_available": False if reactivation_required else driver.is_available,
                 "go_live": checklist.to_dict(),
                 "admin_override": {
                     "active": True,
