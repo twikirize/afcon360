@@ -145,9 +145,11 @@ const checks = [
   ],
   [
     workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
-      workflow.includes("cancel-in-progress: false") &&
-      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"'),
-    "Same-PR runs are serialized; different PRs use independent EAS channels."
+      workflow.includes("cancel-in-progress: true") &&
+      workflow.includes('LANE="pr-$PR_NUMBER"') &&
+      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      workflow.includes('BRANCH="$CHANNEL"'),
+    "Newer same-PR commits supersede old runs; different PRs retain independent EAS channels."
   ],
   [
     journeySource.includes('wait_for_android_hostname_resolution("u.expo.dev")') &&
