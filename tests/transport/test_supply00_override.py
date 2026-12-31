@@ -362,6 +362,8 @@ def test_T5_admin_put_online_without_available_rejected(app, admin_client):
             and row.context.get("event") == "transport_admin_override_first_online"
         ]
         assert len(repeated_rows) == 1
+
+    _delete(
         app,
         (DriverVehicleHistory, hist_id),
         (DriverProfile, drv_id),
