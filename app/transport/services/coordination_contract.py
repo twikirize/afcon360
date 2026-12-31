@@ -132,6 +132,14 @@ class TransportCoordinationContract:
                 "DRIVER_NOT_APPROVED",
                 "The assigned driver is not approved",
             )
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+            raise TransportCoordinationContractError(
+                "DRIVER_UNAVAILABLE",
+                "The driver's temporary admin override has expired or been revoked; normal go-live reactivation is required",
+            )
         if cls._status_value(getattr(driver, "verification_tier", None)) not in cls.EVENT_VERIFIED_TIERS:
             raise TransportCoordinationContractError(
                 "DRIVER_NOT_APPROVED",
