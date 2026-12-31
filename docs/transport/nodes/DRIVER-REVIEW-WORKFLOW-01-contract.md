@@ -1,12 +1,12 @@
 # DRIVER-REVIEW-WORKFLOW-01 — Driver Onboarding Review Workflow
 
-**Status:** DRAFT — awaiting human approval  
+**Status:** APPROVED — implementation in progress  
 **Domain:** Transport  
 **Node:** DRIVER-REVIEW-WORKFLOW-01  
 **Prepared:** 31 December 2026  
-**Approval gate:** No implementation may begin until the Pamoja product owner explicitly approves this contract.
+**Approval:** Product owner approval recorded through PR #335, merged to `main` at `bf45340380e9d097c852785b5677440aba26077c`.
 
-> This draft was prepared at the product owner's explicit request for review. It is not an implementation authorization until the human approval gate above is satisfied. Human edits made before approval are authoritative.
+> This approved contract is the implementation baseline. Human-approved changes recorded in the contract and its approval PR remain authoritative.
 
 ## 1. Guarantee
 
