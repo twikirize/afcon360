@@ -570,7 +570,14 @@ class ProviderService:
         """Get driver's online status"""
         try:
             driver = db.session.get(DriverProfile, driver_id)
-            return driver.is_online if driver else False
+            if driver is None:
+                return False
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+                return False
+            return bool(driver.is_online)
         except Exception as e:
             logger.error(f"Error getting driver online status: {e}", exc_info=True)
             return False
@@ -579,7 +586,14 @@ class ProviderService:
         """Get driver's availability"""
         try:
             driver = db.session.get(DriverProfile, driver_id)
-            return driver.is_available if driver else False
+            if driver is None:
+                return False
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+                return False
+            return bool(driver.is_available)
         except Exception as e:
             logger.error(f"Error getting driver availability: {e}", exc_info=True)
             return False
