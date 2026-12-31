@@ -978,10 +978,21 @@ def test_driver_review_routes_are_unavailable_when_transport_module_disabled(
     app, client, db_session
 ):
     reviewer = _create_user(db_session, "module_disabled", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
     _login(client, reviewer.public_id)
     app.config.setdefault("MODULE_FLAGS", {})["transport"] = False
-    response = client.get("/admin/moderator/transport/drivers")
-    assert response.status_code in (302, 404)
+
+    responses = [
+        client.get("/admin/moderator/transport/drivers"),
+        client.get(
+            f"/admin/moderator/transport/driver/{driver.driver_code}"
+        ),
+        client.post(
+            f"/admin/moderator/transport/driver/{driver.driver_code}/review/flag",
+            data={"reason": "Transport module is disabled."},
+        ),
+    ]
+    assert all(response.status_code in (302, 404) for response in responses)
 
 
 def test_transport_admin_can_use_legacy_driver_actions_without_vehicle_moderation(
