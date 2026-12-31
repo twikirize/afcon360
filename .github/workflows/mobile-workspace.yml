@@ -78,7 +78,7 @@ env:
 
 jobs:
   classify-user-changes:
-    name: Classify User changes — OTA or native rebuild
+    name: Classify and admit User changes — OTA or native rebuild
     runs-on: ubuntu-24.04
     outputs:
       native: ${{ steps.classify.outputs.native }}
@@ -363,6 +363,116 @@ jobs:
             .ci-user-qualification/prebuild/manifest.json
           if-no-files-found: warn
           retention-days: 90
+
+      - name: Admit selected User CI path before downstream qualification jobs
+        env:
+          GITHUB_SHA_VALUE: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BACKEND_MAIN_SHA: ${{ steps.qualification-keys.outputs.backend_main_sha }}
+          RUNNER_IMAGE: ${{ steps.qualification-keys.outputs.runner_image }}
+          STATIC_KEY: ${{ steps.qualification-keys.outputs.static_key }}
+          PREBUILD_KEY: ${{ steps.qualification-keys.outputs.prebuild_key }}
+          STATIC_REUSE: ${{ steps.static-qualification-reuse.outputs.reuse }}
+          PREBUILD_REUSE: ${{ steps.prebuild-qualification-reuse.outputs.reuse }}
+          NATIVE_CHANGED: ${{ steps.classify.outputs.native }}
+          OTA_CHANGED: ${{ steps.classify.outputs.ota }}
+          E2E_HARNESS_CHANGED: ${{ steps.classify.outputs.e2e_harness }}
+          FORCE_APK_REBUILD: ${{ inputs.force_apk_rebuild }}
+          PUBLISH_PREVIEW_OTA: ${{ inputs.publish_preview_ota }}
+          USER_EAS_PROJECT_ID: ${{ vars.AFCON360_USER_EAS_PROJECT_ID }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          [[ "$GITHUB_SHA_VALUE" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Run admission rejected: workflow source SHA is missing or malformed."
+            exit 1
+          }
+          [[ "$BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Run admission rejected: canonical backend SHA is missing or malformed."
+            exit 1
+          }
+          [[ "$RUNNER_IMAGE" == ubuntu-24.04-* && "$RUNNER_IMAGE" != *unknown* ]] || {
+            echo "::error::Run admission rejected: hosted runner image identity is unavailable."
+            exit 1
+          }
+          test -n "$STATIC_KEY" && test -n "$PREBUILD_KEY" || {
+            echo "::error::Run admission rejected: one or more qualification fingerprints are empty."
+            exit 1
+          }
+          [[ "$STATIC_REUSE" == true || "$STATIC_REUSE" == false ]] || {
+            echo "::error::Run admission rejected: static qualification reuse decision is invalid."
+            exit 1
+          }
+          [[ "$PREBUILD_REUSE" == true || "$PREBUILD_REUSE" == false ]] || {
+            echo "::error::Run admission rejected: backend qualification reuse decision is invalid."
+            exit 1
+          }
+
+          SNAPSHOT_DIR="$RUNNER_TEMP/afcon360-user-backend-main"
+          test -s "$SNAPSHOT_DIR/canonical-backend-sha.txt" || {
+            echo "::error::Run admission rejected: canonical backend snapshot marker is missing."
+            exit 1
+          }
+          SNAPSHOT_SHA="$(cat "$SNAPSHOT_DIR/canonical-backend-sha.txt")"
+          [[ "$SNAPSHOT_SHA" == "$BACKEND_MAIN_SHA" ]] || {
+            echo "::error::Run admission rejected: backend snapshot marker differs from the captured canonical SHA."
+            exit 1
+          }
+          git cat-file -e "${BACKEND_MAIN_SHA}^{commit}"
+
+          run_e2e=false
+          if [[ "$NATIVE_CHANGED" == true || "$OTA_CHANGED" == true || "$E2E_HARNESS_CHANGED" == true ]]; then
+            run_e2e=true
+          fi
+          if [[ "$EVENT_NAME" == workflow_dispatch && "$FORCE_APK_REBUILD" == true ]]; then
+            run_e2e=true
+          fi
+          if [[ "$REF_NAME" == feat/user-offline-first-foundation-20261117 ]]; then
+            run_e2e=false
+          fi
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            if [[ "$PR_HEAD_REPOSITORY" != "$REPOSITORY" ||
+                  "$PR_HEAD_REF" == work/native-user-activity-pagination-20261230 ||
+                  "$PR_HEAD_REF" == work/native-user-dashboard-feed-20261230 ]]; then
+              run_e2e=false
+            fi
+          fi
+
+          needs_preview_publish=false
+          if [[ "$EVENT_NAME" == workflow_dispatch && "$PUBLISH_PREVIEW_OTA" == true ]]; then
+            needs_preview_publish=true
+          fi
+          if [[ "$run_e2e" == true || "$needs_preview_publish" == true ]]; then
+            test -n "$USER_EAS_PROJECT_ID" || {
+              echo "::error::Run admission rejected: AFCON360_USER_EAS_PROJECT_ID is required for this EAS path."
+              exit 1
+            }
+            test -n "$EXPO_TOKEN" || {
+              echo "::error::Run admission rejected: EXPO_TOKEN is required for this EAS path."
+              exit 1
+            }
+          fi
+
+          {
+            echo "## Native User CI run admission"
+            echo
+            echo "- Source commit: `$GITHUB_SHA_VALUE`"
+            echo "- Canonical backend: `$BACKEND_MAIN_SHA` (snapshot marker verified)"
+            echo "- Hosted runner fingerprint: `$RUNNER_IMAGE`"
+            echo "- Static qualification: `$STATIC_REUSE` (validated manifest)"
+            echo "- Backend qualification: `$PREBUILD_REUSE` (validated manifest)"
+            echo "- Authenticated Android E2E selected: `$run_e2e`"
+            echo "- EAS publishing configuration: `$([[ "$run_e2e" == true || "$needs_preview_publish" == true ]] && echo verified || echo not-required-for-this-event)`"
+            echo
+            echo "Admission passed. Downstream jobs may start."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "USER_CI_RUN_ADMISSION: PASS"
 
   mobile-typecheck:
     name: Expo dependency and TypeScript checks
@@ -799,6 +909,64 @@ jobs:
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
     steps:
+      - name: Verify disposable E2E targets before test setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          expected_db = "afcon360_mobile_e2e_test"
+          for name in ("DATABASE_URL", "TEST_DATABASE_URL"):
+              parsed = urlparse(os.environ.get(name, ""))
+              if (
+                  parsed.scheme not in {"postgres", "postgresql"}
+                  or parsed.hostname != "localhost"
+                  or parsed.port != 5432
+                  or parsed.username != "postgres"
+                  or parsed.password != "postgres"
+                  or parsed.path != f"/{expected_db}"
+              ):
+                  raise SystemExit(
+                      f"Run admission failed: {name} is not bound to the "
+                      f"disposable localhost PostgreSQL database {expected_db}."
+                  )
+
+          redis = urlparse(os.environ.get("REDIS_URL", ""))
+          if (
+              redis.scheme != "redis"
+              or redis.hostname != "localhost"
+              or redis.port != 6379
+              or redis.path != "/15"
+          ):
+              raise SystemExit(
+                  "Run admission failed: REDIS_URL is not disposable localhost Redis DB 15."
+              )
+
+          expected = {
+              "APP_ENV": "local",
+              "FLASK_ENV": "testing",
+              "DISABLE_REDIS": "0",
+              "SOCKETIO_ENABLED": "false",
+              "ANALYTICS_ENABLED": "false",
+              "MAIL_SUPPRESS_SEND": "true",
+              "EXPO_PUBLIC_API_BASE_URL": "http://127.0.0.1:5000",
+          }
+          mismatches = [
+              name for name, value in expected.items()
+              if os.environ.get(name) != value
+          ]
+          if mismatches:
+              raise SystemExit(
+                  "Run admission failed: isolated E2E environment values "
+                  "are missing or mismatched for: " + ", ".join(mismatches)
+              )
+          print(
+              "E2E_TARGET_ADMISSION: PASS — disposable PostgreSQL, Redis DB 15, "
+              "local test mode, and loopback API target verified."
+          )
+          PY
       - name: Verify pre-build runner matches qualification fingerprint
         working-directory: ${{ github.workspace }}
         env:
@@ -1088,6 +1256,78 @@ jobs:
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
       AFCON360_E2E_WORKSPACE_VISUAL_AUDIT: "true"
     steps:
+      - name: Enable KVM hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::This runner does not expose /dev/kvm; hardware acceleration is unavailable."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+      - name: Verify disposable E2E targets before test setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          expected_db = "afcon360_mobile_e2e_test"
+          for name in ("DATABASE_URL", "TEST_DATABASE_URL"):
+              parsed = urlparse(os.environ.get(name, ""))
+              if (
+                  parsed.scheme not in {"postgres", "postgresql"}
+                  or parsed.hostname != "localhost"
+                  or parsed.port != 5432
+                  or parsed.username != "postgres"
+                  or parsed.password != "postgres"
+                  or parsed.path != f"/{expected_db}"
+              ):
+                  raise SystemExit(
+                      f"Run admission failed: {name} is not bound to the "
+                      f"disposable localhost PostgreSQL database {expected_db}."
+                  )
+
+          redis = urlparse(os.environ.get("REDIS_URL", ""))
+          if (
+              redis.scheme != "redis"
+              or redis.hostname != "localhost"
+              or redis.port != 6379
+              or redis.path != "/15"
+          ):
+              raise SystemExit(
+                  "Run admission failed: REDIS_URL is not disposable localhost Redis DB 15."
+              )
+
+          expected = {
+              "APP_ENV": "local",
+              "FLASK_ENV": "testing",
+              "DISABLE_REDIS": "0",
+              "SOCKETIO_ENABLED": "false",
+              "ANALYTICS_ENABLED": "false",
+              "MAIL_SUPPRESS_SEND": "true",
+              "EXPO_PUBLIC_API_BASE_URL": "http://127.0.0.1:5000",
+          }
+          mismatches = [
+              name for name, value in expected.items()
+              if os.environ.get(name) != value
+          ]
+          if mismatches:
+              raise SystemExit(
+                  "Run admission failed: isolated E2E environment values "
+                  "are missing or mismatched for: " + ", ".join(mismatches)
+              )
+          print(
+              "E2E_TARGET_ADMISSION: PASS — disposable PostgreSQL, Redis DB 15, "
+              "local test mode, and loopback API target verified."
+          )
+          PY
       - name: Check out source
         uses: actions/checkout@v7
 
@@ -1654,20 +1894,6 @@ jobs:
             mobile-e2e-evidence/user-e2e-build-info.txt
           if-no-files-found: error
           retention-days: 30
-      - name: Enable KVM hardware acceleration
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -e /dev/kvm ]; then
-            echo "::error::This runner does not expose /dev/kvm; hardware acceleration is unavailable."
-            exit 1
-          fi
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
-          test -r /dev/kvm
-          test -w /dev/kvm
       - name: Resolve User API 36 Google APIs emulator image path
         id: user-api36-sdk-location
         shell: bash
@@ -2003,6 +2229,64 @@ jobs:
             target: default
             expected-api: '37'
     steps:
+      - name: Verify disposable E2E targets before test setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          expected_db = "afcon360_mobile_e2e_test"
+          for name in ("DATABASE_URL", "TEST_DATABASE_URL"):
+              parsed = urlparse(os.environ.get(name, ""))
+              if (
+                  parsed.scheme not in {"postgres", "postgresql"}
+                  or parsed.hostname != "localhost"
+                  or parsed.port != 5432
+                  or parsed.username != "postgres"
+                  or parsed.password != "postgres"
+                  or parsed.path != f"/{expected_db}"
+              ):
+                  raise SystemExit(
+                      f"Run admission failed: {name} is not bound to the "
+                      f"disposable localhost PostgreSQL database {expected_db}."
+                  )
+
+          redis = urlparse(os.environ.get("REDIS_URL", ""))
+          if (
+              redis.scheme != "redis"
+              or redis.hostname != "localhost"
+              or redis.port != 6379
+              or redis.path != "/15"
+          ):
+              raise SystemExit(
+                  "Run admission failed: REDIS_URL is not disposable localhost Redis DB 15."
+              )
+
+          expected = {
+              "APP_ENV": "local",
+              "FLASK_ENV": "testing",
+              "DISABLE_REDIS": "0",
+              "SOCKETIO_ENABLED": "false",
+              "ANALYTICS_ENABLED": "false",
+              "MAIL_SUPPRESS_SEND": "true",
+              "EXPO_PUBLIC_API_BASE_URL": "http://127.0.0.1:5000",
+          }
+          mismatches = [
+              name for name, value in expected.items()
+              if os.environ.get(name) != value
+          ]
+          if mismatches:
+              raise SystemExit(
+                  "Run admission failed: isolated E2E environment values "
+                  "are missing or mismatched for: " + ", ".join(mismatches)
+              )
+          print(
+              "E2E_TARGET_ADMISSION: PASS — disposable PostgreSQL, Redis DB 15, "
+              "local test mode, and loopback API target verified."
+          )
+          PY
       - name: Check out User app and backend verification source
         uses: actions/checkout@v7
 
@@ -2143,6 +2427,21 @@ jobs:
             echo "::warning::Android lane cache manifest invalid; full lane will run."
           fi
 
+      - name: Enable hardware acceleration before matrix lane setup
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm || {
+            echo "::error::This Android lane runner does not expose /dev/kvm."
+            exit 1
+          }
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
       - name: Resolve Android compatibility system-image cache path
         id: user-matrix-sdk-location
         if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
@@ -2312,18 +2611,6 @@ jobs:
           echo "ANDROID_17_SDK_IMAGE_READY: $IMAGE"
           echo "ANDROID_17_AVD_PROFILE_READY: $AVD_PROFILE"
 
-      - name: Enable hardware acceleration
-        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -e /dev/kvm
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo chmod 0666 /dev/kvm
-          test -r /dev/kvm
-          test -w /dev/kvm
 
       - name: Run the complete User journey on ${{ matrix.android-label }}
         id: android_journey
