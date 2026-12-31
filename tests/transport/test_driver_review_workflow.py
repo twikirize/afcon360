@@ -158,7 +158,7 @@ def test_approve_persists_approval_audit_and_driver_notification(
         user_id=owner.id, type="driver_approved", module="transport"
     ).one()
     assert notice.channel == "in_app"
-    assert notice.link.endswith(reviewed.driver_code)
+    assert notice.link == "/transport/driver/dashboard"
 
 
 def test_reject_requires_reason_and_persists_revocation(
@@ -327,6 +327,50 @@ def test_flag_creates_content_flag_without_changing_driver_status(
     assert result["flag_id"] == flag.id
     assert flag.reason == "Possible duplicate identity evidence."
     assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+
+
+def test_repeated_open_driver_flag_is_rejected_without_duplicate_audit(
+    app, db_session
+):
+    from app.admin.models.moderation import ContentFlag
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.transport.services.driver_review_service import DriverReviewService
+    from app.utils.exceptions import ValidationError
+
+    reviewer = _create_user(db_session, "duplicate_flag_reviewer", ["moderator"])
+    driver, _ = _create_driver(db_session)
+    reason = "The submitted identity evidence may be duplicated."
+
+    _act(
+        app,
+        driver_code=driver.driver_code,
+        action="flag",
+        actor=reviewer,
+        reason=reason,
+        priority="high",
+    )
+    with pytest.raises(ValidationError, match="open follow-up flag"):
+        _act(
+            app,
+            driver_code=driver.driver_code,
+            action="flag",
+            actor=reviewer,
+            reason=reason,
+            priority="high",
+        )
+
+    assert ContentFlag.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=driver.id,
+        category="driver_review",
+        reason=reason,
+        status="open",
+    ).count() == 1
+    assert DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(driver.id),
+        operation="driver_review_flag",
+    ).count() == 1
 
 
 def test_decision_rolls_back_when_required_notification_persistence_fails(
@@ -517,6 +561,60 @@ def test_driver_review_routes_are_unavailable_when_transport_module_disabled(
     app.config.setdefault("MODULE_FLAGS", {})["transport"] = False
     response = client.get("/admin/moderator/transport/drivers")
     assert response.status_code in (302, 404)
+
+
+def test_transport_admin_can_use_legacy_driver_actions_without_vehicle_moderation(
+    app, client, db_session
+):
+    from app.admin.models.moderation import ContentFlag
+
+    reviewer = _create_user(db_session, "legacy_transport_admin", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
+    _login(client, reviewer.public_id)
+
+    paths = [
+        f"/admin/moderator/transport/action/driver/{driver.id}/flag",
+        f"/transport/moderate/driver/{driver.id}/flag",
+    ]
+    for index, path in enumerate(paths, start=1):
+        response = client.post(
+            path,
+            data={
+                "reason": f"Legacy driver action regression {index}.",
+                "priority": "medium",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 302
+
+    assert ContentFlag.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=driver.id,
+        category="driver_review",
+    ).count() == 2
+
+    # The capability is driver-review-specific; it must not grant the old
+    # moderator-only vehicle/booking actions.
+    denied_vehicle_action = client.post(
+        "/admin/moderator/transport/action/vehicle/1/approve",
+        follow_redirects=False,
+    )
+    assert denied_vehicle_action.status_code == 403
+
+
+def test_driver_review_detail_exposes_flag_priority_options(
+    app, client, db_session
+):
+    reviewer = _create_user(db_session, "flag_priority_reviewer", ["moderator"])
+    driver, _ = _create_driver(db_session)
+    _login(client, reviewer.public_id)
+
+    response = client.get(
+        f"/admin/moderator/transport/driver/{driver.driver_code}"
+    )
+    assert response.status_code == 200
+    for value in ("low", "normal", "medium", "high", "critical"):
+        assert f'value="{value}"'.encode() in response.data
 
 
 def test_review_audit_failure_rolls_back_driver_decision(app, db_session, monkeypatch):
