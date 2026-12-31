@@ -32,7 +32,7 @@ FATAL_SIGNATURE = re.compile(
     re.IGNORECASE,
 )
 PACKAGE_CRASH_CONTEXT = re.compile(
-    r"(?:Process|Cmdline):\\s*" + re.escape(PACKAGE) + r"(?:\\s|,|$)",
+    r"(?:Process|Cmdline):\s*" + re.escape(PACKAGE) + r"(?:\s|,|$)",
     re.IGNORECASE,
 )
 
