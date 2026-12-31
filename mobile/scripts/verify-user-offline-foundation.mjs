@@ -233,7 +233,7 @@ const checks = [
       publish.includes('AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}') &&
       !publish.includes('AFCON360_UPDATE_CHANNEL: "preview"') &&
       workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
-      workflow.includes("cancel-in-progress: false") &&
+      workflow.includes("cancel-in-progress: true") &&
       !workflow.includes("group: afcon360-user-e2e-shared-channel")
     );
   })()],
