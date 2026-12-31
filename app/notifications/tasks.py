@@ -90,6 +90,28 @@ def send_notification_task(self, notification_id: int) -> dict:
                 # Do not let Celery report that delivery as SUCCESS.
                 raise RuntimeError("notification_delivery_failed")
 
+            if delivery_channels:
+                from app.notifications.models import NotificationLog
+
+                latest_by_channel = {}
+                for log_row in (
+                    NotificationLog.query
+                    .filter_by(notification_id=notification.id)
+                    .order_by(NotificationLog.id.desc())
+                    .all()
+                ):
+                    latest_by_channel.setdefault(log_row.channel, log_row.status)
+                failed_channels = [
+                    channel
+                    for channel, channel_status in latest_by_channel.items()
+                    if channel_status != "success"
+                ]
+                if failed_channels:
+                    raise RuntimeError(
+                        "notification_channels_failed:"
+                        + ",".join(sorted(failed_channels))
+                    )
+
             status_value = getattr(result.status, "value", result.status)
             logger.info(
                 "Notification task completed (notification_id=%s, status=%s)",
