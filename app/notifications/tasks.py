@@ -61,13 +61,21 @@ def send_notification_task(self, notification_id: int) -> dict:
             notification.status = NotificationStatus.PENDING
             db.session.commit()
 
+            notification_context = dict(notification.context or {})
+            delivery_channels = notification_context.pop(
+                "_driver_review_delivery_channels", None
+            )
             result = NotificationService.send(
                 user_id=notification.user_id,
                 notification_type=notification.type,
                 title=notification.subject,
                 message=notification.body,
-                data=notification.context or {},
-                channels=[notification.channel] if notification.channel else ['in_app'],
+                data=notification_context,
+                channels=(
+                    delivery_channels
+                    if isinstance(delivery_channels, list) and delivery_channels
+                    else ([notification.channel] if notification.channel else ['in_app'])
+                ),
                 link=notification.link,
                 priority=notification.priority,
                 module=notification.module,
