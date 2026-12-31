@@ -1824,3 +1824,61 @@ def test_T27_legacy_override_can_be_revoked_before_ttl_cutover(app):
         (User, actor_id),
     )
 
+
+def test_T28_expired_override_cannot_restore_availability_without_normal_go_live(app):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    from app.transport.services.provider_service import get_provider_service
+    from app.utils.exceptions import ValidationError
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT28")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = False
+        driver.is_available = False
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": False,
+            "grant_id": f"test-revoked-{uuid.uuid4().hex}",
+            "by": 1,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Test-only previously expired administrative exception",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+            "expired_at": now.isoformat(),
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver, now=now)
+
+        with pytest.raises(ValidationError, match="Normal go-live reactivation"):
+            get_provider_service().set_driver_operational_status(
+                driver_id=driver_id,
+                user_id=driver.user_id,
+                is_available=True,
+            )
+
+        db.session.expire_all()
+        driver = db.session.get(DriverProfile, driver_id)
+        assert driver.is_online is False
+        assert driver.is_available is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
