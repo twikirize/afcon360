@@ -617,9 +617,6 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
                 journey.wait_for_text("Events", timeout=1, label="Events drawer item")
 
 
-class DrawerNavigationScrollTests
-
-
 class DrawerNavigationScrollTests(unittest.TestCase):
     def test_drawer_scroll_stays_inside_scrollable_drawer(self) -> None:
         root = ET.fromstring(
