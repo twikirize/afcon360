@@ -477,7 +477,16 @@ class AdminOnlineOverrideService:
         return fresh
 
     @classmethod
-    def transition(
+    def transition(cls, **kwargs) -> dict:
+        """Run one lifecycle transition and roll back every pre-commit failure."""
+        try:
+            return cls._transition(**kwargs)
+        except Exception:
+            db.session.rollback()
+            raise
+
+    @classmethod
+    def _transition(
         cls, *, driver_code: str, action: str, actor,
         reason: Any, duration_hours: Any = None,
         now: Optional[datetime] = None,
