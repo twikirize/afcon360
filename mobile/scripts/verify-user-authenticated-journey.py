@@ -246,14 +246,29 @@ def focused_window_line(window_dump: str) -> str:
     return ""
 
 
-def focused_window_package_from_dump(window_dump: str) -> str:
-    """Extract the package that owns the current focused Android window."""
-    line = focused_window_line(window_dump)
+def _focused_package_from_line(line: str) -> str:
     match = re.search(
         r"\bu\d+\s+([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)(?:/|(?=\s|\}))",
         line,
     )
     return match.group(1) if match else ""
+
+
+def focused_window_package_from_dump(window_dump: str) -> str:
+    """Extract the package that owns the current focused Android window."""
+    return _focused_package_from_line(focused_window_line(window_dump))
+
+
+def focused_input_window_line(input_dump: str) -> str:
+    """Return InputManager's focused input window across Android dump formats."""
+    lines = input_dump.splitlines()
+    for index, line in enumerate(lines):
+        if not re.search(r"\bfocused\s*windows?\s*[:=]", line, re.IGNORECASE):
+            continue
+        for candidate in [line, *lines[index + 1:index + 8]]:
+            if "Window{" in candidate and re.search(r"\bu\d+\s+", candidate):
+                return candidate.strip()
+    return ""
 
 
 def android_error_dialog_has_focus(window_dump: str) -> bool:
@@ -399,6 +414,20 @@ def wait_for_android_home_stability(
         last_resumed = resumed_activity_from_dump(activity_dump)
         last_focused_window = focused_window_line(window_dump)
         focused_package = focused_window_package_from_dump(window_dump)
+        if not focused_package:
+            # Some emulator/API combinations omit Window Manager's legacy
+            # focus fields from the "windows" subcommand. InputManager exposes
+            # the actual input target, including system dialogs; use it as a
+            # fallback rather than treating a resumed HOME Activity as proof.
+            input_dump = run_adb(
+                "shell", "dumpsys", "input",
+                check=False,
+                timeout=20,
+            )
+            input_focus = focused_input_window_line(input_dump)
+            if input_focus:
+                last_focused_window = input_focus
+                focused_package = _focused_package_from_line(input_focus)
 
         if launcher_package in last_resumed and focused_package == launcher_package:
             consecutive_ready += 1
