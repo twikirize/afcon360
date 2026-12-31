@@ -268,7 +268,7 @@ jobs:
           SNAPSHOT_DIR="$RUNNER_TEMP/afcon360-user-backend-main"
           mkdir -p "$SNAPSHOT_DIR"
           git archive --format=tar "$BACKEND_MAIN_SHA" | tar -xf - -C "$SNAPSHOT_DIR"
-          printf '%s\n' "$BACKEND_MAIN_SHA" > "$SNAPSHOT_DIR/.canonical-backend-sha"
+          printf '%s\n' "$BACKEND_MAIN_SHA" > "$SNAPSHOT_DIR/canonical-backend-sha.txt"
 
       - name: Upload immutable canonical backend source snapshot
         uses: actions/upload-artifact@v7
@@ -276,6 +276,7 @@ jobs:
           name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/afcon360-user-backend-main/
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 1
 
       - name: Restore successful User static qualification
@@ -826,7 +827,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"
+          ACTUAL_BACKEND_SHA="$(cat canonical-backend-sha.txt)"
           [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::The captured canonical backend SHA is invalid."
             exit 1
@@ -1103,7 +1104,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"
+          ACTUAL_BACKEND_SHA="$(cat canonical-backend-sha.txt)"
           [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::The captured canonical backend SHA is invalid."
             exit 1
@@ -2019,7 +2020,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"
+          ACTUAL_BACKEND_SHA="$(cat canonical-backend-sha.txt)"
           [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::The captured canonical backend SHA is invalid."
             exit 1
