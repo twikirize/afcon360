@@ -466,18 +466,22 @@ jobs:
             }
           fi
 
+          eas_config=not-required-for-this-event
+          if [[ "$run_e2e" == true || "$needs_preview_publish" == true ]]; then
+            eas_config=verified
+          fi
           {
-            echo "## Native User CI run admission"
-            echo
-            echo "- Source commit: `$GITHUB_SHA_VALUE`"
-            echo "- Canonical backend: `$BACKEND_MAIN_SHA` (snapshot marker verified)"
-            echo "- Hosted runner fingerprint: `$RUNNER_IMAGE`"
-            echo "- Static qualification: `$STATIC_REUSE` (validated manifest)"
-            echo "- Backend qualification: `$PREBUILD_REUSE` (validated manifest)"
-            echo "- Authenticated Android E2E selected: `$run_e2e`"
-            echo "- EAS publishing configuration: `$([[ "$run_e2e" == true || "$needs_preview_publish" == true ]] && echo verified || echo not-required-for-this-event)`"
-            echo
-            echo "Admission passed. Downstream jobs may start."
+            printf '%s\n' "## Native User CI run admission"
+            printf '\n'
+            printf '%s\n' "- Source commit: $GITHUB_SHA_VALUE"
+            printf '%s\n' "- Canonical backend: $BACKEND_MAIN_SHA (snapshot marker verified)"
+            printf '%s\n' "- Hosted runner fingerprint: $RUNNER_IMAGE"
+            printf '%s\n' "- Static qualification reuse: $STATIC_REUSE (validated manifest)"
+            printf '%s\n' "- Backend qualification reuse: $PREBUILD_REUSE (validated manifest)"
+            printf '%s\n' "- Authenticated Android E2E selected: $run_e2e"
+            printf '%s\n' "- EAS publishing configuration: $eas_config"
+            printf '\n'
+            printf '%s\n' "Admission passed. Downstream jobs may start."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "USER_CI_RUN_ADMISSION: PASS"
 
