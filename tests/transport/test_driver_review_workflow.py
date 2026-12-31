@@ -803,6 +803,13 @@ def test_each_review_role_can_load_queue_and_driver_detail(
 
     assert queue_response.status_code == 200
     assert detail_response.status_code == 200
+    if role_name == "transport_admin":
+        assert b"Transport Reviewer" in queue_response.data
+        assert b"Driver Reviews" in queue_response.data
+        assert b"Events" not in queue_response.data
+        assert b"Operational Details" in detail_response.data
+    elif role_name == "moderator":
+        assert b"Operational Details" not in detail_response.data
 
 
 @pytest.mark.parametrize(
