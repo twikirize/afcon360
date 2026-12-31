@@ -442,7 +442,8 @@ def test_roles_without_driver_review_permission_are_denied(
         DriverReviewAuthorizationError,
     )
 
-    reviewer = _create_user(db_session, f"denied_{role_name}_{action}", [role_name])
+    reviewer_roles = [] if role_name == "user" else [role_name]
+    reviewer = _create_user(db_session, f"denied_{role_name}_{action}", reviewer_roles)
     driver, _ = _create_driver(
         db_session,
         status="suspended" if action == "reinstate" else (
@@ -513,3 +514,93 @@ def test_driver_review_routes_are_unavailable_when_transport_module_disabled(
     app.config.setdefault("MODULE_FLAGS", {})["transport"] = False
     response = client.get("/admin/moderator/transport/drivers")
     assert response.status_code in (302, 404)
+
+
+def test_review_audit_failure_rolls_back_driver_decision(app, db_session, monkeypatch):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    _allow_go_live(monkeypatch)
+    reviewer = _create_user(db_session, "audit_failure", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
+
+    def fail_audit(cls, **kwargs):
+        raise RuntimeError("audit store unavailable")
+
+    monkeypatch.setattr(
+        DriverReviewService, "_add_review_audit", classmethod(fail_audit)
+    )
+    with pytest.raises(RuntimeError, match="audit store unavailable"):
+        _act(
+            app,
+            driver_code=driver.driver_code,
+            action="approve",
+            actor=reviewer,
+        )
+
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+
+
+def test_active_organisation_scope_hides_other_fleet_drivers(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "org_scoped_reader", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
+
+    # The test driver has no association with this selected organisation.
+    monkeypatch.setattr(
+        DriverReviewService, "_active_organisation_id", staticmethod(lambda actor: 9001)
+    )
+    visible = DriverReviewService.scope_driver_query(
+        DriverProfile.query, reviewer
+    ).filter_by(id=driver.id).first()
+    assert visible is None
+
+
+def test_active_organisation_scope_allows_matching_driver_action(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "org_scoped_actor", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
+
+    monkeypatch.setattr(
+        DriverReviewService, "_active_organisation_id", staticmethod(lambda actor: 9001)
+    )
+    monkeypatch.setattr(
+        DriverReviewService, "_driver_organisation_ids", staticmethod(lambda profile: {9001})
+    )
+    result = _act(
+        app,
+        driver_code=driver.driver_code,
+        action="request_clarification",
+        actor=reviewer,
+        reason="Please provide the missing permit expiry date.",
+    )
+    assert result["success"] is True
+
+
+def test_pending_status_alias_includes_pending_and_under_review(
+    app, db_session
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.provider_service import ProviderService
+
+    pending, _ = _create_driver(db_session, status="pending_review")
+    under_review, _ = _create_driver(db_session, status="under_review")
+    approved, _ = _create_driver(db_session, status="approved")
+
+    page = ProviderService().list_drivers(
+        page=1, per_page=100, status="pending_review"
+    )
+    ids = {item.id for item in page.items}
+    assert pending.id in ids
+    assert under_review.id in ids
+    assert approved.id not in ids
