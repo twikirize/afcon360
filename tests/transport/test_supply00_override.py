@@ -673,8 +673,10 @@ def test_active_override_never_bypasses_deleted_or_blocked_driver(
 ):
     from app.transport.services.go_live_service import can_go_live
 
+    # _make_matchable_driver prefixes the label with "m_"; keep it
+    # short enough for the existing driver_profiles.driver_code VARCHAR(20).
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(
-        app, "drv_override_hard_gate"
+        app, "ovr"
     )
     with app.app_context():
         driver = db.session.get(DriverProfile, drv_id)
