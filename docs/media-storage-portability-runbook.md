@@ -186,6 +186,7 @@ empty.
 
 | Model / field | Current code-path finding | Inventory key |
 |---|---|---|
+| `KycRecord.document_url`, `selfie_url`, `front_image_url`, `back_image_url` (`kyc_records`) | New individual web uploads and native submissions store private KYC Media references; companion-phone selfies also use Media. Compliance resolves a referenced Media row through the record-scoped `kyc_media_original` route, not the generic user-only media route. `front_image_url`/`back_image_url` remain supported in legacy record references but no current writer was found. Address-proof submissions now upload through private Media; historical URL-only address records remain unmapped. | `KycRecord.id`, `user_id`, each populated document URL field |
 | `IndividualKYCDocument.file_path` (`individual_documents`) | The legacy admin review template links directly to this field. No active writer/constructor was found in the current code search. Existing rows may still contain local paths or old URLs. | `IndividualKYCDocument.id`, `user_id`, `file_path` |
 | `UserProfile.id_document_url` (`user_profiles`) | The field remains in the profile model and UI state, but no current upload writer was found in the code search. | `UserProfile.id`, `user_id`, `id_document_url` |
 | `GuestRegistration.id_document_url` (`accommodation_guest_registrations`) | The model contains the field, but no current guest-ID upload writer or reader was found. Do not assume the guest ID upload flow is implemented. | `GuestRegistration.id`, `booking_id`, `id_document_url` |
