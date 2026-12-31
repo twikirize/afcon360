@@ -72,6 +72,8 @@
         <span class="badge badge-gray">EXPIRED</span>
         {% elif override_status == 'revoked' %}
         <span class="badge badge-gray">REVOKED</span>
+        {% elif override_status == 'transition' %}
+        <span class="badge badge-amber">ONE-TIME TRANSITION GRACE</span>
         {% elif override_status == 'legacy' %}
         <span class="badge badge-amber">LEGACY / TRANSITION PENDING</span>
         {% else %}
@@ -86,7 +88,8 @@
             {% if override_status == 'active' %}Temporary override is active
             {% elif override_status == 'expired' %}Previous override has expired
             {% elif override_status == 'revoked' %}Previous override was revoked
-            {% elif override_status == 'legacy' %}Legacy override retained during cutover
+            {% elif override_status == 'transition' %}Legacy override is in its one-time transition grace period
+            {% elif override_status == 'legacy' %}Legacy override retained pending transition
             {% else %}No active temporary override{% endif %}
           </div>
           <div style="font-size:0.8rem;">
@@ -131,12 +134,15 @@
         {% if not override_ttl_enabled or override_status == 'legacy' %}
         <div class="alert alert-warning" role="status" style="margin:12px 0 0;">
           <strong>
-            {% if override_status == 'legacy' %}Legacy override requires explicit transition review.
+            {% if override_status == 'transition' %}A one-time transition grace period is in force.
+            {% elif override_status == 'legacy' %}Legacy override requires explicit transition review.
             {% else %}Time-bound override controls are not yet enabled.{% endif %}
           </strong>
-          New grants and renewals remain disabled until the read-only legacy inventory and separately approved transition are complete. Do not treat an indefinite legacy enabled flag as a time-limited grant.
+          New grants and renewals remain disabled until the read-only legacy inventory and separately approved transition are complete.
+          {% if override_status == 'legacy' %}Do not treat an indefinite legacy enabled flag as a time-limited grant.
+          {% elif override_status == 'transition' %}The displayed expiry is the final grace deadline; no automatic extension is permitted.{% endif %}
         </div>
-        {% if override_status == 'legacy' and override and override.enabled %}
+        {% if override_status in ['legacy', 'transition'] and override and override.enabled %}
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
           <label style="font-size:0.82rem; font-weight:600;" for="ovReason">
             Reason for ending this legacy override (10–500 characters)
