@@ -170,6 +170,7 @@ class DriverReviewService:
             return None
 
         notification_context = dict(data or {})
+        notification_context["_driver_review_idempotency_key"] = str(idempotency_key)
         notification_context["_driver_review_delivery_channels"] = [
             NotificationChannel.IN_APP.value,
             NotificationChannel.EMAIL.value,
