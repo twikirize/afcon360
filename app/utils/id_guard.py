@@ -127,8 +127,9 @@ class IDGuard:
             )
             return False
 
-        # Check 1: FK must be integer (BIGINT)
-        if not isinstance(value, int):
+        # bool is a subclass of int in Python, but it is never a valid database ID.
+        # Check 1: FK must be an integer BIGINT, not a boolean.
+        if isinstance(value, bool) or not isinstance(value, int):
             cls._log_violation(
                 f"Foreign key {model_name}.{fk_field} assigned non-integer {value}",
                 f"Expected int (BIGINT), got {type(value).__name__}",
@@ -239,7 +240,7 @@ class IDGuard:
         if value is None:
             return True
 
-        if not isinstance(value, int):
+        if isinstance(value, bool) or not isinstance(value, int):
             cls._log_violation(
                 f"Internal ID is not an integer: {value}",
                 f"Expected int (BIGINT), got {type(value).__name__}",

@@ -1769,6 +1769,13 @@ def test_base_model_setattr_uses_declared_id_kinds_for_real_assignments(app):
 
         with pytest.raises(RuntimeError, match=r"Expected int \(BIGINT\)"):
             media.uploaded_by = "not-an-internal-foreign-key"
+        
+        # bool subclasses int in Python but must never pass as a BIGINT ID.
+        with pytest.raises(RuntimeError, match=r"Expected int \\(BIGINT\\)"):
+            media.uploaded_by = True
+
+        with pytest.raises(RuntimeError, match=r"Expected int \\(BIGINT\\)"):
+            IDGuard.check_internal_id(True, "BaseModel.__setattr__ regression")
 
 
 def test_media_module_ownership_is_self_scoped_for_user_and_kyc(app, test_user):
