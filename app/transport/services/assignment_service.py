@@ -176,7 +176,13 @@ class AssignmentService:
         from app.transport.services.admin_online_override_service import (
             AdminOnlineOverrideService,
         )
-        locked_driver = db.session.get(DriverProfile, driver_id)
+        locked_driver = (
+            DriverProfile.query
+            .filter_by(id=driver_id, is_deleted=False)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
         if (
             locked_driver is None
             or AdminOnlineOverrideService.requires_normal_reactivation(locked_driver, now=now)
