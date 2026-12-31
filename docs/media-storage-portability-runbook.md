@@ -140,11 +140,92 @@ mount on a live server, copy the existing media into the named volume, verify
 file counts and SHA-256 values, and retain the old source unchanged until
 acceptance. This PR does not perform that copy or restart any service.
 
-## 7. Still separate from this backfill
+## 7. URL-only legacy pointers and model-level media inventory
+
+The location backfill in `scripts/media/backfill_storage_locations.py` covers
+the unified `Media` rows, resumable upload sessions, upload chunks, and
+`PropertyPhoto` rows. It does **not** discover or migrate every column that
+happens to contain a URL, file path, object key, or JSON URL collection.
+Those records need a separate, owner-aware inventory before any pointer is
+rewritten.
+
+### Active flows now using the Media registry
+
+- **Accommodation verification documents:** the active
+  `PropertyDocument.file_url` upload route now stores a private
+  `accommodation_documents` Media reference. New URLs are application-owned
+  `/api/media/{media_public_id}/original` references. Existing
+  `accommodation_property_documents` rows are not rewritten by this change;
+  inventory them by `PropertyDocument.id`, property/host owner and the
+  existing `file_url`.
+- **Driver licence onboarding:** new licence evidence is stored in the private
+  `transport_documents` namespace and the onboarding metadata keeps the
+  returned Media-ID URL. Historical `driver_metadata.licence_document_url`
+  values are not automatically converted.
+- **Transport vehicle media:** newly supplied `Vehicle.photo_urls` entries
+  must reference owner-scoped image Media records. New insurance, registration
+  and inspection entries use the private `transport_vehicle_documents`
+  namespace. Existing JSON values are preserved when unchanged; the location
+  backfill does not traverse or rewrite these JSON arrays/objects. Inventory
+  by `Vehicle.id`, `owner_type`, `owner_id`, field and individual URL.
+- **Organisation registration KYB:** the current registration-certificate
+  flow stores the submitted file through the unified `Media` service and
+  records its Media-ID reference in `OrganisationKYBDocument.storage_key`.
+  The compliance download route resolves that reference to a `Media` row,
+  checks the organisation/uploader membership and streams from the recorded
+  location. The `kyb_storage_reference_checksum` column is a SHA-256
+  fingerprint of the reference string; it is **not** the digest of the file
+  bytes. The actual file-content SHA-256 is stored on the unified `Media`
+  record.
+
+### Legacy fields requiring a separate inventory
+
+The following are not part of the current location backfill. The notes below
+describe the current code paths; they do not prove that every historical row is
+empty.
+
+| Model / field | Current code-path finding | Inventory key |
+|---|---|---|
+| `IndividualKYCDocument.file_path` (`individual_documents`) | The legacy admin review template links directly to this field. No active writer/constructor was found in the current code search. Existing rows may still contain local paths or old URLs. | `IndividualKYCDocument.id`, `user_id`, `file_path` |
+| `UserProfile.id_document_url` (`user_profiles`) | The field remains in the profile model and UI state, but no current upload writer was found in the code search. | `UserProfile.id`, `user_id`, `id_document_url` |
+| `GuestRegistration.id_document_url` (`accommodation_guest_registrations`) | The model contains the field, but no current guest-ID upload writer or reader was found. Do not assume the guest ID upload flow is implemented. | `GuestRegistration.id`, `booking_id`, `id_document_url` |
+| `OrganisationDocument.storage_key` (`organisation_documents`) | This is a separate legacy model from the active `OrganisationKYBDocument`; no current writer/query path was found. | `OrganisationDocument.id`, `organisation_id`, `storage_key` |
+| Existing `PropertyDocument.file_url` | New uploads use private Media IDs; old rows are not backfilled by the Media/PropertyPhoto location mapper. | `PropertyDocument.id`, property/host owner, `file_url` |
+| Existing `Vehicle.photo_urls` / `document_urls` | New writes are validated as Media references; unchanged historical values are retained and are not traversed by the backfill. | `Vehicle.id`, owner identity, field and each URL |
+| Existing `driver_metadata.licence_document_url` | New onboarding uploads use Media IDs; older metadata values may still be local or provider URLs. | Driver/User ID and the metadata value |
+| `Property.gallery`, `Property.main_image`, and legacy photo URL values | The property model deliberately preserves explicit external/static URLs. Those are not evidence of an object in the current storage backend. Object-backed `PropertyPhoto` rows require their own exact location mapping. | `Property.id`, gallery position/value, `PropertyPhoto.id` |
+
+### Required procedure for these legacy fields
+
+1. Export a read-only inventory from each owning table. Preserve the row ID,
+   parent/resource ID, owner identity, field name, original value, and whether
+   the value is a Media-ID route, external URL, local application URL, absolute
+   filesystem path, or bare object key.
+2. Group values only when there is evidence that they share the same physical
+   storage location. Recover the actual historical local root or object-store
+   bucket/namespace/endpoint from deployment records and backup inventories;
+   never infer it from the currently configured backend or the URL's appearance.
+3. Verify each referenced object at the declared location. Record object size,
+   content type, and a SHA-256 digest of the actual bytes. A reference-string
+   fingerprint is not a content-integrity digest.
+4. Decide per module whether the legacy pointer should be retained, or replaced
+   with a unified Media record and protected Media-ID route. Preserve the
+   original value in the migration evidence so rollback can restore it.
+5. Implement any conversion as a separate reviewed migration with explicit
+   ownership checks, a dry-run report, exact source-location mapping, and
+   before/after counts. Do not expand the current Media backfill to guess at
+   these fields or apply broad URL rewriting.
+
+Until that work is completed, a row with an unresolved legacy pointer must not
+be silently assigned to the current storage location. A visible external URL
+or a non-empty database string is not proof that the underlying file is
+available, private, or recoverable.
+
+## 8. Still separate from this backfill
 
 This runbook does not create OCI buckets, configure production credentials,
 copy production objects, enable bucket versioning, build the independent
 recovery bucket, export a media backup manifest, or perform a database-plus-
-object restore drill. Capturing storage_version_id when the provider returns
+object restore drill. Capturing `storage_version_id` when the provider returns
 one does not itself enable bucket versioning or constitute a backup. Those
 remain separate acceptance gates.
