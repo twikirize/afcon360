@@ -339,8 +339,29 @@ def test_T5_admin_put_online_without_available_rejected(app, admin_client):
         drv = db.session.get(DriverProfile, drv_id)
         assert drv.is_online is True
         assert drv.is_available is True
+        override = (drv.driver_metadata or {}).get("admin_online_override")
+        assert override["first_used_at"]
+        from app.notifications.models import Notification
+        first_online_rows = [
+            row for row in Notification.query.filter_by(user_id=user_id).all()
+            if isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_first_online"
+        ]
+        assert len(first_online_rows) == 1
 
-    _delete(
+        # Repeating online=True is not a second offline -> online transition.
+        get_provider_service().set_driver_operational_status(
+            driver_id=drv_id,
+            user_id=drv.user_id,
+            is_online=True,
+            is_available=None,
+        )
+        repeated_rows = [
+            row for row in Notification.query.filter_by(user_id=user_id).all()
+            if isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_first_online"
+        ]
+        assert len(repeated_rows) == 1
         app,
         (DriverVehicleHistory, hist_id),
         (DriverProfile, drv_id),
@@ -521,6 +542,12 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
         assert ov["expires_at"]
         assert ov["by"] is not None
         assert ov["at"] is not None
+        from dateutil.parser import isoparse
+        granted_at = isoparse(ov["granted_at"])
+        expires_at = isoparse(ov["expires_at"])
+        assert granted_at.tzinfo is not None
+        assert expires_at - granted_at == timedelta(hours=24)
+        assert drv.is_online is False
 
     _delete(
         app,
@@ -789,9 +816,15 @@ def test_T14_override_requires_admin(app, client):
 # ============================================================================
 # T15: transport_admin and admin roles can use the override endpoint
 # ============================================================================
-@pytest.mark.parametrize("role_name", ["transport_admin", "admin"])
+@pytest.mark.parametrize("role_name", ["owner", "super_admin", "admin", "transport_admin", "moderator"])
 def test_T15_role_can_use_override(app, client, role_name):
-    short = "ta" if role_name == "transport_admin" else "ad"
+    short = {
+        "owner": "ow",
+        "super_admin": "su",
+        "admin": "ad",
+        "transport_admin": "ta",
+        "moderator": "mo",
+    }[role_name]
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, f"T15{short}")
     with app.app_context():
         drv = db.session.get(DriverProfile, drv_id)
