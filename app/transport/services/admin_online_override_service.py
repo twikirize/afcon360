@@ -349,19 +349,31 @@ class AdminOnlineOverrideService:
     def _stage_notifications(
         cls, *, driver, event: str, grant: dict, reason: str,
         admin_user_ids: list[int], now: datetime, forced_offline: bool = False,
+        allow_unavailable_recipients: bool = False,
     ) -> list:
-        """Persist mandatory recipient notifications in the business transaction."""
+        """Persist recipient notices in the business transaction.
+
+        Grant/revoke/first-use operations require active recipients. Expiry and
+        reminder workers may encounter deactivated accounts; they still commit
+        the safety transition, leave an in-app row for any existing account,
+        notify an active authorized administrator where possible, and audit
+        unavailable recipients rather than blocking expiry.
+        """
+        from app.audit.comprehensive_audit import DataChangeLog
         from app.identity.models.user import User
         from app.transport.services.driver_review_service import DriverReviewService
 
+        driver_user_id = int(driver.user_id) if getattr(driver, "user_id", None) else None
         driver_user = (
-            User.query.filter_by(
-                id=int(driver.user_id),
-                is_active=True,
-                is_deleted=False,
-            ).first()
+            User.query.filter_by(id=driver_user_id).first()
+            if driver_user_id is not None else None
         )
-        if driver_user is None:
+        driver_account_active = bool(
+            driver_user
+            and getattr(driver_user, "is_active", False)
+            and not getattr(driver_user, "is_deleted", False)
+        )
+        if not driver_account_active and not allow_unavailable_recipients:
             raise OverrideConflictError(
                 "The driver account is unavailable; the override event cannot be notified."
             )
@@ -393,13 +405,15 @@ class AdminOnlineOverrideService:
             if fallback_id and fallback_id not in active_admin_ids:
                 active_admin_ids.append(fallback_id)
                 fallback_used = True
-        if not active_admin_ids:
+        if not active_admin_ids and not allow_unavailable_recipients:
             raise OverrideConflictError(
                 "No active authorized Transport administrator is available "
                 "to receive the required override notification."
             )
 
-        recipients = [(int(driver.user_id), "driver")]
+        recipients = []
+        if driver_user is not None:
+            recipients.append((driver_user_id, "driver"))
         recipients.extend((value, "admin") for value in active_admin_ids)
         unique = []
         seen = set()
@@ -407,6 +421,14 @@ class AdminOnlineOverrideService:
             if user_id not in seen:
                 unique.append((user_id, recipient_kind))
                 seen.add(user_id)
+
+        undeliverable = []
+        if not driver_account_active:
+            undeliverable.append("driver_account_unavailable")
+        if missing_admin_ids:
+            undeliverable.append("original_grantor_unavailable")
+        if not active_admin_ids:
+            undeliverable.append("no_active_authorized_admin_recipient")
 
         grant_id = str(grant.get("grant_id") or "legacy")
         expires_at = str(grant.get("expires_at") or "unknown / invalid")
@@ -451,6 +473,9 @@ class AdminOnlineOverrideService:
                 else f"/transport/admin/drivers/{driver.driver_code}/detail"
             )
             idempotency_key = f"{OVERRIDE_PREFIX}:{grant_id}:{event}:user:{user_id}"
+            account_unavailable = (
+                recipient_kind == "driver" and not driver_account_active
+            )
             notice = DriverReviewService._add_in_app_notification(
                 user_id=user_id,
                 notification_type=(
@@ -471,11 +496,35 @@ class AdminOnlineOverrideService:
                     "forced_offline": bool(forced_offline),
                     "admin_recipient_fallback_used": fallback_used,
                     "unavailable_original_grantor": bool(missing_admin_ids),
+                    "recipient_account_unavailable": account_unavailable,
                 },
                 priority="high" if event in {"grant", "revoke", "expire", "first_online"} else "normal",
             )
-            if notice is not None:
+            if notice is not None and not account_unavailable:
                 notifications.append(notice)
+
+        if undeliverable:
+            DataChangeLog.log_change(
+                entity_type="transport_driver",
+                entity_id=str(driver.id),
+                operation="driver_admin_online_override_notification_recipient_unavailable",
+                old_value=None,
+                new_value={
+                    "event": event,
+                    "driver_code": driver.driver_code,
+                    "grant_id": grant_id,
+                    "undeliverable": undeliverable,
+                    "requested_admin_user_ids": requested_admin_ids,
+                    "active_admin_user_ids": active_admin_ids,
+                    "recorded_at": now.isoformat(),
+                },
+                changed_by=None,
+                extra_data={
+                    "workflow": OVERRIDE_NODE,
+                    "notification_event": event,
+                    "undeliverable": undeliverable,
+                },
+            )
         return notifications
 
     @classmethod
@@ -846,6 +895,7 @@ class AdminOnlineOverrideService:
             driver=driver, event="expire", grant=override,
             reason=reason, admin_user_ids=admin_ids,
             now=now, forced_offline=not normal_reactivated,
+            allow_unavailable_recipients=True,
         )
         db.session.add(driver)
         return True, notices
@@ -946,6 +996,7 @@ class AdminOnlineOverrideService:
                             driver=driver, event="reminder_24h", grant=override,
                             reason=str(override.get("reason") or ""),
                             admin_user_ids=admin_ids, now=current_time,
+                            allow_unavailable_recipients=True,
                         )
                         db.session.commit()
                         notifications.extend(reminders)
