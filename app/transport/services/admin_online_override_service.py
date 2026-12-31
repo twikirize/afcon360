@@ -310,11 +310,57 @@ class AdminOnlineOverrideService:
         cls, *, driver, event: str, grant: dict, reason: str,
         admin_user_ids: list[int], now: datetime, forced_offline: bool = False,
     ) -> list:
+        """Persist mandatory recipient notifications in the business transaction."""
+        from app.identity.models.user import User
         from app.transport.services.driver_review_service import DriverReviewService
 
-        admin_user_ids = [int(value) for value in admin_user_ids if value]
+        driver_user = (
+            User.query.filter_by(
+                id=int(driver.user_id),
+                is_active=True,
+                is_deleted=False,
+            ).first()
+        )
+        if driver_user is None:
+            raise OverrideConflictError(
+                "The driver account is unavailable; the override event cannot be notified."
+            )
+
+        requested_admin_ids = []
+        for value in admin_user_ids:
+            try:
+                if value:
+                    requested_admin_ids.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        requested_admin_ids = list(dict.fromkeys(requested_admin_ids))
+
+        active_admin_ids = []
+        if requested_admin_ids:
+            active_admin_ids = [
+                int(row[0])
+                for row in db.session.query(User.id).filter(
+                    User.id.in_(requested_admin_ids),
+                    User.is_active.is_(True),
+                    User.is_deleted.is_(False),
+                ).all()
+            ]
+
+        missing_admin_ids = sorted(set(requested_admin_ids) - set(active_admin_ids))
+        fallback_used = False
+        if missing_admin_ids or not active_admin_ids:
+            fallback_id = cls._fallback_admin_user_id()
+            if fallback_id and fallback_id not in active_admin_ids:
+                active_admin_ids.append(fallback_id)
+                fallback_used = True
+        if not active_admin_ids:
+            raise OverrideConflictError(
+                "No active authorized Transport administrator is available "
+                "to receive the required override notification."
+            )
+
         recipients = [(int(driver.user_id), "driver")]
-        recipients.extend((value, "admin") for value in admin_user_ids)
+        recipients.extend((value, "admin") for value in active_admin_ids)
         unique = []
         seen = set()
         for user_id, recipient_kind in recipients:
@@ -334,15 +380,14 @@ class AdminOnlineOverrideService:
             "expire": ("Temporary admin override expired", "The temporary administrative override has expired."),
         }
         title, lead = labels[event]
-        messages = []
         if event in {"grant", "renew"}:
-            messages.append(lead + f" Reason: {reason}. It expires at {expires_at} UTC.")
+            message = lead + f" Reason: {reason}. It expires at {expires_at} UTC."
         elif event == "first_online":
-            messages.append(lead + f" Reason: {reason}. The exception expires at {expires_at} UTC.")
+            message = lead + f" Reason: {reason}. The exception expires at {expires_at} UTC."
         elif event == "reminder_24h":
-            messages.append(lead + f" Reason: {reason}. Exact expiry: {expires_at} UTC.")
+            message = lead + f" Reason: {reason}. Exact expiry: {expires_at} UTC."
         elif event == "revoke":
-            messages.append(lead + f" Reason: {reason}. Driver taken offline and unavailable.")
+            message = lead + f" Reason: {reason}. Driver taken offline and unavailable."
         else:
             status_text = (
                 "The driver has since reactivated through normal go-live requirements."
@@ -351,9 +396,12 @@ class AdminOnlineOverrideService:
                 if forced_offline else
                 "The driver is subject to the normal go-live requirements."
             )
-            messages.append(lead + f" Original reason: {reason}. Expiry: {expires_at} UTC. {status_text}")
+            message = (
+                lead
+                + f" Original reason: {reason or 'No reason was recorded'}. "
+                + f"Expiry: {expires_at} UTC. {status_text}"
+            )
 
-        message = messages[0]
         notifications = []
         for user_id, recipient_kind in unique:
             recipient_title = title if recipient_kind == "driver" else f"{title}: {driver.driver_code}"
@@ -365,7 +413,10 @@ class AdminOnlineOverrideService:
             idempotency_key = f"{OVERRIDE_PREFIX}:{grant_id}:{event}:user:{user_id}"
             notice = DriverReviewService._add_in_app_notification(
                 user_id=user_id,
-                notification_type="system_alert" if recipient_kind == "driver" else "admin_notification",
+                notification_type=(
+                    "system_alert" if recipient_kind == "driver"
+                    else "admin_notification"
+                ),
                 title=recipient_title,
                 message=message,
                 link=link,
@@ -378,6 +429,8 @@ class AdminOnlineOverrideService:
                     "duration_hours": duration,
                     "expires_at": grant.get("expires_at"),
                     "forced_offline": bool(forced_offline),
+                    "admin_recipient_fallback_used": fallback_used,
+                    "unavailable_original_grantor": bool(missing_admin_ids),
                 },
                 priority="high" if event in {"grant", "revoke", "expire", "first_online"} else "normal",
             )
