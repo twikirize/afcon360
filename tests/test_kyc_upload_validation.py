@@ -156,3 +156,31 @@ def test_address_proof_rejects_pasted_external_url_without_upload(app, monkeypat
     assert response.location.endswith("/kyc/verify/address")
     assert submit_called == []
     assert any("Upload a proof-of-address document" in message for _, message in messages)
+
+
+
+def test_kyc_upload_helper_sets_private_media_and_recorded_location_flags(app, monkeypatch):
+    """All web KYC uploads, including address proof, are private Media objects."""
+    captured = {}
+    fake_user = SimpleNamespace(id=46, public_id="private-kyc-user")
+
+    def fake_upload_photo(**kwargs):
+        captured.update(kwargs)
+        return {"raw_url": "/api/media/22222222-2222-4222-8222-222222222222/original"}
+
+    monkeypatch.setattr(kyc_routes, "current_user", fake_user)
+    monkeypatch.setattr(kyc_routes.MediaService, "upload_photo", fake_upload_photo)
+
+    with app.test_request_context("/kyc/verify/address"):
+        result = kyc_routes._save_uploaded_file(
+            SimpleNamespace(filename="address-proof.pdf"),
+            "address_proof",
+            process_async=False,
+        )
+
+    assert result == "/api/media/22222222-2222-4222-8222-222222222222/original"
+    assert captured["module"] == "kyc"
+    assert captured["entity_id"] == fake_user.public_id
+    assert captured["uploader_user_id"] == fake_user.id
+    assert captured["process_async"] is False
+    assert captured["is_public"] is False
