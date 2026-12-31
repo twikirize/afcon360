@@ -295,6 +295,7 @@ jobs:
           app/auth/routes.py
           app/auth/onboarding_routes.py
           app/kyc/routes.py
+          app/kyc/selfie_pair.py
           app/accommodation/routes.py
           app/identity/routes.py
           app/transport/routes.py
