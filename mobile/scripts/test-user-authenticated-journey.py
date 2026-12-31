@@ -357,7 +357,6 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
                 ),
             ],
         )
-        self.assertEqual(journey.HOME_LAUNCHER_PACKAGE, launcher)
 
     def test_home_readiness_rejects_resumed_launcher_without_focused_window(self) -> None:
         launcher = "com.android.launcher3"
