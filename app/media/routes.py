@@ -1101,11 +1101,17 @@ def upload_chunk(upload_id: str):
         return jsonify({'error': 'chunk_index is outside the upload session'}), 400
 
     chunk = request.files['chunk']
-    payload = chunk.read()
+    # Bound memory to this upload's declared chunk size before reading. The
+    # request-wide body ceiling is defence in depth, not a replacement for a
+    # per-session/per-chunk limit.
+    max_chunk_size = (
+        upload_session.total_size + upload_session.total_chunks - 1
+    ) // upload_session.total_chunks
+    payload = chunk.read(max_chunk_size + 1)
     if not payload:
         return jsonify({'error': 'Chunk is empty'}), 400
-    if len(payload) > upload_session.total_size:
-        return jsonify({'error': 'Chunk is larger than the complete upload'}), 400
+    if len(payload) > max_chunk_size:
+        return jsonify({'error': 'Chunk exceeds the authorized chunk size'}), 413
 
     existing = db.session.query(MediaUploadChunk).filter_by(
         session_id=upload_session.id,
