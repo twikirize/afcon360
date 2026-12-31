@@ -1631,3 +1631,121 @@ def test_T25_24_hour_warning_is_once_only_for_72_hour_grant(app):
         (User, grantor_id),
     )
 
+
+def test_T26_legacy_inventory_is_read_only_and_transition_is_idempotent(app):
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT26")
+    actor_id = _make_role_user(app, "ttlLegacyOwner", "super_admin")
+    original_grant_at = datetime.now(timezone.utc) - timedelta(days=40)
+    original_reason = "Original approved legacy override for continuity"
+    original_first_used = original_grant_at + timedelta(days=1)
+    cutover_at = datetime.now(timezone.utc)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": actor_id,
+            "at": original_grant_at.isoformat(),
+            "reason": original_reason,
+            "first_used_at": original_first_used.isoformat(),
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        actor = db.session.get(User, actor_id)
+        inventory = AdminOnlineOverrideService.inventory_legacy_overrides(actor=actor)
+        assert inventory["read_only"] is True
+        assert inventory["counts"]["legacy_indefinite"] >= 1
+        item = next(row for row in inventory["items"] if row["driver_code"] == _driver_code(app, driver_id))
+        assert item["category"] == "legacy_indefinite"
+        assert item["current_online"] is True
+        assert item["current_available"] is True
+
+        before = db.session.get(DriverProfile, driver_id).driver_metadata["admin_online_override"].copy()
+        dry_run = AdminOnlineOverrideService.transition_legacy_overrides(
+            driver_codes=[_driver_code(app, driver_id)],
+            actor=actor,
+            grace_hours=168,
+            apply=False,
+            now=cutover_at,
+        )
+        assert dry_run["dry_run"] is True
+        assert dry_run["items"][0]["status"] == "planned"
+        unchanged = db.session.get(DriverProfile, driver_id)
+        assert unchanged.driver_metadata["admin_online_override"] == before
+        assert unchanged.is_online is True
+        assert unchanged.is_available is True
+
+        applied = AdminOnlineOverrideService.transition_legacy_overrides(
+            driver_codes=[_driver_code(app, driver_id)],
+            actor=actor,
+            approval_reference="HUMAN-APPROVAL-OVERRIDE-TRANSITION-01",
+            transition_reason="Approved one-time transition of selected legacy grants.",
+            grace_hours=168,
+            apply=True,
+            now=cutover_at,
+        )
+        assert applied["applied"] is True
+        assert applied["items"][0]["status"] == "converted"
+
+        db.session.expire_all()
+        transitioned_driver = db.session.get(DriverProfile, driver_id)
+        transitioned = transitioned_driver.driver_metadata["admin_online_override"]
+        transition_grant_id = transitioned["grant_id"]
+        transition_expiry = transitioned["expires_at"]
+        assert transitioned["legacy_transition"] is True
+        assert transitioned["by"] == actor_id
+        assert transitioned["at"] == original_grant_at.isoformat()
+        assert transitioned["reason"] == original_reason
+        assert transitioned["granted_at"] == cutover_at.isoformat()
+        assert transitioned["first_used_at"] == original_first_used.isoformat()
+        assert datetime.fromisoformat(transition_expiry) - cutover_at == timedelta(hours=168)
+        assert transitioned_driver.is_online is True
+        assert transitioned_driver.is_available is True
+
+        audit_count_before = DataChangeLog.query.filter_by(
+            entity_type="transport_driver",
+            entity_id=str(driver_id),
+            operation="driver_admin_online_override_legacy_transition",
+        ).count()
+        assert audit_count_before == 1
+
+        repeated = AdminOnlineOverrideService.transition_legacy_overrides(
+            driver_codes=[_driver_code(app, driver_id)],
+            actor=actor,
+            approval_reference="HUMAN-APPROVAL-OVERRIDE-TRANSITION-01",
+            transition_reason="Approved one-time transition of selected legacy grants.",
+            grace_hours=168,
+            apply=True,
+            now=cutover_at + timedelta(hours=12),
+        )
+        assert repeated["items"][0]["status"] == "already_transitioned"
+        db.session.expire_all()
+        after_repeat = db.session.get(DriverProfile, driver_id).driver_metadata["admin_online_override"]
+        assert after_repeat["grant_id"] == transition_grant_id
+        assert after_repeat["expires_at"] == transition_expiry
+        audit_count_after = DataChangeLog.query.filter_by(
+            entity_type="transport_driver",
+            entity_id=str(driver_id),
+            operation="driver_admin_online_override_legacy_transition",
+        ).count()
+        assert audit_count_after == 1
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, actor_id),
+    )
+
