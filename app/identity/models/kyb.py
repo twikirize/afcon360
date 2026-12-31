@@ -1,5 +1,19 @@
 # app/identity/models/kyb.py
+import hashlib
+
 from sqlalchemy import Column, BigInteger, String, Text, DateTime, ForeignKey, JSON
+
+
+def kyb_storage_reference_checksum(storage_reference: str) -> str:
+    """Return a SHA-256 fingerprint for a persisted KYB storage reference.
+
+    This preserves the historical reference-fingerprint semantics of the
+    checksum column. It is not a digest of the document bytes and must not
+    be treated as proof of object-content integrity.
+    """
+    if not isinstance(storage_reference, str) or not storage_reference:
+        raise ValueError("A non-empty KYB storage reference is required.")
+    return hashlib.sha256(storage_reference.encode("utf-8")).hexdigest()
 from sqlalchemy.dialects.postgresql import ENUM as PgEnum
 from sqlalchemy.orm import relationship, validates
 from datetime import datetime
