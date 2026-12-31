@@ -386,3 +386,130 @@ def test_registration_reviewer_alerts_target_permission_holders_only(
     assert reviewer_b.id in notified_ids
     assert wallet_user.id not in notified_ids
     assert all(row.link.endswith(driver.driver_code) for row in rows)
+
+
+@pytest.mark.parametrize(
+    "role_name",
+    ["owner", "super_admin", "admin", "transport_admin", "moderator"],
+)
+@pytest.mark.parametrize(
+    "action",
+    ["approve", "reject", "request_clarification", "suspend", "reinstate", "flag"],
+)
+def test_every_review_role_can_execute_every_review_action(
+    app, db_session, monkeypatch, role_name, action
+):
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    if action in {"approve", "reinstate"}:
+        _allow_go_live(monkeypatch)
+
+    reviewer = _create_user(db_session, f"{role_name}_{action}", [role_name])
+    initial_status = "suspended" if action == "reinstate" else (
+        "approved" if action == "suspend" else "pending_review"
+    )
+    driver, _ = _create_driver(
+        db_session,
+        status=initial_status,
+        online=action == "suspend",
+        available=action == "suspend",
+    )
+    reason = None if action == "approve" else f"Role matrix proof for {action}."
+
+    result = _act(
+        app,
+        driver_code=driver.driver_code,
+        action=action,
+        actor=reviewer,
+        reason=reason,
+    )
+    assert result["success"] is True
+    assert result["action"] == action
+
+
+@pytest.mark.parametrize(
+    "role_name",
+    ["wallet_admin", "user"],
+)
+@pytest.mark.parametrize(
+    "action",
+    ["approve", "reject", "request_clarification", "suspend", "reinstate", "flag"],
+)
+def test_roles_without_driver_review_permission_are_denied(
+    app, db_session, role_name, action
+):
+    from app.transport.services.driver_review_service import (
+        DriverReviewAuthorizationError,
+    )
+
+    reviewer = _create_user(db_session, f"denied_{role_name}_{action}", [role_name])
+    driver, _ = _create_driver(
+        db_session,
+        status="suspended" if action == "reinstate" else (
+            "approved" if action == "suspend" else "pending_review"
+        ),
+    )
+    reason = None if action == "approve" else "Not authorized."
+    with pytest.raises(DriverReviewAuthorizationError):
+        _act(
+            app,
+            driver_code=driver.driver_code,
+            action=action,
+            actor=reviewer,
+            reason=reason,
+        )
+
+
+def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+    from app.utils.exceptions import ValidationError
+
+    reviewer = _create_user(db_session, "override_reviewer", ["admin"])
+    driver, _ = _create_driver(db_session)
+    metadata = dict(driver.driver_metadata or {})
+    metadata["admin_online_override"] = {
+        "enabled": True,
+        "reason": "Legacy operational override",
+    }
+    driver.driver_metadata = metadata
+    db_session.flush()
+
+    import app.transport.services.go_live_service as go_live
+    monkeypatch.setattr(
+        go_live,
+        "can_go_live",
+        lambda profile: SimpleNamespace(
+            ready=True,
+            checks=[
+                SimpleNamespace(
+                    key="kyc", required=True, ok=False,
+                    hint="Identity verification is incomplete.",
+                )
+            ],
+        ),
+    )
+
+    with pytest.raises(ValidationError):
+        _act(
+            app,
+            driver_code=driver.driver_code,
+            action="approve",
+            actor=reviewer,
+        )
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+    assert unchanged.driver_metadata["admin_online_override"]["enabled"] is True
+
+
+def test_driver_review_routes_are_unavailable_when_transport_module_disabled(
+    app, client, db_session
+):
+    reviewer = _create_user(db_session, "module_disabled", ["transport_admin"])
+    _login(client, reviewer.public_id)
+    app.config.setdefault("MODULE_FLAGS", {})["transport"] = False
+    response = client.get("/admin/moderator/transport/drivers")
+    assert response.status_code in (302, 404)
