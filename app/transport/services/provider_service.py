@@ -1451,8 +1451,16 @@ class ProviderService:
         """
         from app.transport.services.go_live_service import can_go_live
 
-        driver = db.session.get(DriverProfile, driver_id)
-        if not driver or driver.is_deleted:
+        # Serialize concurrent operational transitions so the first-online
+        # event, online flag and override grant state share one locked row.
+        driver = (
+            DriverProfile.query
+            .filter_by(id=driver_id, is_deleted=False)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+        if not driver:
             raise NotFoundError(
                 message="Driver not found",
                 resource_type="driver",
