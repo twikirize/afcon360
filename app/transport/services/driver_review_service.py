@@ -91,18 +91,18 @@ class DriverReviewService:
         )
         return {int(row[0]) for row in rows if row[0] is not None}
 
-    @classmethod
-    def _enforce_active_organisation(cls, driver, actor) -> None:
-        """Resolve the selected organisation from the validated server session."""
+    @staticmethod
+    def _active_organisation_id(actor) -> Optional[int]:
+        """Return the selected organisation ID from the validated server context."""
         from flask import has_request_context
         if not has_request_context():
-            return
+            return None
 
         from app.auth.context import ContextType, get_active_context
 
         active_context = get_active_context(actor)
         if active_context.type is not ContextType.ORGANISATION:
-            return
+            return None
 
         active_org_id = active_context.permission_lookup_metadata.get(
             "organisation_id"
@@ -111,7 +111,40 @@ class DriverReviewService:
             raise DriverReviewAuthorizationError(
                 "The active organisation could not be resolved."
             )
-        if int(active_org_id) not in cls._driver_organisation_ids(driver):
+        return int(active_org_id)
+
+    @classmethod
+    def scope_driver_query(cls, query, actor):
+        """Restrict review reads to the active organisation's driver roster."""
+        active_org_id = cls._active_organisation_id(actor)
+        if active_org_id is None:
+            return query
+
+        from app.transport.models import (
+            DriverProfile, OrganisationTransportProfile, organisation_drivers,
+        )
+
+        organisation_profile_ids = db.session.query(
+            OrganisationTransportProfile.id
+        ).filter(
+            OrganisationTransportProfile.organisation_id == active_org_id,
+            OrganisationTransportProfile.is_deleted.is_(False),
+        )
+        scoped_driver_ids = db.session.query(
+            organisation_drivers.c.driver_id
+        ).filter(
+            organisation_drivers.c.organisation_id.in_(organisation_profile_ids),
+            organisation_drivers.c.is_active.is_(True),
+            organisation_drivers.c.left_at.is_(None),
+        )
+        return query.filter(DriverProfile.id.in_(scoped_driver_ids))
+
+    @classmethod
+    def _enforce_active_organisation(cls, driver, actor) -> None:
+        active_org_id = cls._active_organisation_id(actor)
+        if active_org_id is None:
+            return
+        if active_org_id not in cls._driver_organisation_ids(driver):
             raise DriverReviewAuthorizationError(
                 "This driver does not belong to the active organisation."
             )
