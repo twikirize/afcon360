@@ -628,7 +628,10 @@ class Config:
             'max_size': 20 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'tourism_admin'],
-            'is_public': True,
+            # Tourism media authorization/visibility is intentionally deferred.
+            # Do not mark uploads public until the canonical Tourism resource
+            # and publication-read resolver is connected in app/media/routes.py.
+            'is_public': False,
         },
     }
 
