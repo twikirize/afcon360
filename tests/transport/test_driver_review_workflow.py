@@ -1034,6 +1034,31 @@ def test_transport_admin_can_use_legacy_driver_actions_without_vehicle_moderatio
     assert denied_vehicle_action.status_code == 403
 
 
+def test_driver_review_history_shows_actor_name_not_internal_ids(
+    app, client, db_session
+):
+    reviewer = _create_user(db_session, "audit_actor_display", ["moderator"])
+    driver, _ = _create_driver(db_session)
+    _act(
+        app,
+        driver_code=driver.driver_code,
+        action="request_clarification",
+        actor=reviewer,
+        reason="Please provide a clearer copy of the driving licence.",
+    )
+    _login(client, reviewer.public_id)
+
+    response = client.get(
+        f"/admin/moderator/transport/driver/{driver.driver_code}"
+    )
+    assert response.status_code == 200
+    assert reviewer.display_name.encode() in response.data
+    assert b"actor_user_id" not in response.data
+    assert b"requested_by" not in response.data
+    assert f"by {reviewer.id}".encode() not in response.data
+    assert b"Please provide a clearer copy of the driving licence." in response.data
+
+
 def test_driver_review_detail_exposes_flag_priority_options(
     app, client, db_session
 ):
