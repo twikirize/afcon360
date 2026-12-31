@@ -4175,13 +4175,16 @@ def admin_driver_detail(driver_code):
     can_operate_transport = has_global_role(
         current_user, "owner", "super_admin", "admin", "transport_admin"
     )
+    can_manage_override = has_global_role(
+        current_user, "owner", "super_admin", "admin", "transport_admin", "moderator"
+    )
     # Wallet Admin may inspect Transport's driver payout policy, but policy
     # ownership remains with the platform's top-level authorities.
     can_view_payout_policy = has_global_role(current_user, "wallet_admin")
     can_manage_payout_policy = has_global_role(
         current_user, "super_admin", "owner"
     )
-    if not (can_operate_transport or can_view_payout_policy):
+    if not (can_operate_transport or can_view_payout_policy or can_manage_override):
         abort(403)
 
     driver = DriverProfile.query.filter_by(
@@ -4195,7 +4198,21 @@ def admin_driver_detail(driver_code):
         else {}
     )
     override = meta.get("admin_online_override")
-    override_active = bool(isinstance(override, dict) and override.get("enabled"))
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    override_active = AdminOnlineOverrideService.is_active(driver)
+    override_ttl_enabled = AdminOnlineOverrideService.ttl_enabled()
+    override_expires_at = (
+        override.get("expires_at") if isinstance(override, dict) else None
+    )
+    override_status = (
+        "active" if override_active else
+        "expired" if isinstance(override, dict) and override.get("expired_at") else
+        "revoked" if isinstance(override, dict) and override.get("revoked_at") else
+        "legacy" if isinstance(override, dict) and override.get("enabled") and not override_ttl_enabled else
+        "off"
+    )
 
     payout_schedule = str(meta.get("payout_schedule") or "weekly").strip().lower()
     if payout_schedule not in {"instant", "daily", "weekly", "biweekly", "deferred"}:
@@ -4213,6 +4230,10 @@ def admin_driver_detail(driver_code):
         driver=driver,
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
+        override_ttl_enabled=override_ttl_enabled,
+        override_status=override_status,
+        override_expires_at=override_expires_at,
+        can_manage_override=can_manage_override,
         payout_policy=payout_policy,
         can_operate_transport=can_operate_transport,
         can_manage_payout_policy=can_manage_payout_policy,
