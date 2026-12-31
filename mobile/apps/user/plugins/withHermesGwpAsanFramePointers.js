@@ -132,7 +132,7 @@ function patchHermesGradleScript(contents) {
     const dependencies = [
       "afterEvaluate {",
       '  tasks.getByName("configureBuildForHermes").dependsOn(applyHermesX8664FramePointerPatch)',
-      '  tasks.getByName("configureBuildForHermes").dependsOn(applyHermesX8664FramePointerPatch)',
+      '  tasks.getByName("configureBuildForHermesWithDebugger").dependsOn(applyHermesX8664FramePointerPatch)',
       '  tasks.matching { it.name.startsWith("configureCMake") }.configureEach {',
       "    dependsOn(applyHermesX8664FramePointerPatch)",
       "  }"
