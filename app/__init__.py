@@ -1754,21 +1754,36 @@ def create_app(config_object=None) -> Flask:
                 except Exception as exc:
                     logger.warning(f"Deferred organisation catalogue seed failed: {exc}")
 
-            threading.Thread(target=_auto_seed_organisation_catalogues, daemon=True).start()
+            # Background data seeding is deliberately disabled in tests.
+            # The post-install worker and organisation catalogue worker share
+            # the same database as test requests; starting them asynchronously
+            # makes fixtures nondeterministic and can race unique-key inserts.
+            # Tests that need seed data must invoke the canonical seed function
+            # explicitly inside their own isolated test.
+            if app.config.get("TESTING") or app.config.get("APP_ENV") == "testing":
+                logger.debug(
+                    "Deferred organisation/post-install seed workers skipped in test mode"
+                )
+            else:
+                threading.Thread(
+                    target=_auto_seed_organisation_catalogues, daemon=True
+                ).start()
 
-            # Deferred post-install seed — runs all idempotent seeds on first
-            # worker startup as safety net. Explicit post-install should use:
-            #   flask seed-post-install
-            def _auto_seed_post_install():
-                try:
-                    with app.app_context():
-                        from app.auth.post_install_seed import seed_post_install
-                        seed_post_install(verbose=False)
-                        logger.info("✅ Post-install seed complete (deferred)")
-                except Exception as exc:
-                    logger.exception("Deferred post-install seed failed")
+                # Deferred post-install seed — production safety net. The
+                # explicit operator-controlled command remains:
+                #   flask seed-post-install
+                def _auto_seed_post_install():
+                    try:
+                        with app.app_context():
+                            from app.auth.post_install_seed import seed_post_install
+                            seed_post_install(verbose=False)
+                            logger.info("✅ Post-install seed complete (deferred)")
+                    except Exception as exc:
+                        logger.exception("Deferred post-install seed failed")
 
-            threading.Thread(target=_auto_seed_post_install, daemon=True).start()
+                threading.Thread(
+                    target=_auto_seed_post_install, daemon=True
+                ).start()
 
     # ------------------------------------------------------------------
     # Lazy Imports - Blueprints & Models
