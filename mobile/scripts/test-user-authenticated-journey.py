@@ -574,7 +574,7 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
             ):
                 journey.dump_tree(retries=2, command_timeout=1)
 
-    def test_tap_text_retries_transient_snapshot_failure_then_taps_verified_target(self) -> None:
+    def test_tap_text_retries_transient_snapshot_failure_with_minimum_command_budget(self) -> None:
         failure = journey.AndroidUiHierarchyUnavailable(
             "ANDROID_TEST_INFRA_FAILURE: transient UIAutomator timeout"
         )
@@ -598,12 +598,22 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
                 ),
             ) as adb,
             patch.object(journey, "dump_tree", side_effect=[failure, root]) as dump,
-            patch.object(journey.time, "monotonic", return_value=0.0),
+            # The first observation begins with only 0.5s left; the ADB probe
+            # must still receive the 4s minimum rather than a 1s timeout.
+            patch.object(
+                journey.time, "monotonic",
+                side_effect=[0.0, 7.5, 7.5, 7.6, 7.6, 7.6],
+            ),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text("Events", timeout=8, allow_drawer_navigation=True)
 
         self.assertEqual(dump.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["command_timeout"] for call in dump.call_args_list],
+            [4, 4],
+            "A low remaining tap budget must not shrink UIAutomator to a one-second probe.",
+        )
         self.assertEqual(
             adb.call_args_list[-1].args,
             ("shell", "input", "tap", "381", "549"),
