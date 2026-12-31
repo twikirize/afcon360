@@ -127,6 +127,28 @@ def _valid_pdf_bytes(page_count=1):
     return output.getvalue()
 
 
+def test_shared_inspector_uses_restored_runtime_sniffer_after_lazy_import(monkeypatch):
+    import importlib
+
+    from app.media import validators
+    from app.media import content_validation
+
+    # Simulate another test temporarily patching the module before the shared
+    # inspector is imported. Reload while patched, then restore the patch.
+    with monkeypatch.context() as patcher:
+        patcher.setattr(validators, "sniff_type", lambda _header: "image/png")
+        importlib.reload(content_validation)
+
+    payload = _valid_pdf_bytes()
+    metadata = content_validation.inspect_media_payload(
+        io.BytesIO(payload),
+        {"allowed_types": ["application/pdf"]},
+        expected_mime_type="application/pdf",
+        max_bytes=len(payload),
+    )
+    assert metadata["mime_type"] == "application/pdf"
+    assert metadata["media_type"] == "document"
+
 def test_pdf_upload_requires_a_structurally_valid_pdf():
     from app.media.processors.document import DocumentProcessor
 
