@@ -673,7 +673,7 @@ def test_vehicle_media_owner_resolver_handles_user_driver_and_organisation(app, 
     )
     driver = SimpleNamespace(user_id=41, is_deleted=False)
     organisation = SimpleNamespace(
-        org_id="22222222-2222-4222-8222-222222222222",
+        org_id="ORG-ABCDEF123456",
         is_deleted=False,
         is_active=True,
     )
@@ -788,3 +788,25 @@ def test_vehicle_photo_references_require_owner_scoped_image_media(app, monkeypa
             owner_entity_id=owner_id,
             previous_urls=[legacy_url],
         ) == [legacy_url]
+
+def test_media_storage_identity_allows_only_transport_org_owner_reference(app):
+    import pytest
+
+    from app.media.service import MediaService
+
+    with app.app_context():
+        assert MediaService.validate_storage_identity(
+            "transport", "ORG-ABCDEF123456"
+        ) == ("transport", "ORG-ABCDEF123456")
+        assert MediaService.validate_storage_identity(
+            "transport_vehicle_documents", "ORG-ABCDEF123456"
+        ) == ("transport_vehicle_documents", "ORG-ABCDEF123456")
+
+        with pytest.raises(ValueError, match="public UUID"):
+            MediaService.validate_storage_identity(
+                "kyc", "ORG-ABCDEF123456"
+            )
+        with pytest.raises(ValueError, match="public UUID"):
+            MediaService.validate_storage_identity(
+                "transport", "ORG-not-a-safe-reference"
+            )

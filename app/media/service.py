@@ -44,8 +44,19 @@ class MediaService:
         ):
             raise ValueError("Invalid media module.")
 
-        if not isinstance(entity_id, str):
-            raise ValueError("Media entity_id must be a public UUID.")
+        if not isinstance(entity_id, str) or not entity_id:
+            raise ValueError("Media entity_id must be a canonical public resource identifier.")
+
+        # Organisation.org_id historically uses the documented ORG- plus
+        # 12-uppercase-hex format. It is an opaque, non-FK owner reference,
+        # not a UUID. Permit it only for Transport media, where the upload and
+        # read paths resolve the real Organisation and its transport fleet.
+        if (
+            module in {"transport", "transport_vehicle_documents"}
+            and re.fullmatch(r"ORG-[0-9A-F]{12}", entity_id, re.ASCII)
+        ):
+            return safe_module, entity_id
+
         try:
             canonical_entity_id = str(uuid_lib.UUID(entity_id))
         except (ValueError, AttributeError, TypeError) as exc:

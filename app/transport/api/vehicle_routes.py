@@ -956,8 +956,12 @@ def _vehicle_media_owner_entity_id(owner_type: str, owner_id: int) -> str | None
         if owner_type == "organisation"
         else getattr(owner, "public_id", None)
     )
-    if not isinstance(public_id, str):
+    if not isinstance(public_id, str) or not public_id:
         return None
+    if owner_type == "organisation" and re.fullmatch(
+        r"ORG-[0-9A-F]{12}", public_id, re.ASCII
+    ):
+        return public_id
     try:
         canonical = str(uuid.UUID(public_id))
     except (ValueError, TypeError, AttributeError):
