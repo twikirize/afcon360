@@ -154,17 +154,10 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     compliance_raw = compliance_raw or getattr(driver, "compliance_status", None)
     blocked_ok = str(compliance_raw or "").lower() not in _BLOCKED_DRIVER_STATES
 
-    # Override short-circuit: profile + blocked + certification + vehicle are hard gates.
+    # An active, audited admin override bypasses normal eligibility checks.
+    # The driver's profile must still exist and be active, and blocked states
+    # remain absolute (suspended, revoked or blacklisted drivers cannot go live).
     if override_active:
-        # Even with override, driver certification and vehicle verification are required
-        tier_ok = _check_driver_certification(driver)
-        license_verified_ok = bool(getattr(driver, "license_verified", False))
-        vehicle_verification_ok = (
-            _check_vehicle_verification(driver, now)
-            if (require_vehicle_verification and service_requires_own_vehicle(driver))
-            else True
-        )
-        
         checks = [
             GoLiveCheckItem(
                 key="profile",
@@ -182,39 +175,6 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
                 if not blocked_ok else "",
             ),
             GoLiveCheckItem(
-                key="driver_certification",
-                label="Driver certification",
-                ok=tier_ok,
-                required=True,
-                hint=(
-                    "Your driver profile must be certified by support (Platform Verified or Event Certified)."
-                    if not tier_ok
-                    else ""
-                ),
-            ),
-            GoLiveCheckItem(
-                key="licence_verified",
-                label="Licence verified by support",
-                ok=license_verified_ok,
-                required=True,
-                hint=(
-                    "Your driver licence must be verified by support before going online."
-                    if not license_verified_ok
-                    else ""
-                ),
-            ),
-            GoLiveCheckItem(
-                key="vehicle_verification",
-                label="Vehicle verification",
-                ok=vehicle_verification_ok,
-                required=True,
-                hint=(
-                    "Assigned vehicle must be verified (insurance, roadworthiness, moderator approval)."
-                    if not vehicle_verification_ok
-                    else ""
-                ),
-            ),
-            GoLiveCheckItem(
                 key="admin_override",
                 label="Admin online override active",
                 ok=True,
@@ -226,7 +186,7 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
                         if (isinstance(_ov, dict) and _ov.get("reason"))
                         else ""
                     )
-                    + " -- requirement gates bypassed (except certification & vehicle)."
+                    + " -- normal driver eligibility requirements bypassed."
                 ),
             ),
         ]
