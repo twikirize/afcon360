@@ -5,6 +5,10 @@
 {% block topbar_title %}Driver Details{% endblock %}
 
 {% block content %}
+{% set review_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
+{% set review_tier = driver.verification_tier.value if driver.verification_tier.value is defined else driver.verification_tier %}
+{% set review_rejection = review_metadata.rejection if review_metadata and review_metadata.rejection else none %}
+{% set review_suspension = review_metadata.suspension if review_metadata and review_metadata.suspension else none %}
 <div class="breadcrumbs">
   <a href="{{ url_for('admin.moderator.dashboard') }}">Dashboard</a>
   <span class="sep">/</span>
@@ -21,7 +25,6 @@
     <p class="page-subheading">Driver Code: {{ driver.driver_code }} | {{ driver.user.email }}</p>
   </div>
   <div class="action-buttons" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
-    {% set review_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
     {% if review_status in ['pending_review', 'under_review'] %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -73,6 +76,9 @@
         <i class="fas fa-flag"></i> Flag for Follow-up
       </button>
     </form>
+    <a href="{{ url_for('transport_admin.admin_driver_detail', driver_code=driver.driver_code) }}" class="btn btn-outline">
+      <i class="fas fa-sliders"></i> Operational Details
+    </a>
     <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-outline">
       <i class="fas fa-arrow-left"></i> Back to Queue
     </a>
@@ -80,6 +86,28 @@
 </div>
 
 {% set open_clarification = review_metadata.clarification if review_metadata and review_metadata.clarification else none %}
+{% if review_rejection and review_rejection.reason %}
+<div class="panel" style="margin-bottom:18px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-ban"></i> Rejection Record</div>
+  </div>
+  <div class="panel-body">
+    <p class="text-danger">{{ review_rejection.reason }}</p>
+    <small class="text-muted">Recorded {{ review_rejection.at }} by reviewer {{ review_rejection.by }}</small>
+  </div>
+</div>
+{% endif %}
+{% if review_suspension and review_suspension.reason %}
+<div class="panel" style="margin-bottom:18px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-shield-alt"></i> Suspension Record</div>
+  </div>
+  <div class="panel-body">
+    <p>{{ review_suspension.reason }}</p>
+    <small class="text-muted">Recorded {{ review_suspension.at }} by reviewer {{ review_suspension.by }}</small>
+  </div>
+</div>
+{% endif %}
 {% if open_clarification and open_clarification.open %}
 <div class="panel" style="margin-bottom:18px;">
   <div class="panel-header">
@@ -191,12 +219,12 @@
           <div class="info-label">Verification Tier</div>
           <div class="info-value">
             <span class="badge badge-{{ 
-              'amber' if driver.verification_tier == 'pending' 
-              else 'blue' if driver.verification_tier == 'basic_verified'
-              else 'green' if driver.verification_tier == 'platform_verified'
-              else 'purple' if driver.verification_tier == 'event_certified'
+              'amber' if review_tier == 'pending'
+              else 'blue' if review_tier == 'basic_verified'
+              else 'green' if review_tier == 'platform_verified'
+              else 'purple' if review_tier == 'event_certified'
               else 'gray' }}">
-              {{ driver.verification_tier.replace('_', ' ').title() }}
+              {{ review_tier.replace('_', ' ').title() }}
             </span>
           </div>
         </div>
@@ -204,11 +232,11 @@
           <div class="info-label">Compliance Status</div>
           <div class="info-value">
             <span class="badge badge-{{ 
-              'green' if driver.compliance_status == 'approved'
-              else 'amber' if driver.compliance_status == 'pending_review'
-              else 'red' if driver.compliance_status == 'suspended'
+              'green' if review_status == 'approved'
+              else 'amber' if review_status in ['pending_review', 'under_review']
+              else 'red' if review_status in ['suspended', 'revoked', 'blacklisted']
               else 'gray' }}">
-              {{ driver.compliance_status.replace('_', ' ').title() }}
+              {{ review_status.replace('_', ' ').title() }}
             </span>
           </div>
         </div>
