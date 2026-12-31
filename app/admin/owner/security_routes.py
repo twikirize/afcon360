@@ -209,7 +209,9 @@ def add_security_routes(owner_bp):
             'value': '[REDACTED]' if s.key in SystemSetting._SECRET_KEYS else s.value,
             'value_type': s.value_type,
             'category': s.category,
-            'description': s.description
+            'description': s.description,
+            'is_public': bool(s.is_public),
+            'requires_restart': bool(s.requires_restart),
         } for s in settings]
         response = make_response(jsonify(data))
         response.headers['Content-Disposition'] = 'attachment; filename=settings.json'
@@ -236,7 +238,10 @@ def add_security_routes(owner_bp):
             if not isinstance(data, list) or not data or len(data) > 500:
                 raise ValueError("The settings file must contain between 1 and 500 settings.")
 
-            allowed_fields = {"key", "value", "value_type", "category", "description"}
+            allowed_fields = {
+                "key", "value", "value_type", "category", "description",
+                "is_public", "requires_restart",
+            }
             seen_keys = set()
             validated = []
             for item in data:
@@ -247,7 +252,13 @@ def add_security_routes(owner_bp):
                 value_type = item.get("value_type", "str")
                 category = item.get("category", "general")
                 description = item.get("description")
+                is_public = item.get("is_public", False)
+                requires_restart = item.get("requires_restart", False)
 
+                if not isinstance(value_type, str):
+                    raise ValueError("A settings value type is invalid.")
+                if not isinstance(is_public, bool) or not isinstance(requires_restart, bool):
+                    raise ValueError("Settings visibility/restart flags must be booleans.")
                 if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,99}", key):
                     raise ValueError("A settings key is invalid.")
                 if key in seen_keys:
@@ -307,15 +318,23 @@ def add_security_routes(owner_bp):
                 if value_type in {"str", "bool", "int"} and normalized_value is not None:
                     if len(str(normalized_value).encode("utf-8")) > 64 * 1024:
                         raise ValueError(f"The value for {key} exceeds the allowed size.")
-                validated.append((key, normalized_value, value_type, category, description))
+                validated.append((
+                    key, normalized_value, value_type, category, description,
+                    is_public, requires_restart,
+                ))
 
-            for key, value, value_type, category, description in validated:
+            for (
+                key, value, value_type, category, description,
+                is_public, requires_restart,
+            ) in validated:
                 SystemSetting.set(
                     key=key,
                     value=value,
                     value_type=value_type,
                     category=category,
                     description=description,
+                    is_public=is_public,
+                    requires_restart=requires_restart,
                     updated_by=current_user.id,
                     commit=False,
                 )
