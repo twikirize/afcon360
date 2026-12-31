@@ -298,7 +298,7 @@
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-CSRFToken': {{ raw_csrf_token|tojson }}
+          'X-CSRFToken': {{ csrf_token()|tojson }}
         },
         body: JSON.stringify(payload)
       })
