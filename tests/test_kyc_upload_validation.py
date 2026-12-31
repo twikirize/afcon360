@@ -72,3 +72,87 @@ def test_disallowed_document_type_redirects_with_validation_message(monkeypatch)
 
     assert response.status_code == 302
     assert any("not allowed" in message for _, message in messages)
+
+
+def _unwrap_route(handler):
+    while hasattr(handler, "__wrapped__"):
+        handler = handler.__wrapped__
+    return handler
+
+
+def test_address_proof_upload_uses_private_media_reference(app, monkeypatch):
+    """Address proof is stored by the KYC media pipeline, not as a pasted URL."""
+    captured = {}
+    fake_user = SimpleNamespace(id=44, public_id="address-proof-user")
+    media_reference = "/api/media/11111111-1111-4111-8111-111111111111/original"
+
+    def fake_save(file_storage, doc_key, *, process_async=True):
+        captured["file_name"] = file_storage.filename
+        captured["doc_key"] = doc_key
+        captured["process_async"] = process_async
+        return media_reference
+
+    monkeypatch.setattr(kyc_routes, "current_user", fake_user)
+    monkeypatch.setattr(kyc_routes, "_save_uploaded_file", fake_save)
+    monkeypatch.setattr(
+        kyc_routes.KycService,
+        "submit_kyc",
+        lambda **kwargs: captured.update(submission=kwargs),
+    )
+
+    handler = _unwrap_route(kyc_routes.verify_address)
+    with app.test_request_context(
+        "/kyc/verify/address",
+        method="POST",
+        data={
+            "address_proof_file": (BytesIO(b"%PDF-1.4 address proof"), "utility-bill.pdf", "application/pdf"),
+            "address_line1": "Plot 10",
+            "address_line2": "Nakasero",
+            "city": "Kampala",
+            "state": "Central",
+            "postal_code": "256",
+            "country": "UG",
+        },
+        content_type="multipart/form-data",
+    ):
+        response = handler()
+
+    assert response.status_code == 302
+    assert response.location.endswith("/kyc")
+    assert captured["file_name"] == "utility-bill.pdf"
+    assert captured["doc_key"] == "address_proof"
+    assert captured["process_async"] is False
+    assert captured["submission"]["document_url"] == media_reference
+    assert captured["submission"]["record_type"] == "address_verification"
+    assert captured["submission"]["user_id"] == fake_user.id
+
+
+def test_address_proof_rejects_pasted_external_url_without_upload(app, monkeypatch):
+    """The address-proof form must not persist a provider URL outside Media."""
+    fake_user = SimpleNamespace(id=45, public_id="address-proof-user")
+    submit_called = []
+    monkeypatch.setattr(kyc_routes, "current_user", fake_user)
+    monkeypatch.setattr(
+        kyc_routes.KycService,
+        "submit_kyc",
+        lambda **kwargs: submit_called.append(kwargs),
+    )
+
+    handler = _unwrap_route(kyc_routes.verify_address)
+    with app.test_request_context(
+        "/kyc/verify/address",
+        method="POST",
+        data={
+            "document_url": "https://external.example/utility-bill.pdf",
+            "address_line1": "Plot 10",
+            "city": "Kampala",
+            "country": "UG",
+        },
+    ):
+        response = handler()
+        messages = get_flashed_messages(with_categories=True)
+
+    assert response.status_code == 302
+    assert response.location.endswith("/kyc/verify/address")
+    assert submit_called == []
+    assert any("Upload a proof-of-address document" in message for _, message in messages)
