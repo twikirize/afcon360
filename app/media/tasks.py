@@ -292,7 +292,12 @@ def _process_document(media, backend) -> Dict[str, Any]:
     prefix = f"{safe_module}/{entity_namespace_id}/{safe_media_id}"
 
     try:
-        urls = DocumentProcessor.process(file_data, prefix, backend)
+        urls = DocumentProcessor.process(
+            file_data,
+            prefix,
+            backend,
+            max_bytes=int(media.file_size or 10 * 1024 * 1024),
+        )
         return {'urls': urls}
     except Exception as e:
         logger.error(f"Document processing failed: {e}")
