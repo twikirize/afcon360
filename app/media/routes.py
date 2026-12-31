@@ -1836,7 +1836,14 @@ def confirm_upload(media_public_id: str):
                 media.public_id,
                 exc_info=True,
             )
-        return jsonify({"error": str(exc)}), 400
+        current_app.logger.info(
+            "Direct-upload structural validation rejected media %s: %s",
+            media.public_id,
+            exc,
+        )
+        return jsonify({
+            "error": "The uploaded file is invalid or not supported for this upload."
+        }), 400
     except Exception:
         current_app.logger.warning(
             "Could not inspect staged media content for %s",
