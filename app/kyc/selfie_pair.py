@@ -279,24 +279,23 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
 
 def save_selfie_data_url_for_user(data_url, owner_public_id, owner_int_id):
     """Decode a base64 JPEG/PNG data URL and persist it for the owner."""
-    if not data_url or not data_url.startswith("data:image/"):
+    if not data_url:
         return None
     try:
-        from werkzeug.datastructures import FileStorage
-        header, _, b64 = data_url.partition(",")
-        content_type = (
-            header[len("data:"):].split(";")[0]
-            if header.startswith("data:") else "image/jpeg"
-        )
-        ext = "png" if "png" in content_type else "jpg"
-        storage = FileStorage(
-            stream=io.BytesIO(base64.b64decode(b64)),
-            filename=f"selfie-companion.{ext}",
-            content_type=content_type,
+        from app.kyc.upload_utils import decode_selfie_data_url
+
+        storage = decode_selfie_data_url(
+            data_url,
+            max_encoded_bytes=int(
+                current_app.config.get("MAX_SELFIE_DATA_URL_BYTES", 6 * 1024 * 1024)
+            ),
         )
         return _persist_media(storage, owner_public_id, owner_int_id)
-    except Exception as exc:
-        current_app.logger.warning(f"KYC companion selfie decode failed: {exc}")
+    except ValueError as exc:
+        current_app.logger.info("KYC companion selfie data URL rejected: %s", exc)
+        return None
+    except Exception:
+        current_app.logger.exception("KYC companion selfie data URL processing failed")
         return None
 
 
