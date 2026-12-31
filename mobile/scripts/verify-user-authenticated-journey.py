@@ -993,6 +993,15 @@ def tap_text(
                 last_diagnostics = [
                     f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
                 ]
+        except AssertionError as error:
+            # The stale-Dashboard guard is an intentional fail-fast result, not
+            # a transient tap miss. Do not let the surrounding retry loop swallow
+            # it and continue polling a screen whose required tab is absent.
+            if allow_tab_bar and value == "Dashboard" and (
+                "Dashboard tab label is absent; refusing positional fallback" in str(error)
+            ):
+                raise
+            last_diagnostics = [f"{type(error).__name__}: {error}"]
         except Exception as error:
             last_diagnostics = [f"{type(error).__name__}: {error}"]
         time.sleep(0.5)
