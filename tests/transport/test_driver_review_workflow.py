@@ -29,12 +29,18 @@ def _create_user(db_session, tag, role_names=()):
     for role_name in role_names:
         role = Role.query.filter_by(name=role_name, scope="global").first()
         assert role is not None, f"seeded global role {role_name!r} is required"
-        db_session.add(UserRole(user_id=user.id, role_id=role.id))
-    # Route requests and direct service calls may run under a separate
-    # Flask application context and therefore a different scoped SQLAlchemy
-    # session. Commit the actor and role links so authorization resolves the
-    # same persisted identity in both contexts.
+        db_session.add(UserRole(user_id=user._review_user_id, role_id=role.id))
+    # Cache scalar identifiers before the ORM instance crosses Flask's
+    # request-context boundary. Request teardown removes its scoped session.
+    review_user_id = user._review_user_id
+    review_public_id = user.public_id
+    review_display_name = user.display_name
+    # Persist the actor and role links so authorization resolves the same
+    # identity in subsequent request/service contexts.
     db_session.commit()
+    user._review_user_id = review_user_id
+    user._review_public_id = review_public_id
+    user._review_display_name = review_display_name
     return user
 
 
@@ -48,7 +54,7 @@ def _create_driver(db_session, *, status="pending_review", online=False, availab
     owner = _create_user(db_session, "driver")
     token = uuid.uuid4().hex[:8].upper()
     driver = DriverProfile(
-        user_id=owner.id,
+        user_id=owner._review_user_id,
         driver_code=f"DRV-REV-{token}",
         verification_tier=(
             VerificationTier.PLATFORM_VERIFIED
@@ -63,7 +69,13 @@ def _create_driver(db_session, *, status="pending_review", online=False, availab
         max_passenger_capacity=4,
     )
     db_session.add(driver)
+    db_session.flush()
+    review_driver_id = driver._review_driver_id
+    review_driver_code = driver._review_driver_code
     db_session.commit()
+    # Store stable scalar identifiers; route requests can detach this ORM row.
+    driver._review_driver_id = review_driver_id
+    driver._review_driver_code = review_driver_code
     return driver, owner
 
 
@@ -116,11 +128,11 @@ def test_transport_admin_can_open_review_queue_but_wallet_admin_cannot(
 ):
     transport_admin = _create_user(db_session, "transport_admin", ["transport_admin"])
     wallet_admin = _create_user(db_session, "wallet_admin", ["wallet_admin"])
-    _login(client, transport_admin.public_id)
+    _login(client, transport_admin._review_public_id)
     allowed = client.get("/admin/moderator/transport/drivers")
     assert allowed.status_code not in (401, 403)
 
-    _login(client, wallet_admin.public_id)
+    _login(client, wallet_admin._review_public_id)
     denied = client.get("/admin/moderator/transport/drivers")
     assert denied.status_code == 403 or (
         denied.status_code == 302
@@ -141,13 +153,13 @@ def test_approve_persists_approval_audit_and_driver_notification(
     driver, owner = _create_driver(db_session)
 
     result = _act(app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="approve",
         actor=reviewer,
     )
 
     db_session.expire_all()
-    reviewed = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    reviewed = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert result["success"] is True
     assert reviewed.compliance_status == ComplianceStatus.APPROVED
     assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
@@ -159,7 +171,7 @@ def test_approve_persists_approval_audit_and_driver_notification(
         operation="driver_review_approve",
     ).count() == 1
     notice = Notification.query.filter_by(
-        user_id=owner.id, type="driver_approved", module="transport"
+        user_id=owner._review_user_id, type="driver_approved", module="transport"
     ).one()
     assert notice.channel == "in_app"
     assert notice.status == "delivered"
@@ -278,24 +290,24 @@ def test_reject_requires_reason_and_persists_revocation(
     from app.utils.exceptions import ValidationError
     with pytest.raises(ValidationError):
         _act(app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action="reject",
             actor=reviewer,
         )
 
     db_session.expire_all()
     assert DriverProfile.query.filter_by(
-        driver_code=driver.driver_code
+        driver_code=driver._review_driver_code
     ).one().compliance_status == ComplianceStatus.PENDING_REVIEW
 
     _act(app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="reject",
         actor=reviewer,
         reason="The submitted licence evidence is invalid.",
     )
     db_session.expire_all()
-    rejected = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    rejected = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert rejected.compliance_status == ComplianceStatus.REVOKED
     assert rejected.driver_metadata["driver_review"]["rejection"]["reason"].startswith(
         "The submitted licence"
@@ -313,20 +325,20 @@ def test_clarification_keeps_application_pending_and_notifies_driver(
     driver, owner = _create_driver(db_session)
 
     _act(app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="request_clarification",
         actor=reviewer,
         reason="Upload a clearer front image of the driving permit.",
     )
 
     db_session.expire_all()
-    reviewed = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    reviewed = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     request_data = reviewed.driver_metadata["driver_review"]["clarification"]
     assert reviewed.compliance_status == ComplianceStatus.PENDING_REVIEW
     assert request_data["open"] is True
     assert "clearer front image" in request_data["message"]
     assert Notification.query.filter_by(
-        user_id=owner.id,
+        user_id=owner._review_user_id,
         type="driver_clarification_requested",
         module="transport",
     ).count() == 1
@@ -344,26 +356,26 @@ def test_suspend_takes_driver_offline_and_reinstate_keeps_driver_offline(
     )
 
     _act(app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="suspend",
         actor=reviewer,
         reason="A safety incident requires temporary suspension.",
     )
     db_session.expire_all()
-    suspended = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    suspended = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert suspended.compliance_status == ComplianceStatus.SUSPENDED
     assert suspended.is_online is False
     assert suspended.is_available is False
 
     _allow_go_live(monkeypatch)
     _act(app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="reinstate",
         actor=reviewer,
         reason="The investigation is complete and the account is cleared.",
     )
     db_session.expire_all()
-    reinstated = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    reinstated = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert reinstated.compliance_status == ComplianceStatus.APPROVED
     assert reinstated.is_online is False
     assert reinstated.is_available is False
@@ -394,14 +406,14 @@ def test_reinstatement_fails_closed_when_go_live_checks_fail(
 
     with pytest.raises(ValidationError):
         _act(app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action="reinstate",
             actor=reviewer,
             reason="Investigation completed.",
         )
 
     db_session.expire_all()
-    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert unchanged.compliance_status == ComplianceStatus.SUSPENDED
     assert unchanged.is_online is False
 
@@ -417,7 +429,7 @@ def test_flag_creates_content_flag_without_changing_driver_status(
     driver, _ = _create_driver(db_session)
 
     result = _act(app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="flag",
         actor=reviewer,
         reason="Possible duplicate identity evidence.",
@@ -425,9 +437,9 @@ def test_flag_creates_content_flag_without_changing_driver_status(
     )
 
     db_session.expire_all()
-    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     flag = ContentFlag.query.filter_by(
-        entity_type="transport_driver", entity_id=driver.id
+        entity_type="transport_driver", entity_id=driver._review_driver_id
     ).one()
     assert result["flag_id"] == flag.id
     assert flag.reason == "Possible duplicate identity evidence."
@@ -436,7 +448,7 @@ def test_flag_creates_content_flag_without_changing_driver_status(
     from app.audit.comprehensive_audit import DataChangeLog
     flag_audit = DataChangeLog.query.filter_by(
         entity_type="transport_driver",
-        entity_id=str(driver.id),
+        entity_id=str(driver._review_driver_id),
         operation="driver_review_flag",
     ).one()
     assert flag_audit.new_value["priority"] == "high"
@@ -456,7 +468,7 @@ def test_repeated_open_driver_flag_is_rejected_without_duplicate_audit(
 
     _act(
         app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="flag",
         actor=reviewer,
         reason=reason,
@@ -465,7 +477,7 @@ def test_repeated_open_driver_flag_is_rejected_without_duplicate_audit(
     with pytest.raises(ValidationError, match="open follow-up flag"):
         _act(
             app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action="flag",
             actor=reviewer,
             reason=reason,
@@ -474,14 +486,14 @@ def test_repeated_open_driver_flag_is_rejected_without_duplicate_audit(
 
     assert ContentFlag.query.filter_by(
         entity_type="transport_driver",
-        entity_id=driver.id,
+        entity_id=driver._review_driver_id,
         category="driver_review",
         reason=reason,
         status="open",
     ).count() == 1
     assert DataChangeLog.query.filter_by(
         entity_type="transport_driver",
-        entity_id=str(driver.id),
+        entity_id=str(driver._review_driver_id),
         operation="driver_review_flag",
     ).count() == 1
 
@@ -504,13 +516,13 @@ def test_decision_rolls_back_when_required_notification_persistence_fails(
     )
     with pytest.raises(RuntimeError, match="in-app inbox unavailable"):
         _act(app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action="approve",
             actor=reviewer,
         )
 
     db_session.expire_all()
-    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
 
 
@@ -542,10 +554,10 @@ def test_registration_reviewer_alerts_target_permission_holders_only(
     notified_ids = {row.user_id for row in rows}
     assert len(pending) >= 2
     assert repeated == []
-    assert reviewer_a.id in notified_ids
-    assert reviewer_b.id in notified_ids
-    assert wallet_user.id not in notified_ids
-    assert all(row.link.endswith(driver.driver_code) for row in rows)
+    assert reviewer_a._review_user_id in notified_ids
+    assert reviewer_b._review_user_id in notified_ids
+    assert wallet_user._review_user_id not in notified_ids
+    assert all(row.link.endswith(driver._review_driver_code) for row in rows)
 
 
 @pytest.mark.parametrize(
@@ -578,7 +590,7 @@ def test_every_review_role_can_execute_every_review_action(
 
     result = _act(
         app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action=action,
         actor=reviewer,
         reason=reason,
@@ -614,7 +626,7 @@ def test_roles_without_driver_review_permission_are_denied(
     with pytest.raises(DriverReviewAuthorizationError):
         _act(
             app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action=action,
             actor=reviewer,
             reason=reason,
@@ -656,12 +668,12 @@ def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
     with pytest.raises(ValidationError):
         _act(
             app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action="approve",
             actor=reviewer,
         )
     db_session.expire_all()
-    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
     assert unchanged.driver_metadata["admin_online_override"]["enabled"] is True
 
@@ -675,11 +687,11 @@ def test_each_review_role_can_load_queue_and_driver_detail(
 ):
     reviewer = _create_user(db_session, f"route_read_{role_name}", [role_name])
     driver, _ = _create_driver(db_session)
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     queue_response = client.get("/admin/moderator/transport/drivers")
     detail_response = client.get(
-        f"/admin/moderator/transport/driver/{driver.driver_code}"
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}"
     )
 
     assert queue_response.status_code == 200
@@ -717,10 +729,10 @@ def test_each_review_role_can_execute_every_review_action_route(
         online=action == "suspend",
         available=action == "suspend",
     )
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     response = client.post(
-        f"/admin/moderator/transport/driver/{driver.driver_code}/review/{action}",
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}/review/{action}",
         data={
             "reason": "" if action == "approve" else f"Route proof: {action}.",
             "priority": "high",
@@ -731,7 +743,7 @@ def test_each_review_role_can_execute_every_review_action_route(
 
     db_session.expire_all()
     reviewed = DriverProfile.query.filter_by(
-        driver_code=driver.driver_code
+        driver_code=driver._review_driver_code
     ).one()
     expected_status = {
         "approve": ComplianceStatus.APPROVED,
@@ -745,7 +757,7 @@ def test_each_review_role_can_execute_every_review_action_route(
     if action == "flag":
         assert ContentFlag.query.filter_by(
             entity_type="transport_driver",
-            entity_id=driver.id,
+            entity_id=driver._review_driver_id,
             reason="Route proof: flag.",
         ).count() == 1
 
@@ -756,14 +768,14 @@ def test_non_review_roles_cannot_read_driver_queue_or_detail(
 ):
     reviewer = _create_user(db_session, f"route_denied_{role_name}", [role_name])
     driver, _ = _create_driver(db_session)
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     queue_response = client.get("/admin/moderator/transport/drivers")
     detail_response = client.get(
-        f"/admin/moderator/transport/driver/{driver.driver_code}"
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}"
     )
     action_response = client.post(
-        f"/admin/moderator/transport/driver/{driver.driver_code}/review/flag",
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}/review/flag",
         data={"reason": "This user must not flag drivers."},
     )
 
@@ -780,10 +792,10 @@ def test_unauthenticated_user_cannot_read_or_mutate_driver_review(
     responses = [
         client.get("/admin/moderator/transport/drivers"),
         client.get(
-            f"/admin/moderator/transport/driver/{driver.driver_code}"
+            f"/admin/moderator/transport/driver/{driver._review_driver_code}"
         ),
         client.post(
-            f"/admin/moderator/transport/driver/{driver.driver_code}/review/flag",
+            f"/admin/moderator/transport/driver/{driver._review_driver_code}/review/flag",
             data={"reason": "Unauthenticated flag attempt."},
         ),
     ]
@@ -803,18 +815,18 @@ def test_active_organisation_scope_blocks_cross_organisation_detail_and_action(
         "_active_organisation_id",
         staticmethod(lambda actor: 9001),
     )
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     detail_response = client.get(
-        f"/admin/moderator/transport/driver/{driver.driver_code}"
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}"
     )
     action_response = client.post(
-        f"/admin/moderator/transport/driver/{driver.driver_code}/review/flag",
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}/review/flag",
         data={"reason": "Cross-organisation flag attempt."},
     )
     db_session.expire_all()
     unchanged = DriverProfile.query.filter_by(
-        driver_code=driver.driver_code
+        driver_code=driver._review_driver_code
     ).one()
 
     assert detail_response.status_code == 404
@@ -827,16 +839,16 @@ def test_driver_review_routes_are_unavailable_when_transport_module_disabled(
 ):
     reviewer = _create_user(db_session, "module_disabled", ["transport_admin"])
     driver, _ = _create_driver(db_session)
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
     app.config.setdefault("MODULE_FLAGS", {})["transport"] = False
 
     responses = [
         client.get("/admin/moderator/transport/drivers"),
         client.get(
-            f"/admin/moderator/transport/driver/{driver.driver_code}"
+            f"/admin/moderator/transport/driver/{driver._review_driver_code}"
         ),
         client.post(
-            f"/admin/moderator/transport/driver/{driver.driver_code}/review/flag",
+            f"/admin/moderator/transport/driver/{driver._review_driver_code}/review/flag",
             data={"reason": "Transport module is disabled."},
         ),
     ]
@@ -850,11 +862,11 @@ def test_transport_admin_can_use_legacy_driver_actions_without_vehicle_moderatio
 
     reviewer = _create_user(db_session, "legacy_transport_admin", ["transport_admin"])
     driver, _ = _create_driver(db_session)
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     paths = [
-        f"/admin/moderator/transport/action/driver/{driver.id}/flag",
-        f"/transport/moderate/driver/{driver.id}/flag",
+        f"/admin/moderator/transport/action/driver/{driver._review_driver_id}/flag",
+        f"/transport/moderate/driver/{driver._review_driver_id}/flag",
     ]
     for index, path in enumerate(paths, start=1):
         response = client.post(
@@ -869,7 +881,7 @@ def test_transport_admin_can_use_legacy_driver_actions_without_vehicle_moderatio
 
     assert ContentFlag.query.filter_by(
         entity_type="transport_driver",
-        entity_id=driver.id,
+        entity_id=driver._review_driver_id,
         category="driver_review",
     ).count() == 2
 
@@ -889,21 +901,21 @@ def test_driver_review_history_shows_actor_name_not_internal_ids(
     driver, _ = _create_driver(db_session)
     _act(
         app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="request_clarification",
         actor=reviewer,
         reason="Please provide a clearer copy of the driving licence.",
     )
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     response = client.get(
-        f"/admin/moderator/transport/driver/{driver.driver_code}"
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}"
     )
     assert response.status_code == 200
-    assert reviewer.display_name.encode() in response.data
+    assert reviewer._review_display_name.encode() in response.data
     assert b"actor_user_id" not in response.data
     assert b"requested_by" not in response.data
-    assert f"by {reviewer.id}".encode() not in response.data
+    assert f"by {reviewer._review_user_id}".encode() not in response.data
     assert b"Please provide a clearer copy of the driving licence." in response.data
 
 
@@ -912,10 +924,10 @@ def test_driver_review_detail_exposes_flag_priority_options(
 ):
     reviewer = _create_user(db_session, "flag_priority_reviewer", ["moderator"])
     driver, _ = _create_driver(db_session)
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
 
     response = client.get(
-        f"/admin/moderator/transport/driver/{driver.driver_code}"
+        f"/admin/moderator/transport/driver/{driver._review_driver_code}"
     )
     assert response.status_code == 200
     for value in ("low", "normal", "medium", "high", "critical"):
@@ -939,13 +951,13 @@ def test_review_audit_failure_rolls_back_driver_decision(app, db_session, monkey
     with pytest.raises(RuntimeError, match="audit store unavailable"):
         _act(
             app,
-            driver_code=driver.driver_code,
+            driver_code=driver._review_driver_code,
             action="approve",
             actor=reviewer,
         )
 
     db_session.expire_all()
-    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
     assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
 
 
@@ -964,7 +976,7 @@ def test_active_organisation_scope_hides_other_fleet_drivers(
     )
     visible = DriverReviewService.scope_driver_query(
         DriverProfile.query, reviewer
-    ).filter_by(id=driver.id).first()
+    ).filter_by(id=driver._review_driver_id).first()
     assert visible is None
 
 
@@ -985,7 +997,7 @@ def test_active_organisation_scope_allows_matching_driver_action(
     )
     result = _act(
         app,
-        driver_code=driver.driver_code,
+        driver_code=driver._review_driver_code,
         action="request_clarification",
         actor=reviewer,
         reason="Please provide the missing permit expiry date.",
@@ -1018,11 +1030,11 @@ def test_pending_status_alias_includes_pending_and_under_review(
         page=1, per_page=100, status="pending_review"
     )
     ids = {item.id for item in page.items}
-    assert pending.id in ids
-    assert under_review.id in ids
-    assert approved.id not in ids
+    assert pending._review_driver_id in ids
+    assert under_review._review_driver_id in ids
+    assert approved._review_driver_id not in ids
 
-    _login(client, reviewer.public_id)
+    _login(client, reviewer._review_public_id)
     legacy_pending = client.get(
         "/admin/moderator/transport/drivers?status=pending"
     )
@@ -1039,18 +1051,18 @@ def test_pending_status_alias_includes_pending_and_under_review(
     for response in (legacy_pending, canonical_pending):
         assert response.status_code == 200
         for driver in (pending, under_review, clarification):
-            assert driver.driver_code.encode() in response.data
-        assert approved.driver_code.encode() not in response.data
+            assert driver._review_driver_code.encode() in response.data
+        assert approved._review_driver_code.encode() not in response.data
 
     assert clarification_only.status_code == 200
-    assert clarification.driver_code.encode() in clarification_only.data
+    assert clarification._review_driver_code.encode() in clarification_only.data
     assert b"Awaiting clarification" in clarification_only.data
-    assert pending.driver_code.encode() not in clarification_only.data
-    assert under_review.driver_code.encode() not in clarification_only.data
-    assert approved.driver_code.encode() not in clarification_only.data
+    assert pending._review_driver_code.encode() not in clarification_only.data
+    assert under_review._review_driver_code.encode() not in clarification_only.data
+    assert approved._review_driver_code.encode() not in clarification_only.data
 
     assert under_review_only.status_code == 200
-    assert under_review.driver_code.encode() in under_review_only.data
-    assert pending.driver_code.encode() not in under_review_only.data
-    assert clarification.driver_code.encode() not in under_review_only.data
-    assert approved.driver_code.encode() not in under_review_only.data
+    assert under_review._review_driver_code.encode() in under_review_only.data
+    assert pending._review_driver_code.encode() not in under_review_only.data
+    assert clarification._review_driver_code.encode() not in under_review_only.data
+    assert approved._review_driver_code.encode() not in under_review_only.data
