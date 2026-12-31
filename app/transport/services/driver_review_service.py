@@ -379,6 +379,14 @@ class DriverReviewService:
                 review_meta["rejection"] = {
                     "reason": reason, "at": now.isoformat(), "by": int(actor.id),
                 }
+                if clarification.get("open"):
+                    clarification.update({
+                        "open": False,
+                        "closed_at": now.isoformat(),
+                        "closed_by": int(actor.id),
+                        "close_reason": "application_rejected",
+                    })
+                    review_meta["clarification"] = clarification
 
             elif action == "request_clarification":
                 if current_status not in PENDING_REVIEW_STATES:
