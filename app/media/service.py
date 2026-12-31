@@ -114,16 +114,33 @@ class MediaService:
             raise ValueError('Invalid photo category')
         return category
 
+    @staticmethod
+    def is_system_internal_storage_key(storage_key: str | None) -> bool:
+        """Identify staging/chunk keys that must never be media-ID addressable."""
+        parts = [part for part in str(storage_key or "").split("/") if part]
+        return bool(
+            parts
+            and (
+                parts[0] == "chunks"
+                or (len(parts) >= 3 and parts[2] == "staging")
+            )
+        )
+
     @classmethod
     def get_original_url(cls, media):
         """Return the best usable URL from current and legacy media records."""
         if not media or getattr(media, "is_deleted", False):
             return None
 
+        # Staging and chunk objects are internal processing data, not media.
+        # Never fall through to stale persisted URLs for these records.
+        storage_key = getattr(media, "storage_key", None)
+        if storage_key and cls.is_system_internal_storage_key(storage_key):
+            return None
+
         # Keep the permanent application-owned media ID as the retrieval
         # boundary. The endpoint resolves the recorded provider/location and
         # authorizes each request before reading the original object.
-        storage_key = getattr(media, "storage_key", None)
         public_id = getattr(media, "public_id", None)
         if storage_key and public_id:
             return f"/api/media/{public_id}/original"
@@ -151,8 +168,11 @@ class MediaService:
             if isinstance(getattr(media, "urls", None), dict)
             else {}
         )
-        if not getattr(media, "storage_key", None):
+        storage_key = getattr(media, "storage_key", None)
+        if not storage_key:
             return urls
+        if cls.is_system_internal_storage_key(storage_key):
+            return {}
 
         original_url = cls.get_original_url(media)
         if original_url:
