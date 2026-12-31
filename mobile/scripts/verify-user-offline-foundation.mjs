@@ -114,13 +114,13 @@ const checks = [
   ["Reconciliation branch runs pre-build checks before the Metro APK", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
     const prebuildStart = workflow.indexOf("  user-prebuild-tests:");
-    const prebuildEnd = workflow.indexOf("  user-authenticated-journey:", prebuildStart);
+    const prebuildEnd = workflow.indexOf("  record-user-qualification-caches:", prebuildStart);
     const metroStart = workflow.indexOf("  build-user-dev-apk:");
     const throwawayStart = workflow.indexOf("  user-authenticated-journey:");
     const previewStart = workflow.indexOf("  publish-preview-ota:");
     const previewEnd = workflow.indexOf("  user-prebuild-tests:", previewStart);
     const previewJob = previewStart >= 0 && previewEnd > previewStart ? workflow.slice(previewStart, previewEnd) : "";
-    const throwawayEnd = workflow.indexOf("  user-android-version-compatibility:", throwawayStart);
+    const throwawayEnd = workflow.indexOf("  user-android-matrix-cache-check:", throwawayStart);
     const prebuildJob = prebuildStart >= 0 && prebuildEnd > prebuildStart
       ? workflow.slice(prebuildStart, prebuildEnd) : "";
     const metroJob = metroStart >= 0 ? workflow.slice(metroStart) : "";
