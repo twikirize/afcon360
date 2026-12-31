@@ -228,6 +228,157 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
         )
         self.assertNotIn(journey.PACKAGE, journey.resumed_activity_from_dump(dump))
 
+    def test_focused_window_parser_extracts_pamoja_package(self) -> None:
+        dump = (
+            "  mCurrentFocus=Window{cd9c157 u0 "
+            "space.pamoja.afcon360.user.preview/"
+            "space.pamoja.afcon360.user.preview.MainActivity}\n"
+        )
+        self.assertEqual(
+            journey.focused_window_package_from_dump(dump),
+            journey.PACKAGE,
+        )
+
+    def test_focused_window_parser_extracts_system_dialog_package(self) -> None:
+        dump = "  mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
+        self.assertEqual(journey.focused_window_package_from_dump(dump), "android")
+        self.assertTrue(journey.android_error_dialog_has_focus(dump))
+
+    def test_resolves_home_package_without_assuming_pixel_launcher(self) -> None:
+        output = (
+            "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 "
+            "isDefault=true\n"
+            "com.android.launcher3/.Launcher\n"
+        )
+        with patch.object(journey, "run_adb", return_value=output) as adb:
+            package = journey.resolve_android_home_package()
+
+        self.assertEqual(package, "com.android.launcher3")
+        adb.assert_called_once_with(
+            "shell", "pm", "resolve-activity", "--brief",
+            "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.HOME",
+            check=False,
+            timeout=20,
+        )
+
+    def test_home_readiness_requires_resumed_activity_and_focused_window(self) -> None:
+        launcher = "com.android.launcher3"
+        activity = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}\n"
+        )
+        window = (
+            "  mCurrentFocus=Window{abc u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}\n"
+        )
+        with (
+            patch.object(journey, "run_adb", side_effect=[activity, window, activity, window]),
+            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            ready, resumed, focused = journey.wait_for_android_home_stability(
+                launcher,
+                timeout=10,
+                stable_checks=2,
+            )
+
+        self.assertTrue(ready)
+        self.assertIn(launcher, resumed)
+        self.assertIn(launcher, focused)
+
+    def test_home_readiness_rejects_resumed_launcher_without_focused_window(self) -> None:
+        launcher = "com.android.launcher3"
+        activity = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}\n"
+        )
+        window = (
+            "  mCurrentFocus=Window{abc u0 "
+            "space.pamoja.afcon360.user.preview/"
+            "space.pamoja.afcon360.user.preview.MainActivity}\n"
+        )
+        with (
+            patch.object(journey, "run_adb", side_effect=[activity, window]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            ready, _, focused = journey.wait_for_android_home_stability(
+                launcher,
+                timeout=1,
+                stable_checks=2,
+            )
+
+        self.assertFalse(ready)
+        self.assertIn(journey.PACKAGE, focused)
+
+    def test_wait_ignores_stale_launcher_anr_hierarchy_when_pamoja_has_focus(self) -> None:
+        stale_dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'text="Pixel Launcher isn&#39;t responding" /></hierarchy>'
+        )
+        wallet = ET.fromstring(
+            '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
+            'class="android.widget.TextView" '
+            'text="Power Your Payments with Our Wallet" /></hierarchy>'
+        )
+        focused_pamoja = (
+            "mCurrentFocus=Window{cd9c157 u0 "
+            "space.pamoja.afcon360.user.preview/"
+            "space.pamoja.afcon360.user.preview.MainActivity}\n"
+        )
+        with (
+            patch.object(journey, "dump_tree", side_effect=[stale_dialog, wallet]),
+            patch.object(journey, "run_adb", return_value=focused_pamoja) as adb,
+            patch.object(journey, "tap_text") as tap,
+            patch.object(journey.time, "sleep"),
+        ):
+            observed = journey.wait_for_text(
+                "Power Your Payments with Our Wallet",
+                timeout=5,
+                label="signed-out Wallet guest page",
+            )
+
+        self.assertIn("Power Your Payments with Our Wallet", observed)
+        adb.assert_called_once_with(
+            "shell", "dumpsys", "window", "windows",
+            check=False,
+            timeout=20,
+        )
+        tap.assert_not_called()
+
+    def test_wait_dismisses_only_a_focused_android_error_dialog(self) -> None:
+        stale_dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'text="Pixel Launcher isn&#39;t responding" /></hierarchy>'
+        )
+        wallet = ET.fromstring(
+            '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
+            'class="android.widget.TextView" '
+            'text="Power Your Payments with Our Wallet" /></hierarchy>'
+        )
+        focused_system_dialog = (
+            "mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
+        )
+        with (
+            patch.object(journey, "dump_tree", side_effect=[stale_dialog, wallet]),
+            patch.object(journey, "run_adb", return_value=focused_system_dialog),
+            patch.object(
+                journey, "require_user_app_foreground",
+                return_value=("3178", "topResumedActivity=space.pamoja.afcon360.user.preview/.MainActivity"),
+            ),
+            patch.object(journey, "tap_text") as tap,
+            patch.object(journey.time, "sleep"),
+        ):
+            observed = journey.wait_for_text(
+                "Power Your Payments with Our Wallet",
+                timeout=5,
+                label="signed-out Wallet guest page",
+            )
+
+        self.assertIn("Power Your Payments with Our Wallet", observed)
+        tap.assert_called_once_with("Wait", timeout=4)
+
     def test_recovery_requires_live_pamoja_process_and_pamoja_foreground(self) -> None:
         resumed = (
             "topResumedActivity=ActivityRecord{abc u0 "
