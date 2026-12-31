@@ -299,8 +299,37 @@ def last_anr_belongs_to_home_package() -> bool:
     return bool(last_anr_packages and last_anr_packages[0] == HOME_LAUNCHER_PACKAGE)
 
 
+def home_package_from_activity_dump(activity_dump: str) -> str:
+    """Resolve HOME from the resumed HOME task on Android versions with older pm shells."""
+    resumed = resumed_activity_from_dump(activity_dump)
+    component = re.search(
+        r"\bu\d+\s+([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)",
+        resumed,
+    )
+    if not component:
+        return ""
+
+    package, activity = component.groups()
+    resumed_component = f"{package}/{activity}"
+
+    # Android 7/8 expose the HOME task, its HOME intent and its resumed
+    # ActivityRecord in dumpsys activity activities. Require all three to
+    # belong to the same task; never guess a launcher from an arbitrary
+    # foreground application.
+    task_records = re.split(r"(?m)^\s*\*?\s*TaskRecord\{", activity_dump)
+    for task in task_records:
+        if resumed_component not in task:
+            continue
+        if "android.intent.category.HOME" not in task:
+            continue
+        if "HOME_ACTIVITY_TYPE" not in task:
+            continue
+        return package
+    return ""
+
+
 def resolve_android_home_package() -> str:
-    """Resolve the configured HOME app without assuming a Pixel or AOSP package name."""
+    """Resolve HOME via Package Manager, with a verified ActivityManager fallback."""
     result = run_adb(
         "shell", "pm", "resolve-activity", "--brief",
         "-a", "android.intent.action.MAIN",
@@ -312,12 +341,31 @@ def resolve_android_home_package() -> str:
         r"(?m)^\s*([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)\s*$",
         result,
     )
-    if not components:
-        raise RuntimeError(
-            "ANDROID_TEST_INFRA_FAILURE: Android could not resolve its HOME activity. "
-            f"Package Manager output: {result[-1500:]}"
+    if components:
+        return components[-1][0]
+
+    # Older Android package-manager shells may emit command help instead of
+    # a resolved component. Recover only from the currently resumed Activity
+    # when its containing task explicitly declares the HOME intent/type.
+    activity_dump = run_adb(
+        "shell", "dumpsys", "activity", "activities",
+        check=False,
+        timeout=20,
+    )
+    home_package = home_package_from_activity_dump(activity_dump)
+    if home_package:
+        print(
+            "ANDROID_HOME_RESOLVED_FROM_ACTIVITY_MANAGER: "
+            f"verified resumed HOME task belongs to {home_package}.",
+            flush=True,
         )
-    return components[-1][0]
+        return home_package
+
+    raise RuntimeError(
+        "ANDROID_TEST_INFRA_FAILURE: Android could not resolve its HOME activity. "
+        f"Package Manager output: {result[-1200:]}; "
+        "ActivityManager had no resumed task explicitly identified as HOME."
+    )
 
 
 def wait_for_android_home_stability(
