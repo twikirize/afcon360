@@ -1500,7 +1500,8 @@ class ProviderService:
 
         if is_available is not None:
             driver.is_available = projected_available
-               # Capture the pre-write state before deciding whether this is the
+
+        # Capture the pre-write state before deciding whether this is the
         # actual first offline -> online transition under a temporary grant.
         from app.transport.services.admin_online_override_service import (
             AdminOnlineOverrideService,
@@ -1519,8 +1520,6 @@ class ProviderService:
             # reactivation so a delayed expiry worker cannot take the driver
             # offline after a valid normal activation.
             AdminOnlineOverrideService.record_normal_go_live(driver)
-
- = override.get("by") if override_active else None
 
         db.session.commit()
         self._invalidate_driver_caches(driver_id)
