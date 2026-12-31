@@ -17,7 +17,13 @@ class DocumentProcessor:
     """Validate PDFs before persistence and generate application-owned previews."""
 
     @classmethod
-    def validate_pdf(cls, file_obj: Any, *, max_pages: int = DEFAULT_MAX_PDF_PAGES) -> int:
+    def validate_pdf(
+        cls,
+        file_obj: Any,
+        *,
+        max_pages: int = DEFAULT_MAX_PDF_PAGES,
+        max_bytes: int = 10 * 1024 * 1024,
+    ) -> int:
         """Validate PDF structure and refuse encrypted, active, or oversized PDFs.
 
         Antivirus scanning is performed before this function by MediaService.
@@ -27,13 +33,21 @@ class DocumentProcessor:
         if max_pages < 1:
             raise ValueError("The PDF page limit is not configured.")
 
+        if max_bytes <= 0:
+            raise ValueError("The PDF byte limit is not configured.")
+
         reader = None
         try:
             file_obj.seek(0)
+            content = file_obj.read(max_bytes + 1)
+            if not isinstance(content, (bytes, bytearray)) or len(content) > max_bytes:
+                raise ValueError("The PDF document exceeds the allowed size.")
             from pypdf import PdfReader
 
+            # Parse an in-memory bounded copy. PdfReader.close() must not close
+            # the caller's FileStorage or OCI spool stream.
             reader = PdfReader(
-                file_obj,
+                io.BytesIO(content),
                 strict=False,
                 root_object_recovery_limit=PDF_ROOT_OBJECT_RECOVERY_LIMIT,
                 xref_stream_maximum_entries=PDF_XREF_MAXIMUM_ENTRIES,
@@ -93,9 +107,16 @@ class DocumentProcessor:
                 pass
 
     @classmethod
-    def process(cls, file_obj, storage_key_prefix: str, backend) -> dict:
+    def process(
+        cls,
+        file_obj,
+        storage_key_prefix: str,
+        backend,
+        *,
+        max_bytes: int = 10 * 1024 * 1024,
+    ) -> dict:
         """Validate again in the worker, then store the unchanged PDF original."""
-        page_count = cls.validate_pdf(file_obj)
+        page_count = cls.validate_pdf(file_obj, max_bytes=max_bytes)
         logger.info("Validated PDF with %s pages", page_count)
 
         file_obj.seek(0)
