@@ -200,6 +200,10 @@
           </thead>
           <tbody>
             {% for driver in drivers.items %}
+            {% set compliance_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
+            {% set verification_tier = driver.verification_tier.value if driver.verification_tier.value is defined else driver.verification_tier %}
+            {% set driver_review = driver.driver_metadata.get('driver_review', {}) if driver.driver_metadata else {} %}
+            {% set clarification = driver_review.get('clarification', {}) %}
             {% set kyc_status = 'none' %}
             {% set latest_kyc = driver.user.kyc_records|sort(attribute='created_at', reverse=true)|first if driver.user.kyc_records else none %}
             {% if latest_kyc %}{% set kyc_status = latest_kyc.status %}{% endif %}
@@ -221,12 +225,12 @@
               </td>
               <td>
                 <span class="badge badge-{{ 
-                  'amber' if driver.verification_tier == 'pending' 
-                  else 'blue' if driver.verification_tier == 'basic_verified'
-                  else 'green' if driver.verification_tier == 'platform_verified'
-                  else 'purple' if driver.verification_tier == 'event_certified'
+                  'amber' if verification_tier == 'pending' 
+                  else 'blue' if verification_tier == 'basic_verified'
+                  else 'green' if verification_tier == 'platform_verified'
+                  else 'purple' if verification_tier == 'event_certified'
                   else 'gray' }} badge-lg">
-                  {{ driver.verification_tier.replace('_', ' ').title() }}
+                  {{ verification_tier.replace('_', ' ').title() }}
                 </span>
               </td>
               <td>
@@ -247,13 +251,19 @@
                 {% endif %}
               </td>
               <td>
-                <span class="badge badge-{{ 
-                  'green' if driver.compliance_status == 'approved'
-                  else 'amber' if driver.compliance_status == 'pending_review'
-                  else 'red' if driver.compliance_status == 'suspended'
-                  else 'gray' }} badge-lg">
-                  {{ driver.compliance_status.replace('_', ' ').title() }}
+                {% if clarification.get('open') %}
+                <span class="badge badge-amber badge-lg" title="{{ clarification.get('message', '') }}">
+                  Awaiting clarification
                 </span>
+                {% else %}
+                <span class="badge badge-{{
+                  'green' if compliance_status == 'approved'
+                  else 'amber' if compliance_status in ['pending_review', 'under_review']
+                  else 'red' if compliance_status in ['suspended', 'revoked', 'blacklisted']
+                  else 'gray' }} badge-lg">
+                  {{ compliance_status.replace('_', ' ').title() }}
+                </span>
+                {% endif %}
               </td>
               <td>
                 <div class="vehicle-count">
@@ -278,7 +288,7 @@
                      class="btn btn-xs btn-outline" title="Review Application">
                     <i class="fas fa-eye"></i> Review
                   </a>
-                  {% if driver.compliance_status in ['pending_review', 'under_review'] %}
+                  {% if compliance_status in ['pending_review', 'under_review'] %}
                   <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}"
                         style="display:inline;" title="Approve Driver">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
