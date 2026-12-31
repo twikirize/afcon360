@@ -347,6 +347,7 @@ jobs:
         working-directory: mobile
     steps:
       - name: Verify static runner matches qualification fingerprint
+        working-directory: ${{ github.workspace }}
         env:
           EXPECTED_RUNNER_IMAGE: ${{ needs.classify-user-changes.outputs.runner_image }}
         shell: bash
@@ -772,6 +773,7 @@ jobs:
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
     steps:
       - name: Verify pre-build runner matches qualification fingerprint
+        working-directory: ${{ github.workspace }}
         env:
           EXPECTED_RUNNER_IMAGE: ${{ needs.classify-user-changes.outputs.runner_image }}
         shell: bash
