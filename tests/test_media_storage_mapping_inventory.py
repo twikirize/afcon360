@@ -187,6 +187,8 @@ def test_pointer_preview_strips_query_and_fragment_from_relative_reference():
 def test_json_inventory_keeps_media_pointer_values_not_captions():
     source = {
         "caption": "A lovely day at the match",
+        "document_type": "passport",
+        "media_caption": "A description, not a file reference",
         "poster_image_url": "https://cdn.example/event/poster.jpg?sig=private",
         "assets": [
             "media/hero.webp",
