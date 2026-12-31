@@ -255,6 +255,7 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
             module="kyc",
             entity_id=owner_public_id,
             uploader_user_id=owner_int_id,
+            is_public=False,
         )
         media_id = result.get("media_id")
         if media_id:
