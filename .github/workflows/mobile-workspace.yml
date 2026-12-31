@@ -2913,12 +2913,14 @@ jobs:
   user-dev-client-delivery-qualification:
     name: Qualify Metro, EAS fallback and startup on Android
     needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests, user-authenticated-journey, build-user-dev-apk]
-    if: ${{ always() &&
-      needs.build-user-dev-apk.result == 'success' &&
-      needs.user-authenticated-journey.result == 'success' &&
-      (needs.mobile-typecheck.result == 'success' || (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')) &&
-      (needs.user-prebuild-tests.result == 'success' || (needs.user-prebuild-tests.result == 'skipped' && needs.classify-user-changes.outputs.prebuild_qualification_reuse == 'true'))
-    }}
+    if: >-
+      ${{
+        always() &&
+        needs.build-user-dev-apk.result == 'success' &&
+        needs.user-authenticated-journey.result == 'success' &&
+        (needs.mobile-typecheck.result == 'success' || (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')) &&
+        (needs.user-prebuild-tests.result == 'success' || (needs.user-prebuild-tests.result == 'skipped' && needs.classify-user-changes.outputs.prebuild_qualification_reuse == 'true'))
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     defaults:
