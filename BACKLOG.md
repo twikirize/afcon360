@@ -435,3 +435,42 @@ style-src-attr 'none';
 ---
 
 *Backlog entry created 2026-12-16 for CSP Strict Migration. All audit data captured above so future implementers need not re-audit.*
+
+---
+
+## Tourism Media authorization integration — deferred handoff
+
+**Status:** Deferred / not implemented. **Owner:** Tourism implementation workstream. **Dependency:** PR #331's Media Storage Portability authorization seam and the approved Tourism Phase 0/Phase 1 domain model decision.
+
+### Why this is tracked
+
+PR #331 deliberately fails closed for Tourism because the repository does not yet provide a completed canonical Tourism resource/organisation permission path that can prove media ownership. This is intentional security behavior, not a missing role grant. Tourism media must connect to the shared Media module only after its own persisted resource and permission model are implemented.
+
+### Where future implementers connect
+
+After PR #331 is merged, connect the Tourism-owned resolver at the explicit Tourism branch in:
+
+- `app/media/routes.py::_can_manage_entity_media()` — write/manage authorization (currently returns `False` for Tourism).
+- `app/media/routes.py::_media_record_is_public()` — public-read authorization (currently returns `False` for Tourism).
+- `app/config.py::MEDIA_MODULE_CONFIG["tourism"]` — remains `is_public = False` until domain-aware public-read authorization is implemented.
+
+See Section 17, **Media storage integration handoff — intentionally deferred**, in `docs/tourism/tourism_module_contract.md` on `feature/tourism` for the implementation contract.
+
+### Required work
+
+1. Complete the approved Tourism domain-model selection; identify the canonical persisted media-owning resource and its stable public ID. Do not assume an unimplemented proposed class exists.
+2. Implement a Tourism-owned authorization resolver in `app/tourism` that loads the real resource and derives current individual/organisation ownership from persisted Identity and provider-participation records.
+3. Enforce active organisation membership and the exact scoped permission. A global `tourism_admin` role, arbitrary UUID, client-supplied organisation ID or historical uploader must not grant access.
+4. Delegate the shared Media write/manage decision to that resolver.
+5. Delegate the shared Media public-read decision to the real listing/publication/readiness state. Draft, suspended, unapproved, deleted or module-disabled resources remain inaccessible to the public.
+6. Enforce `MODULE_FLAGS["tourism"]` on every Tourism-facing media path.
+7. Add PostgreSQL tests for individual and organisation ownership, cross-operator denial, permission denial, forged references, publication visibility, deleted/suspended/unapproved states and module-disabled behavior. Re-run the shared Media and affected module regressions.
+
+### Do not do
+
+- Do not change Tourism's fail-closed return to `True` just to make uploads work.
+- Do not make Tourism media public by flipping the configuration flag alone.
+- Do not reuse KYC, Events, Accommodation or Transport ownership rules as a shortcut.
+- Do not add Tourism schema/model assumptions, Wallet changes, payment activation or production changes under PR #331.
+
+**Acceptance:** Tourism media is supported only when its canonical resource and permission service are implemented, both Media integration points are connected, and the PostgreSQL authorization/visibility regression suite passes. Until then, Tourism media remains explicitly unsupported and private.
