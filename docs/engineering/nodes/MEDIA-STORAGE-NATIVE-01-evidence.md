@@ -97,3 +97,13 @@ Preflight workflow updated to include `tests/test_oci_native_media_storage.py` i
 ## Rollback
 
 Revert commit `b10f1c13`. No data changes — backend is additive, not activated until `MEDIA_STORAGE_CREDENTIAL_PROFILE=instance-principal` is set in production.
+
+## Post-Merge Verification Addendum — 2026-12-31
+
+PR #334 was merged into `main` at `b1e801c8622aa630aedfac61baa8d8d9eaf8023a`. The original eight-test baseline is historical evidence for the initial implementation; the current native test file has been extended to cover:
+
+- Returning the OCI raw response stream without reading the eager `.content` property, including bounded reads from a simulated 32 MiB object.
+- Treating only `ObjectNotFound` as idempotent absence for delete/existence/read/metadata operations.
+- Propagating `BucketNotFound`, `NamespaceNotFound`, and ambiguous 404 responses.
+
+The repository's main PostgreSQL private-media preflight includes `tests/test_oci_native_media_storage.py`. The live application host has not been updated by the GitHub merge, and no live OCI native acceptance has yet been recorded.
