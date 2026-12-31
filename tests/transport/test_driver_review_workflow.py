@@ -755,7 +755,9 @@ def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
         "reason": "Legacy operational override",
     }
     driver._record.driver_metadata = metadata
-    db_session.flush()
+    # The review service rolls back a rejected transition. Persist the
+    # pre-existing override so the failure assertion checks durable state.
+    db_session.commit()
 
     import app.transport.services.go_live_service as go_live
     monkeypatch.setattr(
