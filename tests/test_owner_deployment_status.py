@@ -4,8 +4,8 @@ from app.extensions import db
 
 
 def _create_user_with_global_role(db_session, role_name: str, username: str, email: str) -> str:
-    from app.identity.models.roles_permission import Role, UserRole, get_or_create_role
-    from app.identity.models.user import User
+    from app.identity.models.roles_permission import Role, get_or_create_role
+    from app.identity.models.user import User, UserRole
 
     role = Role.query.filter_by(name=role_name, scope="global").first()
     if role is None:
