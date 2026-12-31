@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import logging
+import tempfile
 from importlib.metadata import PackageNotFoundError, version as package_version
 from typing import Any
 from urllib.parse import quote
@@ -35,6 +36,8 @@ INSTANCE_PRINCIPAL_PROFILE = "instance-principal"
 OCI_UPLOAD_STREAM_MIN_VERSION = Version("2.54.0")
 OCI_UPLOAD_PART_SIZE = 10 * 1024 * 1024
 OCI_UPLOAD_PARALLEL_PROCESSES = 3
+OCI_UPLOAD_SOURCE_READ_SIZE = 1024 * 1024
+OCI_UPLOAD_SPOOL_MEMORY_LIMIT = 2 * 1024 * 1024
 
 _instance_principal_signer = None
 _instance_principal_clients: dict[str, ObjectStorageClient] = {}
@@ -163,9 +166,9 @@ class OCIInstancePrincipalBackend(StorageBackend):
         """Stream an object into the private bucket using OCI UploadManager."""
         self.resolve_visibility(storage_key)
 
-        # Do not buffer a whole upload with file_obj.read(). OCI's UploadManager
-        # streams non-empty objects as multipart uploads and uses a single empty
-        # object PUT only when the source stream is empty.
+        # Spool the input incrementally before creating the OCI multipart
+        # session. This keeps memory bounded and ensures request-stream/disk
+        # read failures happen before any multipart upload exists to clean up.
         _ensure_upload_stream_sdk_compatibility()
 
         if hasattr(file_obj, "read"):
@@ -187,26 +190,48 @@ class OCIInstancePrincipalBackend(StorageBackend):
                 original_position = None
 
         try:
-            upload_manager = UploadManager(
-                self._get_client(),
-                allow_multipart_uploads=True,
-                allow_parallel_uploads=True,
-                parallel_process_count=OCI_UPLOAD_PARALLEL_PROCESSES,
-            )
-            upload_manager.upload_stream(
-                self._namespace(),
-                self._bucket(),
-                storage_key,
-                stream,
-                part_size=OCI_UPLOAD_PART_SIZE,
-                content_type=content_type,
-            )
-        except Exception:
-            # UploadManager aborts a failed multipart session where OCI IAM
-            # permits AbortMultipartUpload. Never report success or create a
-            # Media record after an upload failure.
-            logger.exception("OCI streaming media upload failed for %s", storage_key)
-            raise
+            with tempfile.SpooledTemporaryFile(
+                max_size=OCI_UPLOAD_SPOOL_MEMORY_LIMIT,
+                mode="w+b",
+            ) as upload_spool:
+                total_size = 0
+                while True:
+                    chunk = stream.read(OCI_UPLOAD_SOURCE_READ_SIZE)
+                    if not chunk:
+                        break
+                    if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                        raise TypeError("Media upload streams must return binary data.")
+                    block = bytes(chunk)
+                    upload_spool.write(block)
+                    total_size += len(block)
+
+                if total_size <= 0:
+                    raise ValueError("Empty media files are not accepted by OCI storage.")
+
+                upload_spool.seek(0)
+                try:
+                    upload_manager = UploadManager(
+                        self._get_client(),
+                        allow_multipart_uploads=True,
+                        allow_parallel_uploads=True,
+                        parallel_process_count=OCI_UPLOAD_PARALLEL_PROCESSES,
+                    )
+                    upload_manager.upload_stream(
+                        self._namespace(),
+                        self._bucket(),
+                        storage_key,
+                        upload_spool,
+                        part_size=OCI_UPLOAD_PART_SIZE,
+                        content_type=content_type,
+                    )
+                except Exception:
+                    # UploadManager aborts a failed multipart session when OCI
+                    # IAM permits AbortMultipartUpload. Never create a Media
+                    # record or report success after an upload failure.
+                    logger.exception(
+                        "OCI streaming media upload failed for %s", storage_key
+                    )
+                    raise
         finally:
             if original_position is not None and callable(seek):
                 try:
