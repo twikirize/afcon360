@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -140,9 +141,23 @@ def run_cold_start_preflight(
     api_level = adb("shell", "getprop", "ro.build.version.sdk")
     abi = adb("shell", "getprop", "ro.product.cpu.abi")
     api, normalized_abi = require_qualifying_device(api_level, abi)
+    apk_sha256 = None
     if apk_path is not None:
         if not apk_path.is_file():
             raise PreflightFailure("The exact APK for GWP-ASan preflight is missing: " + str(apk_path))
+        checksum_file = apk_path.with_name("user-e2e-apk.sha256")
+        build_info_file = apk_path.with_name("user-e2e-build-info.txt")
+        if not checksum_file.is_file() or not build_info_file.is_file():
+            raise PreflightFailure(
+                "The staged APK is missing its adjacent SHA-256 or build-info provenance file."
+            )
+        apk_sha256 = hashlib.sha256(apk_path.read_bytes()).hexdigest()
+        expected_sha = checksum_file.read_text(encoding="utf-8").split()[0]
+        build_info = build_info_file.read_text(encoding="utf-8")
+        if apk_sha256 != expected_sha:
+            raise PreflightFailure("The APK SHA-256 does not match its staged checksum file.")
+        if "app=user\n" not in build_info or "package=" + package + "\n" not in build_info:
+            raise PreflightFailure("The staged APK build-info does not identify the expected Native User package.")
         adb("reverse", "tcp:5000", "tcp:5000")
         adb("install", "--no-streaming", str(apk_path), timeout=120)
     properties = configure_forced_gwp_asan_sampling(adb)
@@ -150,6 +165,7 @@ def run_cold_start_preflight(
     evidence: dict[str, object] = {
         "schema_version": 1,
         "package": package,
+        "apk_sha256": apk_sha256,
         "android_api": api,
         "abi": normalized_abi,
         "iterations_requested": iterations,
