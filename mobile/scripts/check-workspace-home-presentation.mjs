@@ -153,20 +153,25 @@ const checks = [
       const prebuildJob = prebuildStart >= 0 && prebuildEnd > prebuildStart
         ? workflow.slice(prebuildStart, prebuildEnd)
         : "";
-      const usesPinnedCanonicalBackend = (job, checkoutPath) =>
-        job.includes("ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
-        job.includes("path: " + checkoutPath) &&
+      const usesCapturedBackendSnapshot = (job, snapshotPath) =>
+        job.includes("uses: actions/download-artifact@v8") &&
+        job.includes("name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}") &&
+        job.includes("path: " + snapshotPath) &&
         job.includes("EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
-        (job.includes('[[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]') ||
-          job.includes('[[ "$BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]')) &&
-        !job.includes("ref: ${{ github.sha }}");
+        job.includes('ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"') &&
+        job.includes('[[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]');
+      const capturesBackendSnapshot =
+        workflow.includes('git archive --format=tar "$BACKEND_MAIN_SHA"') &&
+        workflow.includes("uses: actions/upload-artifact@v7") &&
+        workflow.includes("name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}");
       return workflow.includes('BACKEND_MAIN_SHA="$(git rev-parse origin/main)"') &&
         workflow.includes("backend_main_sha: ${{ steps.qualification-keys.outputs.backend_main_sha }}") &&
-        usesPinnedCanonicalBackend(prebuildJob, "backend-main") &&
-        usesPinnedCanonicalBackend(primaryJob, "backend-under-test") &&
-        usesPinnedCanonicalBackend(matrixJob, "backend-under-test");
+        capturesBackendSnapshot &&
+        usesCapturedBackendSnapshot(prebuildJob, "backend-main") &&
+        usesCapturedBackendSnapshot(primaryJob, "backend-under-test") &&
+        usesCapturedBackendSnapshot(matrixJob, "backend-under-test");
     })(),
-    "Pre-build, primary and Android compatibility jobs check out the exact backend SHA captured by classification, so later pushes to main cannot split one run across backend revisions."
+    "Pre-build, primary and Android compatibility jobs download and verify the immutable backend-main snapshot created once from the captured SHA; no computed untrusted ref reaches actions/checkout."
   ],
   [
     backendFixture.includes("Native E2E Transport update") &&
