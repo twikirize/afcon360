@@ -1,5 +1,7 @@
+from pathlib import Path
+
 # Fix indentation in the kyc_limit_service.py file
-with open(r'C:\Users\OBED\Desktop\afcon360_app\app\wallet\services\kyc_limit_service.py', 'r') as f:
+with open(Path(__file__).resolve().parent / "app" / "wallet" / "services" / "kyc_limit_service.py", 'r') as f:
     content = f.read()
 
 # Fix the duplicate code issue
@@ -39,7 +41,7 @@ content = content.replace(
     def enforce_cumulative_volume("""
 )
 
-with open(r'C:\Users\OBED\Desktop\afcon360_app\app\wallet\services\kyc_limit_service.py', 'w') as f:
+with open(Path(__file__).resolve().parent / "app" / "wallet" / "services" / "kyc_limit_service.py", 'w') as f:
     f.write(content)
 
 print('Fixed indentation')

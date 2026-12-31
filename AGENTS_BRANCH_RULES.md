@@ -10,8 +10,8 @@
 
 **Effective:** 2026-12-15 (updated with verified state)
 **Authority:** This document governs all agent work in the website/backend repository.
-**Repository:** `C:\Users\OBED\Desktop\afcon360_app` (only)
-**Consolidated:** 2026-11-27 — merged with the copy that was held in `C:\Users\OBED\Desktop\afcon360-user-dev`. This is now the single copy for website/backend.
+**Repository:** `$env:USERPROFILE\Desktop\afcon360_app` (only)
+**Consolidated:** 2026-11-27 — merged with the copy that was held in `$env:USERPROFILE\Desktop\afcon360-user-dev`. This is now the single copy for website/backend.
 **Precedence:** Website/backend work targets `main`; native app work targets branches in `afcon360-user-dev`.
 
 ---
@@ -39,7 +39,7 @@ Use an explicitly authorized task or `work/<feature-slug>-YYYYMMDD` branch for n
 
 **MANDATORY RULE**: Before ANY git operation, verify you are in the correct checkout:
 ```bash
-pwd  # MUST be C:\Users\OBED\Desktop\afcon360_app
+pwd  # MUST be $env:USERPROFILE\Desktop\afcon360_app
 git branch --show-current  # MUST be main
 ```
 If `git branch --show-current` returns anything other than `main` in this checkout — **STOP**. You are on the wrong branch.
@@ -66,7 +66,7 @@ If `git branch --show-current` returns anything other than `main` in this checko
 pwd
 git branch --show-current
 ```
-- **Must be in**: `C:\Users\OBED\Desktop\afcon360_app`
+- **Must be in**: `$env:USERPROFILE\Desktop\afcon360_app`
 - **Must be on**: `main`
 - **NEVER** on `feat/native-user-app-integration-20261108` or `feat/native-driver-app-integration-20261108` in this checkout
 
@@ -93,7 +93,7 @@ git branch --show-current
 ## 5. Agent Workflow — Standard Loop
 
 ```
-1. cd C:\Users\OBED\Desktop\afcon360_app
+1. cd $env:USERPROFILE\Desktop\afcon360_app
 2. pwd && git branch --show-current    # VERIFY correct checkout + branch
 3. DECLARE TARGET BASELINE: Explicitly state which protected branch this work targets:
    - Website/backend work → `main` (this repo)

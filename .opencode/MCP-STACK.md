@@ -50,7 +50,7 @@ Provide controlled filesystem access to the AFCON360 project.
 
 Current root:
 
-C:\Users\OBED\Desktop\afcon360_app
+$env:USERPROFILE\Desktop\afcon360_app
 
 Allowed purpose:
 
@@ -99,7 +99,7 @@ Give the agent structured access to the local Git repository.
 
 Repository:
 
-C:\Users\OBED\Desktop\afcon360_app
+$env:USERPROFILE\Desktop\afcon360_app
 
 Use for:
 

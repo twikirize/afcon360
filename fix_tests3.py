@@ -1,4 +1,6 @@
-with open(r'C:\Users\OBED\Desktop\afcon360_app\tests\wallet\test_ledger_concurrency.py', 'r') as f:
+from pathlib import Path
+
+with open(Path(__file__).resolve().parent / "tests" / "wallet" / "test_ledger_concurrency.py", 'r') as f:
     content = f.read()
 
 # Fix all AccountRepository().get_or_create calls with AccountOwnerType
@@ -44,7 +46,7 @@ content = content.replace(
 content = content.replace('legal_name="Test Organisation",', 'legal_name="Test Organisation " + str(uuid4()),')
 content = content.replace('legal_name="Test Org",', 'legal_name="Test Org " + str(uuid4()),')
 
-with open(r'C:\Users\OBED\Desktop\afcon360_app\tests\wallet\test_ledger_concurrency.py', 'w') as f:
+with open(Path(__file__).resolve().parent / "tests" / "wallet" / "test_ledger_concurrency.py", 'w') as f:
     f.write(content)
 
 print('All fixes applied')

@@ -51,45 +51,15 @@ Immediately after signing in:
 
 ## 3. If the authenticator phone is lost and you have no backup codes
 
-You need SSH access to Server 1.
+Do not attempt to access the production host, run container commands, modify MFA records, or reset security factors directly.
 
-1. Connect to Server 1 from your laptop:
+Use the platform's approved account-recovery and identity-verification process. An authorized operator must verify the account owner, confirm the active incident/change approval, and consult the access-controlled private operations runbook before any privileged recovery action. If those prerequisites are unavailable, stop and escalate through the established security contact.
 
-   ```powershell
-   ssh -i "C:\Users\OBED\Downloads\ssh-key-2026-08-28.key" ubuntu@150.230.155.121
-   ```
+This public guide intentionally does not contain server addresses, SSH key locations, privileged command lines, internal usernames, database identifiers, or MFA reset procedures.
 
-2. Run the owner backup-code command inside the web container:
+## 4. If you need to replace or regenerate backup codes
 
-   ```bash
-   docker exec -it afcon360_web env FLASK_APP=app.py flask owner-mfa-backup-codes --username OBED
-   ```
-
-   Replace `OBED` with the owner username if it is different.
-
-3. Read the warning and type `y` to continue.
-4. The terminal prints 10 new backup codes **once**.
-5. Save them immediately in an encrypted password manager or an offline safe place.
-6. Clear the terminal screen and scrollback after saving.
-7. Go back to `https://www.pamoja.space/login`.
-8. Enter the owner username/email and password.
-9. Use one of the new backup codes as the MFA code.
-10. Open `https://www.pamoja.space/mfa/status` and click **Replace authenticator** to enroll your new phone.
-11. Save the new backup codes shown after enrollment.
-
-Note: creating new backup codes immediately invalidates all older backup codes. The owner’s old authenticator app may still work until you replace it, but replacing it is the safe next step.
-
-## 4. If you want to reset backup codes while you still have the authenticator
-
-Because owner backup codes are intentionally not regenerated from the website, use the server command in section 3 even if your authenticator still works.
-
-Optional: skip the confirmation prompt with `--yes` only when you are sure:
-
-```bash
-docker exec -it afcon360_web env FLASK_APP=app.py flask owner-mfa-backup-codes --username OBED --yes
-```
-
-Do not use `--yes` unless you have already checked the username and you are ready to invalidate the old codes.
+Use the supported application flow when it is available and the account can still authenticate. If owner recovery requires administrator intervention, follow the private, access-controlled operations runbook and the approved recovery process. Never request or share backup codes, authenticator secrets, passwords, or private keys in chat, email, GitHub, screenshots, or tickets.
 
 ## 5. Navigating the owner MFA settings
 
@@ -114,7 +84,7 @@ You will see:
 - how many backup codes are still available
 - a **Replace authenticator** button
 
-For the platform owner, the page does **not** show a “Regenerate backup codes” button. That is intentional. Owner backup codes are created only with the server-console command in section 3.
+For the platform owner, the page does **not** show a “Regenerate backup codes” button. That is intentional. If normal application recovery is unavailable, an authorized operator must use the approved, access-controlled private recovery procedure; this public guide does not document privileged operator actions.
 
 For non-owner accounts, the page shows a regeneration form that asks for the current 6-digit authenticator code. After success, the new codes are shown once on that page. Refresh or leave the page and they are gone.
 
@@ -132,8 +102,8 @@ Treat backup codes like bank recovery codes:
 - Keep them somewhere separate from the phone that holds the authenticator app.
 - Do not put them in email, chat, GitHub, server files, screenshots, or notes apps.
 - Do not reuse a code. Each code works once.
-- After saving codes from the terminal, clear the terminal scrollback.
-- If you lose a code or think someone saw it, regenerate the owner codes with the server command.
+- Store recovery codes securely and remove any temporary local copies.
+- If you lose a code or think someone saw it, start the approved account-recovery process.
 
 ## 7. Common messages and what they mean
 
@@ -141,9 +111,9 @@ Treat backup codes like bank recovery codes:
 |---|---|---|
 | “The authenticator-app code is invalid or has expired.” | The code is wrong, old, or your phone clock is off. | Check the phone clock is set automatically, wait for a new code, enter the current 6-digit code. |
 | “For security, enter a current 6-digit authenticator-app code…” | The page needs a fresh code before saving. | Open the authenticator app, enter the current code, save again. |
-| “Owner backup codes are managed from the server console…” | Owner backup-code regeneration is intentionally disabled on the website. | Run the server command in section 3. |
-| “Refusing: target owner has no active authenticator app.” | The owner account has no active TOTP factor. | Set up an authenticator app first, then run the command again. |
-| “No such command: owner-mfa-backup-codes” | The server does not have the new release yet. | Deploy the new code to Server 1 first. |
+| “Owner backup codes are managed from the server console…” | Owner backup-code regeneration is intentionally disabled on the website. | Use the approved account-recovery process described in section 3. |
+| “Refusing: target owner has no active authenticator app.” | The owner account has no active TOTP factor. | Use the supported application setup flow or escalate through the approved recovery process. |
+| Recovery tooling is unavailable | The approved recovery path cannot be completed in the current deployment. | Stop and escalate to the authorized operator; do not improvise a server-side workaround. |
 | Too many login attempts / 429 | Login rate limit was reached. | Wait for the limit window to pass, then try again. |
 | SSH key permission error on Windows | Windows is allowing other users to read the key file. | Fix the key file permissions or use a key path your SSH client accepts. |
 
@@ -152,6 +122,6 @@ Treat backup codes like bank recovery codes:
 - [ ] I can log in with password + authenticator code.
 - [ ] I have a backup code saved somewhere safe.
 - [ ] If my phone is lost, I know to use a backup code, then click **Replace authenticator**.
-- [ ] If I have no backup codes, I know to run `owner-mfa-backup-codes` on Server 1.
+- [ ] If I have no backup codes, I know to use the approved account-recovery and identity-verification process.
 - [ ] After enrolling a new phone, I saved the new backup codes shown once.
 - [ ] I never share codes or encryption keys in chat or email.

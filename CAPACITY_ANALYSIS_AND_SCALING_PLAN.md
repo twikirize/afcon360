@@ -11,13 +11,15 @@
 
 This document provides a comprehensive capacity analysis of the current two-server AFCON360/Pamoja production deployment, identifies bottlenecks for instant/real-time operations (payments, trip management, booking confirmations, messaging), and presents a phased scaling plan with exact resource requirements and cost estimates.
 
-**Current Architecture:** Two Oracle Cloud Free Tier instances (1 GB RAM each) running Docker Compose stacks.
+**Current Architecture:** A multi-host deployment with Docker Compose services. Exact provider, host addresses, internal routes, bind addresses, and live database identifiers are maintained in an access-controlled private operations record.
 
 **Key Finding:** The current setup handles **launch-scale traffic (~500 instant req/min)** but **cannot sustain AFCON-event peak loads (2,000+ instant req/min)** without Server 1 RAM upgrade.
 
 ---
 
 ## 1. Current Production Architecture (As of 2026-12-12)
+
+> **Public-documentation boundary:** Host addresses, private-network routes, firewall allowlists, service bind addresses, and production database identifiers are redacted. Consult the access-controlled operations record before making infrastructure changes.
 
 ### 1.1 Server Topology
 
@@ -28,7 +30,7 @@ This document provides a comprehensive capacity analysis of the current two-serv
                                       │
                                       ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  SERVER 1 — Primary (150.230.155.121 / 10.0.0.174) — 1 GB RAM               │
+│  SERVER 1 — Primary (<PRODUCTION_PUBLIC_IP> / <PRIMARY_PRIVATE_IP>) — 1 GB RAM               │
 │  ┌──────────────┐  ┌────────────┐  ┌──────────────────┐  ┌──────────────┐  │
 │  │ PostgreSQL 15│  │ Redis 7    │  │ Gunicorn Web     │  │ Nginx (Host) │  │
 │  │ Port 5432    │  │ Port 6379  │  │ 2 Workers × 2    │  │ Port 443/80  │  │
@@ -42,7 +44,7 @@ This document provides a comprehensive capacity analysis of the current two-serv
                                       │
                                       ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  SERVER 2 — Async Workers (141.147.12.228 / 10.0.0.110) — 1 GB RAM         │
+│  SERVER 2 — Async Workers (<SECONDARY_PUBLIC_IP> / <SECONDARY_PRIVATE_IP>) — 1 GB RAM         │
 │  ┌─────────────────────┐  ┌─────────────────────┐  ┌───────────────────┐   │
 │  │ Celery Worker 1     │  │ Celery Worker 2     │  │ Celery Beat       │   │
 │  │ Concurrency: 1      │  │ Concurrency: 2      │  │ Scheduler       │   │
@@ -79,10 +81,10 @@ This document provides a comprehensive capacity analysis of the current two-serv
 
 ### 1.3 Network & Security
 
-- **Private VCN:** Both servers in same subnet (10.0.0.0/24) — direct routing, no LPG needed
-- **Server 1 iptables:** DOCKER-USER chain allows 10.0.0.110 (Server 2) on ports 5432/6379
-- **PostgreSQL/Redis:** Published on Server 1 host interface (10.0.0.174:5432, 10.0.0.174:6379)
-- **Nginx:** Terminates TLS, proxies to Gunicorn on localhost:5000
+- The deployment uses private inter-host networking for service communication.
+- Exact network ranges, host routes, firewall allowlists, bind addresses, and published service ports are intentionally omitted from this public planning document.
+- Database and cache access must follow the current private deployment policy; do not infer their exposure or reachability from this document.
+- **Nginx:** Terminates TLS and proxies to the application service.
 - **Health Endpoint:** `/api/health/ping` — exempt from rate limiting
 
 ---
@@ -236,8 +238,8 @@ celery-worker-3:
   env_file:
     - .env.docker.worker
   extra_hosts:
-    - "redis:10.0.0.174"
-    - "db:10.0.0.174"
+    - "redis:<PRIMARY_PRIVATE_IP>"
+    - "db:<PRIMARY_PRIVATE_IP>"
   command:
     - sh
     - -c
@@ -304,12 +306,12 @@ postgres-replica:
     -c max_connections=100
     -c shared_buffers=128MB
   environment:
-    POSTGRES_USER: afcon_prod
+    POSTGRES_USER: <PRODUCTION_DB_ROLE>
     POSTGRES_PASSWORD: ${DB_PASS}
   volumes:
     - replica_data:/var/lib/postgresql/data
   ports:
-    - "10.0.0.110:5432:5432"
+    - "<SECONDARY_PRIVATE_IP>:5432:5432"
 ```
 - Configure `primary_conninfo` on Server 2 pointing to Server 1
 - Update application: read queries → replica, writes → primary
@@ -322,7 +324,7 @@ pgbouncer:
   ports:
     - "127.0.0.1:6432:6432"
   environment:
-    DATABASE_URL: postgresql://afcon_prod:xxx@db:5432/afcon360_prod
+    DATABASE_URL: postgresql://<PRODUCTION_DB_ROLE>:xxx@db:5432/<PRODUCTION_DB_NAME>
     POOL_MODE: transaction
     MAX_CLIENT_CONN: 200
     DEFAULT_POOL_SIZE: 25
@@ -371,7 +373,7 @@ websocket:
 valhalla:
   image: gisops/valhalla:latest
   ports:
-    - "10.0.0.174:8002:8002"
+    - "<PRIMARY_PRIVATE_IP>:8002:8002"
   volumes:
     - valhalla_data:/custom_files
   deploy:
@@ -588,8 +590,8 @@ Optimization Targets:
 curl -i https://pamoja.space/api/health/ping
 
 # PostgreSQL
-docker exec afcon360_db pg_isready -U afcon_prod -d afcon360_prod
-docker exec afcon360_db psql -U afcon_prod -d afcon360_prod -c "SELECT count(*) FROM pg_stat_activity;"
+docker exec afcon360_db pg_isready -U <PRODUCTION_DB_ROLE> -d <PRODUCTION_DB_NAME>
+docker exec afcon360_db psql -U <PRODUCTION_DB_ROLE> -d <PRODUCTION_DB_NAME> -c "SELECT count(*) FROM pg_stat_activity;"
 
 # Redis
 docker exec afcon360_redis redis-cli -a $REDIS_PASSWORD ping
@@ -614,8 +616,8 @@ docker exec afcon360_worker celery -A app.celery_app inspect active
 docker logs --tail=20 afcon360_beat
 
 # Connectivity to Server 1
-docker exec afcon360_worker pg_isready -h 10.0.0.174 -p 5432 -U afcon_prod -d afcon360_prod
-docker exec afcon360_worker redis-cli -h 10.0.0.174 -p 6379 -a $REDIS_PASSWORD ping
+docker exec afcon360_worker pg_isready -h <PRIMARY_PRIVATE_IP> -p 5432 -U <PRODUCTION_DB_ROLE> -d <PRODUCTION_DB_NAME>
+docker exec afcon360_worker redis-cli -h <PRIMARY_PRIVATE_IP> -p 6379 -a $REDIS_PASSWORD ping
 
 # Resources
 docker stats --no-stream

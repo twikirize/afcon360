@@ -14,7 +14,7 @@ The following MCP servers are configured and available for OpenCode agents:
 
 - **Status:** ENABLED
 - **Purpose:** Controlled filesystem access to the AFCON360 project directory
-- **Root:** `C:\Users\OBED\Desktop\afcon360_app`
+- **Root:** `$env:USERPROFILE\Desktop\afcon360_app`
 - **Use for:**
   - Inspecting source files, tests, templates, configuration, documentation
   - Editing authorized files within the project
@@ -171,7 +171,7 @@ UNDERSTAND → MAP → TRACE → PROVE → MINIMAL CHANGE → VERIFY → GATE �
 
 ## References
 
-- **MCP-STACK.md** (`C:\Users\OBED\Desktop\afcon360_app\.opencode\MCP-STACK.md`) — Detailed per-server
+- **MCP-STACK.md** (`$env:USERPROFILE\Desktop\afcon360_app\.opencode\MCP-STACK.md`) — Detailed per-server
   configuration, security boundaries, and enablement policy
-- **AGENTS.md** (`C:\Users\OBED\Desktop\afcon360_app\AGENTS.md`) — Constitution and EGGE loop
-- **opencode.json** (`C:\Users\OBED\Desktop\afcon360_app\opencode.json`) — MCP server configuration
+- **AGENTS.md** (`$env:USERPROFILE\Desktop\afcon360_app\AGENTS.md`) — Constitution and EGGE loop
+- **opencode.json** (`$env:USERPROFILE\Desktop\afcon360_app\opencode.json`) — MCP server configuration

@@ -26,7 +26,7 @@ $env:AFCON360_PREVIEW_BUILD="true"; $env:AFCON360_RELEASE_BUILD="false"
 npx expo start --dev-client --host lan --port 8081
 
 # 2. In another terminal, start Flask API
-cd C:\Users\OBED\Desktop\afcon360_app
+cd $env:USERPROFILE\Desktop\afcon360_app
 .\.venv\Scripts\python.exe app.py
 
 # 3. On phone: install dev client APK → open app → Account → Connection settings
@@ -41,9 +41,9 @@ cd C:\Users\OBED\Desktop\afcon360_app
 | Artifact | Location | Notes |
 |----------|----------|-------|
 | Dev Client APK (v10) | `https://expo.dev/artifacts/eas/mDEIE1100OK5oPaPFMs7XYrpuVw2sVvIirdhG1USaLg.apk` | Direct download |
-| Local APK copy | `C:\Users\OBED\AppData\Local\Temp\opencode\afcon360-user-v10-devclient.apk` | 295 MB |
-| Metro log (LAN) | `C:\Users\OBED\AppData\Local\Temp\opencode\metro-lan.log` | |
-| Metro log (localhost) | `C:\Users\OBED\AppData\Local\Temp\opencode\metro.log` | |
+| Local APK copy | `$env:USERPROFILE\AppData\Local\Temp\opencode\afcon360-user-v10-devclient.apk` | 295 MB |
+| Metro log (LAN) | `$env:USERPROFILE\AppData\Local\Temp\opencode\metro-lan.log` | |
+| Metro log (localhost) | `$env:USERPROFILE\AppData\Local\Temp\opencode\metro.log` | |
 | Flask log | Console where `app.py` runs | |
 | EAS Build URL | https://expo.dev/accounts/twikirizeo/projects/afcon360-user/builds/2a4560c8-0dd5-4f3f-9f93-18d24e307625 | |
 | EAS Project ID | `20708e30-4640-4b88-9615-38412f47e811` | Required for `eas build` |
@@ -206,7 +206,7 @@ Get-Process -Name "node" | Where-Object {$_.CommandLine -like "*expo*"} | Stop-P
 
 ### Flask
 ```bash
-cd C:\Users\OBED\Desktop\afcon360_app
+cd $env:USERPROFILE\Desktop\afcon360_app
 .\.venv\Scripts\python.exe app.py
 # Logs show bound IPs (e.g., <laptop-ip>:5000)
 ```
@@ -287,8 +287,8 @@ npx eas-cli update --branch preview --message "Hotfix"
 
 ## 11. Contact / Context
 
-- **Repo:** `C:\Users\OBED\Desktop\afcon360-user-dev` (branch `feat/user-offline-first-foundation-20261117`)
-- **Main AFCON360 repo:** `C:\Users\OBED\Desktop\afcon360_app`
+- **Repo:** `$env:USERPROFILE\Desktop\afcon360-user-dev` (branch `feat/user-offline-first-foundation-20261117`)
+- **Main AFCON360 repo:** `$env:USERPROFILE\Desktop\afcon360_app`
 - **EAS Account:** `twikirizeo` / Project `afcon360-user`
 - **Test Device:** `[redacted local device identifier]` (Galaxy A05, Android 14)
 

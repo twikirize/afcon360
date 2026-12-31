@@ -3,8 +3,8 @@
 A plain-English guide for developing, testing, and updating the Pamoja User app on Android.
 
 - Last updated: 26 November 2026
-- Mobile project folder: `C:\Users\OBED\Desktop\afcon360-user-dev`
-- Backend project folder: `C:\Users\OBED\Desktop\afcon360_app`
+- Mobile project folder: `$env:USERPROFILE\Desktop\afcon360-user-dev`
+- Backend project folder: `$env:USERPROFILE\Desktop\afcon360_app`
 
 ---
 
@@ -101,14 +101,14 @@ Use Metro while you are writing code. You save a file and the phone updates in a
 
 - The laptop and phone on the same Wi-Fi, or the phone connected by USB with USB debugging enabled.
 - The **AFCON360 Developer** app installed.
-- The backend available at `C:\Users\OBED\Desktop\afcon360_app` (the scripts expect it as a sibling folder).
+- The backend available at `$env:USERPROFILE\Desktop\afcon360_app` (the scripts expect it as a sibling folder).
 
 ### 3.3 Recommended start (one command)
 
 Open PowerShell and run:
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev
+cd $env:USERPROFILE\Desktop\afcon360-user-dev
 powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-dev.ps1
 ```
 
@@ -156,7 +156,7 @@ powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-dev
 If the API is already running and you only want Metro:
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev
+cd $env:USERPROFILE\Desktop\afcon360-user-dev
 powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-metro.ps1 -ConnectionMode Lan -ApiBaseUrl http://192.168.1.50:5000
 ```
 
@@ -177,7 +177,7 @@ Options:
 The Windows scripts set the correct Developer-app identity, update channel, and local API address. If you start Metro manually, set the same variables first:
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile
 $env:AFCON360_PREVIEW_BUILD="true"
 $env:AFCON360_RELEASE_BUILD="false"
 $env:AFCON360_DEVELOPMENT_CLIENT="true"
@@ -278,7 +278,7 @@ Use this when you want to publish without merging, or when you need to test a lo
 Copy the whole block:
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_PREVIEW_BUILD="true"
 $env:AFCON360_RELEASE_BUILD="false"
 $env:AFCON360_DEVELOPMENT_CLIENT="false"
@@ -320,7 +320,7 @@ Check these in order:
 6. **Check the published updates:**
 
    ```powershell
-   cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+   cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
    $env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
    npx eas-cli update:list --branch preview --platform android --non-interactive
    ```
@@ -365,7 +365,7 @@ Build a new APK when any of these change:
 ### 5.1 Preview APK
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
 npx eas-cli build --profile preview --platform android
 ```
@@ -381,7 +381,7 @@ The preview profile sets:
 ### 5.2 Developer APK (Metro client)
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
 npx eas-cli build --profile development --platform android
 ```
@@ -455,14 +455,14 @@ The simple rule:
 ### Start everything (Flask + Metro + device)
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev
+cd $env:USERPROFILE\Desktop\afcon360-user-dev
 powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-dev.ps1
 ```
 
 ### Metro only (LAN)
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev
+cd $env:USERPROFILE\Desktop\afcon360-user-dev
 powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-metro.ps1 -ConnectionMode Lan -ApiBaseUrl http://192.168.1.50:5000
 ```
 
@@ -481,7 +481,7 @@ powershell -ExecutionPolicy Bypass -File .\mobile\scripts\windows\start-user-dev
 ### Publish a preview update manually
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_PREVIEW_BUILD="true"
 $env:AFCON360_RELEASE_BUILD="false"
 $env:AFCON360_DEVELOPMENT_CLIENT="false"
@@ -494,7 +494,7 @@ npx eas-cli update --channel preview --environment preview --platform android --
 ### List preview updates
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
 npx eas-cli update:list --branch preview --platform android --non-interactive
 ```
@@ -502,7 +502,7 @@ npx eas-cli update:list --branch preview --platform android --non-interactive
 ### Build a preview APK
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
 npx eas-cli build --profile preview --platform android
 ```
@@ -510,7 +510,7 @@ npx eas-cli build --profile preview --platform android
 ### Build a developer APK
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_USER_EAS_PROJECT_ID="20708e30-4640-4b88-9615-38412f47e811"
 npx eas-cli build --profile development --platform android
 ```
@@ -518,7 +518,7 @@ npx eas-cli build --profile development --platform android
 ### Check the app configuration before publishing
 
 ```powershell
-cd C:\Users\OBED\Desktop\afcon360-user-dev\mobile\apps\user
+cd $env:USERPROFILE\Desktop\afcon360-user-dev\mobile\apps\user
 $env:AFCON360_PREVIEW_BUILD="true"
 $env:AFCON360_RELEASE_BUILD="false"
 $env:AFCON360_DEVELOPMENT_CLIENT="false"

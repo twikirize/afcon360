@@ -1,5 +1,6 @@
 import sys
-sys.path.insert(0, r'C:\Users\OBED\Desktop\afcon360_app')
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app import create_app
 app = create_app()
 with app.app_context():

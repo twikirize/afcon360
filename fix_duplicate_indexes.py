@@ -6,7 +6,7 @@ Handles multi-line Column definitions and qualified Index names (db.Index, etc.)
 import ast
 from pathlib import Path
 
-APP_DIR = Path(r"C:\Users\OBED\Desktop\afcon360_app\app")
+APP_DIR = Path(__file__).resolve().parent / "app"
 
 def is_index_call(node):
     """Check if an AST node is a call to Index() or db.Index() etc."""
