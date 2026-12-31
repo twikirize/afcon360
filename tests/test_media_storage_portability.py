@@ -918,4 +918,4 @@ def test_chunk_storage_pins_provider_version_and_retries_without_overwrite():
     assert read_chunk_object(backend, key, version_id).read() == payload
     delete_chunk_object(backend, key, version_id)
     assert backend.delete_requests == [(key, version_id)]
-    assert key not in backend.objects
+    assert backend.exists(key) is False
