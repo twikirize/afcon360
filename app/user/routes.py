@@ -107,7 +107,7 @@ def _get_driver_profile(user):
         if not driver:
             return None
         tier = getattr(driver.verification_tier, 'value', driver.verification_tier)
-        if tier in (VerificationTier.PLATFORM_VERIFIED.value, VerificationTier.EVENT_CERTIFIED.value):
+        if tier == VerificationTier.PLATFORM_VERIFIED.value:
             return driver
     except Exception:
         pass
