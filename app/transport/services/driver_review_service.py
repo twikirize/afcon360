@@ -228,27 +228,19 @@ class DriverReviewService:
 
     @classmethod
     def _assert_go_live_eligible(cls, driver) -> None:
-        """Use existing KYC/licence/go-live gates without the operational override."""
+        """Honor an active admin override; otherwise enforce normal driver gates."""
         from app.transport.services.go_live_service import can_go_live
 
-        original_metadata = (
-            dict(driver.driver_metadata)
-            if isinstance(driver.driver_metadata, dict) else {}
-        )
-        projected_metadata = dict(original_metadata)
-        # An operational online override must never bypass onboarding review.
-        projected_metadata.pop("admin_online_override", None)
-        driver.driver_metadata = projected_metadata
-        try:
-            checklist = can_go_live(driver)
-        finally:
-            driver.driver_metadata = original_metadata
-        # Driver onboarding approval and reinstatement do not substitute for
-        # vehicle onboarding. A driver may be approved while a vehicle is
-        # still awaiting assignment/verification; the normal go-live endpoint
-        # continues to enforce both vehicle checks before the driver can go
-        # online. All driver-level KYC, licence and certification checks remain
-        # mandatory here.
+        # Never remove or rewrite the persisted override to manufacture a
+        # different eligibility result. The override is an independently
+        # authorized and audited exception created through the admin control.
+        checklist = can_go_live(driver)
+
+        # Vehicle onboarding is a separate workflow. Without an override,
+        # driver-level KYC, licence and certification checks remain mandatory
+        # for approval/reinstatement; vehicle assignment/verification remains
+        # enforced by the actual go-live path. With an active override,
+        # can_go_live returns only the absolute profile/blocked-state gates.
         vehicle_checks = {"vehicle", "vehicle_verification"}
         failures = [
             item.hint or item.label
@@ -258,8 +250,9 @@ class DriverReviewService:
         if failures:
             raise ValidationError(
                 message=(
-                    "Driver cannot be approved or reinstated until the existing "
-                    "go-live requirements are satisfied."
+                    "Driver cannot be approved or reinstated until the normal "
+                    "eligibility requirements are satisfied, or an authorized "
+                    "admin online override is active."
                 ),
                 details=failures,
                 code="DRIVER_REVIEW_NOT_ELIGIBLE",
