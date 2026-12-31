@@ -154,7 +154,7 @@ const checks = [
         ? workflow.slice(prebuildStart, prebuildEnd)
         : "";
       const usesPinnedCanonicalBackend = (job, checkoutPath) =>
-        job.includes("ref: main") &&
+        job.includes("ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
         job.includes("path: " + checkoutPath) &&
         job.includes("EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
         (job.includes('[[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]') ||
@@ -166,7 +166,7 @@ const checks = [
         usesPinnedCanonicalBackend(primaryJob, "backend-under-test") &&
         usesPinnedCanonicalBackend(matrixJob, "backend-under-test");
     })(),
-    "Pre-build, primary and Android compatibility jobs check out a fixed main ref and fail closed unless it matches the exact backend SHA captured by classification."
+    "Pre-build, primary and Android compatibility jobs check out the exact backend SHA captured by classification, so later pushes to main cannot split one run across backend revisions."
   ],
   [
     backendFixture.includes("Native E2E Transport update") &&
