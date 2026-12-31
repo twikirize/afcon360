@@ -191,10 +191,18 @@ def test_kyc_upload_helper_sets_private_media_and_recorded_location_flags(app, m
 def test_organisation_kyb_rejects_external_document_urls(app):
     """New KYB submissions cannot persist provider URLs outside the Media registry."""
     with app.app_context():
+        submitter = SimpleNamespace(id=77, public_id="kyb-submitter")
         with pytest.raises(ValueError, match="external URLs are not accepted"):
             kyc_routes._validate_organisation_kyb_media_reference(
                 "https://external.example/registration-certificate.pdf",
-                SimpleNamespace(id=77, public_id="kyb-submitter"),
+                submitter,
+            )
+        # A valid-looking application Media path on an external host is still
+        # an external URL and must not be persisted as a KYB reference.
+        with pytest.raises(ValueError, match="external URLs are not accepted"):
+            kyc_routes._validate_organisation_kyb_media_reference(
+                "https://external.example/api/media/11111111-1111-4111-8111-111111111111/original",
+                submitter,
             )
 
 
