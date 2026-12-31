@@ -3952,19 +3952,38 @@ def transport_moderate_action(entity_type, entity_id, action):
     from app.utils.enums import VerificationTier
 
     if entity_type == 'driver':
-        from app.transport.services.driver_review_service import DriverReviewService
+        from app.transport.services.driver_review_service import (
+            DriverReviewAuthorizationError,
+            DriverReviewService,
+        )
 
         legacy_driver = DriverProfile.query.filter_by(
             id=entity_id, is_deleted=False
         ).first_or_404()
-        DriverReviewService.act(
-            driver_code=legacy_driver.driver_code,
-            action=action,
-            actor=current_user,
-            reason=request.form.get('reason', ''),
-            priority=request.form.get('priority', 'medium'),
-        )
-        flash(f"Driver {legacy_driver.driver_code} {action.replace('_', ' ')} completed.", 'success')
+        try:
+            DriverReviewService.act(
+                driver_code=legacy_driver.driver_code,
+                action=action,
+                actor=current_user,
+                reason=request.form.get('reason', ''),
+                priority=request.form.get('priority', 'medium'),
+            )
+            flash(
+                f"Driver {legacy_driver.driver_code} {action.replace('_', ' ')} completed.",
+                'success',
+            )
+        except DriverReviewAuthorizationError:
+            abort(403)
+        except Exception as exc:
+            db.session.rollback()
+            if type(exc).__name__ in {'ValidationError', 'NotFoundError'}:
+                flash(getattr(exc, 'message', str(exc)), 'warning')
+            else:
+                logger.exception(
+                    "Legacy driver moderation failed (driver_code=%s action=%s)",
+                    legacy_driver.driver_code, action,
+                )
+                flash("The driver review action could not be completed.", 'danger')
         return redirect(url_for(
             'admin.moderator.view_transport_driver',
             driver_code=legacy_driver.driver_code,
