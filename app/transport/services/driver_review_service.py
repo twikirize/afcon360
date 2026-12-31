@@ -405,6 +405,25 @@ class DriverReviewService:
             elif action == "flag":
                 from app.admin.models.moderation import ContentFlag
 
+                # The driver row lock serializes concurrent review submissions.
+                # Repeated identical open flags are rejected instead of creating
+                # duplicate follow-up work items.
+                duplicate_flag = (
+                    ContentFlag.query.filter_by(
+                        entity_type="transport_driver",
+                        entity_id=int(driver.id),
+                        category="driver_review",
+                        reason=reason,
+                        status="open",
+                    )
+                    .with_for_update()
+                    .first()
+                )
+                if duplicate_flag is not None:
+                    raise ValidationError(
+                        "An open follow-up flag with this reason already exists."
+                    )
+
                 sla_hours = {
                     "critical": 4, "high": 12, "medium": 24,
                     "normal": 72, "low": 72,
@@ -476,7 +495,7 @@ class DriverReviewService:
                     notification_type=notification_type,
                     title=titles[action],
                     message=messages[action],
-                    link="/user/dashboard",
+                    link="/transport/driver/dashboard",
                     idempotency_key=decision_notification_key,
                     data={
                         "driver_code": driver.driver_code,
