@@ -14,11 +14,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
-from app.transport.models import ComplianceStatus, DriverProfile
+from app.transport.models import DriverProfile
 from app.utils.exceptions import NotFoundError, ValidationError
 
 logger = logging.getLogger(__name__)
