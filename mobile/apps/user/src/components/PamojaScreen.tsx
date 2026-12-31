@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import type { RefreshControlProps, ViewStyle } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaFrame } from "@afcon360/mobile-ui";
 
 type Tone = "green" | "gold" | "neutral";
 
@@ -20,7 +20,7 @@ export function PamojaScreen({
   refreshControl?: ReactElement<RefreshControlProps> | null;
 }) {
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <SafeAreaFrame style={styles.safe} edges={["top", "left", "right"]}>
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
@@ -29,7 +29,7 @@ export function PamojaScreen({
       >
         {children}
       </ScrollView>
-    </SafeAreaView>
+    </SafeAreaFrame>
   );
 }
 
