@@ -1749,3 +1749,78 @@ def test_T26_legacy_inventory_is_read_only_and_transition_is_idempotent(app):
         (User, actor_id),
     )
 
+
+def test_T27_legacy_override_can_be_revoked_before_ttl_cutover(app):
+    from app.notifications.models import Notification
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideFeatureDisabledError,
+    )
+
+    driver_user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT27")
+    actor_id = _make_role_user(app, "legacyRevokeAdmin", "super_admin")
+    now = datetime.now(timezone.utc)
+    original_at = now - timedelta(days=60)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": actor_id,
+            "at": original_at.isoformat(),
+            "reason": "Original legacy override reason retained for audit",
+        }
+        driver.driver_metadata = metadata
+        driver.is_online = True
+        driver.is_available = True
+        db.session.commit()
+
+        actor = db.session.get(User, actor_id)
+        with pytest.raises(OverrideFeatureDisabledError):
+            AdminOnlineOverrideService.transition(
+                driver_code=_driver_code(app, driver_id),
+                action="grant",
+                actor=actor,
+                reason="Attempt to create new grant before cutover",
+                duration_hours=24,
+            )
+
+        result = AdminOnlineOverrideService.transition(
+            driver_code=_driver_code(app, driver_id),
+            action="revoke",
+            actor=actor,
+            reason="Legacy exception revoked during pre-cutover review",
+        )
+        assert result["data"]["status"] == "revoked"
+
+        db.session.expire_all()
+        driver = db.session.get(DriverProfile, driver_id)
+        override = driver.driver_metadata["admin_online_override"]
+        assert override["enabled"] is False
+        assert override["revocation_reason"] == "Legacy exception revoked during pre-cutover review"
+        assert override["at"] == original_at.isoformat()
+        assert driver.is_online is False
+        assert driver.is_available is False
+
+        notices = Notification.query.filter(
+            Notification.user_id.in_([driver_user_id, actor_id])
+        ).all()
+        revoke_notices = [
+            row for row in notices
+            if isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_revoke"
+            and row.context.get("driver_code") == _driver_code(app, driver_id)
+        ]
+        assert {row.user_id for row in revoke_notices} == {driver_user_id, actor_id}
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, driver_user_id),
+        (User, actor_id),
+    )
+
