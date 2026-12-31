@@ -1,0 +1,1392 @@
+"""Time-bounded Transport administrative online overrides.
+
+This service is the only authority for grant, renewal, revocation, expiry,
+first-use recording and active-override evaluation. The rollout flag remains
+OFF by default until the separately approved legacy inventory/transition is
+complete; with the flag OFF, pre-existing legacy overrides retain their
+pre-TTL behavior and new TTL mutations are refused.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from sqlalchemy import select, text
+from sqlalchemy.orm import joinedload
+
+from app.extensions import db
+from app.transport.models import ComplianceStatus, DriverProfile
+from app.utils.exceptions import NotFoundError, ValidationError
+
+logger = logging.getLogger(__name__)
+
+OVERRIDE_ROLES = frozenset({
+    "owner", "super_admin", "admin", "transport_admin", "moderator",
+})
+OVERRIDE_DURATIONS_HOURS = frozenset({24, 72, 168})
+BLOCKED_STATES = frozenset({"suspended", "revoked", "blacklisted"})
+OVERRIDE_NODE = "SUPPLY-ADMIN-OVERRIDE-TTL-01"
+OVERRIDE_PREFIX = "transport-admin-online-override"
+
+
+class OverrideAuthorizationError(PermissionError):
+    """The current authenticated actor is not authorized to manage overrides."""
+
+
+class OverrideFeatureDisabledError(RuntimeError):
+    """TTL management is safely disabled pending the legacy transition gate."""
+
+
+class OverrideConflictError(RuntimeError):
+    """The requested grant lifecycle transition conflicts with current state."""
+
+
+def _utc_now(now: Optional[datetime] = None) -> datetime:
+    value = now or datetime.now(timezone.utc)
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("override clock must return a timezone-aware datetime")
+    return value.astimezone(timezone.utc)
+
+
+def _parse_utc(value: Any) -> Optional[datetime]:
+    """Parse only timezone-aware timestamps; naive values fail closed."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _value(value: Any) -> str:
+    return str(getattr(value, "value", value) or "").strip().lower()
+
+
+class AdminOnlineOverrideService:
+    """Authoritative, transaction-aware administrative override lifecycle."""
+
+    @staticmethod
+    def ttl_enabled() -> bool:
+        try:
+            from flask import current_app, has_app_context
+            return bool(
+                has_app_context()
+                and current_app.config.get("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
+            )
+        except RuntimeError:
+            return False
+
+    @classmethod
+    def require_ttl_enabled(cls) -> None:
+        if not cls.ttl_enabled():
+            raise OverrideFeatureDisabledError(
+                "Time-bound override management is disabled until the approved "
+                "legacy override inventory and transition are complete."
+            )
+
+    @staticmethod
+    def override_snapshot(driver: Any) -> dict:
+        metadata = getattr(driver, "driver_metadata", None)
+        if not isinstance(metadata, dict):
+            return {}
+        value = metadata.get("admin_online_override")
+        return dict(value) if isinstance(value, dict) else {}
+
+    @staticmethod
+    def _blocked(driver: Any) -> bool:
+        if not driver or bool(getattr(driver, "is_deleted", False)):
+            return True
+        return _value(getattr(driver, "compliance_status", None)) in BLOCKED_STATES
+
+    @classmethod
+    def _grant_metadata_error(cls, override: dict) -> Optional[str]:
+        """Return a stable failure reason for malformed finite-grant metadata."""
+        grant_id = str(override.get("grant_id") or "").strip()
+        reason = str(override.get("reason") or "").strip()
+        try:
+            grantor_id = int(override.get("by"))
+            duration = int(override.get("duration_hours"))
+        except (TypeError, ValueError):
+            return "missing_or_invalid_grantor_or_duration"
+        granted_at = _parse_utc(
+            override.get("granted_at") or override.get("at")
+        )
+        expires_at = _parse_utc(override.get("expires_at"))
+        if not grant_id:
+            return "missing_grant_id"
+        if grantor_id <= 0:
+            return "invalid_grantor"
+        if not 10 <= len(reason) <= 500:
+            return "invalid_reason"
+        if duration not in OVERRIDE_DURATIONS_HOURS:
+            return "invalid_duration"
+        if granted_at is None:
+            return "missing_or_invalid_grant_timestamp"
+        if expires_at is None:
+            return "missing_or_invalid_expiry"
+        if expires_at != granted_at + timedelta(hours=duration):
+            return "expiry_does_not_match_grant_duration"
+        return None
+
+    @classmethod
+    def is_active(cls, driver: Any, *, now: Optional[datetime] = None) -> bool:
+        """Return whether the current grant is valid at this exact instant.
+
+        Before the explicit legacy cutover flag is enabled, preserve existing
+        legacy runtime behavior without granting any new TTL mutations. Once
+        enabled, the complete finite-grant schema is mandatory.
+        """
+        override = cls.override_snapshot(driver)
+        if not override.get("enabled") or cls._blocked(driver):
+            return False
+
+        if not cls.ttl_enabled():
+            # Compatibility window only. This is shut off by the separately
+            # approved inventory/legacy-conversion rollout gate.
+            return True
+
+        if cls._grant_metadata_error(override):
+            return False
+        expires_at = _parse_utc(override.get("expires_at"))
+        try:
+            return _utc_now(now) < expires_at
+        except (TypeError, ValueError):
+            return False
+
+    @classmethod
+    def requires_normal_reactivation(
+        cls, driver: Any, *, now: Optional[datetime] = None
+    ) -> bool:
+        """Block stale online state until a successful normal go-live transition.
+
+        A later normal_go_live_at is the only way to re-enter supply after an
+        override expires or is manually revoked. This makes the worker cleanup,
+        not the enforcement boundary.
+        """
+        if not cls.ttl_enabled() or cls.is_active(driver, now=now):
+            return False
+
+        override = cls.override_snapshot(driver)
+        if not override:
+            return False
+        has_override_history = bool(
+            override.get("grant_id")
+            or override.get("enabled")
+            or override.get("expired_at")
+            or override.get("revoked_at")
+        )
+        if not has_override_history:
+            return False
+
+        # expires_at is the policy boundary; expired_at is the worker's
+        # later cleanup timestamp. Comparing normal_go_live_at against
+        # expired_at would incorrectly invalidate a valid normal reactivation
+        # that occurred after expiry but before the delayed worker ran.
+        terminal_at = (
+            _parse_utc(override.get("revoked_at"))
+            or _parse_utc(override.get("expires_at"))
+            or _parse_utc(override.get("expired_at"))
+            or _parse_utc(override.get("at"))
+        )
+        normal_at = _parse_utc(override.get("normal_go_live_at"))
+        if terminal_at is not None and normal_at is not None and normal_at > terminal_at:
+            return False
+        return True
+
+    @staticmethod
+    def _reason(reason: Any) -> str:
+        value = str(reason or "").strip()
+        if not 10 <= len(value) <= 500:
+            raise ValidationError(
+                "A meaningful reason of 10–500 characters is required.",
+                field="reason",
+            )
+        return value
+
+    @staticmethod
+    def _duration(value: Any) -> int:
+        # Accept only exact integer choices (or their exact string values).
+        # Never truncate a float such as 24.5 to a valid-looking 24-hour grant.
+        if isinstance(value, bool):
+            raise ValidationError("Choose exactly 24, 72, or 168 hours.", field="duration_hours")
+        if isinstance(value, int):
+            duration = value
+        elif isinstance(value, str) and value.strip() in {"24", "72", "168"}:
+            duration = int(value.strip())
+        else:
+            raise ValidationError("Choose exactly 24, 72, or 168 hours.", field="duration_hours")
+        if duration not in OVERRIDE_DURATIONS_HOURS:
+            raise ValidationError("Choose exactly 24, 72, or 168 hours.", field="duration_hours")
+        return duration
+
+    @classmethod
+    def _authorized_actor(cls, actor):
+        if actor is None or not getattr(actor, "is_authenticated", True):
+            raise OverrideAuthorizationError("Authentication is required.")
+        try:
+            actor_id = int(actor.id)
+        except (TypeError, ValueError, AttributeError):
+            raise OverrideAuthorizationError("Authenticated actor is invalid.")
+
+        from app.identity.models.user import User
+
+        # Refresh the persisted role relationships; a stale browser/session role
+        # must not preserve authority after a role is removed. Role names alone
+        # are insufficient: this control is restricted to global roles.
+        fresh = (
+            db.session.query(User)
+            .options(joinedload(User.roles))
+            .populate_existing()
+            .filter(User.id == actor_id)
+            .first()
+        )
+        if fresh is None or not getattr(fresh, "is_active", False):
+            raise OverrideAuthorizationError("The authenticated actor is inactive.")
+        if getattr(fresh, "is_deleted", False):
+            raise OverrideAuthorizationError("The authenticated actor is unavailable.")
+
+        global_roles = {
+            str(getattr(getattr(user_role, "role", None), "name", "") or "").strip().lower()
+            for user_role in (fresh.roles or [])
+            if str(getattr(getattr(user_role, "role", None), "scope", "") or "").strip().lower() == "global"
+        }
+        active_role = None
+        try:
+            from flask import has_request_context, session
+            if has_request_context():
+                active_role = str(session.get("active_global_role") or "").strip().lower()
+        except RuntimeError:
+            active_role = None
+
+        if active_role:
+            # A currently selected but unauthorized role must not silently
+            # elevate a different dormant global role.
+            authorized_roles = {active_role} if active_role in global_roles else set()
+        else:
+            authorized_roles = global_roles
+
+        if not (authorized_roles & OVERRIDE_ROLES):
+            raise OverrideAuthorizationError(
+                "Only global owner, super_admin, admin, transport_admin, or moderator "
+                "may manage a Transport online override."
+            )
+
+        # Respect the trusted server-selected organisation context when one is
+        # active. No request-supplied organisation id is used. Import failure
+        # must not silently disable the organisation boundary.
+        from app.transport.services.driver_review_service import DriverReviewService
+        return fresh, DriverReviewService
+
+    @classmethod
+    def authorize_actor(cls, actor):
+        """Public read-control check using the same service-level global-role gate."""
+        fresh, _review_service = cls._authorized_actor(actor)
+        return fresh
+
+    @classmethod
+    def _assert_module_enabled(cls) -> None:
+        try:
+            from flask import current_app, has_app_context
+            if has_app_context() and not current_app.config.get("MODULE_FLAGS", {}).get("transport", False):
+                raise OverrideAuthorizationError("Transport module is disabled.")
+        except RuntimeError:
+            return
+
+    @staticmethod
+    def _audit(
+        *, driver, actor_id: Optional[int], event: str, old_state: dict,
+        new_state: dict, reason: Optional[str], now: datetime,
+    ) -> None:
+        from app.audit.comprehensive_audit import DataChangeLog
+        DataChangeLog.log_change(
+            entity_type="transport_driver",
+            entity_id=str(driver.id),
+            operation=f"driver_admin_online_override_{event}",
+            old_value=old_state,
+            new_value={
+                **new_state,
+                "driver_code": driver.driver_code,
+                "actor_user_id": actor_id,
+                "actor_type": "user" if actor_id is not None else "system",
+                "reason": reason,
+                "recorded_at": now.isoformat(),
+            },
+            changed_by=actor_id,
+            extra_data={
+                "workflow": OVERRIDE_NODE,
+                "driver_code": driver.driver_code,
+                "grant_id": new_state.get("grant_id") or old_state.get("grant_id"),
+                "actor_type": "user" if actor_id is not None else "system",
+            },
+        )
+
+    @classmethod
+    def _fallback_admin_user_id(cls) -> Optional[int]:
+        """Resolve one active platform Transport administrator for legacy fallback."""
+        from app.identity.models.user import User, UserRole
+        from app.identity.models.roles_permission import Role
+        row = (
+            db.session.query(User.id)
+            .join(UserRole, UserRole.user_id == User.id)
+            .join(Role, Role.id == UserRole.role_id)
+            .filter(
+                Role.scope == "global",
+                Role.name.in_(tuple(OVERRIDE_ROLES)),
+                User.is_active.is_(True),
+                User.is_deleted.is_(False),
+            )
+            .order_by(Role.level.desc(), User.id.asc())
+            .first()
+        )
+        return int(row[0]) if row else None
+
+    @classmethod
+    def _stage_notifications(
+        cls, *, driver, event: str, grant: dict, reason: str,
+        admin_user_ids: list[int], now: datetime, forced_offline: bool = False,
+        allow_unavailable_recipients: bool = False,
+    ) -> list:
+        """Persist recipient notices in the business transaction.
+
+        Grant/revoke/first-use operations require active recipients. Expiry and
+        reminder workers may encounter deactivated accounts; they still commit
+        the safety transition, leave an in-app row for any existing account,
+        notify an active authorized administrator where possible, and audit
+        unavailable recipients rather than blocking expiry.
+        """
+        from app.audit.comprehensive_audit import DataChangeLog
+        from app.identity.models.user import User
+        from app.transport.services.driver_review_service import DriverReviewService
+
+        driver_user_id = int(driver.user_id) if getattr(driver, "user_id", None) else None
+        driver_user = (
+            User.query.filter_by(id=driver_user_id).first()
+            if driver_user_id is not None else None
+        )
+        driver_account_active = bool(
+            driver_user
+            and getattr(driver_user, "is_active", False)
+            and not getattr(driver_user, "is_deleted", False)
+        )
+        if not driver_account_active and not allow_unavailable_recipients:
+            raise OverrideConflictError(
+                "The driver account is unavailable; the override event cannot be notified."
+            )
+
+        requested_admin_ids = []
+        for value in admin_user_ids:
+            try:
+                if value:
+                    requested_admin_ids.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        requested_admin_ids = list(dict.fromkeys(requested_admin_ids))
+
+        active_admin_ids = []
+        if requested_admin_ids:
+            active_admin_ids = [
+                int(row[0])
+                for row in db.session.query(User.id).filter(
+                    User.id.in_(requested_admin_ids),
+                    User.is_active.is_(True),
+                    User.is_deleted.is_(False),
+                ).all()
+            ]
+
+        missing_admin_ids = sorted(set(requested_admin_ids) - set(active_admin_ids))
+        fallback_used = False
+        if missing_admin_ids or not active_admin_ids:
+            fallback_id = cls._fallback_admin_user_id()
+            if fallback_id and fallback_id not in active_admin_ids:
+                active_admin_ids.append(fallback_id)
+                fallback_used = True
+        if not active_admin_ids and not allow_unavailable_recipients:
+            raise OverrideConflictError(
+                "No active authorized Transport administrator is available "
+                "to receive the required override notification."
+            )
+
+        recipients = []
+        if driver_user is not None:
+            recipients.append((driver_user_id, "driver"))
+        recipients.extend((value, "admin") for value in active_admin_ids)
+        unique = []
+        seen = set()
+        for user_id, recipient_kind in recipients:
+            if user_id not in seen:
+                unique.append((user_id, recipient_kind))
+                seen.add(user_id)
+
+        undeliverable = []
+        if not driver_account_active:
+            undeliverable.append("driver_account_unavailable")
+        if missing_admin_ids:
+            undeliverable.append("original_grantor_unavailable")
+        if not active_admin_ids:
+            undeliverable.append("no_active_authorized_admin_recipient")
+
+        grant_id = str(
+            grant.get("grant_id")
+            or (
+                "legacy-"
+                + str(driver.driver_code)
+                + "-"
+                + hashlib.sha256(
+                    str(grant.get("at") or grant.get("granted_at") or "unknown").encode("utf-8")
+                ).hexdigest()[:16]
+            )
+        )
+        expires_at = str(grant.get("expires_at") or "unknown / invalid")
+        duration = grant.get("duration_hours")
+        labels = {
+            "grant": ("Temporary admin override granted", "Your driver account has a temporary administrative online override."),
+            "renew": ("Temporary admin override renewed", "Your temporary administrative online override has been renewed."),
+            "legacy_transition": ("Legacy override transition period started", "Your existing administrative override has entered a one-time transition grace period."),
+            "first_online": ("Driver went online using an override", "The driver has gone online using the temporary administrative override."),
+            "reminder_24h": ("Driver override expires in 24 hours", "The temporary administrative override is approaching its expiry."),
+            "revoke": ("Temporary admin override revoked", "The temporary administrative override has been revoked."),
+            "expire": ("Temporary admin override expired", "The temporary administrative override has expired."),
+        }
+        title, lead = labels[event]
+        if event in {"grant", "renew", "legacy_transition"}:
+            message = lead + f" Reason: {reason}. It expires at {expires_at} UTC."
+        elif event == "first_online":
+            message = lead + f" Reason: {reason}. The exception expires at {expires_at} UTC."
+        elif event == "reminder_24h":
+            message = lead + f" Reason: {reason}. Exact expiry: {expires_at} UTC."
+        elif event == "revoke":
+            message = lead + f" Reason: {reason}. Driver taken offline and unavailable."
+        else:
+            status_text = (
+                "The driver has since reactivated through normal go-live requirements."
+                if grant.get("normal_reactivated") else
+                "The driver was taken offline and made unavailable."
+                if forced_offline else
+                "The driver is subject to the normal go-live requirements."
+            )
+            message = (
+                lead
+                + f" Original reason: {reason or 'No reason was recorded'}. "
+                + f"Expiry: {expires_at} UTC. {status_text}"
+            )
+
+        notifications = []
+        for user_id, recipient_kind in unique:
+            recipient_title = title if recipient_kind == "driver" else f"{title}: {driver.driver_code}"
+            link = (
+                "/transport/driver-dashboard"
+                if recipient_kind == "driver"
+                else f"/transport/admin/drivers/{driver.driver_code}/detail"
+            )
+            idempotency_key = f"{OVERRIDE_PREFIX}:{grant_id}:{event}:user:{user_id}"
+            account_unavailable = (
+                recipient_kind == "driver" and not driver_account_active
+            )
+            notice = DriverReviewService._add_in_app_notification(
+                user_id=user_id,
+                notification_type=(
+                    "system_alert" if recipient_kind == "driver"
+                    else "admin_notification"
+                ),
+                title=recipient_title,
+                message=message,
+                link=link,
+                idempotency_key=idempotency_key,
+                data={
+                    "event": f"transport_admin_override_{event}",
+                    "driver_code": driver.driver_code,
+                    "grant_id": grant_id,
+                    "reason": reason,
+                    "duration_hours": duration,
+                    "expires_at": grant.get("expires_at"),
+                    "forced_offline": bool(forced_offline),
+                    "admin_recipient_fallback_used": fallback_used,
+                    "unavailable_original_grantor": bool(missing_admin_ids),
+                    "recipient_account_unavailable": account_unavailable,
+                },
+                priority="high" if event in {"grant", "revoke", "expire", "first_online"} else "normal",
+            )
+            if notice is not None and not account_unavailable:
+                notifications.append(notice)
+
+        if undeliverable:
+            DataChangeLog.log_change(
+                entity_type="transport_driver",
+                entity_id=str(driver.id),
+                operation="driver_admin_online_override_notification_recipient_unavailable",
+                old_value=None,
+                new_value={
+                    "event": event,
+                    "driver_code": driver.driver_code,
+                    "grant_id": grant_id,
+                    "undeliverable": undeliverable,
+                    "requested_admin_user_ids": requested_admin_ids,
+                    "active_admin_user_ids": active_admin_ids,
+                    "recorded_at": now.isoformat(),
+                },
+                changed_by=None,
+                extra_data={
+                    "workflow": OVERRIDE_NODE,
+                    "notification_event": event,
+                    "undeliverable": undeliverable,
+                },
+            )
+        return notifications
+
+    @classmethod
+    def _dispatch(cls, notifications) -> None:
+        from app.transport.services.driver_review_service import DriverReviewService
+        DriverReviewService.dispatch_notifications(notifications)
+
+    @staticmethod
+    def _invalidate(driver_id: int) -> None:
+        try:
+            from app.transport.services.provider_service import get_provider_service
+            service = get_provider_service()
+            service._invalidate_driver_caches(int(driver_id))
+            service._invalidate_available_drivers_cache()
+        except Exception:
+            logger.exception(
+                "Override state committed but cache invalidation failed for driver %s",
+                driver_id,
+            )
+
+    @classmethod
+    def _fresh_actor_and_scope(cls, actor, driver):
+        fresh, review_service = cls._authorized_actor(actor)
+        if review_service is not None:
+            review_service._enforce_active_organisation(driver, fresh)
+        return fresh
+
+    @classmethod
+    def transition(cls, **kwargs) -> dict:
+        """Run one lifecycle transition and roll back every pre-commit failure."""
+        try:
+            return cls._transition(**kwargs)
+        except Exception:
+            db.session.rollback()
+            raise
+
+    @classmethod
+    def _transition(
+        cls, *, driver_code: str, action: str, actor,
+        reason: Any, duration_hours: Any = None,
+        now: Optional[datetime] = None,
+    ) -> dict:
+        """Grant, renew or revoke one override and atomically persist audit/inbox."""
+        cls._assert_module_enabled()
+        action = str(action or "").strip().lower()
+        if action not in {"grant", "renew", "revoke"}:
+            raise ValidationError("Unsupported override action.", field="action")
+        # New grants and renewals stay disabled until strict TTL cutover. A
+        # separately authorized manual revocation remains available during
+        # the inventory window so an administrator can safely end a legacy
+        # indefinite exception before it is transitioned.
+        if action in {"grant", "renew"}:
+            cls.require_ttl_enabled()
+        clean_reason = cls._reason(reason)
+
+        duration = None
+        if action in {"grant", "renew"}:
+            duration = cls._duration(duration_hours)
+
+        current_time = _utc_now(now)
+        driver = (
+            DriverProfile.query
+            .filter_by(driver_code=str(driver_code).strip(), is_deleted=False)
+            .with_for_update()
+            .first()
+        )
+        if driver is None:
+            raise NotFoundError(
+                message="Driver not found.",
+                resource_type="driver",
+                resource_id=driver_code,
+            )
+        fresh_actor = cls._fresh_actor_and_scope(actor, driver)
+        if cls._blocked(driver):
+            raise ValidationError(
+                "Deleted or blocked drivers cannot receive or renew an online override.",
+                field="compliance_status",
+            )
+
+        metadata = dict(driver.driver_metadata or {})
+        old = dict(metadata.get("admin_online_override") or {})
+        old_state = {
+            "grant_id": old.get("grant_id"),
+            "enabled": bool(old.get("enabled")),
+            "expires_at": old.get("expires_at"),
+            "is_online": bool(driver.is_online),
+            "is_available": bool(driver.is_available),
+        }
+        old_active = cls.is_active(driver, now=current_time)
+        old_expiry = _parse_utc(old.get("expires_at"))
+        old_duration_valid = old.get("duration_hours") in (24, 72, 168)
+        old_schema_valid = bool(
+            old.get("grant_id")
+            and old_expiry is not None
+            and old_duration_valid
+            and _parse_utc(old.get("granted_at") or old.get("at")) is not None
+            and 10 <= len(str(old.get("reason") or "").strip()) <= 500
+        )
+
+        if action == "grant" and old_active:
+            raise OverrideConflictError("An active override already exists; use explicit renewal.")
+        if action in {"grant", "renew"} and old.get("enabled") and not old_active:
+            if not old_schema_valid:
+                raise OverrideConflictError(
+                    "An enabled legacy or malformed override requires the approved "
+                    "read-only inventory and explicit transition before replacement."
+                )
+            if old_expiry is None or current_time < old_expiry:
+                raise OverrideConflictError(
+                    "The current enabled override is not a valid expired grant."
+                )
+            # Renewal after expiry is a new grant, not resurrection. Link the
+            # new grant to the completed prior grant but calculate a new expiry.
+            if action == "renew":
+                action = "grant"
+
+        if action == "renew" and not old_active:
+            # No existing active grant means the requested renewal is a new grant.
+            action = "grant"
+
+        if action == "revoke":
+            legacy_manual_revoke = (
+                not cls.ttl_enabled()
+                and bool(old.get("enabled"))
+                and bool(old)
+            )
+            if (
+                not old
+                or not old.get("enabled")
+                or not old_active
+                or (not old.get("grant_id") and not legacy_manual_revoke)
+            ):
+                raise OverrideConflictError("There is no active override to revoke.")
+            grant = dict(old)
+            grant.update({
+                "enabled": False,
+                "revoked_at": current_time.isoformat(),
+                "revoked_by": int(fresh_actor.id),
+                "revocation_reason": clean_reason,
+                "normal_go_live_at": None,
+            })
+            metadata["admin_online_override"] = grant
+            driver.driver_metadata = metadata
+            driver.is_online = False
+            driver.is_available = False
+            db.session.add(driver)
+            cls._audit(
+                driver=driver, actor_id=int(fresh_actor.id), event="revoke",
+                old_state=old_state,
+                new_state={
+                    "grant_id": grant.get("grant_id"),
+                    "enabled": False,
+                    "expires_at": grant.get("expires_at"),
+                    "is_online": False,
+                    "is_available": False,
+                },
+                reason=clean_reason, now=current_time,
+            )
+            admin_ids = [grant.get("by"), fresh_actor.id]
+            if not grant.get("by"):
+                fallback = cls._fallback_admin_user_id()
+                if fallback:
+                    admin_ids.append(fallback)
+            notices = cls._stage_notifications(
+                driver=driver, event="revoke", grant=grant,
+                reason=clean_reason, admin_user_ids=admin_ids,
+                now=current_time,
+                forced_offline=True,
+                allow_unavailable_recipients=True,
+            )
+            db.session.commit()
+            cls._invalidate(driver.id)
+            cls._dispatch(notices)
+            return cls._result(driver, grant, action="revoke")
+
+        previous_grant_id = old.get("grant_id") if old else None
+        grant_id = str(uuid.uuid4())
+        granted_at = current_time
+        expires_at = granted_at + timedelta(hours=duration)
+        grant = {
+            "enabled": True,
+            "grant_id": grant_id,
+            "by": int(fresh_actor.id),
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": clean_reason,
+            "duration_hours": duration,
+            "expires_at": expires_at.isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": previous_grant_id if action == "renew" else None,
+            "legacy_transition": False,
+        }
+        metadata["admin_online_override"] = grant
+        driver.driver_metadata = metadata
+        # A grant is not a go-live command. Keep the driver explicitly offline;
+        # the override only changes qualification for a later, separate action.
+        driver.is_online = False
+        driver.is_available = True
+        db.session.add(driver)
+
+        cls._audit(
+            driver=driver, actor_id=int(fresh_actor.id), event=action,
+            old_state=old_state,
+            new_state={
+                "grant_id": grant_id,
+                "previous_grant_id": grant.get("previous_grant_id"),
+                "enabled": True,
+                "duration_hours": duration,
+                "granted_at": granted_at.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "is_online": False,
+                "is_available": True,
+            },
+            reason=clean_reason, now=current_time,
+        )
+        admin_ids = [fresh_actor.id, old.get("by") if action == "renew" else None]
+        fallback = None
+        if not fresh_actor.id:
+            fallback = cls._fallback_admin_user_id()
+            if fallback:
+                admin_ids.append(fallback)
+        notices = cls._stage_notifications(
+            driver=driver, event=action, grant=grant,
+            reason=clean_reason, admin_user_ids=admin_ids,
+            now=current_time,
+        )
+        db.session.commit()
+        cls._invalidate(driver.id)
+        cls._dispatch(notices)
+        return cls._result(driver, grant, action=action)
+
+    @classmethod
+    def inventory_legacy_overrides(cls, *, actor) -> dict:
+        """Read-only inventory of enabled legacy/malformed override records."""
+        cls._assert_module_enabled()
+        _fresh_actor, review_service = cls._authorized_actor(actor)
+
+        from app.audit.comprehensive_audit import DataChangeLog
+        from app.transport.models import DriverProfile, DriverVehicleHistory
+
+        query = DriverProfile.query.filter(
+            DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
+        ).order_by(DriverProfile.driver_code.asc())
+        rows = query.all()
+        counts = {
+            "enabled_total": len(rows),
+            "legacy_indefinite": 0,
+            "malformed_timebound": 0,
+            "finite_active": 0,
+            "finite_expired": 0,
+            "blocked": 0,
+        }
+        items = []
+        for driver in rows:
+            if review_service is not None:
+                review_service._enforce_active_organisation(driver, _fresh_actor)
+            override = cls.override_snapshot(driver)
+            expires_at = _parse_utc(override.get("expires_at"))
+            metadata_error = cls._grant_metadata_error(override)
+            if metadata_error:
+                category = (
+                    "legacy_indefinite"
+                    if not override.get("expires_at")
+                    else "malformed_timebound"
+                )
+            elif expires_at and _utc_now() >= expires_at:
+                category = "finite_expired"
+            else:
+                category = "finite_active"
+            blocked = cls._blocked(driver)
+            if blocked:
+                counts["blocked"] += 1
+            counts[category] += 1
+
+            active_assignment_count = (
+                db.session.query(DriverVehicleHistory.id)
+                .filter(
+                    DriverVehicleHistory.driver_id == driver.id,
+                    DriverVehicleHistory.ended_at.is_(None),
+                    DriverVehicleHistory.is_deleted.is_(False),
+                )
+                .count()
+            )
+            first_use_audit = (
+                DataChangeLog.query.filter_by(
+                    entity_type="transport_driver",
+                    entity_id=str(driver.id),
+                    operation="driver_admin_online_override_first_online",
+                )
+                .order_by(DataChangeLog.id.asc())
+                .first()
+            )
+            try:
+                original_grantor_id = int(override.get("by"))
+            except (TypeError, ValueError):
+                original_grantor_id = None
+
+            items.append({
+                "driver_code": driver.driver_code,
+                "category": category,
+                "metadata_error": metadata_error,
+                "original_grantor_user_id": original_grantor_id,
+                "original_grant_timestamp": override.get("at") or override.get("granted_at"),
+                "original_reason": override.get("reason"),
+                "current_online": bool(driver.is_online),
+                "current_available": bool(driver.is_available),
+                "compliance_status": _value(driver.compliance_status),
+                "blocked_or_deleted": blocked,
+                "active_vehicle_assignment_count": active_assignment_count,
+                "organisation_ids": sorted(cls._driver_organisation_ids(driver)),
+                "first_use_established": first_use_audit is not None,
+                "first_used_at": (
+                    (first_use_audit.new_value or {}).get("first_used_at")
+                    if first_use_audit is not None else None
+                ),
+                "existing_grant_id": override.get("grant_id"),
+                "existing_expires_at": override.get("expires_at"),
+            })
+
+        return {
+            "read_only": True,
+            "ttl_feature_enabled": cls.ttl_enabled(),
+            "counts": counts,
+            "items": items,
+        }
+
+    @classmethod
+    def transition_legacy_overrides(
+        cls, *, driver_codes: list[str], actor,
+        approval_reference: Optional[str] = None,
+        transition_reason: Optional[str] = None,
+        grace_hours: int = 168,
+        apply: bool = False,
+        now: Optional[datetime] = None,
+    ) -> dict:
+        """Plan or apply one explicitly approved, idempotent legacy conversion.
+
+        The default is a read-only dry-run. Strict TTL mode must remain OFF
+        until the separately approved legacy conversion and rollout gates pass.
+        """
+        cls._assert_module_enabled()
+        fresh_actor, _review_service = cls._authorized_actor(actor)
+        if cls.ttl_enabled():
+            raise OverrideFeatureDisabledError(
+                "Legacy transition must complete before strict TTL enforcement is enabled."
+            )
+
+        clean_codes = list(dict.fromkeys(
+            str(code or "").strip()
+            for code in (driver_codes or [])
+            if str(code or "").strip()
+        ))
+        if not clean_codes:
+            raise ValidationError(
+                "Select one or more driver public codes from the reviewed inventory.",
+                field="driver_codes",
+            )
+
+        duration = cls._duration(grace_hours)
+        clean_transition_reason = (
+            cls._reason(transition_reason) if transition_reason else None
+        )
+        clean_approval_reference = str(approval_reference or "").strip()
+        if apply and not clean_approval_reference:
+            raise ValidationError(
+                "An explicit approval reference is required for legacy conversion.",
+                field="approval_reference",
+            )
+        if apply and clean_transition_reason is None:
+            raise ValidationError(
+                "A documented transition reason is required for legacy conversion.",
+                field="transition_reason",
+            )
+
+        current_time = _utc_now(now)
+        from app.audit.comprehensive_audit import DataChangeLog
+        from app.transport.models import DriverProfile
+
+        # Include soft-deleted records so the operator receives an explicit
+        # blocked/deleted disposition instead of a misleading "not found".
+        query = DriverProfile.query.filter(
+            DriverProfile.driver_code.in_(clean_codes),
+        ).order_by(DriverProfile.driver_code.asc())
+        if apply:
+            query = query.with_for_update()
+        drivers = query.all()
+        found_codes = {driver.driver_code for driver in drivers}
+        missing_codes = sorted(set(clean_codes) - found_codes)
+        if missing_codes:
+            raise NotFoundError(
+                message="One or more selected legacy drivers were not found: "
+                + ", ".join(missing_codes),
+                resource_type="driver",
+                resource_id=",".join(missing_codes),
+            )
+
+        plans = []
+        staged_notifications = []
+        for driver in drivers:
+            if _review_service is not None:
+                _review_service._enforce_active_organisation(driver, fresh_actor)
+            override = cls.override_snapshot(driver)
+            if not override.get("enabled"):
+                raise OverrideConflictError(
+                    f"{driver.driver_code} no longer has an enabled override."
+                )
+
+            if override.get("legacy_transition") is True:
+                if cls._grant_metadata_error(override) is not None:
+                    raise OverrideConflictError(
+                        f"{driver.driver_code} has a malformed prior transition and requires manual disposition."
+                    )
+                plans.append({
+                    "driver_code": driver.driver_code,
+                    "status": "already_transitioned",
+                    "grant_id": override.get("grant_id"),
+                    "expires_at": override.get("expires_at"),
+                })
+                continue
+
+            existing_expiry = _parse_utc(override.get("expires_at"))
+            if existing_expiry is not None and cls._grant_metadata_error(override) is None:
+                raise OverrideConflictError(
+                    f"{driver.driver_code} already has a finite grant; it is not a legacy indefinite record."
+                )
+
+            try:
+                original_grantor_id = int(override.get("by"))
+            except (TypeError, ValueError):
+                original_grantor_id = None
+            original_at = _parse_utc(override.get("at") or override.get("granted_at"))
+            original_reason = str(override.get("reason") or "").strip()
+            first_use_audit = (
+                DataChangeLog.query.filter_by(
+                    entity_type="transport_driver",
+                    entity_id=str(driver.id),
+                    operation="driver_admin_online_override_first_online",
+                )
+                .order_by(DataChangeLog.id.asc())
+                .first()
+            )
+            first_used_at = (
+                override.get("first_used_at")
+                or (
+                    (first_use_audit.new_value or {}).get("first_used_at")
+                    if first_use_audit is not None else None
+                )
+            )
+            if (
+                original_grantor_id is None
+                or original_at is None
+                or not 10 <= len(original_reason) <= 500
+            ):
+                raise OverrideConflictError(
+                    f"{driver.driver_code} has missing/invalid original grantor, timestamp or reason; "
+                    "it requires explicit manual disposition and cannot be automatically converted."
+                )
+            if cls._blocked(driver):
+                raise OverrideConflictError(
+                    f"{driver.driver_code} is deleted or blocked and cannot be grandfathered."
+                )
+
+            grant_id = str(uuid.uuid4())
+            expires_at = current_time + timedelta(hours=duration)
+            grant = dict(override)
+            grant.update({
+                "enabled": True,
+                # Preserve original by/at/reason; granted_at is the cutover
+                # time used to calculate the one-time grace expiry.
+                "grant_id": grant_id,
+                "granted_at": current_time.isoformat(),
+                "duration_hours": duration,
+                "expires_at": expires_at.isoformat(),
+                "first_used_at": first_used_at,
+                "previous_grant_id": override.get("grant_id"),
+                "legacy_transition": True,
+                "legacy_original_at": original_at.isoformat(),
+                "legacy_transition_at": current_time.isoformat(),
+                "legacy_transition_approved_by": int(fresh_actor.id),
+                "legacy_transition_approval_reference": clean_approval_reference or None,
+                "legacy_transition_reason": clean_transition_reason,
+            })
+            metadata_error = cls._grant_metadata_error(grant)
+            if metadata_error:
+                raise OverrideConflictError(
+                    f"{driver.driver_code} transition plan is invalid: {metadata_error}."
+                )
+
+            plans.append({
+                "driver_code": driver.driver_code,
+                "status": "planned" if not apply else "converted",
+                "grant_id": grant_id,
+                "original_grantor_user_id": original_grantor_id,
+                "original_at": original_at.isoformat(),
+                "granted_at": current_time.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "duration_hours": duration,
+                "driver_remains_online_during_grace": bool(driver.is_online),
+                "approval_reference": clean_approval_reference or None,
+            })
+            if not apply:
+                continue
+
+            old_state = {
+                "grant_id": override.get("grant_id"),
+                "enabled": True,
+                "at": override.get("at"),
+                "expires_at": override.get("expires_at"),
+                "is_online": bool(driver.is_online),
+                "is_available": bool(driver.is_available),
+            }
+            metadata = dict(driver.driver_metadata or {})
+            metadata["admin_online_override"] = grant
+            driver.driver_metadata = metadata
+            cls._audit(
+                driver=driver,
+                actor_id=int(fresh_actor.id),
+                event="legacy_transition",
+                old_state=old_state,
+                new_state={
+                    "grant_id": grant_id,
+                    "legacy_transition": True,
+                    "legacy_original_at": original_at.isoformat(),
+                    "legacy_transition_at": current_time.isoformat(),
+                    "duration_hours": duration,
+                    "expires_at": expires_at.isoformat(),
+                    "approval_reference": clean_approval_reference,
+                    "transition_reason": clean_transition_reason,
+                    "is_online": bool(driver.is_online),
+                    "is_available": bool(driver.is_available),
+                },
+                reason=clean_transition_reason,
+                now=current_time,
+            )
+            staged_notifications.extend(cls._stage_notifications(
+                driver=driver,
+                event="legacy_transition",
+                grant=grant,
+                reason=(
+                    f"Original grant reason: {original_reason}. "
+                    f"Transition reason: {clean_transition_reason}"
+                ),
+                admin_user_ids=[original_grantor_id, fresh_actor.id],
+                now=current_time,
+                allow_unavailable_recipients=True,
+            ))
+
+        if apply:
+            db.session.commit()
+            for driver in drivers:
+                cls._invalidate(driver.id)
+            cls._dispatch(staged_notifications)
+        else:
+            db.session.rollback()
+
+        return {
+            "applied": bool(apply),
+            "dry_run": not bool(apply),
+            "approval_reference": clean_approval_reference or None,
+            "grace_hours": duration,
+            "transition_started_at": current_time.isoformat(),
+            "items": plans,
+        }
+
+    @staticmethod
+    def _result(driver, grant: dict, *, action: str) -> dict:
+        return {
+            "success": True,
+            "message": f"Driver override {action} completed.",
+            "driver_code": driver.driver_code,
+            "data": {
+                "action": action,
+                "grant_id": grant.get("grant_id"),
+                "enabled": bool(grant.get("enabled")),
+                "duration_hours": grant.get("duration_hours"),
+                "granted_at": grant.get("granted_at") or grant.get("at"),
+                "expires_at": grant.get("expires_at"),
+                "reason": grant.get("reason"),
+                "first_used_at": grant.get("first_used_at"),
+                "status": (
+                    "active" if grant.get("enabled") else
+                    "revoked" if grant.get("revoked_at") else
+                    "expired" if grant.get("expired_at") else
+                    "inactive"
+                ),
+                "is_online": bool(driver.is_online),
+                "is_available": bool(driver.is_available),
+            },
+        }
+
+    @classmethod
+    def record_first_online_transition(
+        cls, *, driver, was_online: bool, is_online: bool,
+        now: Optional[datetime] = None,
+    ) -> list:
+        """Record the first real offline -> online use under one active grant."""
+        if (
+            was_online
+            or not is_online
+            or not cls.is_active(driver, now=now)
+        ):
+            return []
+        override = cls.override_snapshot(driver)
+        if override.get("first_used_at"):
+            return []
+
+        current_time = _utc_now(now)
+        old_state = {
+            "grant_id": override.get("grant_id"),
+            "first_used_at": None,
+            "is_online": False,
+        }
+        override["first_used_at"] = current_time.isoformat()
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = override
+        driver.driver_metadata = metadata
+        cls._audit(
+            driver=driver, actor_id=int(driver.user_id),
+            event="first_online",
+            old_state=old_state,
+            new_state={
+                "grant_id": override.get("grant_id"),
+                "grantor_user_id": (
+                    int(override["by"])
+                    if str(override.get("by") or "").isdigit()
+                    else None
+                ),
+                "first_used_at": current_time.isoformat(),
+                "is_online": True,
+            },
+            reason=override.get("reason"), now=current_time,
+        )
+        return cls._stage_notifications(
+            driver=driver, event="first_online", grant=override,
+            reason=str(override.get("reason") or ""),
+            admin_user_ids=[override.get("by")],
+            now=current_time,
+            allow_unavailable_recipients=True,
+        )
+
+    @classmethod
+    def record_normal_go_live(cls, driver, *, now: Optional[datetime] = None) -> bool:
+        """Clear the reactivation hold after the normal go-live gate succeeds."""
+        if not cls.ttl_enabled() or not cls.requires_normal_reactivation(driver, now=now):
+            return False
+        override = cls.override_snapshot(driver)
+        override["normal_go_live_at"] = _utc_now(now).isoformat()
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = override
+        driver.driver_metadata = metadata
+        return True
+
+    @classmethod
+    def _expire_one(cls, driver, *, now: datetime) -> tuple[bool, list]:
+        override = cls.override_snapshot(driver)
+        if not override.get("enabled"):
+            return False, []
+        expires_at = _parse_utc(override.get("expires_at"))
+        metadata_error = cls._grant_metadata_error(override)
+        invalid_expiry = expires_at is None
+        # A structurally invalid grant fails closed immediately, even when an
+        # otherwise parseable expiry lies in the future. This also gives the
+        # worker a durable terminal event instead of leaving a dead grant
+        # enabled forever.
+        if metadata_error is None and expires_at is not None and now < expires_at:
+            return False, []
+        current_id = str(override.get("grant_id") or "")
+        if not current_id:
+            # Malformed/legacy grant: strict mode fails closed, but retains the
+            # original record for the separately authorized legacy conversion.
+            current_id = "legacy-unverifiable"
+
+        old_online = bool(driver.is_online)
+        old_available = bool(driver.is_available)
+        normal_at = _parse_utc(override.get("normal_go_live_at"))
+        normal_reactivated = bool(
+            normal_at and expires_at and normal_at > expires_at
+            and old_online and old_available
+        )
+        reason = str(override.get("reason") or "No recorded reason")
+        override["enabled"] = False
+        override["expired_at"] = now.isoformat()
+        if metadata_error:
+            override["expiry_failure_reason"] = metadata_error
+        elif invalid_expiry:
+            override["expiry_failure_reason"] = "missing_or_invalid_expiry"
+        override["normal_reactivated"] = normal_reactivated
+        if not normal_reactivated:
+            driver.is_online = False
+            driver.is_available = False
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = override
+        driver.driver_metadata = metadata
+
+        old_state = {
+            "grant_id": override.get("grant_id"),
+            "enabled": True,
+            "expires_at": override.get("expires_at"),
+            "is_online": old_online,
+            "is_available": old_available,
+        }
+        cls._audit(
+            driver=driver, actor_id=None, event="expire",
+            old_state=old_state,
+            new_state={
+                "grant_id": override.get("grant_id"),
+                "enabled": False,
+                "expired_at": now.isoformat(),
+                "expiry_failure_reason": override.get("expiry_failure_reason"),
+                "normal_reactivated": normal_reactivated,
+                "is_online": bool(driver.is_online),
+                "is_available": bool(driver.is_available),
+            },
+            reason=reason, now=now,
+        )
+        admin_ids = [override.get("by")]
+        if not override.get("by"):
+            fallback = cls._fallback_admin_user_id()
+            if fallback:
+                admin_ids.append(fallback)
+        notices = cls._stage_notifications(
+            driver=driver, event="expire", grant=override,
+            reason=reason, admin_user_ids=admin_ids,
+            now=now, forced_offline=not normal_reactivated,
+            allow_unavailable_recipients=True,
+        )
+        db.session.add(driver)
+        return True, notices
+
+    @classmethod
+    def run_expiry_sweep(cls, *, now: Optional[datetime] = None) -> dict:
+        """Expire due grants and issue one 24-hour warning under a PG advisory lock."""
+        from sqlalchemy import text
+
+        cls.require_ttl_enabled()
+        current_time = _utc_now(now)
+        lock_connection = db.engine.connect()
+        lock_acquired = False
+        lock_key = 4_706_066_343_280_751_691
+        notifications = []
+        stats = {
+            "scanned": 0,
+            "expired": 0,
+            "reminders": 0,
+            "errors": 0,
+            "skipped": 0,
+        }
+        try:
+            if lock_connection.dialect.name == "postgresql":
+                lock_acquired = bool(
+                    lock_connection.execute(
+                        text("SELECT pg_try_advisory_lock(:lock_key)"),
+                        {"lock_key": lock_key},
+                    ).scalar()
+                )
+                if not lock_acquired:
+                    stats["skipped"] = 1
+                    return stats
+
+            from app.transport.models import DriverProfile
+
+            due_query = DriverProfile.query.filter(
+                DriverProfile.is_deleted.is_(False),
+                DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
+            )
+            driver_ids = [int(row[0]) for row in due_query.with_entities(DriverProfile.id).all()]
+            stats["scanned"] = len(driver_ids)
+
+            for driver_id in driver_ids:
+                try:
+                    driver = (
+                        DriverProfile.query.filter_by(id=driver_id, is_deleted=False)
+                        .with_for_update()
+                        .first()
+                    )
+                    if driver is None:
+                        continue
+                    # Expiry takes precedence over reminders, including malformed
+                    # expiry data which must fail closed once cutover is enabled.
+                    expired, expire_notices = cls._expire_one(driver, now=current_time)
+                    if expired:
+                        db.session.commit()
+                        cls._invalidate(driver_id)
+                        notifications.extend(expire_notices)
+                        stats["expired"] += 1
+                        cls._dispatch(expire_notices)
+                        continue
+
+                    override = cls.override_snapshot(driver)
+                    duration = override.get("duration_hours")
+                    expiry = _parse_utc(override.get("expires_at"))
+                    if (
+                        duration in (72, 168)
+                        and expiry is not None
+                        and current_time < expiry
+                        and current_time >= expiry - timedelta(hours=24)
+                        and not override.get("reminder_24h_sent_at")
+                    ):
+                        old_state = {
+                            "grant_id": override.get("grant_id"),
+                            "reminder_24h_sent_at": None,
+                        }
+                        override["reminder_24h_sent_at"] = current_time.isoformat()
+                        metadata = dict(driver.driver_metadata or {})
+                        metadata["admin_online_override"] = override
+                        driver.driver_metadata = metadata
+                        cls._audit(
+                            driver=driver, actor_id=None, event="reminder_24h",
+                            old_state=old_state,
+                            new_state={
+                                "grant_id": override.get("grant_id"),
+                                "reminder_24h_sent_at": current_time.isoformat(),
+                                "expires_at": override.get("expires_at"),
+                            },
+                            reason=str(override.get("reason") or ""), now=current_time,
+                        )
+                        admin_ids = [override.get("by")]
+                        if not override.get("by"):
+                            fallback = cls._fallback_admin_user_id()
+                            if fallback:
+                                admin_ids.append(fallback)
+                        reminders = cls._stage_notifications(
+                            driver=driver, event="reminder_24h", grant=override,
+                            reason=str(override.get("reason") or ""),
+                            admin_user_ids=admin_ids, now=current_time,
+                            allow_unavailable_recipients=True,
+                        )
+                        db.session.commit()
+                        notifications.extend(reminders)
+                        cls._dispatch(reminders)
+                        stats["reminders"] += 1
+                except Exception:
+                    db.session.rollback()
+                    logger.exception(
+                        "Admin online override expiry sweep failed for driver %s",
+                        driver_id,
+                    )
+                    stats["errors"] += 1
+            return stats
+        finally:
+            if lock_acquired:
+                try:
+                    lock_connection.execute(
+                        text("SELECT pg_advisory_unlock(:lock_key)"),
+                        {"lock_key": lock_key},
+                    )
+                finally:
+                    lock_connection.close()
+            else:
+                lock_connection.close()
