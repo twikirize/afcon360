@@ -3782,9 +3782,11 @@ def view_transport_driver_legacy(driver_id):
     """Compatibility redirect from the former internal-ID review URL."""
     from app.transport.models import DriverProfile
 
-    driver = DriverProfile.query.filter_by(
-        id=driver_id, is_deleted=False
-    ).first_or_404()
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    driver = DriverReviewService.scope_driver_query(
+        DriverProfile.query.filter_by(is_deleted=False), current_user
+    ).filter(DriverProfile.id == driver_id).first_or_404()
     return redirect(url_for(
         'admin.moderator.view_transport_driver',
         driver_code=driver.driver_code,
@@ -3985,9 +3987,9 @@ def transport_moderate_action(entity_type, entity_id, action):
             DriverReviewService,
         )
 
-        legacy_driver = DriverProfile.query.filter_by(
-            id=entity_id, is_deleted=False
-        ).first_or_404()
+        legacy_driver = DriverReviewService.scope_driver_query(
+            DriverProfile.query.filter_by(is_deleted=False), current_user
+        ).filter(DriverProfile.id == entity_id).first_or_404()
         try:
             DriverReviewService.act(
                 driver_code=legacy_driver.driver_code,
