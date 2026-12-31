@@ -69,7 +69,7 @@ class HermesGwpAsanSamplingTests(unittest.TestCase):
             preflight.configure_forced_gwp_asan_sampling(fake_adb)
 
     def test_detects_the_known_hermes_frame_walker_signature_for_pamoja(self) -> None:
-        logcat = "\\n".join([
+        logcat = "\n".join([
             "Process: " + preflight.PACKAGE + ", PID: 9001",
             "Fatal signal 11 (SIGSEGV)",
             "android_unsafe_frame_pointer_chase",
@@ -80,7 +80,7 @@ class HermesGwpAsanSamplingTests(unittest.TestCase):
         self.assertTrue(preflight.is_hermes_gwp_asan_frame_walker_crash(logcat))
 
     def test_rejects_the_same_hermes_signature_from_an_unrelated_process(self) -> None:
-        logcat = "\\n".join([
+        logcat = "\n".join([
             "Process: com.android.systemui, PID: 7001",
             "Fatal signal 11 (SIGSEGV)",
             "android_unsafe_frame_pointer_chase",
@@ -98,7 +98,7 @@ class HermesGwpAsanSamplingTests(unittest.TestCase):
         self.assertFalse(preflight.is_target_process_fatal_crash(logcat))
 
     def test_detects_a_target_package_sigsegv(self) -> None:
-        logcat = "\\n".join([
+        logcat = "\n".join([
             "Process: " + preflight.PACKAGE + ", PID: 9001",
             "Fatal signal 11 (SIGSEGV), code 1",
             "backtrace:",
@@ -106,7 +106,7 @@ class HermesGwpAsanSamplingTests(unittest.TestCase):
         self.assertTrue(preflight.is_target_process_fatal_crash(logcat))
 
     def test_unrelated_system_sigsegv_does_not_fail_pamoja_preflight(self) -> None:
-        logcat = "\\n".join([
+        logcat = "\n".join([
             "Process: com.android.systemui, PID: 7001",
             "Fatal signal 11 (SIGSEGV), code 1",
         ])
@@ -209,7 +209,7 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
         return apk
 
     def test_known_hermes_gwp_asan_crash_fails_immediately_and_saves_logcat(self) -> None:
-        logcat = "\\n".join([
+        logcat = "\n".join([
             "Process: " + preflight.PACKAGE + ", PID: 9001",
             "Fatal signal 11 (SIGSEGV)",
             "android_unsafe_frame_pointer_chase",
