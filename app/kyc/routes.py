@@ -20,8 +20,10 @@ from app.kyc.models import KycRecord
 from app.kyc.services import KycService
 from app.profile.services.canonical_identity import get_canonical_identity
 from app.media.service import MediaService
-from app.identity.models.kyb import OrganisationKYBDocument
-import hashlib
+from app.identity.models.kyb import (
+    OrganisationKYBDocument,
+    kyb_storage_reference_checksum,
+)
 from app.auth.kyc_compliance import (
     TIER_0_UNREGISTERED, TIER_1_BASIC, TIER_2_STANDARD,
     TIER_5_CORPORATE, REQUIREMENT_LABELS,
@@ -420,9 +422,9 @@ def limits():
 @login_required
 @require_fresh_user
 def verify_address():
-    """Address verification page."""
+    """Submit proof of address through the private, portable KYC media pipeline."""
     if request.method == 'POST':
-        document_url = request.form.get('document_url')
+        document_file = request.files.get('address_proof_file')
         address_line1 = request.form.get('address_line1')
         address_line2 = request.form.get('address_line2')
         city = request.form.get('city')
@@ -430,12 +432,25 @@ def verify_address():
         postal_code = request.form.get('postal_code')
         country = request.form.get('country')
 
-        if not all([document_url, address_line1, city, country]):
-            flash_form_error('Document URL and address details are required')
+        if (
+            document_file is None
+            or not (getattr(document_file, 'filename', '') or '').strip()
+            or not all([address_line1, city, country])
+        ):
+            flash_form_error('Upload a proof-of-address document and complete the required address details.')
+            return redirect(url_for('kyc.verify_address'))
+
+        document_url = _save_uploaded_file(
+            document_file,
+            'address_proof',
+            process_async=False,
+        )
+        if not document_url:
+            flash_form_error('The proof-of-address document could not be stored securely. Please try again.')
             return redirect(url_for('kyc.verify_address'))
 
         try:
-            record = KycService.submit_kyc(
+            KycService.submit_kyc(
                 user_id=current_user.id,
                 id_type='address_proof',
                 id_number=f'ADDR_{current_user.id}_{datetime.now(timezone.utc).timestamp()}',
@@ -445,13 +460,14 @@ def verify_address():
                 city=city,
                 state=state,
                 postal_code=postal_code,
-                country=country,
+                country=_normalize_country_iso2(country),
                 record_type='address_verification'
             )
             flash('Address verification submitted successfully!', 'success')
             return redirect(url_for('kyc.index'))
-        except Exception as e:
-            flash_form_error(f'Error submitting address verification: {str(e)}')
+        except Exception:
+            current_app.logger.exception("Address verification submission failed")
+            flash_form_error('Could not submit address verification. Please try again.')
             return redirect(url_for('kyc.verify_address'))
 
     return render_template('kyc/verify_address.html')
@@ -1197,8 +1213,8 @@ def _save_selfie_data_url(data_url, doc_key="selfie"):
         return None
 
 
-def _save_uploaded_file(file_storage, doc_key):
-    """Use the canonical media pipeline; never treat a filename as a saved file."""
+def _save_uploaded_file(file_storage, doc_key, *, process_async: bool = True):
+    """Use the canonical private media pipeline; never treat a filename as a saved file."""
     if not file_storage:
         return None
     filename = (getattr(file_storage, 'filename', '') or '').strip()
@@ -1212,7 +1228,8 @@ def _save_uploaded_file(file_storage, doc_key):
             entity_id=current_user.public_id,
             uploader_user_id=current_user.id,
             category='other',
-            process_async=True,
+            process_async=process_async,
+            is_public=False,
         )
 
         # Normal uploads return the original URL. Deduplicated uploads return
@@ -1220,14 +1237,13 @@ def _save_uploaded_file(file_storage, doc_key):
         raw_url = result.get('raw_url')
         if not raw_url and result.get('media_id'):
             from app.media.models import Media
-            from app.media.storage import get_storage_backend
 
             media = db.session.query(Media).filter(
                 Media.public_id == result['media_id'],
                 Media.is_deleted == False,
             ).first()
             if media and media.storage_key:
-                raw_url = get_storage_backend().get_url(media.storage_key)
+                raw_url = MediaService.get_original_url(media)
 
         if not raw_url:
             current_app.logger.error(
@@ -1240,6 +1256,79 @@ def _save_uploaded_file(file_storage, doc_key):
     except Exception as exc:
         current_app.logger.exception("KYC file upload failed for %s: %s", doc_key, exc)
         return None
+
+
+def _validate_organisation_kyb_media_reference(reference, user):
+    """Require a private application Media reference owned by the submitter.
+
+    External provider URLs are not accepted for new KYB submissions. Historical
+    URL values remain unchanged on existing records pending separate inventory.
+    """
+    from urllib.parse import unquote, urlsplit
+    import uuid as uuid_lib
+    from app.media.models import Media
+
+    raw = str(reference or "").strip()
+    if not raw:
+        raise ValueError("An organisation document reference is required.")
+
+    parsed_reference = urlsplit(raw)
+    if parsed_reference.scheme or parsed_reference.netloc:
+        raise ValueError(
+            "Organisation KYB documents must use an application-owned Media reference; external URLs are not accepted."
+        )
+    path = parsed_reference.path or raw
+    parts = path.strip("/").split("/")
+    media_public_id = None
+    storage_key = None
+    is_internal_media_reference = False
+
+    if len(parts) >= 4 and parts[:3] == ["api", "media", "files"]:
+        storage_key = unquote("/".join(parts[3:]))
+        is_internal_media_reference = True
+    elif (
+        len(parts) >= 3
+        and parts[:2] == ["api", "media"]
+        and parts[2] not in {"files", "accommodation-photos"}
+    ):
+        media_public_id = parts[2]
+        is_internal_media_reference = True
+    elif "/" not in raw and "://" not in raw:
+        try:
+            media_public_id = str(uuid_lib.UUID(raw))
+            is_internal_media_reference = True
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError(
+                "Organisation KYB documents must be uploaded through Pamoja; external URLs are not accepted."
+            )
+
+    if not is_internal_media_reference:
+        raise ValueError(
+            "Organisation KYB documents must be uploaded through Pamoja; external URLs are not accepted."
+        )
+
+    query = db.session.query(Media).filter(
+        Media.module == "kyc",
+        Media.is_deleted == False,
+    )
+    if media_public_id:
+        query = query.filter(Media.public_id == media_public_id)
+    else:
+        query = query.filter(Media.storage_key == storage_key)
+    media = query.first()
+
+    if (
+        not media
+        or not user
+        or media.uploaded_by != user.id
+        or str(media.entity_id) != str(user.public_id)
+    ):
+        raise ValueError(
+            "An application media reference for organisation KYB must belong "
+            "to the account submitting the document."
+        )
+
+    return raw
 
 
 @kyc_bp.route('/verify/upload', methods=['GET', 'POST'], endpoint='upload')
@@ -1270,9 +1359,7 @@ def verify_upload():
                         replacement_file, payload.get('document_key', 'document')
                     )
                 if not replacement_ref:
-                    replacement_ref = request.form.get('replacement_url', '').strip() or None
-                if not replacement_ref:
-                    raise ValueError('Please upload the requested replacement document.')
+                    raise ValueError('Please upload the requested replacement document through Pamoja.')
 
                 if payload['kind'] == 'individual':
                     document_key = payload['document_key']
@@ -1290,8 +1377,11 @@ def verify_upload():
                     target.compliance_reviewed_by = None
                     target.rejection_reason = None
                 else:
+                    replacement_ref = _validate_organisation_kyb_media_reference(
+                        replacement_ref, current_user
+                    )
                     target.storage_key = replacement_ref
-                    target.checksum = hashlib.md5(replacement_ref.encode()).hexdigest()
+                    target.checksum = kyb_storage_reference_checksum(replacement_ref)
                     target.verification_status = 'pending'
                     organisation.compliance_notes = clear_organisation_reupload_request(
                         organisation.compliance_notes,
@@ -1336,28 +1426,14 @@ def verify_upload():
             org_doc_type = request.form.get('org_doc_type')
             org_doc_number = request.form.get('org_doc_number', '')
 
-            # Prefer an uploaded file; fall back to a pasted URL.
-            org_document_ref = None
-            org_doc_file = request.files.get('org_doc_file')
-            if org_doc_file and org_doc_file.filename:
-                try:
-                    org_document_ref = _save_uploaded_file(org_doc_file, 'org_document')
-                except ValueError as exc:
-                    db.session.rollback()
-                    flash_form_error(str(exc))
-                    return redirect(url_for('kyc.upload'))
-            if not org_document_ref:
-                org_document_ref = request.form.get('org_document_url', '').strip() or None
-
-            if not all([org_id, org_doc_type, org_document_ref]):
-                flash_form_error('Organization, document type, and a document (uploaded file or URL) are required')
+            if not all([org_id, org_doc_type]):
+                flash_form_error('Organisation and document type are required.')
                 return redirect(url_for('kyc.upload'))
 
-            # Verify user belongs to the org.  ``user_orgs`` is the
-            # authorized membership set; the selected identifier (slug or
-            # legacy org_id) is resolved ONLY against that set so the internal
-            # id used for persistence is always derived from an authorized
-            # membership — never from an unverified request value.
+            # Verify user belongs to the org BEFORE creating a Media object.
+            # ``user_orgs`` is the authorized membership set; the selected
+            # identifier is resolved only against that set so persistence uses
+            # an internal ID derived from verified membership.
             selected_identifier = (org_id or '').strip()
             selected_org = next(
                 (
@@ -1372,8 +1448,31 @@ def verify_upload():
                 return redirect(url_for('kyc.upload'))
             org_id_int = selected_org.id
 
+            # Organisation KYB evidence must enter the unified private Media pipeline.
+            org_doc_file = request.files.get('org_doc_file')
+            if not org_doc_file or not (org_doc_file.filename or '').strip():
+                flash_form_error('Upload the organisation document file through Pamoja.')
+                return redirect(url_for('kyc.upload'))
             try:
-                checksum = hashlib.md5(org_document_ref.encode()).hexdigest()
+                org_document_ref = _save_uploaded_file(org_doc_file, 'org_document')
+            except ValueError as exc:
+                db.session.rollback()
+                flash_form_error(str(exc))
+                return redirect(url_for('kyc.upload'))
+            if not org_document_ref:
+                flash_form_error('The organisation document could not be stored securely. Please try again.')
+                return redirect(url_for('kyc.upload'))
+
+            try:
+                org_document_ref = _validate_organisation_kyb_media_reference(
+                    org_document_ref, current_user
+                )
+            except ValueError as exc:
+                flash_form_error(str(exc))
+                return redirect(url_for('kyc.upload'))
+
+            try:
+                checksum = kyb_storage_reference_checksum(org_document_ref)
                 kyb_doc = OrganisationKYBDocument(
                     organisation_id=org_id_int,
                     document_type=org_doc_type,
@@ -1455,8 +1554,8 @@ def verify_upload():
                 )
                 return redirect(url_for('kyc.upload'))
 
-            # Prefer an uploaded file; fall back to a pasted URL. A file is
-            # uploaded server-side in this same request (no client polling).
+            # New evidence must be uploaded through the private Media pipeline;
+            # externally hosted URLs are retained only on historical KYC rows.
             document_url = None
             doc_file = request.files.get('kyc_doc_file')
             selfie_url = None
@@ -1470,11 +1569,6 @@ def verify_upload():
                 db.session.rollback()
                 flash_form_error(str(exc))
                 return redirect(url_for('kyc.upload'))
-
-            if not document_url:
-                document_url = request.form.get('document_url', '').strip() or None
-            if not selfie_url:
-                selfie_url = request.form.get('selfie_url', '').strip() or None
 
             # Fallback: a camera-captured selfie sent as a base64 data URL (see
             # _save_selfie_data_url). Ensures the selfie reaches the server even
@@ -1511,9 +1605,9 @@ def verify_upload():
                     )
                     return redirect(url_for('kyc.upload'))
             else:
-                # Regular submission: require id_type, id_number, document_url
+                # Regular submission requires a document stored through Media.
                 if not all([id_type, id_number, document_url]):
-                    flash_form_error('ID type, ID number, and a document (uploaded file or URL) are required')
+                    flash_form_error('ID type, ID number, and an uploaded document are required.')
                     return redirect(url_for('kyc.upload'))
 
                 # Selfie is mandatory for identity-bearing document types only.

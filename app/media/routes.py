@@ -10,25 +10,163 @@ from app.extensions import limiter, db
 media_bp = Blueprint('media', __name__, url_prefix='/api/media')
 
 
+def _is_platform_media_admin(user) -> bool:
+    """Only platform owner/admin roles can inspect or operate media globally."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+    from app.auth.helpers import has_global_role
+
+    return bool(has_global_role(user, "owner", "super_admin", "admin"))
+
+
 def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
-    """Authorize media writes against the owning entity, never a raw DB id."""
-    if module == 'kyc':
-        # KYC uploads through generic media routes are self-service only.
-        # Staff-initiated evidence is handled by the audited correction route.
+    """Authorize media writes against the canonical owner of a real module entity."""
+    if not getattr(user, "is_authenticated", False):
+        return False
+
+    # User profile media and generic KYC uploads are strictly self-owned.
+    # Staff KYC evidence must use the separately audited, case-scoped endpoints.
+    if module in {"user", "kyc"}:
         return _is_media_entity_owner(entity_id, user)
-    if module != 'accommodation':
-        return True
 
-    from app.accommodation.models.property import Property
-    from app.accommodation.services.identity_service import AccommodationIdentityService
+    if module in {"accommodation", "accommodation_documents"}:
+        from app.accommodation.models.property import Property
+        from app.accommodation.services.identity_service import AccommodationIdentityService
 
-    prop = db.session.query(Property).filter(
-        Property.public_id == entity_id,
-        Property.is_deleted == False,
-    ).first()
-    return bool(prop and AccommodationIdentityService.can_manage_property(
-        user, prop.owner_user_id, prop.owner_org_id
-    ))
+        prop = db.session.query(Property).filter(
+            Property.public_id == entity_id,
+            Property.is_deleted == False,
+        ).first()
+        return bool(
+            prop and AccommodationIdentityService.can_manage_property(
+                user, prop.owner_user_id, prop.owner_org_id
+            )
+        )
+
+    if module == "transport_documents":
+        from app.identity.models.user import User
+        from app.transport.models import DriverProfile
+        from app.auth.helpers import has_global_role
+
+        document_owner = User.query.filter_by(
+            public_id=entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        if document_owner is None:
+            return False
+        driver_profile = DriverProfile.query.filter_by(
+            user_id=document_owner.id,
+            is_deleted=False,
+        ).first()
+        if driver_profile is None:
+            return False
+        return bool(
+            document_owner.id == user.id
+            or has_global_role(
+                user,
+                "owner",
+                "super_admin",
+                "admin",
+                "transport_admin",
+                "compliance_officer",
+            )
+        )
+
+    if module == "events":
+        from app.events.models import Event
+        from app.events.permissions import can_manage_event
+
+        event = Event.query.filter_by(
+            public_id=entity_id,
+            is_deleted=False,
+        ).first()
+        if event is None:
+            return False
+        allowed, _reason = can_manage_event(user, event)
+        return bool(allowed)
+
+    if module in {"transport", "transport_vehicle_documents"}:
+        from app.identity.models.user import User
+        from app.identity.models.organisation import Organisation
+        from app.identity.services.organization_permissions import OrganizationPermissionService
+        from app.transport.models import (
+            DriverProfile,
+            OrganisationTransportProfile,
+            Vehicle,
+        )
+        from app.auth.helpers import has_global_role
+
+        is_platform_transport_admin = has_global_role(
+            user, "owner", "super_admin", "admin", "transport_admin"
+        )
+
+        # Vehicle currently has no public_id. Media therefore uses the stable
+        # public owner ID (User.public_id or Organisation.org_id), and only
+        # owners with a real non-deleted vehicle may manage that owner scope.
+        owner_user = User.query.filter_by(
+            public_id=entity_id,
+            is_deleted=False,
+        ).first()
+        if owner_user is not None:
+            personal_vehicle = Vehicle.query.filter_by(
+                owner_type="user",
+                owner_id=owner_user.id,
+                is_deleted=False,
+            ).first()
+            driver_profile = DriverProfile.query.filter_by(
+                user_id=owner_user.id,
+                is_deleted=False,
+            ).first()
+            driver_vehicle = None
+            if driver_profile is not None:
+                driver_vehicle = Vehicle.query.filter_by(
+                    owner_type="driver",
+                    owner_id=driver_profile.id,
+                    is_deleted=False,
+                ).first()
+            if personal_vehicle is None and driver_vehicle is None:
+                return False
+            return bool(owner_user.id == user.id or is_platform_transport_admin)
+
+        organisation = Organisation.query.filter_by(
+            org_id=entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        if organisation is None:
+            return False
+        transport_profile = OrganisationTransportProfile.query.filter_by(
+            organisation_id=organisation.id,
+            is_deleted=False,
+        ).first()
+        if transport_profile is None:
+            return False
+        fleet_vehicle = Vehicle.query.filter_by(
+            owner_type="organisation",
+            owner_id=organisation.id,
+            is_deleted=False,
+        ).first()
+        if fleet_vehicle is None:
+            return False
+        if is_platform_transport_admin:
+            return True
+        return bool(
+            OrganizationPermissionService.has_permission(
+                user, organisation, "org.transport.manage"
+            )
+        )
+
+    # TODO(Tourism media integration): connect the approved Tourism owner
+    # resolver at THIS decision point once Tourism ships its canonical media-
+    # owning resource and permission service. Resolve a persisted resource by
+    # public_id, then prove its current individual/organisation owner through
+    # Tourism's provider-participation, active membership and scoped-permission
+    # rules. Enforce MODULE_FLAGS["tourism"], soft-delete and resource scope.
+    # Never grant access from a tourism_admin role, arbitrary UUID, or client-
+    # supplied organisation ID. Keep this fail-closed until PostgreSQL tests
+    # prove cross-operator denial and authorised owner writes.
+    return False
 
 
 def _is_media_entity_owner(entity_id: str, user) -> bool:
@@ -69,15 +207,10 @@ def _safe_local_media_storage_key(filename: str):
 
 
 def _media_access_urls(media):
-    """Return current, short-lived links for private objects; never reuse stale URLs."""
-    if not getattr(media, "is_public", True) and getattr(media, "storage_key", None):
-        from app.media.storage import get_storage_backend
+    """Return only application-owned delivery links for object-backed media."""
+    from app.media.service import MediaService
 
-        backend = get_storage_backend()
-        return {
-            "original": backend.get_url(media.storage_key, expires_in=300)
-        }
-    return media.urls
+    return MediaService.get_access_urls(media)
 
 
 def _media_for_local_storage_key(storage_key: str, components: list[str]):
@@ -91,7 +224,6 @@ def _media_for_local_storage_key(storage_key: str, components: list[str]):
     if len(components) > raw_index + 1 and components[raw_index] == "raw":
         return Media.query.filter_by(
             storage_key=storage_key,
-            is_deleted=False,
         ).first()
 
     # Image/document variants use {module}/{entity_uuid}/{media_uuid}_{variant}.
@@ -105,9 +237,22 @@ def _media_for_local_storage_key(storage_key: str, components: list[str]):
                 return None
             return Media.query.filter_by(
                 public_id=media_public_id,
-                is_deleted=False,
             ).first()
     return None
+
+
+def _open_media_object(backend, storage_key: str, version_id: str | None = None):
+    """Open one exact object version when the backend supports versioned reads."""
+    if version_id:
+        return backend.get_raw(storage_key, version_id=version_id)
+    return backend.get_raw(storage_key)
+
+
+def _delete_media_object(backend, storage_key: str, version_id: str | None = None):
+    """Delete only the exact object version when a provider version is recorded."""
+    if version_id:
+        return backend.delete(storage_key, version_id=version_id)
+    return backend.delete(storage_key)
 
 
 def _check_media_database_health():
@@ -148,7 +293,7 @@ def upload(module: str):
     if not entity_id:
         return jsonify({'error': 'entity_id required'}), 400
     if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     try:
         result = MediaService.upload_photo(
@@ -182,7 +327,7 @@ def submit_youtube(module: str):
     if not data or 'youtube_url' not in data or 'entity_id' not in data:
         return jsonify({'error': 'youtube_url and entity_id required'}), 400
     if not _can_manage_entity_media(module, data['entity_id'], current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     try:
         result = MediaService.submit_youtube_url(
@@ -213,13 +358,6 @@ def status(media_public_id: str):
     if not media:
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to view this media status'}), 403
-    if (
-        not media.is_public
-        and media.module != "accommodation"
-        and media.uploaded_by != current_user.id
-        and not _is_media_entity_owner(media.entity_id, current_user)
-    ):
         abort(404)
     return jsonify({
         'media_id': media.public_id,
@@ -235,6 +373,230 @@ def status(media_public_id: str):
     })
 
 
+
+def _media_record_is_public(media) -> bool:
+    """Require both the Media flag and the real owning entity's public state."""
+    module_config = current_app.config.get("MEDIA_MODULE_CONFIG", {}).get(
+        getattr(media, "module", "")
+    )
+    if (
+        not module_config
+        or not bool(getattr(media, "is_public", True))
+        or not bool(module_config.get("is_public", True))
+    ):
+        return False
+
+    if media.module == "user":
+        from app.identity.models.user import User
+
+        account = User.query.filter_by(
+            public_id=media.entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        return account is not None
+
+    if media.module == "accommodation":
+        from app.accommodation.models.property import Property
+
+        property_row = db.session.query(Property).filter(
+            Property.public_id == media.entity_id,
+            Property.is_deleted == False,
+        ).first()
+        return bool(
+            property_row
+            and property_row.is_active
+            and property_row.is_publicly_visible
+            and property_row.visibility == "public"
+            and property_row.status in {"active", "published"}
+        )
+
+    if media.module == "events":
+        from app.events.models import Event
+
+        event = Event.query.filter_by(
+            public_id=media.entity_id,
+            is_deleted=False,
+        ).first()
+        status_value = getattr(
+            getattr(event, "status", None), "value",
+            getattr(event, "status", None),
+        )
+        return bool(event and str(status_value).lower() == "published")
+
+    if media.module == "transport":
+        # Vehicle has no stable public_id, so owner-scoped media cannot be
+        # published safely per vehicle. Keep private until Media references a
+        # specific public Vehicle identity.
+        return False
+
+    # KYC is private by configuration. Tourism must remain non-public until
+    # its canonical listing/publication and safety-readiness resolver is shipped.
+    # When Tourism is integrated, connect that resolver here as well as in
+    # _can_manage_entity_media(); a Media.is_public flag alone is never enough.
+    # Unknown modules must never inherit public access.
+    return False
+
+
+def _media_record_can_be_read(media) -> bool:
+    """Authorize by current entity ownership, never historical uploader identity."""
+    if _media_record_is_public(media):
+        return True
+    return _can_manage_entity_media(
+        media.module, media.entity_id, current_user
+    )
+
+
+def _serve_media_record(media_public_id: str, *, download: bool, variant: str | None = None):
+    """Stream a media-ID object only after record-level authorization."""
+    from app.media.models import Media
+    from app.media.service import MediaService
+    from app.media.storage import get_storage_backend_for_media
+
+    media = db.session.query(Media).filter(
+        Media.public_id == media_public_id,
+        Media.is_deleted == False,
+    ).first()
+    if not media or not media.storage_key or not _media_record_can_be_read(media):
+        abort(404)
+
+    storage_key = media.storage_key
+    version_id = media.storage_version_id
+    if variant is not None:
+        if variant not in {"tiny", "small", "medium", "large"}:
+            abort(404)
+        try:
+            safe_module, canonical_entity_id = MediaService.validate_storage_identity(
+                media.module, media.entity_id
+            )
+            entity_hex = MediaService.storage_entity_namespace_id(
+                safe_module, canonical_entity_id
+            )
+            media_hex = uuid_lib.UUID(media.public_id).hex
+        except (ValueError, TypeError, AttributeError):
+            abort(404)
+        module_public_default = current_app.config.get(
+            "MEDIA_MODULE_CONFIG", {}
+        ).get(safe_module, {}).get("is_public", True)
+        private_segment = (
+            "/private" if not media.is_public and module_public_default else ""
+        )
+        storage_key = (
+            f"{safe_module}/{entity_hex}{private_segment}/"
+            f"{media_hex}_{variant}.webp"
+        )
+        version_id = None
+
+    try:
+        backend = get_storage_backend_for_media(media)
+        stored_file = (
+            backend.get_raw(storage_key, version_id=version_id)
+            if version_id
+            else backend.get_raw(storage_key)
+        )
+    except (FileNotFoundError, OSError, ValueError, LookupError, RuntimeError):
+        abort(404)
+
+    filename = (
+        media.original_filename or f"{media.public_id}.bin"
+        if variant is None
+        else f"{media.public_id}_{variant}.webp"
+    )
+    mimetype = (
+        "image/webp" if variant is not None
+        else media.mime_type or "application/octet-stream"
+    )
+    response = send_file(
+        stored_file,
+        mimetype=mimetype,
+        as_attachment=download,
+        download_name=filename,
+        conditional=False,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    is_public = _media_record_is_public(media)
+    if is_public:
+        response.headers["Cache-Control"] = "public, max-age=300"
+    else:
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+
+@media_bp.route('/accommodation-photos/<int:photo_id>/original', methods=['GET'])
+def legacy_accommodation_photo_original(photo_id: int):
+    """Serve a legacy PropertyPhoto from its recorded location and property ACL."""
+    from flask import send_file
+    from app.accommodation.models.property import PropertyPhoto
+    from app.media.storage import get_storage_backend_for_location
+
+    photo = db.session.query(PropertyPhoto).filter(
+        PropertyPhoto.id == photo_id,
+        PropertyPhoto.is_deleted == False,
+    ).first()
+    if (
+        not photo
+        or not photo.storage_key
+        or not photo.storage_location_key
+        or not photo.property
+        or getattr(photo.property, "is_deleted", False)
+    ):
+        abort(404)
+
+    property_obj = photo.property
+    is_public = bool(
+        property_obj.is_active
+        and property_obj.is_publicly_visible
+        and property_obj.visibility == "public"
+        and property_obj.status in {"active", "published"}
+    )
+    can_manage = _can_manage_entity_media(
+        "accommodation", str(property_obj.public_id), current_user
+    )
+    if not (is_public or can_manage):
+        abort(404)
+
+    try:
+        backend = get_storage_backend_for_location(
+            photo.storage_location_key
+        )
+        stored_file = backend.get_raw(photo.storage_key)
+    except (FileNotFoundError, OSError, ValueError, LookupError, RuntimeError):
+        abort(404)
+
+    response = send_file(
+        stored_file,
+        mimetype=photo.mime_type or "application/octet-stream",
+        conditional=False,
+        max_age=0,
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if is_public:
+        response.headers["Cache-Control"] = "public, max-age=300"
+    else:
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@media_bp.route('/<media_public_id>/original', methods=['GET'])
+def media_original(media_public_id: str):
+    """Permanently resolve the original object by media_public_id."""
+    return _serve_media_record(media_public_id, download=False)
+
+
+@media_bp.route('/<media_public_id>/download', methods=['GET'])
+def media_download(media_public_id: str):
+    """Download the original object by media_public_id after authorization."""
+    return _serve_media_record(media_public_id, download=True)
+
+
+@media_bp.route('/<media_public_id>/variants/<variant>', methods=['GET'])
+def media_variant(media_public_id: str, variant: str):
+    """Resolve a generated image variant using the media row's recorded location."""
+    return _serve_media_record(media_public_id, download=False, variant=variant)
+
+
 @media_bp.route('/entity/<module>/<entity_id>', methods=['GET'])
 @login_required
 def get_entity_media(module: str, entity_id: str):
@@ -245,16 +607,17 @@ def get_entity_media(module: str, entity_id: str):
     if not module_config:
         abort(404)
 
-    is_owner = _is_media_entity_owner(entity_id, current_user)
-    if not module_config.get('is_public', True) and not is_owner:
-        # Private entities (notably KYC) are not discoverable through the
-        # generic gallery API. Case reviewers use the case-scoped evidence route.
+    if not module_config.get('is_public', True) and not _can_manage_entity_media(
+        module, entity_id, current_user
+    ):
+        # Private namespaces (KYC, Accommodation verification and Transport
+        # documents) use their owning module's real resource-level ACL.
         abort(404)
 
     items = MediaService.get_for_entity(module, entity_id)
-    if not is_owner:
-        # A public module may still contain individually private media rows.
-        items = [item for item in items if getattr(item, 'is_public', True)]
+    # Filter by the effective entity/media access policy. For accommodation
+    # this includes property publication visibility, not only the Media flag.
+    items = [item for item in items if _media_record_can_be_read(item)]
 
     return jsonify([{
         'media_id': m.public_id,
@@ -282,7 +645,7 @@ def delete(media_public_id: str):
     if not media:
         return jsonify({'error': 'Not found or already deleted'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
     success = MediaService.delete(media_public_id, current_user.id)
     if not success:
         return jsonify({'error': 'Not found or already deleted'}), 404
@@ -303,7 +666,7 @@ def set_cover(media_public_id: str):
     if not media:
         return jsonify({'error': 'Media not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     # Remove cover from other media for same entity
     db.session.query(Media).filter(
@@ -326,7 +689,7 @@ def reorder(module: str, entity_id: str):
     from app.media.models import Media
 
     if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
     payload = request.get_json(silent=True) or {}
     media_ids = payload.get('media_ids')
     if not isinstance(media_ids, list) or len(media_ids) > 100:
@@ -354,6 +717,9 @@ def media_health():
     Health check endpoint for media system.
     Returns system status, queue health, and processing metrics.
     """
+    if not _is_platform_media_admin(current_user):
+        abort(403)
+
     from sqlalchemy import func, select
     from datetime import datetime, timezone
     from app.media.models import Media
@@ -435,6 +801,9 @@ def retry_failed_media():
     """
     Admin endpoint to manually retry failed media.
     """
+    if not _is_platform_media_admin(current_user):
+        abort(403)
+
     from app.media.tasks import process_media_task
     from app.media.models import Media
 
@@ -490,9 +859,6 @@ def serve_local_file(filename: str):
     owner-only here; privileged correction reviewers use the separate,
     case-scoped evidence endpoint rather than this generic file URL.
     """
-    if current_app.config.get('STORAGE_TYPE') != 'local':
-        abort(404)
-
     storage_key = _safe_local_media_storage_key(filename)
     if not storage_key:
         abort(404)
@@ -511,40 +877,61 @@ def serve_local_file(filename: str):
         abort(404)
 
     media_record = _media_for_local_storage_key(storage_key, components)
-    private_module = not module_config.get('is_public', True)
-    private_record = bool(media_record and not media_record.is_public)
-    if private_module or private_record:
-        if not getattr(current_user, 'is_authenticated', False):
-            abort(404)
-        try:
-            owner_public_id = str(uuid_lib.UUID(components[1]))
-        except (ValueError, TypeError, AttributeError):
-            abort(404)
-        is_entity_owner = _is_media_entity_owner(owner_public_id, current_user)
-        # KYC evidence is intentionally excluded from this generic uploader
-        # exception. A staff uploader must use the case-scoped identity evidence
-        # route; only the affected account owner may use this generic file URL.
-        is_uploader = bool(
-            media_record
-            and media_record.module != "kyc"
-            and media_record.uploaded_by == getattr(current_user, 'id', None)
-        )
-        can_manage_accommodation = bool(
-            media_record
-            and media_record.module == "accommodation"
-            and _can_manage_entity_media(
-                media_record.module,
-                media_record.entity_id,
+    # Unindexed paths have no authoritative owner/visibility record. Legacy
+    # accommodation photos are served by their dedicated property-scoped route.
+    if (
+        media_record is None
+        or getattr(media_record, "is_deleted", False)
+    ):
+        abort(404)
+    media_is_public = _media_record_is_public(media_record)
+    if not (media_is_public or _can_manage_entity_media(
+        media_record.module, media_record.entity_id, current_user
+    )):
+        abort(404)
+
+    from app.media.storage import get_storage_backend_for_location, get_storage_backend_for_media
+    try:
+        if media_record is not None:
+            if getattr(media_record, "storage_backend", None) != "local":
+                abort(404)
+            backend = get_storage_backend_for_media(media_record)
+        else:
+            # Legacy accommodation photos are first-class media records too.
+            # Do not infer a local root for an unindexed key: require the exact
+            # location persisted on the owning PropertyPhoto row.
+            from app.accommodation.models.property import PropertyPhoto
+
+            legacy_photo = db.session.query(PropertyPhoto).filter_by(
+                storage_key=storage_key
+            ).first()
+            if (
+                legacy_photo is None
+                or getattr(legacy_photo, "is_deleted", False)
+                or not legacy_photo.storage_location_key
+                or not legacy_photo.property
+                or getattr(legacy_photo.property, "is_deleted", False)
+            ):
+                abort(404)
+            legacy_property = legacy_photo.property
+            property_is_public = bool(
+                legacy_property.is_active
+                and legacy_property.is_publicly_visible
+                and legacy_property.visibility == "public"
+                and legacy_property.status in {"active", "published"}
+            )
+            can_manage_legacy_property = _can_manage_entity_media(
+                "accommodation",
+                str(legacy_property.public_id),
                 current_user,
             )
-        )
-        if not (is_entity_owner or is_uploader or can_manage_accommodation):
-            abort(404)
-
-    from app.media.storage import get_storage_backend
-    try:
-        stored_file = get_storage_backend().get_raw(storage_key)
-    except (FileNotFoundError, OSError, ValueError):
+            if not (property_is_public or can_manage_legacy_property):
+                abort(404)
+            backend = get_storage_backend_for_location(
+                legacy_photo.storage_location_key
+            )
+        stored_file = backend.get_raw(storage_key)
+    except (FileNotFoundError, OSError, ValueError, LookupError):
         abort(404)
 
     lower_name = components[-1].lower()
@@ -562,7 +949,7 @@ def serve_local_file(filename: str):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     if lower_name.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
         response.headers['Content-Disposition'] = 'inline'
-    if private_module or private_record:
+    if not media_is_public:
         response.headers['Cache-Control'] = 'private, no-store'
     return response
 
@@ -580,6 +967,7 @@ def init_chunked_upload():
     from datetime import datetime, timedelta, timezone
     from app.media.models import MediaUploadSession
     from app.media.service import MediaService
+    from app.media.storage.registry import get_active_storage_location
     from app.media.utils.quota_manager import QuotaManager
 
     data = request.get_json(silent=True) or request.form
@@ -641,6 +1029,7 @@ def init_chunked_upload():
         return jsonify({'error': 'Storage quota exceeded.'}), 400
 
     upload_id = str(uuid_lib.uuid4())
+    upload_location = get_active_storage_location()
     upload_session = MediaUploadSession(
         public_id=upload_id,
         module=module,
@@ -652,6 +1041,7 @@ def init_chunked_upload():
         uploaded_by=current_user.id,
         status='uploading',
         expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        storage_location_key=upload_location.location_key,
     )
     db.session.add(upload_session)
     db.session.commit()
@@ -673,7 +1063,7 @@ def upload_chunk(upload_id: str):
     from hashlib import sha256
     from io import BytesIO
     from app.media.models import MediaUploadSession, MediaUploadChunk
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location
 
     if 'chunk' not in request.files:
         return jsonify({'error': 'No chunk provided'}), 400
@@ -690,6 +1080,10 @@ def upload_chunk(upload_id: str):
         return jsonify({'error': 'Upload session not found'}), 404
     if upload_session.uploaded_by != current_user.id:
         return jsonify({'error': 'Unauthorized'}), 403
+    if not _can_manage_entity_media(
+        upload_session.module, upload_session.entity_id, current_user
+    ):
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     expires_at = upload_session.expires_at
     if expires_at.tzinfo is None:
@@ -721,17 +1115,55 @@ def upload_chunk(upload_id: str):
 
     # Use the database-resolved session UUID, not the untrusted URL segment.
     safe_upload_id = uuid_lib.UUID(upload_session.public_id).hex
-    storage_key = f"chunks/{safe_upload_id}/{chunk_index:d}"
-    backend = get_storage_backend()
-    backend.save(
-        BytesIO(payload),
-        storage_key,
-        chunk.content_type or upload_session.content_type or 'application/octet-stream',
+    digest = sha256(payload).hexdigest()
+    if not upload_session.storage_location_key:
+        return jsonify({'error': 'Upload storage location is unavailable; restart this upload.'}), 409
+
+    backend = get_storage_backend_for_location(upload_session.storage_location_key)
+    previous = None
+    if existing:
+        previous = {
+            "storage_key": existing.storage_key,
+            "storage_version_id": existing.storage_version_id,
+            "storage_location_key": (
+                existing.storage_location_key or upload_session.storage_location_key
+            ),
+        }
+
+    # Same-content retries reuse the stored chunk. New content gets a new
+    # content-addressed key, so versioned buckets never overwrite an old chunk.
+    same_existing_chunk = bool(
+        existing
+        and existing.file_size == len(payload)
+        and existing.sha256_hash == digest
+        and existing.storage_location_key == upload_session.storage_location_key
+        and existing.storage_key
+    )
+    storage_key = (
+        existing.storage_key
+        if same_existing_chunk
+        else f"chunks/{safe_upload_id}/{chunk_index:d}/{digest}"
+    )
+    expected_version_id = (
+        existing.storage_version_id if same_existing_chunk else None
     )
 
-    digest = sha256(payload).hexdigest()
+    from app.media.storage.chunks import (
+        delete_chunk_object,
+        save_chunk_object,
+    )
+    storage_version_id, object_created = save_chunk_object(
+        backend,
+        storage_key,
+        payload,
+        chunk.content_type or upload_session.content_type or 'application/octet-stream',
+        expected_version_id=expected_version_id,
+    )
+
     if existing:
         existing.storage_key = storage_key
+        existing.storage_location_key = upload_session.storage_location_key
+        existing.storage_version_id = storage_version_id
         existing.file_size = len(payload)
         existing.sha256_hash = digest
     else:
@@ -741,9 +1173,48 @@ def upload_chunk(upload_id: str):
             storage_key=storage_key,
             file_size=len(payload),
             sha256_hash=digest,
+            storage_location_key=upload_session.storage_location_key,
+            storage_version_id=storage_version_id,
         ))
     upload_session.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        if object_created:
+            try:
+                delete_chunk_object(backend, storage_key, storage_version_id)
+            except Exception:
+                current_app.logger.warning(
+                    "Could not remove uncommitted chunk object %s",
+                    storage_key,
+                    exc_info=True,
+                )
+        raise
+
+    if previous and (
+        previous["storage_key"] != storage_key
+        or previous["storage_location_key"] != upload_session.storage_location_key
+        or (
+            previous["storage_version_id"]
+            and previous["storage_version_id"] != storage_version_id
+        )
+    ):
+        try:
+            previous_backend = get_storage_backend_for_location(
+                previous["storage_location_key"]
+            )
+            delete_chunk_object(
+                previous_backend,
+                previous["storage_key"],
+                previous["storage_version_id"],
+            )
+        except Exception:
+            current_app.logger.warning(
+                "Could not remove replaced upload chunk %s",
+                previous["storage_key"],
+                exc_info=True,
+            )
 
     uploaded_count = db.session.query(MediaUploadChunk.id).filter_by(
         session_id=upload_session.id
@@ -765,7 +1236,7 @@ def complete_chunked_upload(upload_id: str):
     import io
     from app.media.models import Media, MediaUploadSession, MediaUploadChunk
     from app.media.service import MediaService
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location
 
     upload_session = db.session.query(MediaUploadSession).filter(
         MediaUploadSession.public_id == upload_id,
@@ -775,6 +1246,10 @@ def complete_chunked_upload(upload_id: str):
         return jsonify({'error': 'Upload session not found'}), 404
     if upload_session.uploaded_by != current_user.id:
         return jsonify({'error': 'Unauthorized'}), 403
+    if not _can_manage_entity_media(
+        upload_session.module, upload_session.entity_id, current_user
+    ):
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     if upload_session.status == 'completed' and upload_session.media_public_id:
         media = db.session.query(Media).filter(
@@ -807,6 +1282,9 @@ def complete_chunked_upload(upload_id: str):
             'poll_url': f"/api/media/status/{prior_media.public_id}",
             'idempotent_replay': True,
         }), 202
+
+    if not upload_session.storage_location_key:
+        return jsonify({'error': 'Upload storage location is unavailable; restart this upload.'}), 409
 
     now = datetime.now(timezone.utc)
     expires_at = upload_session.expires_at
@@ -843,23 +1321,33 @@ def complete_chunked_upload(upload_id: str):
         'total_chunks': upload_session.total_chunks,
         'total_size': upload_session.total_size,
         'public_id': upload_session.public_id,
+        'storage_location_key': upload_session.storage_location_key,
     }
     chunk_snapshot = [
         {
             'storage_key': row.storage_key,
             'file_size': row.file_size,
             'sha256_hash': row.sha256_hash,
+            'storage_location_key': row.storage_location_key or upload_session.storage_location_key,
+            'storage_version_id': row.storage_version_id,
         }
         for row in chunks
     ]
     upload_session.status = 'assembling'
     db.session.commit()
 
-    backend = get_storage_backend()
     assembled = io.BytesIO()
     try:
         for row in chunk_snapshot:
-            chunk_stream = backend.get_raw(row['storage_key'])
+            if not row['storage_location_key']:
+                raise RuntimeError("Upload chunk has no recorded storage location.")
+            backend = get_storage_backend_for_location(row['storage_location_key'])
+            from app.media.storage.chunks import read_chunk_object
+            chunk_stream = read_chunk_object(
+                backend,
+                row['storage_key'],
+                row.get('storage_version_id'),
+            )
             if not chunk_stream:
                 raise ValueError("A stored upload chunk is missing")
             payload = chunk_stream.read()
@@ -899,6 +1387,7 @@ def complete_chunked_upload(upload_id: str):
             entity_id=session_snapshot['entity_id'],
             uploader_user_id=current_user.id,
             upload_session_id=session_snapshot['public_id'],
+            storage_location_key=session_snapshot['storage_location_key'],
         )
     except ValueError as exc:
         db.session.rollback()
@@ -945,7 +1434,7 @@ def presign(module: str):
     Only available for backends that support pre-signed uploads (OCI/S3).
     Local dev falls back to the streamed /upload endpoint (this returns 501).
     """
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_active_storage_backend
     import uuid as _uuid
 
     data = request.get_json(silent=True) or request.form
@@ -979,7 +1468,7 @@ def presign(module: str):
         return jsonify({'error': 'Invalid media upload details.'}), 400
 
     if not _can_manage_entity_media(module, entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
 
     module_config = current_app.config['MEDIA_MODULE_CONFIG'].get(module)
     if not module_config:
@@ -1010,10 +1499,10 @@ def presign(module: str):
         )
         return jsonify({'error': 'Upload could not be authorized at this time.'}), 503
 
-    backend = get_storage_backend()
+    backend, location = get_active_storage_backend()
     try:
         # SHA-256 unknown pre-upload; use a random key to avoid collisions.
-        storage_entity_id = _uuid.UUID(entity_id).hex
+        storage_entity_id = MediaService.storage_entity_namespace_id(module, entity_id)
         storage_key = (
             f"{module}/{storage_entity_id}/staging/"
             f"{_uuid.uuid4().hex}_{safe_filename}"
@@ -1039,7 +1528,8 @@ def presign(module: str):
         uploaded_by=current_user.id,
         media_type=('document' if content_type.split(';')[0].strip() == 'application/pdf' else 'photo'),
         storage_key=storage_key,
-        storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
+        storage_backend=location.backend,
+        storage_location_key=location.location_key,
         original_filename=safe_filename,
         mime_type=content_type,
         file_size=total_size,
@@ -1062,9 +1552,10 @@ def presign(module: str):
 def confirm_upload(media_public_id: str):
     """Confirm storage, then enqueue or process without depending on Redis."""
     from datetime import datetime, timezone
+    from hashlib import sha256
     from app.media.models import Media
     from app.media.tasks import process_media_task, process_media_inline
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_media
 
     media = db.session.query(Media).filter(
         Media.public_id == media_public_id,
@@ -1073,7 +1564,7 @@ def confirm_upload(media_public_id: str):
     if not media:
         return jsonify({'error': 'Not found'}), 404
     if not _can_manage_entity_media(media.module, media.entity_id, current_user):
-        return jsonify({'error': 'You are not allowed to manage this property media'}), 403
+        return jsonify({'error': 'You are not allowed to manage this media'}), 403
     if media.uploaded_by != current_user.id:
         return jsonify({'error': 'Only the account that uploaded this file can confirm it'}), 403
 
@@ -1090,7 +1581,7 @@ def confirm_upload(media_public_id: str):
     if media.status != 'uploading':
         return jsonify({'error': 'This upload cannot be confirmed'}), 409
 
-    backend = get_storage_backend()
+    backend = get_storage_backend_for_media(media)
     if not media.storage_key or not backend.exists(media.storage_key):
         return jsonify({'error': 'File not found in storage'}), 409
 
@@ -1102,6 +1593,9 @@ def confirm_upload(media_public_id: str):
         stored_content_type = (
             (metadata.get("ContentType") or "").split(";")[0].strip().lower()
         )
+        # OCI VersionId is durable provider identity when bucket versioning is
+        # enabled. Pin subsequent staging reads to this exact uploaded version.
+        media.storage_version_id = metadata.get("VersionId") or None
     except Exception:
         current_app.logger.warning(
             "Could not verify staged object metadata for media %s",
@@ -1128,7 +1622,9 @@ def confirm_upload(media_public_id: str):
         media.failed_at = datetime.now(timezone.utc)
         db.session.commit()
         try:
-            backend.delete(media.storage_key)
+            _delete_media_object(
+                backend, media.storage_key, media.storage_version_id
+            )
         except Exception:
             current_app.logger.error(
                 "Could not remove upload with invalid metadata for media %s",
@@ -1139,9 +1635,43 @@ def confirm_upload(media_public_id: str):
             "error": "The uploaded file did not match its authorized size or file type."
         }), 400
 
+    # Calculate a full SHA-256 over uploaded bytes, not uploader metadata or
+    # an object-store ETag (not a portable content checksum).
+    try:
+        digest = sha256()
+        hashed_size = 0
+        hash_stream = _open_media_object(
+            backend, media.storage_key, media.storage_version_id
+        )
+        try:
+            while True:
+                block = hash_stream.read(1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+                hashed_size += len(block)
+        finally:
+            close_hash_stream = getattr(hash_stream, "close", None)
+            if callable(close_hash_stream):
+                close_hash_stream()
+        if hashed_size != actual_size:
+            raise ValueError("Stored object byte count changed during verification.")
+        media.sha256_hash = digest.hexdigest()
+    except Exception:
+        current_app.logger.warning(
+            "Could not calculate a complete SHA-256 for direct-upload media %s",
+            media.public_id,
+            exc_info=True,
+        )
+        return jsonify({
+            "error": "The uploaded file could not be fully verified yet. Please retry confirmation."
+        }), 503
+
     try:
         from app.media.utils.virus_scanner import VirusScanner
-        stored_file = backend.get_raw(media.storage_key)
+        stored_file = _open_media_object(
+            backend, media.storage_key, media.storage_version_id
+        )
         if stored_file is None:
             return jsonify({'error': 'File not found in storage'}), 409
         try:
@@ -1177,7 +1707,9 @@ def confirm_upload(media_public_id: str):
         media.processing_enqueued_at = None
         db.session.commit()
         try:
-            backend.delete(media.storage_key)
+            _delete_media_object(
+                backend, media.storage_key, media.storage_version_id
+            )
         except Exception:
             current_app.logger.error(
                 "Failed to remove rejected direct-upload object for media %s",
@@ -1191,7 +1723,9 @@ def confirm_upload(media_public_id: str):
     try:
         from app.media.validators import sniff_type
 
-        header_stream = backend.get_raw(media.storage_key)
+        header_stream = _open_media_object(
+            backend, media.storage_key, media.storage_version_id
+        )
         try:
             signature = header_stream.read(32)
         finally:
@@ -1215,7 +1749,9 @@ def confirm_upload(media_public_id: str):
         media.failed_at = datetime.now(timezone.utc)
         db.session.commit()
         try:
-            backend.delete(media.storage_key)
+            _delete_media_object(
+                backend, media.storage_key, media.storage_version_id
+            )
         except Exception:
             current_app.logger.error(
                 "Could not remove upload with invalid content signature for media %s",
@@ -1239,7 +1775,9 @@ def confirm_upload(media_public_id: str):
         media.failed_at = datetime.now(timezone.utc)
         db.session.commit()
         try:
-            backend.delete(media.storage_key)
+            _delete_media_object(
+                backend, media.storage_key, media.storage_version_id
+            )
         except Exception:
             current_app.logger.error(
                 "Could not remove legacy direct-upload object %s",
@@ -1251,27 +1789,72 @@ def confirm_upload(media_public_id: str):
         }), 409
 
     staging_key = media.storage_key
+    final_version_id = None
     try:
         from app.media.service import MediaService
         safe_filename = MediaService.validate_storage_filename(
             media.original_filename or "upload"
         )
+        entity_namespace_id = MediaService.storage_entity_namespace_id(
+            media.module, media.entity_id
+        )
         final_key = (
-            f"{media.module}/{uuid_lib.UUID(media.entity_id).hex}/raw/"
+            f"{media.module}/{entity_namespace_id}/raw/"
             f"{uuid_lib.UUID(media.public_id).hex}_{safe_filename}"
         )
-        backend.promote_upload(
-            staging_key,
-            final_key,
-            media.mime_type or "application/octet-stream",
+        if media.storage_version_id:
+            backend.promote_upload(
+                staging_key,
+                final_key,
+                media.mime_type or "application/octet-stream",
+                source_version_id=media.storage_version_id,
+            )
+        else:
+            backend.promote_upload(
+                staging_key,
+                final_key,
+                media.mime_type or "application/octet-stream",
+            )
+        final_metadata = backend.get_metadata(final_key)
+        if (
+            int(final_metadata.get("ContentLength") or 0) != actual_size
+            or (
+                (final_metadata.get("ContentType") or "").split(";")[0].strip().lower()
+                != declared_content_type
+            )
+        ):
+            raise ValueError("Promoted object metadata does not match the verified original.")
+        final_version_id = final_metadata.get("VersionId") or None
+        final_hash = sha256()
+        final_hashed_size = 0
+        final_stream = _open_media_object(
+            backend, final_key, final_version_id
         )
+        try:
+            while True:
+                block = final_stream.read(1024 * 1024)
+                if not block:
+                    break
+                final_hash.update(block)
+                final_hashed_size += len(block)
+        finally:
+            close_final_stream = getattr(final_stream, "close", None)
+            if callable(close_final_stream):
+                close_final_stream()
+        if (
+            final_hashed_size != actual_size
+            or final_hash.hexdigest() != digest.hexdigest()
+        ):
+            raise ValueError("Promoted object checksum differs from the verified upload.")
         media.storage_key = final_key
+        media.storage_version_id = final_version_id
+        media.sha256_hash = final_hash.hexdigest()
         db.session.commit()
     except Exception:
         db.session.rollback()
         try:
             if "final_key" in locals():
-                backend.delete(final_key)
+                _delete_media_object(backend, final_key, final_version_id)
         except Exception:
             current_app.logger.error(
                 "Could not remove uncommitted promoted object for media %s",
@@ -1288,7 +1871,7 @@ def confirm_upload(media_public_id: str):
         }), 503
 
     try:
-        backend.delete(staging_key)
+        _delete_media_object(backend, staging_key, metadata.get("VersionId"))
     except Exception:
         # The staging object remains private, so cleanup failure cannot expose it.
         current_app.logger.error(

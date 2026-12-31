@@ -411,25 +411,27 @@ class Property(BaseModel):
         )
 
     def legacy_photo_urls(self):
-        """Resolve photos from the pre-unified accommodation_photos table."""
-        from app.media.service import MediaService
-        from app.media.storage import get_storage_backend
-
+        """Return application-owned references for pre-unified accommodation photos."""
         urls = []
         for photo in sorted(self.photos or [], key=lambda item: (
                 getattr(item, 'is_cover', False) is not True,
                 getattr(item, 'display_order', 0) or 0,
         )):
-            storage_key = getattr(photo, 'storage_key', None)
-            if not storage_key:
+            storage_key = getattr(photo, "storage_key", None)
+            if getattr(photo, "is_deleted", False) or not storage_key:
                 continue
-            url = storage_key if str(storage_key).startswith(('/', 'http://', 'https://')) else None
-            if not url:
-                try:
-                    url = get_storage_backend().get_url(storage_key)
-                except Exception:
-                    url = None
-            if url and url not in urls:
+            # Preserve explicitly external/static legacy gallery URLs. They
+            # are not files in the application's media storage registry.
+            if str(storage_key).startswith(("http://", "https://", "/")):
+                if storage_key not in urls:
+                    urls.append(storage_key)
+                continue
+            if not getattr(photo, "storage_location_key", None):
+                # Historical object rows remain hidden until their exact
+                # location is registered and explicitly mapped.
+                continue
+            url = f"/api/media/accommodation-photos/{photo.id}/original"
+            if url not in urls:
                 urls.append(url)
         return urls
 
@@ -566,6 +568,7 @@ class PropertyPhoto(BaseModel):
     __tablename__ = "accommodation_photos"
     __table_args__ = (
         UniqueConstraint("property_id", "display_order", name="uq_photo_order_per_property"),
+        Index("ix_accommodation_photos_storage_location_key", "storage_location_key"),
     )
 
     property_id = Column(BigInteger, ForeignKey("accommodation_properties.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -575,6 +578,11 @@ class PropertyPhoto(BaseModel):
     # Image Data
     # -------------------------------
     storage_key = Column(String(500), nullable=False)
+    storage_location_key = Column(
+        String(64),
+        ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
+        nullable=True,
+    )
     caption = Column(String(200), nullable=True)
 
     # -------------------------------

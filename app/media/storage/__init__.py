@@ -12,26 +12,39 @@ class StorageBackend:
         """Save file. Returns public URL or storage path."""
         raise NotImplementedError
 
-    def delete(self, storage_key: str) -> bool:
+    def delete(self, storage_key: str, version_id: str | None = None) -> bool:
         raise NotImplementedError
 
-    def get_url(self, storage_key: str, expires_in: int = None) -> str:
-        """Get URL. expires_in=None for public URL, int for signed URL (seconds)."""
+    def get_url(
+        self,
+        storage_key: str,
+        expires_in: int = None,
+        version_id: str | None = None,
+    ) -> str:
+        """Get a backend URL, optionally bound to one immutable object version."""
         raise NotImplementedError
 
-    def exists(self, storage_key: str) -> bool:
+    def exists(self, storage_key: str, version_id: str | None = None) -> bool:
         raise NotImplementedError
 
-    def get_raw(self, storage_key: str):
-        """Return file-like object for reading (used by image processor)."""
+    def get_raw(self, storage_key: str, version_id: str | None = None):
+        """Return a file-like object for one exact object version when supported."""
         raise NotImplementedError
 
-    def get_metadata(self, storage_key: str) -> dict:
-        """Return authoritative object metadata such as ContentLength and ContentType."""
+    def get_metadata(
+        self, storage_key: str, version_id: str | None = None
+    ) -> dict:
+        """Return authoritative size, MIME type, checksum and provider version metadata."""
         raise NotImplementedError
 
-    def promote_upload(self, staging_key: str, final_key: str, content_type: str):
-        """Promote a privately staged, scanned upload to its final visibility."""
+    def promote_upload(
+        self,
+        staging_key: str,
+        final_key: str,
+        content_type: str,
+        source_version_id: str | None = None,
+    ):
+        """Promote the exact privately staged object version after a clean scan."""
         raise NotImplementedError
 
     def create_presigned_upload(
@@ -60,20 +73,41 @@ class StorageBackend:
         raise NotImplementedError
 
 
-def get_storage_backend() -> StorageBackend:
-    """
-    Factory — returns correct backend based on STORAGE_TYPE env var.
-    Called once per request/task, not at import time.
-    """
-    from flask import current_app
-    storage_type = current_app.config.get('STORAGE_TYPE', 'local')
+def get_active_storage_backend() -> tuple[StorageBackend, object]:
+    """Return the configured write destination and its durable location record."""
+    from app.media.storage.registry import build_storage_backend, get_active_storage_location
 
-    if storage_type == 'oci':
-        from app.media.storage.oci import OCIStorageBackend
-        return OCIStorageBackend()
-    elif storage_type == 's3':
-        from app.media.storage.s3 import S3StorageBackend
-        return S3StorageBackend()
-    else:
-        from app.media.storage.local import LocalStorageBackend
-        return LocalStorageBackend()
+    location = get_active_storage_location()
+    return build_storage_backend(location), location
+
+
+def get_storage_backend_for_location(
+    location_key: str | None, backend_type: str | None = None
+) -> StorageBackend:
+    """Resolve a backend from a persisted location, never from STORAGE_TYPE."""
+    from app.media.storage.registry import (
+        build_storage_backend, get_legacy_storage_location, get_storage_location,
+    )
+
+    location = (
+        get_storage_location(location_key)
+        if location_key
+        else get_legacy_storage_location(backend_type)
+    )
+    return build_storage_backend(location)
+
+
+def get_storage_backend_for_media(media) -> StorageBackend:
+    """Resolve only the media row's persisted location; never infer a legacy one."""
+    from app.media.storage.registry import get_storage_backend_for_media as resolve_media
+
+    return resolve_media(media)
+
+
+def get_storage_backend() -> StorageBackend:
+    """Backward-compatible alias for the active *write* backend only.
+
+    Historical reads must use get_storage_backend_for_media() or
+    get_storage_backend_for_location(); STORAGE_TYPE is not a read selector.
+    """
+    return get_active_storage_backend()[0]

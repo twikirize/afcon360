@@ -22,7 +22,8 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     processing the same object concurrently.
     """
     from app.media.models import Media
-    from app.media.storage import get_storage_backend
+    from app.media.service import MediaService
+    from app.media.storage import get_storage_backend_for_media
 
     now = datetime.now(timezone.utc)
     media = db.session.execute(
@@ -31,7 +32,11 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     if not media:
         return {"status": "failed", "error": "Media not found", "media_id": media_id}
     if media.status == "ready":
-        return {"status": "ready", "urls": media.urls, "skipped": True}
+        return {
+            "status": "ready",
+            "urls": MediaService.get_access_urls(media),
+            "skipped": True,
+        }
 
     # The worker has one slot. Keep a lease longer than its 30-minute hard task
     # limit so the recovery sweep cannot start a duplicate long-running job.
@@ -59,17 +64,18 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
 
     # Do expensive storage/image work outside the claim transaction.
     media = db.session.get(Media, media_id)
-    backend = get_storage_backend()
-    if media.media_type == "photo":
-        result = _process_photo(media, backend)
-    elif media.media_type == "video_url":
+    if media.media_type == "video_url":
         result = _process_video_url(media)
-    elif media.media_type in ("document", "pdf") or (
-        media.mime_type and "pdf" in media.mime_type
-    ):
-        result = _process_document(media, backend)
     else:
-        result = _process_document(media, backend)
+        backend = get_storage_backend_for_media(media)
+        if media.media_type == "photo":
+            result = _process_photo(media, backend)
+        elif media.media_type in ("document", "pdf") or (
+            media.mime_type and "pdf" in media.mime_type
+        ):
+            result = _process_document(media, backend)
+        else:
+            result = _process_document(media, backend)
 
     completed = db.session.execute(
         select(Media).where(Media.id == media_id).with_for_update()
@@ -77,10 +83,17 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     if not completed:
         raise RuntimeError(f"Media {media_id} disappeared during processing")
     if completed.status == "ready":
-        return {"status": "ready", "urls": completed.urls, "skipped": True}
+        return {
+            "status": "ready",
+            "urls": MediaService.get_access_urls(completed),
+            "skipped": True,
+        }
 
     completed.status = "ready"
     completed.urls = result.get("urls", {})
+    # Persist application-owned links, not provider endpoints or expiring
+    # signed URLs, so future API/task consumers stay provider-independent.
+    completed.urls = MediaService.get_access_urls(completed)
     completed.width = result.get("width", completed.width)
     completed.height = result.get("height", completed.height)
     completed.is_animated = result.get("is_animated", completed.is_animated)
@@ -95,7 +108,7 @@ def _process_media_core(media_id: int) -> Dict[str, Any]:
     except Exception:
         logger.warning("Media completion audit failed for %s", media_id, exc_info=True)
 
-    return {"status": "ready", "urls": completed.urls}
+    return {"status": "ready", "urls": MediaService.get_access_urls(completed)}
 
 
 def _record_media_processing_failure(media_id: int, error: Exception) -> str:
@@ -173,6 +186,15 @@ def process_media_task(self, media_id: int) -> Optional[Dict[str, Any]]:
         return {"status": status, "error": str(exc)[:500], "media_id": media_id}
 
 
+def _open_media_original(backend, media):
+    """Read the original object pinned to its provider version, when available."""
+    if getattr(media, "storage_version_id", None):
+        return backend.get_raw(
+            media.storage_key, version_id=media.storage_version_id
+        )
+    return backend.get_raw(media.storage_key)
+
+
 def _process_photo(media, backend) -> Dict[str, Any]:
     """Process photo media with proper error handling."""
     from app.media.processors.image import ImageProcessor
@@ -183,7 +205,7 @@ def _process_photo(media, backend) -> Dict[str, Any]:
     if not media.storage_key:
         raise ValueError("No storage key for media")
 
-    file_data = backend.get_raw(media.storage_key)
+    file_data = _open_media_original(backend, media)
     if not file_data:
         raise ValueError(f"File not found: {media.storage_key}")
 
@@ -199,8 +221,11 @@ def _process_photo(media, backend) -> Dict[str, Any]:
     private_segment = (
         "/private" if not media.is_public and module_public_default else ""
     )
+    entity_namespace_id = MediaService.storage_entity_namespace_id(
+        safe_module, canonical_entity_id
+    )
     prefix = (
-        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}"
+        f"{safe_module}/{entity_namespace_id}"
         f"{private_segment}/{safe_media_id}"
     )
 
@@ -252,7 +277,7 @@ def _process_document(media, backend) -> Dict[str, Any]:
     if not media.storage_key:
         raise ValueError("No storage key for document media")
 
-    file_data = backend.get_raw(media.storage_key)
+    file_data = _open_media_original(backend, media)
     if not file_data:
         raise ValueError(f"File not found: {media.storage_key}")
 
@@ -261,9 +286,10 @@ def _process_document(media, backend) -> Dict[str, Any]:
         media.module, media.entity_id
     )
     safe_media_id = uuid.UUID(media.public_id).hex
-    prefix = (
-        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}/{safe_media_id}"
+    entity_namespace_id = MediaService.storage_entity_namespace_id(
+        safe_module, canonical_entity_id
     )
+    prefix = f"{safe_module}/{entity_namespace_id}/{safe_media_id}"
 
     try:
         urls = DocumentProcessor.process(file_data, prefix, backend)
@@ -402,7 +428,7 @@ def process_pending_media(batch_size: int = 20):
 def cleanup_expired_upload_sessions(batch_size: int = 50):
     """Delete expired chunk objects and manifests in bounded batches."""
     from app.media.models import MediaUploadSession, MediaUploadChunk
-    from app.media.storage import get_storage_backend
+    from app.media.storage import get_storage_backend_for_location
 
     now = datetime.now(timezone.utc)
     limit = max(1, min(int(batch_size), 100))
@@ -413,7 +439,6 @@ def cleanup_expired_upload_sessions(batch_size: int = 50):
         .limit(limit)
         .with_for_update(skip_locked=True)
     ).all()
-    backend = get_storage_backend()
     removed = 0
     for session in sessions:
         chunks = db.session.query(MediaUploadChunk).filter_by(
@@ -422,7 +447,18 @@ def cleanup_expired_upload_sessions(batch_size: int = 50):
         cleanup_ok = True
         for chunk in chunks:
             try:
-                backend.delete(chunk.storage_key)
+                location_key = chunk.storage_location_key or session.storage_location_key
+                if not location_key:
+                    raise RuntimeError(
+                        "Upload chunk has no recorded location; refusing active-backend deletion."
+                    )
+                backend = get_storage_backend_for_location(location_key)
+                from app.media.storage.chunks import delete_chunk_object
+                delete_chunk_object(
+                    backend,
+                    chunk.storage_key,
+                    getattr(chunk, "storage_version_id", None),
+                )
             except Exception:
                 cleanup_ok = False
                 logger.warning(

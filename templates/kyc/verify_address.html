@@ -33,14 +33,14 @@
             This is required for <strong>Tier 3 — Enhanced</strong> KYC status.
           </p>
 
-          <form method="POST" action="{{ url_for('kyc.verify_address') }}">
+          <form method="POST" action="{{ url_for('kyc.verify_address') }}" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
             <div class="mb-3">
-              <label for="document_url" class="form-label">Proof of Address Document URL <span class="text-danger">*</span></label>
-              <input type="url" class="form-control" id="document_url" name="document_url"
-                     placeholder="https://storage.example.com/address/utility-bill.pdf" required>
-              <div class="form-text">Utility bill, bank statement, or tenancy agreement (not older than 3 months).</div>
+              <label for="address_proof_file" class="form-label">Proof of Address Document <span class="text-danger">*</span></label>
+              <input type="file" class="form-control" id="address_proof_file" name="address_proof_file"
+                     accept="application/pdf,image/jpeg,image/png" required>
+              <div class="form-text">Upload a utility bill, bank statement, or tenancy agreement not older than 3 months. The document is stored privately for compliance review.</div>
             </div>
 
             <div class="mb-3">

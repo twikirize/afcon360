@@ -1,5 +1,6 @@
 # app/media/service.py
 
+import hashlib
 import re
 import uuid as uuid_lib
 from sqlalchemy import or_
@@ -44,8 +45,19 @@ class MediaService:
         ):
             raise ValueError("Invalid media module.")
 
-        if not isinstance(entity_id, str):
-            raise ValueError("Media entity_id must be a public UUID.")
+        if not isinstance(entity_id, str) or not entity_id:
+            raise ValueError("Media entity_id must be a canonical public resource identifier.")
+
+        # Organisation.org_id historically uses the documented ORG- plus
+        # 12-uppercase-hex format. It is an opaque, non-FK owner reference,
+        # not a UUID. Permit it only for Transport media, where the upload and
+        # read paths resolve the real Organisation and its transport fleet.
+        if (
+            module in {"transport", "transport_vehicle_documents"}
+            and re.fullmatch(r"ORG-[0-9A-F]{12}", entity_id, re.ASCII)
+        ):
+            return safe_module, entity_id
+
         try:
             canonical_entity_id = str(uuid_lib.UUID(entity_id))
         except (ValueError, AttributeError, TypeError) as exc:
@@ -54,6 +66,33 @@ class MediaService:
             raise ValueError("Media entity_id must use canonical UUID format.")
 
         return safe_module, canonical_entity_id
+
+    @classmethod
+    def storage_entity_namespace_id(cls, module: str, entity_id: str) -> str:
+        """Return the stable, path-safe storage namespace for a media entity.
+
+        UUID-backed entities keep their historic 32-hex directory names.
+        Transport organisation IDs use a deterministic, domain-separated
+        digest because Organisation.org_id is an opaque ORG-* identifier,
+        not a UUID. The same helper is used by writes, workers, and reads.
+        """
+        safe_module, canonical_entity_id = cls.validate_storage_identity(
+            module, entity_id
+        )
+        try:
+            return uuid_lib.UUID(canonical_entity_id).hex
+        except (ValueError, TypeError, AttributeError):
+            if (
+                safe_module not in {"transport", "transport_vehicle_documents"}
+                or re.fullmatch(
+                    r"ORG-[0-9A-F]{12}", canonical_entity_id, re.ASCII
+                ) is None
+            ):
+                raise ValueError("Media entity has no canonical storage namespace.")
+            digest = hashlib.sha256(
+                f"pamoja-media-entity:v1:{safe_module}:{canonical_entity_id}".encode("ascii")
+            ).hexdigest()
+            return f"org-{digest[:32]}"
 
     @classmethod
     def validate_storage_filename(cls, filename: str) -> str:
@@ -78,9 +117,18 @@ class MediaService:
     @classmethod
     def get_original_url(cls, media):
         """Return the best usable URL from current and legacy media records."""
-        if not media:
+        if not media or getattr(media, "is_deleted", False):
             return None
 
+        # Keep the permanent application-owned media ID as the retrieval
+        # boundary. The endpoint resolves the recorded provider/location and
+        # authorizes each request before reading the original object.
+        storage_key = getattr(media, "storage_key", None)
+        public_id = getattr(media, "public_id", None)
+        if storage_key and public_id:
+            return f"/api/media/{public_id}/original"
+
+        # URL-only media (for example, YouTube) has no object-store identity.
         urls = getattr(media, 'urls', None)
         if isinstance(urls, str) and urls:
             return urls
@@ -93,17 +141,30 @@ class MediaService:
         thumbnail_url = getattr(media, 'thumbnail_url', None)
         if isinstance(thumbnail_url, str) and thumbnail_url.strip():
             return thumbnail_url
-
-        # Older rows may have retained the raw object but never received the
-        # processed URL JSON. It is still a valid source for the frontend.
-        storage_key = getattr(media, 'storage_key', None)
-        if storage_key:
-            try:
-                from app.media.storage import get_storage_backend
-                return get_storage_backend().get_url(storage_key)
-            except Exception:
-                pass
         return None
+
+    @classmethod
+    def get_access_urls(cls, media) -> dict:
+        """Return only application-owned delivery URLs for stored Media objects."""
+        urls = (
+            dict(media.urls or {})
+            if isinstance(getattr(media, "urls", None), dict)
+            else {}
+        )
+        if not getattr(media, "storage_key", None):
+            return urls
+
+        original_url = cls.get_original_url(media)
+        if original_url:
+            urls["original"] = original_url
+        public_id = getattr(media, "public_id", None)
+        if public_id:
+            for variant in ("tiny", "small", "medium", "large"):
+                if urls.get(variant):
+                    urls[variant] = (
+                        f"/api/media/{public_id}/variants/{variant}"
+                    )
+        return urls
 
     @classmethod
     def get_display_url(cls, media):
@@ -148,20 +209,29 @@ class MediaService:
                      uploader_user_id: int, caption: str = None,
                      is_cover: bool = False, upload_session_id: str = None,
                      category: str = 'other', process_async: bool = True,
-                     is_public: bool | None = None) -> dict:
+                     is_public: bool | None = None,
+                     storage_location_key: str | None = None) -> dict:
         """
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
         uploader_user_id is the internal BIGINT (for DB FK only).
-        process_async: if False, skip async processing and return raw URL immediately.
-                       Useful when caller needs raw URL immediately (e.g., KYC record creation).
-        Returns: {'media_id': str, 'status': 'processing'|'pending', 'poll_url': str, 'raw_url': str}
+        process_async: when True, enqueue derivative processing; when False,
+                      keep the validated/scanned original and mark it ready without
+                      producing thumbnails or responsive variants. The latter is
+                      intended for private evidence documents that are retrieved
+                      through their permanent media-ID original route.
+        Returns: {'media_id': str, 'status': 'ready'|'processing'|'pending',
+                  'poll_url': str, 'raw_url': str}
         """
         from app.media.models import Media
         from app.media.validators import UploadValidator
         from app.media.validators import sniff_type
         from app.media.processors.image import ImageProcessor
-        from app.media.storage import get_storage_backend
+        from app.media.storage import get_active_storage_backend
+        from app.media.storage.registry import (
+            build_storage_backend,
+            get_storage_location,
+        )
         from app.media.tasks import process_media_task
 
         category = cls.validate_photo_category(category)
@@ -189,16 +259,16 @@ class MediaService:
             getattr(file, 'filename', '') or ''
         )
 
-        # 2. Check quota
-        if file.content_length is not None:
-            file_size = file.content_length
-        else:
-            try:
-                file.seek(0, 2)
-                file_size = file.tell()
-                file.seek(0)
-            except Exception:
-                file_size = 0
+        # 2. Measure the bytes actually present in the stream. Do not trust
+        # multipart Content-Length metadata as the authoritative stored size.
+        try:
+            file.seek(0, 2)
+            file_size = file.tell()
+            file.seek(0)
+        except Exception as exc:
+            raise ValueError("The uploaded file size could not be verified.") from exc
+        if not isinstance(file_size, int) or file_size <= 0:
+            raise ValueError("The uploaded file is empty or its size is invalid.")
         QuotaManager.enforce_quota(uploader_user_id, file_size, module)
 
         # 3. Virus scan
@@ -220,13 +290,29 @@ class MediaService:
             Media.sha256_hash == sha256,
             Media.module == module,
             Media.entity_id == entity_id,
+            # Do not let a private upload inherit a public object's URL/access
+            # policy (or a public request inherit a private-only reference).
+            Media.is_public == media_is_public,
             Media.is_deleted == False
         ).first()
         if existing:
+            existing_urls = (
+                dict(existing.urls or {})
+                if isinstance(existing.urls, dict) else {}
+            )
+            existing_original = cls.get_original_url(existing)
+            if existing_original:
+                existing_urls["original"] = existing_original
+            for variant in ("tiny", "small", "medium", "large"):
+                if existing_urls.get(variant):
+                    existing_urls[variant] = (
+                        f"/api/media/{existing.public_id}/variants/{variant}"
+                    )
             return {
                 'media_id': existing.public_id,
                 'status': existing.status,
-                'urls': existing.urls,
+                'urls': existing_urls,
+                'raw_url': existing_original,
                 'deduplicated': True
             }
 
@@ -263,21 +349,50 @@ class MediaService:
         except Exception:
             pass
 
+        # Allocate the permanent media identity before writing its object.
+        # New raw keys include this ID so a retained, soft-deleted object's
+        # historical path can never collide with a later re-upload.
+        public_id = str(uuid_lib.uuid4())
+
         # 10. Save raw file to storage
-        backend = get_storage_backend()
-        storage_entity_id = uuid_lib.UUID(entity_id).hex
+        if storage_location_key:
+            location = get_storage_location(storage_location_key)
+            backend = build_storage_backend(location)
+        else:
+            backend, location = get_active_storage_backend()
+        storage_entity_id = cls.storage_entity_namespace_id(module, entity_id)
         private_segment = (
             "private/" if not media_is_public and module_public_default else ""
         )
         raw_key = (
             f"{module}/{storage_entity_id}/{private_segment}"
-            f"raw/{sha256[:16]}_{safe_filename}"
+            f"raw/{uuid_lib.UUID(public_id).hex}_{sha256[:16]}_{safe_filename}"
         )
         file.seek(0)
         backend.save(file, raw_key, actual_mime_type)
+        storage_version_id = None
+        metadata_reader = getattr(backend, "get_metadata", None)
+        if callable(metadata_reader):
+            try:
+                storage_metadata = metadata_reader(raw_key)
+                storage_version_id = storage_metadata.get("VersionId")
+            except Exception:
+                # Do not lose a valid upload merely because a backend does not
+                # expose versions. OCI metadata is expected to provide it when
+                # bucket versioning is enabled; the field remains nullable.
+                current_app.logger.warning(
+                    "Could not read object version metadata for media %s",
+                    public_id,
+                    exc_info=True,
+                )
 
-        # 11. Create Media record
-        public_id = str(uuid_lib.uuid4())
+        # 11. Create Media record. Synchronous/original-only uploads are
+        # already validated, virus-scanned, hashed and stored above; they do
+        # not need to remain in a permanently pending processing state.
+        from datetime import datetime, timezone
+
+        raw_url = f"/api/media/{public_id}/original"
+        completed_at = datetime.now(timezone.utc) if not process_async else None
         media = Media(
             public_id=public_id,
             module=module,
@@ -285,7 +400,9 @@ class MediaService:
             uploaded_by=uploader_user_id,
             media_type=media_type,
             storage_key=raw_key,
-            storage_backend=current_app.config.get('STORAGE_TYPE', 'local'),
+            storage_backend=location.backend,
+            storage_location_key=location.location_key,
+            storage_version_id=storage_version_id,
             original_filename=safe_filename,
             file_size=file_size,
             mime_type=actual_mime_type,
@@ -295,7 +412,9 @@ class MediaService:
             sha256_hash=sha256,
             perceptual_hash=perceptual_hash,
             upload_session_id=upload_session_id,
-            status='pending',
+            status='pending' if process_async else 'ready',
+            urls={} if process_async else {'original': raw_url},
+            processing_completed_at=completed_at,
             caption=caption,
             processing_metadata={'photo_category': category},
             is_cover=is_cover,
@@ -321,19 +440,16 @@ class MediaService:
             )
 
         # 13. Commit the media record before publishing to the optional broker.
-        from datetime import datetime, timezone
-
         media_id = media.id
-        raw_url = backend.get_url(
-            raw_key,
-            expires_in=300 if not media_is_public else None,
-        )
         try:
             db.session.commit()
         except Exception:
             db.session.rollback()
             try:
-                backend.delete(raw_key)
+                if storage_version_id:
+                    backend.delete(raw_key, version_id=storage_version_id)
+                else:
+                    backend.delete(raw_key)
             except Exception:
                 current_app.logger.warning(
                     "Could not remove orphan media object %s after DB commit failure",
@@ -343,7 +459,7 @@ class MediaService:
             raise
 
         celery_task_id = None
-        processing_mode = 'pending'
+        processing_mode = 'pending' if process_async else 'original_only'
         if process_async:
             media.processing_enqueued_at = datetime.now(timezone.utc)
             db.session.commit()
@@ -439,9 +555,8 @@ class MediaService:
 
     @classmethod
     def delete(cls, media_public_id: str, requesting_user_id: int) -> bool:
-        """Soft-delete a media record and remove from storage."""
+        """Soft-delete a media record while retaining its objects for recovery."""
         from app.media.models import Media
-        from app.media.storage import get_storage_backend
 
         media = db.session.query(Media).filter(
             Media.public_id == media_public_id,
@@ -450,13 +565,57 @@ class MediaService:
         if not media:
             return False
 
-        # Delete from storage backend (best effort)
-        if media.storage_key:
-            try:
-                get_storage_backend().delete(media.storage_key)
-            except Exception:
-                pass  # Log but don't fail
-
+        # Gallery deletion is a logical removal, not an immediate object purge.
+        # Preserve originals and derivatives for retention/recovery; any later
+        # purge job must use this record's storage_location_key.
         media.soft_delete()  # BaseModel method
         db.session.commit()
         return True
+
+def upload_file(file, module: str, entity_id: int | str) -> str:
+    """Compatibility adapter for the active Accommodation document upload route.
+
+    That route supplies an internal Property.id. Resolve it to the Property's
+    public UUID, enforce the existing host/property permission service, and
+    store verification evidence in its private media namespace.
+    """
+    if module != "accommodation":
+        raise ValueError("The legacy upload adapter only supports Accommodation documents.")
+
+    from flask_login import current_user
+    from app.accommodation.models.property import Property
+    from app.accommodation.services.identity_service import AccommodationIdentityService
+
+    try:
+        property_id = int(entity_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("A valid Accommodation property ID is required.") from exc
+
+    prop = db.session.query(Property).filter(
+        Property.id == property_id,
+        Property.is_deleted == False,
+    ).first()
+    if prop is None:
+        raise ValueError("Accommodation property was not found.")
+    if not AccommodationIdentityService.can_manage_property(
+        current_user, prop.owner_user_id, prop.owner_org_id
+    ):
+        raise PermissionError("You are not allowed to upload documents for this property.")
+
+    result = MediaService.upload_photo(
+        file=file,
+        module="accommodation_documents",
+        entity_id=str(prop.public_id),
+        uploader_user_id=current_user.id,
+        category="other",
+        process_async=False,
+        is_public=False,
+    )
+    raw_url = result.get("raw_url")
+    if (
+        not result.get("media_id")
+        or not isinstance(raw_url, str)
+        or not raw_url.startswith("/api/media/")
+    ):
+        raise RuntimeError("The media service did not return a permanent media reference.")
+    return raw_url

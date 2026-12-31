@@ -255,25 +255,23 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
             module="kyc",
             entity_id=owner_public_id,
             uploader_user_id=owner_int_id,
+            is_public=False,
         )
-        urls = result.get("urls") or {}
-        url = urls.get("original") or (list(urls.values())[0] if urls else None)
-        if url:
-            return url
         media_id = result.get("media_id")
         if media_id:
             from app.media.models import Media
-            from app.media.storage import get_storage_backend
             from app.extensions import db
             media = db.session.query(Media).filter(
                 Media.public_id == media_id, Media.is_deleted == False
             ).first()
             if media and media.storage_key:
                 try:
-                    return get_storage_backend().get_url(media.storage_key)
+                    return MediaService.get_original_url(media)
                 except Exception:
                     pass
-        return getattr(file_storage, "filename", "")
+        # A filename is not a durable media reference. Fail closed if the
+        # Media service did not return an application-owned original URL.
+        return result.get("raw_url")
     except Exception as exc:
         current_app.logger.warning(f"KYC companion selfie persistence failed: {exc}")
         return None

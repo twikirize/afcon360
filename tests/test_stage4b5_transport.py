@@ -643,3 +643,55 @@ def test_feature_flag_cache_uses_shared_cache_ttl(monkeypatch):
         assert cached["ttl"] == SettingsService.CACHE_TTL
     finally:
         SettingsService.is_feature_enabled.cache_clear()
+
+def test_driver_licence_upload_uses_private_portable_media_reference(monkeypatch):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from werkzeug.datastructures import FileStorage
+    from app.auth.onboarding_routes import _store_driver_licence_document
+    from app.media.service import MediaService
+
+    user = SimpleNamespace(
+        id=1234,
+        public_id="66666666-6666-4666-8666-666666666666",
+    )
+    captured = {}
+
+    def fake_upload_photo(**kwargs):
+        captured.update(kwargs)
+        return {
+            "media_id": "77777777-7777-4777-8777-777777777777",
+            "raw_url": "/api/media/77777777-7777-4777-8777-777777777777/original",
+        }
+
+    monkeypatch.setattr(MediaService, "upload_photo", fake_upload_photo)
+    file_storage = FileStorage(
+        stream=BytesIO(b"%PDF-1.4 driver licence"),
+        filename="driver-licence.pdf",
+        content_type="application/pdf",
+    )
+
+    result = _store_driver_licence_document(file_storage, user)
+
+    assert result == (
+        "/api/media/77777777-7777-4777-8777-777777777777/original"
+    )
+    assert captured["module"] == "transport_documents"
+    assert captured["entity_id"] == user.public_id
+    assert captured["uploader_user_id"] == user.id
+    assert captured["process_async"] is False
+    assert captured["is_public"] is False
+
+
+def test_driver_commit_persists_canonical_licence_media_reference(db_session):
+    from app.auth.onboarding_routes import _commit_driver_onboarding
+
+    user = _make_user(db_session)
+    wizard = _driver_wizard_data()
+    media_url = "/api/media/88888888-8888-4888-8888-888888888888/original"
+    wizard["step2"]["licence_document_url"] = media_url
+
+    driver = _commit_driver_onboarding(user, wizard)
+    db_session.flush()
+
+    assert driver.driver_metadata["licence_document_url"] == media_url
