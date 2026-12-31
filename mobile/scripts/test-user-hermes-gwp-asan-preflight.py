@@ -236,6 +236,57 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
             self.assertEqual(saved["result"], "failure")
             self.assertEqual(saved["failed_attempt"], 1)
 
+    def test_known_hermes_gwp_asan_crash_before_first_pid_is_classified(self) -> None:
+        logcat = "\\n".join([
+            "Process: " + preflight.PACKAGE + ", PID: 9001",
+            "Fatal signal 11 (SIGSEGV)",
+            "android_unsafe_frame_pointer_chase",
+            "gwp_asan::AllocationMetadata::CallSiteInfo::RecordBacktrace",
+            "gwp_asan::GuardedPoolAllocator::deallocate",
+            "hoost_make_fcontext",
+        ])
+        with tempfile.TemporaryDirectory() as temp:
+            evidence_dir = Path(temp)
+            with self.assertRaisesRegex(
+                preflight.PreflightFailure,
+                "known Hermes/GWP-ASan frame-walker SIGSEGV",
+            ):
+                preflight.run_cold_start_preflight(
+                    iterations=1,
+                    hold_seconds=4,
+                    evidence_dir=evidence_dir,
+                    apk_path=self._staged_apk(evidence_dir),
+                    adb=self._fake_adb(crash_log=logcat, keep_process=False),
+                    sleep=lambda _duration: None,
+                )
+            result = json.loads((evidence_dir / "result.json").read_text())
+            self.assertEqual(result["failed_attempt"], 1)
+            self.assertTrue(result["attempts"][0]["hermes_gwp_asan_frame_walker_crash"])
+            self.assertTrue((evidence_dir / "failure-logcat.txt").is_file())
+
+    def test_unrelated_system_sigsegv_before_pid_is_not_mislabeled_as_hermes(self) -> None:
+        logcat = "\\n".join([
+            "Process: com.android.systemui, PID: 7001",
+            "Fatal signal 11 (SIGSEGV)",
+            "android_unsafe_frame_pointer_chase",
+        ])
+        with tempfile.TemporaryDirectory() as temp:
+            evidence_dir = Path(temp)
+            with self.assertRaisesRegex(
+                preflight.PreflightFailure,
+                "Native User process did not become available",
+            ):
+                preflight.run_cold_start_preflight(
+                    iterations=1,
+                    hold_seconds=4,
+                    evidence_dir=evidence_dir,
+                    apk_path=self._staged_apk(evidence_dir),
+                    adb=self._fake_adb(crash_log=logcat, keep_process=False),
+                    sleep=lambda _duration: None,
+                )
+            result = json.loads((evidence_dir / "result.json").read_text())
+            self.assertFalse(result["attempts"][0]["hermes_gwp_asan_frame_walker_crash"])
+
     def test_generic_process_death_also_fails_not_skips(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaisesRegex(
