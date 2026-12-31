@@ -919,3 +919,149 @@ def test_chunk_storage_pins_provider_version_and_retries_without_overwrite():
     delete_chunk_object(backend, key, version_id)
     assert backend.delete_requests == [(key, version_id)]
     assert backend.exists(key) is False
+
+
+def test_user_media_publicity_requires_an_active_account(app, monkeypatch):
+    from app.identity.models.user import User
+    from app.media.routes import _media_record_is_public
+
+    class FakeQuery:
+        def __init__(self, row):
+            self.row = row
+            self.filters = {}
+
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+
+        def first(self):
+            return self.row
+
+    with app.app_context():
+        media = SimpleNamespace(
+            module="user",
+            entity_id="11111111-1111-4111-8111-111111111111",
+            is_public=True,
+        )
+        active_user = SimpleNamespace(is_active=True, is_deleted=False)
+        query = FakeQuery(active_user)
+        monkeypatch.setattr(User, "query", query, raising=False)
+        assert _media_record_is_public(media) is True
+        assert query.filters == {
+            "public_id": media.entity_id,
+            "is_deleted": False,
+            "is_active": True,
+        }
+
+        monkeypatch.setattr(User, "query", FakeQuery(None), raising=False)
+        assert _media_record_is_public(media) is False
+
+
+def test_accommodation_media_publicity_requires_current_published_property(
+    app, monkeypatch
+):
+    from app.accommodation.models.property import Property
+    from app.media.routes import _media_record_is_public
+
+    class FakeQuery:
+        def __init__(self, row):
+            self.row = row
+
+        def filter(self, *args):
+            return self
+
+        def first(self):
+            return self.row
+
+    with app.app_context():
+        media = SimpleNamespace(
+            module="accommodation",
+            entity_id="22222222-2222-4222-8222-222222222222",
+            is_public=True,
+        )
+        public_property = SimpleNamespace(
+            is_active=True,
+            is_publicly_visible=True,
+            visibility="public",
+            status="published",
+        )
+        monkeypatch.setattr(
+            db.session, "query", lambda model: FakeQuery(public_property)
+        )
+        assert _media_record_is_public(media) is True
+
+        for hidden_property in (
+            SimpleNamespace(
+                is_active=False,
+                is_publicly_visible=True,
+                visibility="public",
+                status="published",
+            ),
+            SimpleNamespace(
+                is_active=True,
+                is_publicly_visible=False,
+                visibility="public",
+                status="published",
+            ),
+            SimpleNamespace(
+                is_active=True,
+                is_publicly_visible=True,
+                visibility="private",
+                status="published",
+            ),
+            SimpleNamespace(
+                is_active=True,
+                is_publicly_visible=True,
+                visibility="public",
+                status="pending",
+            ),
+        ):
+            monkeypatch.setattr(
+                db.session, "query", lambda model, row=hidden_property: FakeQuery(row)
+            )
+            assert _media_record_is_public(media) is False
+
+
+def test_event_media_publicity_requires_published_event_and_transport_stays_private(
+    app, monkeypatch
+):
+    from app.events.models import Event
+    from app.media.routes import _media_record_is_public
+
+    class FakeQuery:
+        def __init__(self, row):
+            self.row = row
+            self.filters = {}
+
+        def filter_by(self, **kwargs):
+            self.filters.update(kwargs)
+            return self
+
+        def first(self):
+            return self.row
+
+    with app.app_context():
+        event_media = SimpleNamespace(
+            module="events",
+            entity_id="33333333-3333-4333-8333-333333333333",
+            is_public=True,
+        )
+        published = SimpleNamespace(status="published")
+        query = FakeQuery(published)
+        monkeypatch.setattr(Event, "query", query, raising=False)
+        assert _media_record_is_public(event_media) is True
+        assert query.filters == {
+            "public_id": event_media.entity_id,
+            "is_deleted": False,
+        }
+
+        monkeypatch.setattr(Event, "query", FakeQuery(SimpleNamespace(status="draft")), raising=False)
+        assert _media_record_is_public(event_media) is False
+
+        transport_media = SimpleNamespace(
+            module="transport",
+            entity_id="44444444-4444-4444-8444-444444444444",
+            is_public=True,
+        )
+        assert app.config["MEDIA_MODULE_CONFIG"]["transport"]["is_public"] is True
+        assert _media_record_is_public(transport_media) is False
