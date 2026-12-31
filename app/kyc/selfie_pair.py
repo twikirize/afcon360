@@ -270,7 +270,9 @@ def _persist_media(file_storage, owner_public_id, owner_int_id):
                     return MediaService.get_original_url(media)
                 except Exception:
                     pass
-        return result.get("raw_url") or getattr(file_storage, "filename", "")
+        # A filename is not a durable media reference. Fail closed if the
+        # Media service did not return an application-owned original URL.
+        return result.get("raw_url")
     except Exception as exc:
         current_app.logger.warning(f"KYC companion selfie persistence failed: {exc}")
         return None
