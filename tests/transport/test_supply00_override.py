@@ -117,6 +117,10 @@ def _driver_code(app, driver_id):
 
 
 def _admin_override_url(app, driver_id):
+    # These focused tests exercise the post-inventory strict TTL mode without
+    # mutating a shared fixture or production-like configuration.
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
     return f"/api/transport/drivers/{_driver_code(app, driver_id)}/admin-online-override"
 
 
@@ -487,7 +491,7 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
 
     resp = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "test T9"},
+        json={"enabled": True, "duration_hours": 24, "reason": "Test T9 controlled override reason"},
     )
     assert resp.status_code == 200
     body = resp.get_json()
@@ -511,7 +515,10 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
         assert drv.is_available is True
         ov = (drv.driver_metadata or {}).get("admin_online_override")
         assert ov and ov["enabled"] is True
-        assert ov["reason"] == "test T9"
+        assert ov["reason"] == "Test T9 controlled override reason"
+        assert ov["duration_hours"] == 24
+        assert ov["grant_id"]
+        assert ov["expires_at"]
         assert ov["by"] is not None
         assert ov["at"] is not None
 
@@ -568,7 +575,7 @@ def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
 
     override_response = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "Authorized controlled exception"},
+        json={"enabled": True, "duration_hours": 72, "reason": "Authorized controlled exception"},
     )
     assert override_response.status_code == 200, override_response.get_data(as_text=True)
 
@@ -608,11 +615,11 @@ def test_T11_disable_override_forces_offline_if_no_longer_eligible(app, admin_cl
 
     admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "T11 on"},
+        json={"enabled": True, "duration_hours": 24, "reason": "T11 enabling controlled exception"},
     )
     resp = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": False, "reason": "T11 off"},
+        json={"enabled": False, "reason": "T11 revoking controlled exception"},
     )
     assert resp.status_code == 200
     with app.app_context():
@@ -641,7 +648,7 @@ def test_T12_override_on_suspended_driver_refused(app, admin_client):
 
     resp = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "T12"},
+        json={"enabled": True, "duration_hours": 24, "reason": "Override blocked for suspended driver"},
     )
     assert resp.status_code == 422
     with app.app_context():
@@ -715,7 +722,7 @@ def test_active_override_never_bypasses_deleted_or_blocked_driver(
 # T13: override audit persists in DB
 # ============================================================================
 def test_T13_override_audit_persists(app, admin_client):
-    from app.audit.models import AuditLog as DBAuditLog
+    from app.audit.comprehensive_audit import DataChangeLog
 
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "drv_T13")
     with app.app_context():
@@ -725,18 +732,18 @@ def test_T13_override_audit_persists(app, admin_client):
 
     admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "T13"},
+        json={"enabled": True, "duration_hours": 24, "reason": "T13 audit verification controlled"},
     )
 
     with app.app_context():
-        rows = DBAuditLog.query.filter_by(
-            action="driver_admin_online_override_set"
+        rows = DataChangeLog.query.filter_by(
+            entity_type="transport_driver",
+            entity_id=str(drv_id),
+            operation="driver_admin_online_override_grant",
         ).all()
-        assert len(rows) >= 1, "audit row must exist in DB"
-        assert any(
-            r.resource_type == "driver" and str(r.resource_id) == str(drv_id)
-            for r in rows
-        )
+        assert len(rows) == 1, "durable grant audit row must exist"
+        assert rows[0].new_value["driver_code"] == _driver_code(app, drv_id)
+        assert rows[0].new_value["duration_hours"] == 24
 
     _delete(
         app,
@@ -759,7 +766,7 @@ def test_T14_override_requires_admin(app, client):
 
     resp = client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "should fail"},
+        json={"enabled": True, "duration_hours": 24, "reason": "should fail unauthorized request"},
     )
     # Web-style decorator redirects unauthorized API callers (302) instead
     # of 403; the security property is that no override is written.
@@ -800,7 +807,7 @@ def test_T15_role_can_use_override(app, client, role_name):
 
     resp = client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": f"T15 {role_name}"},
+        json={"enabled": True, "duration_hours": 24, "reason": f"T15 role {role_name} authorization"},
     )
     assert resp.status_code == 200, f"role {role_name} must be accepted"
 
