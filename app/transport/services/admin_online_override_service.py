@@ -569,11 +569,16 @@ class AdminOnlineOverrideService:
         now: Optional[datetime] = None,
     ) -> dict:
         """Grant, renew or revoke one override and atomically persist audit/inbox."""
-        cls.require_ttl_enabled()
         cls._assert_module_enabled()
         action = str(action or "").strip().lower()
         if action not in {"grant", "renew", "revoke"}:
             raise ValidationError("Unsupported override action.", field="action")
+        # New grants and renewals stay disabled until strict TTL cutover. A
+        # separately authorized manual revocation remains available during
+        # the inventory window so an administrator can safely end a legacy
+        # indefinite exception before it is transitioned.
+        if action in {"grant", "renew"}:
+            cls.require_ttl_enabled()
         clean_reason = cls._reason(reason)
 
         duration = None
@@ -642,8 +647,18 @@ class AdminOnlineOverrideService:
             action = "grant"
 
         if action == "revoke":
-            if not old or not old.get("grant_id") or not old_active:
-                raise OverrideConflictError("There is no active time-bound override to revoke.")
+            legacy_manual_revoke = (
+                not cls.ttl_enabled()
+                and bool(old.get("enabled"))
+                and bool(old)
+            )
+            if (
+                not old
+                or not old.get("enabled")
+                or not old_active
+                or (not old.get("grant_id") and not legacy_manual_revoke)
+            ):
+                raise OverrideConflictError("There is no active override to revoke.")
             grant = dict(old)
             grant.update({
                 "enabled": False,
@@ -744,13 +759,12 @@ class AdminOnlineOverrideService:
     def inventory_legacy_overrides(cls, *, actor) -> dict:
         """Read-only inventory of enabled legacy/malformed override records."""
         cls._assert_module_enabled()
-        cls._authorized_actor(actor)
+        _fresh_actor, review_service = cls._authorized_actor(actor)
 
         from app.audit.comprehensive_audit import DataChangeLog
         from app.transport.models import DriverProfile, DriverVehicleHistory
 
         query = DriverProfile.query.filter(
-            DriverProfile.is_deleted.is_(False),
             DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
         ).order_by(DriverProfile.driver_code.asc())
         rows = query.all()
@@ -764,6 +778,8 @@ class AdminOnlineOverrideService:
         }
         items = []
         for driver in rows:
+            if review_service is not None:
+                review_service._enforce_active_organisation(driver, _fresh_actor)
             override = cls.override_snapshot(driver)
             expires_at = _parse_utc(override.get("expires_at"))
             metadata_error = cls._grant_metadata_error(override)
@@ -886,9 +902,10 @@ class AdminOnlineOverrideService:
         from app.audit.comprehensive_audit import DataChangeLog
         from app.transport.models import DriverProfile
 
+        # Include soft-deleted records so the operator receives an explicit
+        # blocked/deleted disposition instead of a misleading "not found".
         query = DriverProfile.query.filter(
             DriverProfile.driver_code.in_(clean_codes),
-            DriverProfile.is_deleted.is_(False),
         ).order_by(DriverProfile.driver_code.asc())
         if apply:
             query = query.with_for_update()
@@ -906,6 +923,8 @@ class AdminOnlineOverrideService:
         plans = []
         staged_notifications = []
         for driver in drivers:
+            if _review_service is not None:
+                _review_service._enforce_active_organisation(driver, fresh_actor)
             override = cls.override_snapshot(driver)
             if not override.get("enabled"):
                 raise OverrideConflictError(
@@ -962,7 +981,21 @@ class AdminOnlineOverrideService:
                 "granted_at": current_time.isoformat(),
                 "duration_hours": duration,
                 "expires_at": expires_at.isoformat(),
-                "first_used_at": override.get("first_used_at"),
+                "first_used_at": (
+                    override.get("first_used_at")
+                    or (
+                        (
+                            DataChangeLog.query.filter_by(
+                                entity_type="transport_driver",
+                                entity_id=str(driver.id),
+                                operation="driver_admin_online_override_first_online",
+                            )
+                            .order_by(DataChangeLog.id.asc())
+                            .first()
+                            or type("NoFirstUseAudit", (), {"new_value": {}})()
+                        ).new_value or {}
+                    ).get("first_used_at")
+                ),
                 "previous_grant_id": override.get("grant_id"),
                 "legacy_transition": True,
                 "legacy_original_at": original_at.isoformat(),
