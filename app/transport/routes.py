@@ -4219,6 +4219,40 @@ def admin_driver_detail(driver_code):
     override_expires_at = (
         override.get("expires_at") if isinstance(override, dict) else None
     )
+    override_grantor_name = None
+    if isinstance(override, dict) and override.get("by"):
+        from app.identity.models.user import User
+        try:
+            grantor = db.session.get(User, int(override["by"]))
+        except (TypeError, ValueError):
+            grantor = None
+        if grantor is not None:
+            override_grantor_name = (
+                getattr(grantor, "display_name", None)
+                or getattr(grantor, "full_name", None)
+                or "Authorized administrator"
+            )
+    override_remaining_seconds = None
+    override_remaining_label = None
+    if override_expires_at:
+        try:
+            remaining_expiry = datetime.fromisoformat(
+                str(override_expires_at).replace("Z", "+00:00")
+            )
+            if remaining_expiry.tzinfo is not None and remaining_expiry.utcoffset() is not None:
+                override_remaining_seconds = max(
+                    0,
+                    int((remaining_expiry.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()),
+                )
+                remaining_minutes = override_remaining_seconds // 60
+                remaining_days, remainder = divmod(remaining_minutes, 24 * 60)
+                remaining_hours, remaining_mins = divmod(remainder, 60)
+                override_remaining_label = (
+                    f"{remaining_days}d {remaining_hours}h {remaining_mins}m"
+                )
+        except (TypeError, ValueError):
+            override_remaining_seconds = None
+            override_remaining_label = "Invalid expiry"
     override_expiry_passed = False
     if isinstance(override, dict) and override.get("expires_at"):
         try:
@@ -4270,6 +4304,9 @@ def admin_driver_detail(driver_code):
         override_ttl_enabled=override_ttl_enabled,
         override_status=override_status,
         override_expires_at=override_expires_at,
+        override_grantor_name=override_grantor_name,
+        override_remaining_seconds=override_remaining_seconds,
+        override_remaining_label=override_remaining_label,
         can_manage_override=can_manage_override,
         payout_policy=payout_policy,
         can_operate_transport=can_operate_transport,
