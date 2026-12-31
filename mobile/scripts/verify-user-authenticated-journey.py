@@ -283,7 +283,7 @@ def is_home_launcher_anr_dialog(root: ET.Element) -> bool:
         timeout=20,
     )
     last_anr_packages = re.findall(
-        r"(?m)\\bpackageName=([A-Za-z0-9_.]+)",
+        r"(?m)\bpackageName=([A-Za-z0-9_.]+)",
         last_anr,
     )
     return bool(last_anr_packages and last_anr_packages[0] == HOME_LAUNCHER_PACKAGE)
