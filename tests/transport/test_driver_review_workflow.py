@@ -1373,3 +1373,122 @@ def test_legacy_driver_verification_api_keeps_credential_checks_admin_only(
         json={"action": "verify_license"},
     )
     assert response.status_code == 403
+
+
+def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_offline(
+    app, client, db_session
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(
+        db_session, "override_reinstate_moderator", ["moderator"]
+    )
+    driver, _owner = _create_driver(
+        db_session, status="approved", online=False, available=False
+    )
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+
+    _login(client, reviewer._review_public_id)
+    grant = client.post(
+        f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
+        json={
+            "action": "grant",
+            "duration_hours": 72,
+            "reason": "Temporary eligibility exception approved for reinstatement test.",
+        },
+    )
+    assert grant.status_code == 200, grant.get_data(as_text=True)
+    grant_data = grant.get_json()["data"]
+    assert grant_data["status"] == "active"
+
+    # The grant exists before the separate review suspension. Suspension
+    # makes the active predicate false while the driver is blocked; it does
+    # not manufacture or erase the independently authorized grant.
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="suspend",
+        actor=reviewer,
+        reason="Safety review temporarily suspended this driver.",
+    )
+    db_session.expire_all()
+    suspended = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert suspended.compliance_status == ComplianceStatus.SUSPENDED
+    assert suspended.is_online is False
+    assert suspended.is_available is False
+    assert suspended.driver_metadata["admin_online_override"]["grant_id"] == grant_data["grant_id"]
+
+    # DriverReviewService's real go-live authority now sees the same grant
+    # as active after the explicit SUSPENDED -> APPROVED transition.
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="reinstate",
+        actor=reviewer,
+        reason="Investigation completed; reinstatement approved.",
+    )
+    db_session.expire_all()
+    reinstated = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert reinstated.compliance_status == ComplianceStatus.APPROVED
+    assert reinstated.is_online is False
+    assert reinstated.is_available is False
+    assert reinstated.driver_metadata["admin_online_override"]["grant_id"] == grant_data["grant_id"]
+
+
+def test_driver_review_approval_without_valid_override_rejects_incomplete_eligibility(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
+    from app.transport.services.driver_review_service import DriverReviewService
+    from app.utils.exceptions import ValidationError
+
+    reviewer = _create_user(db_session, "no_override_approval", ["admin"])
+    driver, _owner = _create_driver(db_session, status="pending_review")
+
+    import app.transport.services.go_live_service as go_live
+    monkeypatch.setattr(
+        go_live,
+        "can_go_live",
+        lambda _profile: SimpleNamespace(
+            ready=False,
+            checks=[
+                SimpleNamespace(
+                    key="kyc",
+                    label="Identity verification",
+                    ok=False,
+                    required=True,
+                    hint="Identity verification is incomplete.",
+                )
+            ],
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="normal eligibility"):
+        _act(
+            app,
+            driver_code=driver._review_driver_code,
+            action="approve",
+            actor=reviewer,
+        )
+
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+    assert unchanged.verification_tier == VerificationTier.PENDING
+    assert unchanged.is_online is False
+    assert unchanged.is_available is False
+    assert DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(driver._review_driver_id),
+        operation="driver_review_approve",
+    ).count() == 0
+
+
