@@ -79,12 +79,18 @@ env:
 jobs:
   classify-user-changes:
     name: Classify User changes — OTA or native rebuild
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       native: ${{ steps.classify.outputs.native }}
       ota: ${{ steps.classify.outputs.ota }}
       e2e_harness: ${{ steps.classify.outputs.e2e_harness }}
       dev_apk_recipe: ${{ steps.classify.outputs.dev_apk_recipe }}
+      backend_main_sha: ${{ steps.qualification-keys.outputs.backend_main_sha }}
+      runner_image: ${{ steps.qualification-keys.outputs.runner_image }}
+      static_qualification_key: ${{ steps.qualification-keys.outputs.static_key }}
+      static_qualification_reuse: ${{ steps.static-qualification-reuse.outputs.reuse }}
+      prebuild_qualification_key: ${{ steps.qualification-keys.outputs.prebuild_key }}
+      prebuild_qualification_reuse: ${{ steps.prebuild-qualification-reuse.outputs.reuse }}
     steps:
       - name: Check out full history for reliable change detection
         uses: actions/checkout@v7
@@ -228,13 +234,129 @@ jobs:
               print(f" - {path}")
           PY
 
+      - name: Prepare content-addressed User qualification keys
+        id: qualification-keys
+        shell: bash
+        env:
+          STATIC_INPUT_HASH: ${{ hashFiles('mobile/**', '.github/workflows/mobile-workspace.yml', '.github/workflows/shared-user-preview-ota.yml', '.github/workflows/validate-mobile-workflow.yml', '.github/scripts/**') }}
+          PREBUILD_INPUT_HASH: ${{ hashFiles('app/**', 'tests/**', 'migrations/**', 'requirements*.txt', 'config.py', 'wsgi.py', 'mobile/scripts/mobile-user-e2e-backend.py', '.github/workflows/mobile-workspace.yml') }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          BACKEND_MAIN_SHA="$(git rev-parse origin/main)"
+          RUNNER_IMAGE="${ImageOS:-ubuntu-24.04}-${ImageVersion:-unknown}"
+          STATIC_KEY="afcon360-user-static-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-${RUNNER_IMAGE}-node22-pnpm10-py313-${STATIC_INPUT_HASH}"
+          PREBUILD_KEY="afcon360-user-prebuild-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-${RUNNER_IMAGE}-py313-pg15-redis7-backend-${BACKEND_MAIN_SHA}-${PREBUILD_INPUT_HASH}"
+          echo "runner_image=$RUNNER_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "backend_main_sha=$BACKEND_MAIN_SHA" >> "$GITHUB_OUTPUT"
+          echo "static_key=$STATIC_KEY" >> "$GITHUB_OUTPUT"
+          echo "prebuild_key=$PREBUILD_KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore successful User static qualification
+        id: static-qualification-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .ci-user-qualification/static/manifest.json
+          key: ${{ steps.qualification-keys.outputs.static_key }}
+
+      - name: Validate reusable User static qualification
+        id: static-qualification-reuse
+        env:
+          CACHE_HIT: ${{ steps.static-qualification-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.qualification-keys.outputs.static_key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "reuse=false" >> "$GITHUB_OUTPUT"
+          if [[ "$CACHE_HIT" != "true" ]]; then exit 0; fi
+          if python - <<'PY'
+          import json, os
+          from pathlib import Path
+          try:
+              m=json.loads(Path(".ci-user-qualification/static/manifest.json").read_text())
+              ok=(m.get("schema_version")==1 and m.get("qualification")=="mobile-typecheck"
+                  and m.get("result")=="success" and m.get("cache_key")==os.environ["CACHE_KEY"]
+                  and m.get("run_id") and m.get("source_commit")
+                  and m.get("run_url","").startswith("https://github.com/"))
+          except (OSError, ValueError, TypeError): ok=False
+          if not ok: raise SystemExit("Static qualification manifest invalid.")
+          print("Reusable static qualification:",m["run_url"])
+          PY
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Static cache manifest invalid; running all static checks."
+          fi
+
+      - name: Restore successful User pre-build backend qualification
+        id: prebuild-qualification-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .ci-user-qualification/prebuild/manifest.json
+          key: ${{ steps.qualification-keys.outputs.prebuild_key }}
+
+      - name: Validate reusable User pre-build backend qualification
+        id: prebuild-qualification-reuse
+        env:
+          CACHE_HIT: ${{ steps.prebuild-qualification-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.qualification-keys.outputs.prebuild_key }}
+          BACKEND_MAIN_SHA: ${{ steps.qualification-keys.outputs.backend_main_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "reuse=false" >> "$GITHUB_OUTPUT"
+          if [[ "$CACHE_HIT" != "true" ]]; then exit 0; fi
+          if python - <<'PY'
+          import json, os
+          from pathlib import Path
+          try:
+              m=json.loads(Path(".ci-user-qualification/prebuild/manifest.json").read_text())
+              ok=(m.get("schema_version")==1 and m.get("qualification")=="user-prebuild-backend"
+                  and m.get("result")=="success" and m.get("cache_key")==os.environ["CACHE_KEY"]
+                  and m.get("backend_main_sha")==os.environ["BACKEND_MAIN_SHA"]
+                  and m.get("run_id") and m.get("source_commit")
+                  and m.get("run_url","").startswith("https://github.com/"))
+          except (OSError, ValueError, TypeError): ok=False
+          if not ok: raise SystemExit("Pre-build qualification manifest invalid.")
+          print("Reusable backend qualification:",m["run_url"])
+          PY
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Pre-build cache manifest invalid; backend tests will run."
+          fi
+
+      - name: Upload reused User qualification provenance
+        if: ${{ steps.static-qualification-reuse.outputs.reuse == 'true' || steps.prebuild-qualification-reuse.outputs.reuse == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-user-reused-qualification-evidence-${{ github.run_number }}
+          path: |
+            .ci-user-qualification/static/manifest.json
+            .ci-user-qualification/prebuild/manifest.json
+          if-no-files-found: warn
+          retention-days: 90
+
   mobile-typecheck:
     name: Expo dependency and TypeScript checks
-    runs-on: ubuntu-latest
+    needs: [classify-user-changes]
+    if: ${{ needs.classify-user-changes.outputs.static_qualification_reuse != 'true' }}
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: mobile
     steps:
+      - name: Verify static runner matches qualification fingerprint
+        env:
+          EXPECTED_RUNNER_IMAGE: ${{ needs.classify-user-changes.outputs.runner_image }}
+        shell: bash
+        run: |
+          ACTUAL_RUNNER_IMAGE="${ImageOS:-ubuntu-24.04}-${ImageVersion:-unknown}"
+          test "$ACTUAL_RUNNER_IMAGE" = "$EXPECTED_RUNNER_IMAGE" || {
+            echo "::error::Static test runner image differs from the qualification fingerprint."
+            exit 1
+          }
+
       - name: Check out source
         uses: actions/checkout@v7
 
@@ -561,11 +683,18 @@ jobs:
     needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
     if: >-
       ${{
+        always() &&
         github.event_name == 'workflow_dispatch' &&
         github.ref_name == 'feat/native-user-app-integration-20261108' &&
         inputs.publish_preview_ota == true &&
-        needs.mobile-typecheck.result == 'success' &&
-        needs.user-prebuild-tests.result == 'success'
+        (
+          needs.mobile-typecheck.result == 'success' ||
+          (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')
+        ) &&
+        (
+          needs.user-prebuild-tests.result == 'success' ||
+          (needs.user-prebuild-tests.result == 'skipped' && needs.classify-user-changes.outputs.prebuild_qualification_reuse == 'true')
+        )
       }}
     uses: ./.github/workflows/shared-user-preview-ota.yml
     with:
@@ -582,10 +711,19 @@ jobs:
     needs: [classify-user-changes, mobile-typecheck]
     if: >-
       ${{
-        needs.classify-user-changes.outputs.native == 'true' ||
-        needs.classify-user-changes.outputs.ota == 'true' ||
-        needs.classify-user-changes.outputs.e2e_harness == 'true' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.force_apk_rebuild == true || inputs.publish_preview_ota == true))
+        always() &&
+        needs.classify-user-changes.result == 'success' &&
+        (
+          needs.mobile-typecheck.result == 'success' ||
+          (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')
+        ) &&
+        needs.classify-user-changes.outputs.prebuild_qualification_reuse != 'true' &&
+        (
+          needs.classify-user-changes.outputs.native == 'true' ||
+          needs.classify-user-changes.outputs.ota == 'true' ||
+          needs.classify-user-changes.outputs.e2e_harness == 'true' ||
+          (github.event_name == 'workflow_dispatch' && (inputs.force_apk_rebuild == true || inputs.publish_preview_ota == true))
+        )
       }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -633,13 +771,24 @@ jobs:
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
     steps:
+      - name: Verify pre-build runner matches qualification fingerprint
+        env:
+          EXPECTED_RUNNER_IMAGE: ${{ needs.classify-user-changes.outputs.runner_image }}
+        shell: bash
+        run: |
+          ACTUAL_RUNNER_IMAGE="${ImageOS:-ubuntu-24.04}-${ImageVersion:-unknown}"
+          test "$ACTUAL_RUNNER_IMAGE" = "$EXPECTED_RUNNER_IMAGE" || {
+            echo "::error::Pre-build runner image differs from the qualification fingerprint."
+            exit 1
+          }
+
       - name: Check out User App source
         uses: actions/checkout@v7
 
       - name: Check out backend main for disposable integration tests
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
           path: backend-main
 
       - name: Record backend revision under test
@@ -748,12 +897,93 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  record-user-qualification-caches:
+    name: Record successful User static and backend qualifications
+    needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
+    if: >-
+      ${{
+        always() &&
+        needs.classify-user-changes.result == 'success' &&
+        (needs.mobile-typecheck.result == 'success' || needs.user-prebuild-tests.result == 'success')
+      }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Write successful qualification manifests
+        id: write-qualification-manifests
+        env:
+          STATIC_RESULT: ${{ needs.mobile-typecheck.result }}
+          PREBUILD_RESULT: ${{ needs.user-prebuild-tests.result }}
+          STATIC_REUSE: ${{ needs.classify-user-changes.outputs.static_qualification_reuse }}
+          PREBUILD_REUSE: ${{ needs.classify-user-changes.outputs.prebuild_qualification_reuse }}
+          STATIC_KEY: ${{ needs.classify-user-changes.outputs.static_qualification_key }}
+          PREBUILD_KEY: ${{ needs.classify-user-changes.outputs.prebuild_qualification_key }}
+          BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          run_id=int(os.environ["GITHUB_RUN_ID"])
+          common={
+              "schema_version":1,"result":"success","source_commit":os.environ["GITHUB_SHA"],
+              "source_ref":os.environ["GITHUB_REF"],"run_id":run_id,
+              "run_url":f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run_id}',
+              "run_attempt":int(os.environ.get("GITHUB_RUN_ATTEMPT","1")),
+              "created_at":datetime.now(timezone.utc).isoformat()
+          }
+          written=[]
+          if os.environ["STATIC_RESULT"]=="success" and os.environ["STATIC_REUSE"]!="true" and os.environ.get("STATIC_KEY"):
+              p=Path(".ci-user-qualification/static/manifest.json"); p.parent.mkdir(parents=True,exist_ok=True)
+              p.write_text(json.dumps({**common,"qualification":"mobile-typecheck","cache_key":os.environ["STATIC_KEY"]},sort_keys=True,indent=2)+"\n")
+              written.append(str(p))
+          if os.environ["PREBUILD_RESULT"]=="success" and os.environ["PREBUILD_REUSE"]!="true" and os.environ.get("PREBUILD_KEY"):
+              p=Path(".ci-user-qualification/prebuild/manifest.json"); p.parent.mkdir(parents=True,exist_ok=True)
+              p.write_text(json.dumps({**common,"qualification":"user-prebuild-backend","cache_key":os.environ["PREBUILD_KEY"],"backend_main_sha":os.environ["BACKEND_MAIN_SHA"],"evidence_artifact":"afcon360-user-prebuild-backend-evidence"},sort_keys=True,indent=2)+"\n")
+              written.append(str(p))
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write(f"static_ready={'true' if any('/static/' in x for x in written) else 'false'}\n")
+              out.write(f"prebuild_ready={'true' if any('/prebuild/' in x for x in written) else 'false'}\n")
+          print("Qualification manifests:",written)
+          PY
+      - name: Cache successful User static qualification
+        if: ${{ steps.write-qualification-manifests.outputs.static_ready == 'true' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: .ci-user-qualification/static/manifest.json
+          key: ${{ needs.classify-user-changes.outputs.static_qualification_key }}
+      - name: Cache successful User pre-build backend qualification
+        if: ${{ steps.write-qualification-manifests.outputs.prebuild_ready == 'true' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: .ci-user-qualification/prebuild/manifest.json
+          key: ${{ needs.classify-user-changes.outputs.prebuild_qualification_key }}
+      - name: Upload newly recorded User qualification provenance
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-user-qualification-evidence-${{ github.run_number }}
+          path: .ci-user-qualification/
+          if-no-files-found: warn
+          retention-days: 90
+
   user-authenticated-journey:
     name: User APK — Home, Dashboard, Explore, Wallet, More; protected journeys, restore and logout
     needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
     if: >-
       ${{
-        needs.user-prebuild-tests.result == 'success' &&
+        always() &&
+        needs.classify-user-changes.result == 'success' &&
+        (
+          needs.mobile-typecheck.result == 'success' ||
+          (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')
+        ) &&
+        (
+          needs.user-prebuild-tests.result == 'success' ||
+          (needs.user-prebuild-tests.result == 'skipped' && needs.classify-user-changes.outputs.prebuild_qualification_reuse == 'true')
+        ) &&
         (github.event_name != 'pull_request' || (github.event.pull_request.head.ref != 'work/native-user-activity-pagination-20261230' && github.event.pull_request.head.ref != 'work/native-user-dashboard-feed-20261230')) &&
         github.ref_name != 'feat/user-offline-first-foundation-20261117' &&
         (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
@@ -765,9 +995,6 @@ jobs:
         )
       }}
     runs-on: ubuntu-24.04
-    concurrency:
-      group: afcon360-user-e2e-shared-channel
-      cancel-in-progress: false
     timeout-minutes: 100
     outputs:
       apk_ready: ${{ steps.stage_user_apk.outputs.ready }}
@@ -829,7 +1056,7 @@ jobs:
           # Native User changes consume the canonical backend API contract. The PR
           # merge snapshot is based on the Native User feature baseline and can
           # omit User endpoints that already exist on backend main.
-          ref: main
+          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
           path: backend-under-test
 
       - name: Record canonical backend revision under test
@@ -893,10 +1120,10 @@ jobs:
             REF_HASH="$(printf '%s' "$REF_NAME" | sha256sum | cut -c1-10)"
             LANE="ref-$REF_HASH"
           fi
-          # The APK embeds one stable channel so native-compatible binaries can be reused.
-          # Each run publishes to its own branch; the journey job serializes channel remapping.
-          CHANNEL="afcon360-user-e2e"
-          BRANCH="afcon360-user-e2e-$LANE"
+          # Each PR owns its own channel and branch; separate PRs cannot
+          # remap the OTA update under another PR's APK or matrix.
+          CHANNEL="afcon360-user-e2e-$LANE"
+          BRANCH="$CHANNEL"
           echo "AFCON360_USER_E2E_UPDATE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
@@ -1401,7 +1628,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ steps.user-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
-          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
+          key: afcon360-user-emulator-v2-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
 
       - name: Install User API 36 Google APIs emulator image
         shell: bash
@@ -1424,7 +1651,7 @@ jobs:
         continue-on-error: true
         with:
           path: ${{ steps.user-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
-          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
+          key: afcon360-user-emulator-v2-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
 
       - name: Authenticate and verify User journeys — Home, Dashboard, Explore, Wallet, More, workspace services, restore and logout
         id: android_journey
@@ -1451,16 +1678,156 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  user-android-version-compatibility:
-    name: User authenticated journey — ${{ matrix.android-label }}
-    needs: [user-authenticated-journey, classify-user-changes]
+  user-android-matrix-cache-check:
+    name: Check reusable Android compatibility qualification
+    needs: [classify-user-changes, user-authenticated-journey]
     if: >-
       ${{
         needs.user-authenticated-journey.result == 'success' &&
         needs.user-authenticated-journey.outputs.apk_ready == 'true' &&
         (
           needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' ||
-          needs.classify-user-changes.outputs.ota == 'true'
+          needs.classify-user-changes.outputs.ota == 'true' ||
+          needs.classify-user-changes.outputs.e2e_harness == 'true'
+        ) &&
+        github.ref_name != 'fix/user-release-engineering-20261115' &&
+        github.ref_name != 'reconcile/user-local-files-20261121'
+      }}
+    runs-on: ubuntu-24.04
+    outputs:
+      reuse: ${{ steps.matrix-qualification-reuse.outputs.reuse }}
+      key: ${{ steps.matrix-qualification-key.outputs.key }}
+      input_digest: ${{ steps.matrix-qualification-key.outputs.input_digest }}
+      apk_sha256: ${{ steps.verify-apk.outputs.apk_sha256 }}
+      backend_main_sha: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+      api_levels: ${{ steps.matrix-qualification-key.outputs.api_levels }}
+    steps:
+      - name: Check out exact User source
+        uses: actions/checkout@v7
+
+      - name: Download the exact APK staged by the primary User journey
+        uses: actions/download-artifact@v8
+        with:
+          name: afcon360-user-platform-test-apk
+          path: mobile-e2e-artifact
+
+      - name: Verify exact APK provenance and checksum for qualification reuse
+        id: verify-apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="mobile-e2e-artifact/user-e2e.apk"
+          INFO="mobile-e2e-artifact/user-e2e-build-info.txt"
+          SHA_FILE="mobile-e2e-artifact/user-e2e-apk.sha256"
+          test -s "$APK" && test -s "$INFO" && test -s "$SHA_FILE"
+          grep -Fxq "app=user" "$INFO"
+          grep -Fxq "package=space.pamoja.afcon360.user.preview" "$INFO"
+          EXPECTED_SHA="$(awk 'NR == 1 { print $1 }' "$SHA_FILE")"
+          ACTUAL_SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$ACTUAL_SHA"
+          grep -Fxq "apk_sha256=$ACTUAL_SHA" "$INFO"
+          echo "apk_sha256=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
+          echo "Verified exact APK for matrix reuse: $ACTUAL_SHA"
+
+      - name: Calculate Android compatibility qualification key
+        id: matrix-qualification-key
+        env:
+          SOURCE_INPUT_HASH: ${{ hashFiles('mobile/apps/user/**', 'mobile/packages/**', 'mobile/scripts/**', 'mobile/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc') }}
+          WORKFLOW_INPUT_HASH: ${{ hashFiles('.github/workflows/mobile-workspace.yml') }}
+          APK_SHA256: ${{ steps.verify-apk.outputs.apk_sha256 }}
+          BACKEND_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          EXPECTED_RUNNER_IMAGE: ${{ needs.classify-user-changes.outputs.runner_image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_LEVELS="24,25,26,27,28,29,30,31,32,33,34,35,37.0"
+          ACTUAL_RUNNER_IMAGE="${ImageOS:-ubuntu-24.04}-${ImageVersion:-unknown}"
+          test "$ACTUAL_RUNNER_IMAGE" = "$EXPECTED_RUNNER_IMAGE" || {
+            echo "::error::Matrix preflight runner image differs from the pinned qualification."
+            exit 1
+          }
+          INPUT_DIGEST="$(printf '%s\n' "$SOURCE_INPUT_HASH" "$WORKFLOW_INPUT_HASH" "$BACKEND_SHA" "$APK_SHA256" "$API_LEVELS" "$ACTUAL_RUNNER_IMAGE" "reactivecircus/android-emulator-runner@v2.38.0" | sha256sum | awk '{print $1}')"
+          KEY="afcon360-user-android-matrix-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-$INPUT_DIGEST"
+          echo "api_levels=$API_LEVELS" >> "$GITHUB_OUTPUT"
+          echo "input_digest=$INPUT_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore successful Android compatibility matrix qualification
+        id: matrix-qualification-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: .ci-user-qualification/android-matrix/manifest.json
+          key: ${{ steps.matrix-qualification-key.outputs.key }}
+
+      - name: Validate reusable Android compatibility qualification
+        id: matrix-qualification-reuse
+        env:
+          CACHE_HIT: ${{ steps.matrix-qualification-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.matrix-qualification-key.outputs.key }}
+          INPUT_DIGEST: ${{ steps.matrix-qualification-key.outputs.input_digest }}
+          APK_SHA256: ${{ steps.verify-apk.outputs.apk_sha256 }}
+          BACKEND_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          API_LEVELS: ${{ steps.matrix-qualification-key.outputs.api_levels }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "reuse=false" >> "$GITHUB_OUTPUT"
+          if [[ "$CACHE_HIT" != "true" ]]; then exit 0; fi
+          if python - <<'PY'
+          import json, os
+          from pathlib import Path
+          try:
+              m=json.loads(Path(".ci-user-qualification/android-matrix/manifest.json").read_text())
+              ok=(m.get("schema_version")==1
+                  and m.get("qualification")=="user-android-compatibility-matrix"
+                  and m.get("result")=="success"
+                  and m.get("all_lanes_passed") is True
+                  and m.get("protected_api_checks_verified") is True
+                  and m.get("server_side_logout_verified") is True
+                  and m.get("cache_key")==os.environ["CACHE_KEY"]
+                  and m.get("input_digest")==os.environ["INPUT_DIGEST"]
+                  and m.get("apk_sha256")==os.environ["APK_SHA256"]
+                  and m.get("backend_main_sha")==os.environ["BACKEND_SHA"]
+                  and m.get("api_levels")==os.environ["API_LEVELS"].split(",")
+                  and m.get("run_id") and m.get("source_commit")
+                  and m.get("run_url","").startswith("https://github.com/"))
+          except (OSError, ValueError, TypeError): ok=False
+          if not ok: raise SystemExit("Android matrix qualification manifest invalid.")
+          print("Reusing complete matrix qualification:",m["run_url"])
+          PY
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+            echo "All Android compatibility lanes and server-side logout checks match the previous successful qualification."
+          else
+            echo "::warning::Matrix manifest invalid; all missing Android lane checks will run."
+          fi
+
+      - name: Upload reused Android matrix qualification provenance
+        if: ${{ steps.matrix-qualification-reuse.outputs.reuse == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-user-android-matrix-reused-qualification-${{ github.run_number }}
+          path: .ci-user-qualification/android-matrix/manifest.json
+          if-no-files-found: error
+          retention-days: 90
+
+  user-android-version-compatibility:
+    name: User authenticated journey — ${{ matrix.android-label }}
+    needs: [user-authenticated-journey, classify-user-changes, user-android-matrix-cache-check]
+    if: >-
+      ${{
+        always() &&
+        needs.user-authenticated-journey.result == 'success' &&
+        needs.classify-user-changes.result == 'success' &&
+        needs.user-authenticated-journey.outputs.apk_ready == 'true' &&
+        (
+          needs.user-android-matrix-cache-check.result != 'success' ||
+          needs.user-android-matrix-cache-check.outputs.reuse != 'true'
+        ) &&
+        (
+          needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' ||
+          needs.classify-user-changes.outputs.ota == 'true' ||
+          needs.classify-user-changes.outputs.e2e_harness == 'true'
         ) &&
         github.ref_name != 'fix/user-release-engineering-20261115' &&
         github.ref_name != 'reconcile/user-local-files-20261121'
@@ -1576,10 +1943,6 @@ jobs:
             api-level: '35'
             system-image-api-level: '35'
             expected-api: '35'
-          - android-label: android-16
-            api-level: '36'
-            system-image-api-level: '36'
-            expected-api: '36'
           - android-label: android-17
             api-level: '37.0'
             system-image-api-level: '37.0'
@@ -1592,13 +1955,17 @@ jobs:
       - name: Check out canonical backend main for Android compatibility journeys
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
           path: backend-under-test
 
       - name: Record canonical backend revision under test
+        id: backend-revision
         working-directory: backend-under-test
+        shell: bash
         run: |
-          echo "Canonical backend source: $(git rev-parse HEAD)"
+          BACKEND_SHA="$(git rev-parse HEAD)"
+          echo "backend_sha=$BACKEND_SHA" >> "$GITHUB_OUTPUT"
+          echo "Canonical backend source: $BACKEND_SHA"
           echo "Backend branch: $(git branch --show-current)"
 
       - name: Download the exact APK staged by the primary User journey
@@ -1608,6 +1975,7 @@ jobs:
           path: mobile-e2e-artifact
 
       - name: Verify exact APK provenance and checksum
+        id: verify-apk
         shell: bash
         run: |
           set -euo pipefail
@@ -1619,9 +1987,113 @@ jobs:
           EXPECTED_SHA="$(awk 'NR == 1 { print $1 }' mobile-e2e-artifact/user-e2e-apk.sha256)"
           ACTUAL_SHA="$(sha256sum "$AFCON360_USER_E2E_APK" | awk '{ print $1 }')"
           test -n "$EXPECTED_SHA" && test "$EXPECTED_SHA" = "$ACTUAL_SHA"
+          echo "apk_sha256=$ACTUAL_SHA" >> "$GITHUB_OUTPUT"
           echo "Verified the same source APK ($ACTUAL_SHA) for ${{ matrix.android-label }}."
 
+      - name: Calculate Android lane qualification fingerprint
+        id: android-lane-key
+        env:
+          SOURCE_INPUT_HASH: ${{ hashFiles('mobile/apps/user/**', 'mobile/packages/**', 'mobile/scripts/**', 'mobile/package.json', 'mobile/pnpm-lock.yaml', 'mobile/pnpm-workspace.yaml', 'mobile/.npmrc') }}
+          WORKFLOW_INPUT_HASH: ${{ hashFiles('.github/workflows/mobile-workspace.yml') }}
+          APK_SHA256: ${{ steps.verify-apk.outputs.apk_sha256 }}
+          BACKEND_SHA: ${{ steps.backend-revision.outputs.backend_sha }}
+          ANDROID_LABEL: ${{ matrix.android-label }}
+          API_LEVEL: ${{ matrix.api-level }}
+          SYSTEM_IMAGE_API_LEVEL: ${{ matrix.system-image-api-level }}
+          TARGET: ${{ matrix.target || 'google_apis' }}
+          PROFILE: ${{ matrix.profile || 'pixel_7' }}
+          RAM_SIZE: ${{ matrix.ram-size || '4096M' }}
+          EXPECTED_RUNNER_IMAGE: ${{ needs.classify-user-changes.outputs.runner_image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_LEVELS="24,25,26,27,28,29,30,31,32,33,34,35,37.0"
+          ACTUAL_RUNNER_IMAGE="${ImageOS:-ubuntu-24.04}-${ImageVersion:-unknown}"
+          test "$ACTUAL_RUNNER_IMAGE" = "$EXPECTED_RUNNER_IMAGE" || {
+            echo "::error::Android lane runner image differs from the qualification fingerprint."
+            exit 1
+          }
+          INPUT_DIGEST="$(printf '%s\n' "$SOURCE_INPUT_HASH" "$WORKFLOW_INPUT_HASH" "$BACKEND_SHA" "$APK_SHA256" "$API_LEVELS" "$ACTUAL_RUNNER_IMAGE" "reactivecircus/android-emulator-runner@v2.38.0" | sha256sum | awk '{print $1}')"
+          LANE_DIGEST="$(printf '%s\n' "$INPUT_DIGEST" "$ANDROID_LABEL" "$API_LEVEL" "$SYSTEM_IMAGE_API_LEVEL" "$TARGET" "$PROFILE" "$RAM_SIZE" | sha256sum | awk '{print $1}')"
+          KEY="afcon360-user-android-lane-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-${ANDROID_LABEL}-$LANE_DIGEST"
+          MANIFEST=".ci-user-qualification/android/${ANDROID_LABEL}/manifest.json"
+          echo "input_digest=$INPUT_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "lane_digest=$LANE_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "manifest_path=$MANIFEST" >> "$GITHUB_OUTPUT"
+
+      - name: Restore successful Android lane qualification
+        id: lane-qualification-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.android-lane-key.outputs.manifest_path }}
+          key: ${{ steps.android-lane-key.outputs.key }}
+
+      - name: Validate reusable Android lane qualification
+        id: lane-qualification-reuse
+        env:
+          CACHE_HIT: ${{ steps.lane-qualification-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.android-lane-key.outputs.key }}
+          INPUT_DIGEST: ${{ steps.android-lane-key.outputs.input_digest }}
+          LANE_DIGEST: ${{ steps.android-lane-key.outputs.lane_digest }}
+          APK_SHA256: ${{ steps.verify-apk.outputs.apk_sha256 }}
+          BACKEND_SHA: ${{ steps.backend-revision.outputs.backend_sha }}
+          ANDROID_LABEL: ${{ matrix.android-label }}
+          API_LEVEL: ${{ matrix.api-level }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "reuse=false" >> "$GITHUB_OUTPUT"
+          if [[ "$CACHE_HIT" != "true" ]]; then exit 0; fi
+          if python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path(".ci-user-qualification/android")/os.environ["ANDROID_LABEL"]/"manifest.json"
+          try:
+              m=json.loads(p.read_text())
+              ok=(m.get("schema_version")==1
+                  and m.get("qualification")=="user-android-compatibility-lane"
+                  and m.get("result")=="success"
+                  and m.get("protected_api_checks_verified") is True
+                  and m.get("server_side_logout_verified") is True
+                  and m.get("cache_key")==os.environ["CACHE_KEY"]
+                  and m.get("input_digest")==os.environ["INPUT_DIGEST"]
+                  and m.get("lane_digest")==os.environ["LANE_DIGEST"]
+                  and m.get("apk_sha256")==os.environ["APK_SHA256"]
+                  and m.get("backend_main_sha")==os.environ["BACKEND_SHA"]
+                  and m.get("android_label")==os.environ["ANDROID_LABEL"]
+                  and str(m.get("api_level"))==os.environ["API_LEVEL"]
+                  and m.get("run_id") and m.get("source_commit")
+                  and m.get("run_url","").startswith("https://github.com/"))
+          except (OSError, ValueError, TypeError): ok=False
+          if not ok: raise SystemExit("Android lane qualification manifest invalid.")
+          print("Reusing",os.environ["ANDROID_LABEL"],"evidence:",m["run_url"])
+          PY
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Android lane cache manifest invalid; full lane will run."
+          fi
+
+      - name: Resolve Android compatibility system-image cache path
+        id: user-matrix-sdk-location
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "root=$SDK" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Android compatibility system image
+        id: user-matrix-image-cache
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.user-matrix-sdk-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target || 'google_apis' }}/x86_64
+          key: afcon360-user-emulator-v2-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target || 'google_apis' }}-x86_64
+
+
       - name: Set up Python
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -1629,15 +2101,18 @@ jobs:
           cache-dependency-path: backend-under-test/requirements.txt
 
       - name: Install isolated Flask backend dependencies
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r backend-under-test/requirements.txt
 
       - name: Build a fresh isolated PostgreSQL schema from canonical backend main
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         working-directory: backend-under-test
         run: python -m flask --app 'app:create_app()' db upgrade
 
       - name: Ensure current SystemConfig model exists in disposable E2E schema
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         working-directory: backend-under-test
         run: |
           python - <<'PY'
@@ -1657,9 +2132,11 @@ jobs:
           PY
 
       - name: Seed one synthetic, non-MFA User for this Android version
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         run: python mobile/scripts/mobile-user-e2e-backend.py seed
 
       - name: Start this version's isolated Flask API
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1679,25 +2156,9 @@ jobs:
           echo "::error::The isolated API did not become healthy."
           exit 1
 
-      - name: Resolve User API 37 default emulator image path
-        id: user-api37-sdk-location
-        if: matrix.android-label == 'android-17'
-        shell: bash
-        run: |
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "root=$SDK" >> "$GITHUB_OUTPUT"
-
-      - name: Restore User API 37 default emulator system image
-        id: user-api37-image-cache
-        if: matrix.android-label == 'android-17'
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ steps.user-api37-sdk-location.outputs.root }}/system-images/android-37.0/default/x86_64
-          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-37.0-default-x86_64
-
       - name: Install compatible Android SDK tools and prepare Android 17 AVD profile
         id: android17_sdk
-        if: matrix.android-label == 'android-17'
+        if: ${{ matrix.android-label == 'android-17' && steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1751,14 +2212,14 @@ jobs:
           echo "Updated Android SDK command-line tools revision: $UPDATED_VERSION"
           "$ANDROID_CLI" --version
 
-          # Install the Android 17 system image and the emulator runtime.
-          # Do not manually create a throwaway AVD here: the emulator runner
-          # below owns AVD creation and launch, using its supported invocation.
+          # Install Android 17 image only on a cache miss; the emulator runner
+          # owns AVD creation and launch.
           "$ANDROID_CLI" sdk install emulator
-          "$ANDROID_CLI" sdk install "system-images/android-37.0/default/x86_64"
-
           IMAGE="system-images;android-37.0;default;x86_64"
           IMAGE_DIR="$SDK/system-images/android-37.0/default/x86_64"
+          if [ ! -s "$IMAGE_DIR/system.img" ]; then
+            "$ANDROID_CLI" sdk install "system-images/android-37.0/default/x86_64"
+          fi
           test -s "$IMAGE_DIR/system.img"
 
           DEVICE_IDS="$("$AVDMANAGER" list device -c | tr -d '\r')"
@@ -1781,15 +2242,8 @@ jobs:
           echo "ANDROID_17_SDK_IMAGE_READY: $IMAGE"
           echo "ANDROID_17_AVD_PROFILE_READY: $AVD_PROFILE"
 
-      - name: Save User API 37 default emulator system image
-        if: matrix.android-label == 'android-17' && success() && steps.user-api37-image-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        continue-on-error: true
-        with:
-          path: ${{ steps.user-api37-sdk-location.outputs.root }}/system-images/android-37.0/default/x86_64
-          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-37.0-default-x86_64
-
       - name: Enable hardware acceleration
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1803,6 +2257,7 @@ jobs:
 
       - name: Run the complete User journey on ${{ matrix.android-label }}
         id: android_journey
+        if: ${{ steps.lane-qualification-reuse.outputs.reuse != 'true' }}
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
@@ -1818,20 +2273,147 @@ jobs:
           emulator-boot-timeout: 900
           script: python mobile/scripts/verify-user-authenticated-journey.py
 
+      - name: Check Android system image completeness for caching
+        id: android-image-ready
+        if: ${{ always() && steps.lane-qualification-reuse.outputs.reuse != 'true' && steps.user-matrix-image-cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          IMAGE_DIR="${{ steps.user-matrix-sdk-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target || 'google_apis' }}/x86_64"
+          if [[ -s "$IMAGE_DIR/system.img" && -s "$IMAGE_DIR/source.properties" && -s "$IMAGE_DIR/package.xml" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save Android compatibility system image
+        if: ${{ always() && steps.android-image-ready.outputs.ready == 'true' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: ${{ steps.user-matrix-sdk-location.outputs.root }}/system-images/android-${{ matrix.system-image-api-level }}/${{ matrix.target || 'google_apis' }}/x86_64
+          key: afcon360-user-emulator-v2-${{ runner.os }}-${{ runner.arch }}-api-${{ matrix.system-image-api-level }}-${{ matrix.target || 'google_apis' }}-x86_64
+
       - name: Verify protected APIs and server-side logout for this Android version
+        id: verify_android_backend
         if: ${{ steps.android_journey.outcome == 'success' }}
         run: python mobile/scripts/mobile-user-e2e-backend.py assert
+
+      - name: Write successful Android lane qualification manifest
+        id: write-lane-qualification
+        if: ${{ steps.android_journey.outcome == 'success' && steps.verify_android_backend.outcome == 'success' }}
+        env:
+          CACHE_KEY: ${{ steps.android-lane-key.outputs.key }}
+          INPUT_DIGEST: ${{ steps.android-lane-key.outputs.input_digest }}
+          LANE_DIGEST: ${{ steps.android-lane-key.outputs.lane_digest }}
+          APK_SHA256: ${{ steps.verify-apk.outputs.apk_sha256 }}
+          BACKEND_SHA: ${{ steps.backend-revision.outputs.backend_sha }}
+          ANDROID_LABEL: ${{ matrix.android-label }}
+          API_LEVEL: ${{ matrix.api-level }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          label=os.environ["ANDROID_LABEL"]
+          run_id=int(os.environ["GITHUB_RUN_ID"])
+          manifest={
+              "schema_version":1,"qualification":"user-android-compatibility-lane","result":"success",
+              "android_label":label,"api_level":os.environ["API_LEVEL"],
+              "apk_sha256":os.environ["APK_SHA256"],"backend_main_sha":os.environ["BACKEND_SHA"],
+              "input_digest":os.environ["INPUT_DIGEST"],"lane_digest":os.environ["LANE_DIGEST"],
+              "cache_key":os.environ["CACHE_KEY"],"protected_api_checks_verified":True,
+              "server_side_logout_verified":True,"source_commit":os.environ["GITHUB_SHA"],
+              "source_ref":os.environ["GITHUB_REF"],"run_id":run_id,
+              "run_url":f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run_id}',
+              "run_attempt":int(os.environ.get("GITHUB_RUN_ATTEMPT","1")),
+              "evidence_artifact":f'afcon360-user-{label}-journey-evidence',
+              "created_at":datetime.now(timezone.utc).isoformat()
+          }
+          p=Path(".ci-user-qualification/android")/label/"manifest.json"
+          p.parent.mkdir(parents=True,exist_ok=True)
+          p.write_text(json.dumps(manifest,sort_keys=True,indent=2)+"\n")
+          print("Recorded passing Android lane:",label)
+          PY
+
+      - name: Cache successful Android lane qualification
+        if: ${{ steps.write-lane-qualification.outcome == 'success' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: .ci-user-qualification/android/${{ matrix.android-label }}/manifest.json
+          key: ${{ steps.android-lane-key.outputs.key }}
 
       - name: Upload full Android journey evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: afcon360-user-${{ matrix.android-label }}-journey-evidence
-          path: android-compat-evidence/${{ matrix.android-label }}/
+          path: |
+            android-compat-evidence/${{ matrix.android-label }}/
+            .ci-user-qualification/android/${{ matrix.android-label }}/manifest.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
 
   
+
+  record-user-android-matrix-qualification:
+    name: Record complete Android compatibility qualification
+    needs: [user-android-matrix-cache-check, user-android-version-compatibility]
+    if: >-
+      ${{
+        needs.user-android-version-compatibility.result == 'success' &&
+        needs.user-android-matrix-cache-check.result == 'success' &&
+        needs.user-android-matrix-cache-check.outputs.reuse != 'true'
+      }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Write complete Android matrix qualification manifest
+        id: write-matrix-qualification
+        env:
+          CACHE_KEY: ${{ needs.user-android-matrix-cache-check.outputs.key }}
+          INPUT_DIGEST: ${{ needs.user-android-matrix-cache-check.outputs.input_digest }}
+          APK_SHA256: ${{ needs.user-android-matrix-cache-check.outputs.apk_sha256 }}
+          BACKEND_SHA: ${{ needs.user-android-matrix-cache-check.outputs.backend_main_sha }}
+          API_LEVELS: ${{ needs.user-android-matrix-cache-check.outputs.api_levels }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          run_id=int(os.environ["GITHUB_RUN_ID"])
+          manifest={
+              "schema_version":1,"qualification":"user-android-compatibility-matrix","result":"success",
+              "all_lanes_passed":True,"protected_api_checks_verified":True,
+              "server_side_logout_verified":True,"api_levels":os.environ["API_LEVELS"].split(","),
+              "apk_sha256":os.environ["APK_SHA256"],"backend_main_sha":os.environ["BACKEND_SHA"],
+              "input_digest":os.environ["INPUT_DIGEST"],"cache_key":os.environ["CACHE_KEY"],
+              "source_commit":os.environ["GITHUB_SHA"],"source_ref":os.environ["GITHUB_REF"],
+              "run_id":run_id,"run_url":f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run_id}',
+              "run_attempt":int(os.environ.get("GITHUB_RUN_ATTEMPT","1")),
+              "created_at":datetime.now(timezone.utc).isoformat()
+          }
+          p=Path(".ci-user-qualification/android-matrix/manifest.json")
+          p.parent.mkdir(parents=True,exist_ok=True)
+          p.write_text(json.dumps(manifest,sort_keys=True,indent=2)+"\n")
+          print("Recorded all Android compatibility lanes passing.")
+          PY
+      - name: Cache complete Android compatibility qualification
+        if: ${{ steps.write-matrix-qualification.outcome == 'success' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: .ci-user-qualification/android-matrix/manifest.json
+          key: ${{ needs.user-android-matrix-cache-check.outputs.key }}
+      - name: Upload complete Android matrix qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-user-android-matrix-qualification-${{ github.run_number }}
+          path: .ci-user-qualification/android-matrix/manifest.json
+          if-no-files-found: error
+          retention-days: 90
 
   build-user-dev-apk:
     name: Build or reuse local-first Metro User development-client APK
@@ -1843,12 +2425,19 @@ jobs:
       dev_update_marker: ${{ steps.dev-update-list.outputs.marker }}
     if: >-
       ${{
+        always() &&
         (github.event_name == 'push' ||
          github.event_name == 'workflow_dispatch') &&
         (github.ref_name == 'feat/user-offline-first-foundation-20261117' ||
          github.ref_name == 'reconcile/user-local-files-20261121') &&
-        needs.mobile-typecheck.result == 'success' &&
-        needs.user-prebuild-tests.result == 'success' &&
+(
+          needs.mobile-typecheck.result == 'success' ||
+          (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')
+        ) &&
+        (
+          needs.user-prebuild-tests.result == 'success' ||
+          (needs.user-prebuild-tests.result == 'skipped' && needs.classify-user-changes.outputs.prebuild_qualification_reuse == 'true')
+        ) &&
         (
           needs.classify-user-changes.outputs.native == 'true' ||
           needs.classify-user-changes.outputs.ota == 'true' ||
@@ -2324,7 +2913,12 @@ jobs:
   user-dev-client-delivery-qualification:
     name: Qualify Metro, EAS fallback and startup on Android
     needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests, user-authenticated-journey, build-user-dev-apk]
-    if: ${{ needs.build-user-dev-apk.result == 'success' && needs.user-authenticated-journey.result == 'success' }}
+    if: ${{ always() &&
+      needs.build-user-dev-apk.result == 'success' &&
+      needs.user-authenticated-journey.result == 'success' &&
+      (needs.mobile-typecheck.result == 'success' || (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')) &&
+      (needs.user-prebuild-tests.result == 'success' || (needs.user-prebuild-tests.result == 'skipped' && needs.classify-user-changes.outputs.prebuild_qualification_reuse == 'true'))
+    }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     defaults:
@@ -2428,7 +3022,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ steps.user-delivery-api36-sdk-location.outputs.root }}/system-images/android-36/google_apis/x86_64
-          key: afcon360-user-emulator-v1-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
+          key: afcon360-user-emulator-v2-${{ runner.os }}-${{ runner.arch }}-api-36-google_apis-x86_64
 
       - name: Install candidate and test Metro, Fast Refresh, EAS updates and offline startup
         id: qualify

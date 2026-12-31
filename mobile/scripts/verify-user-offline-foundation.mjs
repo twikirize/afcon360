@@ -223,8 +223,8 @@ const checks = [
       /const updateChannel = isE2EBuild\s*\?\s*e2eUpdateChannel/.test(appConfig) &&
       channelSetup.includes('LANE="pr-$PR_NUMBER"') &&
       channelSetup.includes('LANE="ref-$REF_HASH"') &&
-      channelSetup.includes('CHANNEL="afcon360-user-e2e"') &&
-      channelSetup.includes('BRANCH="afcon360-user-e2e-$LANE"') &&
+      channelSetup.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      channelSetup.includes('BRANCH="$CHANNEL"') &&
       channelSetup.includes('echo "AFCON360_USER_E2E_UPDATE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"') &&
       publish.includes('channel:edit "$CHANNEL" --branch "$BRANCH" --non-interactive') &&
       publish.includes('npx --yes eas-cli@latest update') &&
@@ -232,8 +232,9 @@ const checks = [
       publish.includes('AFCON360_E2E_BUILD: "true"') &&
       publish.includes('AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}') &&
       !publish.includes('AFCON360_UPDATE_CHANNEL: "preview"') &&
-      journey.includes("group: afcon360-user-e2e-shared-channel") &&
-      journey.includes("cancel-in-progress: false")
+      workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
+      workflow.includes("cancel-in-progress: false") &&
+      !workflow.includes("group: afcon360-user-e2e-shared-channel")
     );
   })()],
   ["E2E startup waits briefly for the isolated OTA bundle", /fallbackToCacheTimeout: isE2EBuild \? 30_000 : 0/.test(read("apps/user/app.config.ts"))],
