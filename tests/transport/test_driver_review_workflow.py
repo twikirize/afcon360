@@ -783,7 +783,9 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         driver_code=driver._review_driver_code
     ).one()
     assert reviewed.compliance_status == ComplianceStatus.APPROVED
-    assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
+    # The override waived normal eligibility checks; it must not manufacture
+    # Pamoja's independent platform-verification result.
+    assert reviewed.verification_tier == VerificationTier.PENDING
     assert reviewed.driver_metadata["admin_online_override"]["enabled"] is True
     assert reviewed.driver_metadata["admin_online_override"]["by"] == reviewer.id
     assert reviewed.driver_metadata["admin_online_override"]["reason"] == (
@@ -1439,6 +1441,17 @@ def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_off
     assert reinstated.is_online is False
     assert reinstated.is_available is False
     assert reinstated.driver_metadata["admin_online_override"]["grant_id"] == grant_data["grant_id"]
+
+
+def test_legacy_event_tier_is_not_platform_verification():
+    from app.transport.services.go_live_service import _check_driver_certification
+
+    assert _check_driver_certification(
+        SimpleNamespace(verification_tier="platform_verified")
+    ) is True
+    assert _check_driver_certification(
+        SimpleNamespace(verification_tier="event_certified")
+    ) is False
 
 
 def test_driver_review_approval_without_valid_override_rejects_incomplete_eligibility(
