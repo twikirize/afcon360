@@ -652,6 +652,62 @@ def test_roles_without_driver_review_permission_are_denied(
         )
 
 
+@pytest.mark.parametrize(
+    ("action", "initial_status"),
+    [
+        ("approve", "pending_review"),
+        ("reject", "pending_review"),
+        ("request_clarification", "pending_review"),
+        ("suspend", "approved"),
+        ("reinstate", "suspended"),
+    ],
+)
+def test_lifecycle_review_clears_legacy_online_override(
+    app, db_session, monkeypatch, action, initial_status
+):
+    from app.transport.models import DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    if action in {"approve", "reinstate"}:
+        _allow_go_live(monkeypatch)
+
+    reviewer = _create_user(db_session, f"clear_override_{action}", ["moderator"])
+    driver, owner = _create_driver(
+        db_session,
+        status=initial_status,
+        online=action == "suspend",
+        available=action == "suspend",
+    )
+    profile = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    metadata = dict(profile.driver_metadata or {})
+    metadata["admin_online_override"] = {
+        "enabled": True,
+        "by": owner.id,
+        "at": "2026-12-31T00:00:00+00:00",
+        "reason": "Legacy operational exception",
+    }
+    profile.driver_metadata = metadata
+    db_session.commit()
+
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action=action,
+        actor=reviewer,
+        reason=None if action == "approve" else f"Review reason for {action}.",
+    )
+
+    db_session.expire_all()
+    reviewed = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert reviewed.driver_metadata["admin_online_override"]["enabled"] is False
+    assert reviewed.is_online is False
+    assert reviewed.is_available is False
+
+
 def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
     app, db_session, monkeypatch
 ):
