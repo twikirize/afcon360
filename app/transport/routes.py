@@ -4206,11 +4206,24 @@ def admin_driver_detail(driver_code):
     override_expires_at = (
         override.get("expires_at") if isinstance(override, dict) else None
     )
+    override_expiry_passed = False
+    if isinstance(override, dict) and override.get("expires_at"):
+        try:
+            raw_expiry = datetime.fromisoformat(
+                str(override["expires_at"]).replace("Z", "+00:00")
+            )
+            if raw_expiry.tzinfo is not None and raw_expiry.utcoffset() is not None:
+                override_expiry_passed = datetime.now(timezone.utc) >= raw_expiry.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            override_expiry_passed = True
     override_status = (
         "active" if override_active else
-        "expired" if isinstance(override, dict) and override.get("expired_at") else
         "revoked" if isinstance(override, dict) and override.get("revoked_at") else
-        "legacy" if isinstance(override, dict) and override.get("enabled") and not override_ttl_enabled else
+        "expired" if (
+            isinstance(override, dict)
+            and (override.get("expired_at") or override_expiry_passed)
+        ) else
+        "legacy" if isinstance(override, dict) and override.get("enabled") else
         "off"
     )
 
