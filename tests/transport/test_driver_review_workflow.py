@@ -1311,6 +1311,8 @@ def test_transport_moderation_dashboard_uses_scoped_driver_review_query(
     allowed_user = db_session.get(User, allowed._record.user_id)
     outside_user = db_session.get(User, outside._record.user_id)
     assert allowed_user is not None and outside_user is not None
+    allowed_email = allowed_user.email
+    outside_email = outside_user.email
 
     monkeypatch.setattr(
         DriverReviewService,
@@ -1326,8 +1328,8 @@ def test_transport_moderation_dashboard_uses_scoped_driver_review_query(
     response = client.get("/admin/moderator/transport")
     assert response.status_code == 200
     body = response.get_data(as_text=True)
-    assert allowed_user.email in body
-    assert outside_user.email not in body
+    assert allowed_email in body
+    assert outside_email not in body
 
 
 def test_transport_moderation_dashboard_hides_driver_data_without_review_permission(
@@ -1340,6 +1342,7 @@ def test_transport_moderation_dashboard_hides_driver_data_without_review_permiss
     driver, _ = _create_driver(db_session)
     driver_user = db_session.get(User, driver._record.user_id)
     assert driver_user is not None
+    driver_email = driver_user.email
 
     original_can = policy.can
 
@@ -1354,7 +1357,7 @@ def test_transport_moderation_dashboard_hides_driver_data_without_review_permiss
     response = client.get("/admin/moderator/transport")
     assert response.status_code == 200
     body = response.get_data(as_text=True)
-    assert driver_user.email not in body
+    assert driver_email not in body
     assert "Review Drivers" not in body
 
 
