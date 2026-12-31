@@ -68,7 +68,7 @@ def _act(app, **kwargs):
     from app.transport.services.driver_review_service import DriverReviewService
 
     with app.test_request_context():
-        return _act(app,**kwargs)
+        return DriverReviewService.act(**kwargs)
 
 
 def _allow_go_live(monkeypatch):
