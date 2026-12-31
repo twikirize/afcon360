@@ -641,7 +641,7 @@ class ProviderService:
 
             if status:
                 status_value = str(status).strip().lower()
-                if status_value == "pending":
+                if status_value in {"pending", "pending_review"}:
                     query = query.filter(
                         DriverProfile.compliance_status.in_(
                             ("pending_review", "under_review")
