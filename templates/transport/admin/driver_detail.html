@@ -62,12 +62,18 @@
   </div>
 
   <div style="display:flex; flex-direction:column; gap:16px;">
-    {% if can_operate_transport %}
+    {% if can_manage_override %}
     <div class="card">
       <div class="card-header">
         <span class="card-title">Admin Online Override</span>
-        {% if override_active %}
+        {% if override_status == 'active' %}
         <span class="badge badge-amber">ACTIVE</span>
+        {% elif override_status == 'expired' %}
+        <span class="badge badge-gray">EXPIRED</span>
+        {% elif override_status == 'revoked' %}
+        <span class="badge badge-gray">REVOKED</span>
+        {% elif override_status == 'legacy' %}
+        <span class="badge badge-amber">LEGACY / TRANSITION PENDING</span>
         {% else %}
         <span class="badge badge-gray">Off</span>
         {% endif %}
@@ -75,52 +81,93 @@
 
       <div style="padding:16px;">
         <div class="ov-box {% if override_active %}ov-active{% endif %}">
-          {% if override_active %}
-          <div style="font-weight:700;margin-bottom:6px;">Override is on</div>
+          {% if override %}
+          <div style="font-weight:700;margin-bottom:6px;">
+            {% if override_status == 'active' %}Temporary override is active
+            {% elif override_status == 'expired' %}Previous override has expired
+            {% elif override_status == 'revoked' %}Previous override was revoked
+            {% elif override_status == 'legacy' %}Legacy override retained during cutover
+            {% else %}No active temporary override{% endif %}
+          </div>
           <div style="font-size:0.8rem;">
-            Granted by an administrator<br>
-            at <span class="dd-mono">{{ override.at }}</span><br>
-            {% if override.reason %}reason: <i>{{ override.reason }}</i>{% endif %}
+            {% if override.granted_at or override.at %}
+              Granted at <span class="dd-mono">{{ override.granted_at or override.at }}</span> UTC<br>
+            {% endif %}
+            {% if override.duration_hours %}
+              Duration: {{ override.duration_hours }} hours<br>
+            {% endif %}
+            {% if override.expires_at %}
+              Expires at <span class="dd-mono">{{ override.expires_at }}</span> UTC<br>
+            {% else %}
+              <strong>No valid expiry is recorded.</strong><br>
+            {% endif %}
+            {% if override.reason %}Reason: <i>{{ override.reason }}</i><br>{% endif %}
+            {% if override.first_used_at %}
+              First online use: <span class="dd-mono">{{ override.first_used_at }}</span> UTC
+            {% else %}
+              Driver has not yet gone online using this grant.
+            {% endif %}
           </div>
           {% else %}
-          <div style="font-weight:700;margin-bottom:6px;">Override is off</div>
+          <div style="font-weight:700;margin-bottom:6px;">No administrative override recorded</div>
           <div style="font-size:0.8rem;color:var(--text-muted);">
-            Driver must satisfy all standard go-live requirements to be online.
+            The driver must satisfy normal go-live requirements unless an authorized temporary exception is granted.
           </div>
           {% endif %}
         </div>
 
         <p class="ov-warn">
-          <b>What this does:</b> allows this driver to go online while bypassing
-          KYC, compliance-approval, licence, and vehicle requirements.
+          <b>Temporary exception only:</b> this does not replace explicit Driver Review approval.
+          A pending/unreviewed driver remains excluded from dispatch supply.
           <br>
-          <b>Use for:</b> testing, controlled rollout, or when the standard
-          verification path is temporarily unavailable.
+          <b>Blocked states:</b> deleted, suspended, revoked and blacklisted states cannot be bypassed.
+          A suspended driver can return only through the authorized Driver Review reinstatement action.
           <br>
-          <b>Does not bypass:</b> blocked states (suspended / revoked /
-          blacklisted) — those must be cleared through the compliance flow.
+          <b>Expiry:</b> at expiry the driver is taken offline and unavailable. Normal go-live checks must pass before they can return online.
           <br>
-          <b>Audited:</b> every enable / disable is recorded with the acting
-          admin, timestamp, and reason.
+          <b>Audit and notifications:</b> grants, renewals, first use, revocation and expiry are recorded and generate recipient-scoped notifications.
         </p>
 
+        {% if not override_ttl_enabled %}
+        <div class="alert alert-warning" role="status" style="margin:12px 0 0;">
+          <strong>Time-bound override controls are not yet enabled.</strong>
+          The legacy override inventory and separately approved transition must be completed before new grants or renewals are allowed. Do not treat a legacy enabled flag as a time-limited grant.
+        </div>
+        {% else %}
         <div style="display:flex; flex-direction:column; gap:10px;">
-          <label style="font-size:0.82rem; font-weight:600;">
-            Reason
-            <input type="text" id="ovReason" class="form-control" maxlength="200"
-                   placeholder="e.g. testing, verification system outage"
+          <label style="font-size:0.82rem; font-weight:600;" for="ovDuration">
+            Grant duration
+            <select id="ovDuration" class="form-control" style="margin-top:4px;">
+              <option value="24">24 hours — short exception</option>
+              <option value="72" selected>72 hours — standard</option>
+              <option value="168">7 days — maximum</option>
+            </select>
+          </label>
+          <label style="font-size:0.82rem; font-weight:600;" for="ovReason">
+            Reason (10–500 characters)
+            <input type="text" id="ovReason" class="form-control" minlength="10" maxlength="500"
+                   placeholder="Explain why the temporary exception is necessary"
                    value="" style="margin-top:4px;">
           </label>
-
-          <button type="button" class="btn {% if override_active %}btn-danger{% else %}btn-primary{% endif %}"
-                  id="ovToggleBtn"
-                  data-driver-code="{{ driver.driver_code }}"
-                  data-enabled="{{ 'false' if override_active else 'true' }}"
-                  data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
-            <i class="fa-solid {% if override_active %}fa-ban{% else %}fa-unlock{% endif %}"></i>
-            {% if override_active %}Disable override{% else %}Enable override{% endif %}
-          </button>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            {% if override_active %}
+            <button type="button" class="btn btn-primary" data-override-action="renew"
+                    data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
+              <i class="fa-solid fa-rotate"></i> Renew with new expiry
+            </button>
+            <button type="button" class="btn btn-danger" data-override-action="revoke"
+                    data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
+              <i class="fa-solid fa-ban"></i> Revoke override
+            </button>
+            {% else %}
+            <button type="button" class="btn btn-primary" data-override-action="grant"
+                    data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
+              <i class="fa-solid fa-unlock"></i> Grant temporary override
+            </button>
+            {% endif %}
+          </div>
         </div>
+        {% endif %}
       </div>
     </div>
     {% endif %}
@@ -186,50 +233,70 @@
 {% block extra_js %}
 <script nonce="{{ csp_nonce }}">
 (function () {
-  var btn = document.getElementById('ovToggleBtn');
-  if (!btn) return;
+  var buttons = document.querySelectorAll('[data-override-action]');
+  if (!buttons.length) return;
   var reasonInput = document.getElementById('ovReason');
+  var durationInput = document.getElementById('ovDuration');
 
-  btn.addEventListener('click', function () {
-    var enabled = btn.getAttribute('data-enabled') === 'true';
-    var reason = (reasonInput && reasonInput.value || '').trim();
+  buttons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var action = btn.getAttribute('data-override-action');
+      var reason = (reasonInput && reasonInput.value || '').trim();
+      var duration = durationInput ? Number(durationInput.value) : null;
 
-    if (enabled && !reason) {
-      alert('Please enter a reason before enabling the override.');
-      return;
-    }
-    if (!confirm((enabled ? 'Enable' : 'Disable') + ' the admin online override for this driver?')) {
-      return;
-    }
-
-    var prev = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
-
-    fetch(btn.getAttribute('data-url'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRFToken': {{ raw_csrf_token|tojson }}
-      },
-      body: JSON.stringify({ enabled: enabled, reason: reason })
-    })
-    .then(function (r) { return r.json().catch(function () { return {}; }); })
-    .then(function (d) {
-      if (d && d.success) {
-        location.reload();
-      } else {
-        alert('Error: ' + ((d && d.error) || 'unknown'));
-        btn.disabled = false;
-        btn.innerHTML = prev;
+      if (reason.length < 10 || reason.length > 500) {
+        alert('Please provide a meaningful reason of 10–500 characters.');
+        return;
       }
-    })
-    .catch(function () {
-      alert('Request failed');
-      btn.disabled = false;
-      btn.innerHTML = prev;
+      if ((action === 'grant' || action === 'renew') &&
+          [24, 72, 168].indexOf(duration) === -1) {
+        alert('Choose 24 hours, 72 hours or 7 days.');
+        return;
+      }
+      var prompt = action === 'revoke'
+        ? 'Revoke this override and take the driver offline?'
+        : action === 'renew'
+          ? 'Create a new override grant with a fresh expiry?'
+          : 'Grant a temporary online override?';
+      if (!confirm(prompt)) return;
+
+      var previous = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+
+      var payload = { action: action, reason: reason };
+      if (action !== 'revoke') payload.duration_hours = duration;
+
+      fetch(btn.getAttribute('data-url'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRFToken': {{ raw_csrf_token|tojson }}
+        },
+        body: JSON.stringify(payload)
+      })
+      .then(function (response) {
+        return response.json().catch(function () { return {}; })
+          .then(function (body) {
+            return { ok: response.ok, status: response.status, body: body };
+          });
+      })
+      .then(function (result) {
+        if (result.ok && result.body && result.body.success) {
+          location.reload();
+          return;
+        }
+        alert('Error: ' + ((result.body && result.body.error) || ('HTTP ' + result.status)));
+        btn.disabled = false;
+        btn.innerHTML = previous;
+      })
+      .catch(function () {
+        alert('Request failed');
+        btn.disabled = false;
+        btn.innerHTML = previous;
+      });
     });
   });
-})();
+})();;
 </script>
 {% endblock %}
