@@ -707,6 +707,15 @@ class NotificationService:
                 notification.mark_failed("All channel deliveries failed")
 
             db.session.commit()
+
+            # Emit real-time notification via Socket.IO
+            try:
+                from app.notifications.realtime import emit_notification
+                emit_notification(user_id, _serialize_notification(notification))
+            except Exception as e:
+                # Don't fail the notification if real-time emit fails
+                logger.debug(f"Socket.IO emit failed (non-critical): {e}")
+
             return notification
 
         except Exception as e:
@@ -2717,6 +2726,29 @@ class NotificationService:
             idempotency_key=idempotency_key,
         )
 
+
+def _serialize_notification(n: Notification) -> Dict[str, Any]:
+    """Serialize notification for real-time Socket.IO emission."""
+    return {
+        'id': n.id,
+        'public_id': getattr(n, 'public_id', None),
+        'type': n.type.value if hasattr(n.type, 'value') else n.type,
+        'module': n.module,
+        'module_label': getattr(n, 'module_label', None),
+        'module_icon': getattr(n, 'module_icon', None),
+        'module_color': getattr(n, 'module_color', None),
+        'channel': n.channel.value if hasattr(n.channel, 'value') else n.channel,
+        'subject': n.subject,
+        'body': n.body,
+        'priority': n.priority,
+        'status': n.status.value if hasattr(n.status, 'value') else n.status,
+        'is_read': n.is_read,
+        'is_important': n.is_important,
+        'read_at': n.read_at.isoformat() if n.read_at else None,
+        'created_at': n.created_at.isoformat() if n.created_at else None,
+        'link': getattr(n, 'link', None),
+        'external_id': n.external_id,
+    }
 
 # Backward-compatible alias for existing code (module level)
 NotificationService.send_notification = NotificationService.send

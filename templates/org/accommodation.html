@@ -1,31 +1,73 @@
-{% extends "base.html" %}
+{% extends "org/base_org.html" %}
 
 {% block title %}{{ org.legal_name }} — Properties{% endblock %}
 
+{% block topbar_title %}Properties{% endblock %}
+
 {% block content %}
-<main class="container py-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-            <p class="text-muted mb-1">{{ org.legal_name }}</p>
-            <h1 class="h3 mb-0">Organisation properties</h1>
-        </div>
-        <a class="btn btn-outline-primary" href="{{ url_for('org.org_dashboard', org_id=org.slug) }}">Back to workspace</a>
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">Properties</h1>
+    <p class="page-subheading">Manage your organization's accommodation listings</p>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <a class="btn btn-outline" href="{{ url_for('org.bookings', org_id=org.slug) }}">
+      <i class="bi bi-calendar-check me-1"></i> View Bookings
+    </a>
+    <button class="btn btn-primary" onclick="createProperty()">
+      <i class="bi bi-plus me-1"></i> Add Property
+    </button>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <div class="panel-title">
+      <span class="panel-title-icon blue"><i class="bi bi-building"></i></span>
+      Properties
     </div>
-    <p><a href="{{ url_for('org.bookings', org_id=org.slug) }}">View property bookings</a></p>
+  </div>
+  <div class="panel-body">
     {% if accommodations %}
     <div class="row g-3">
-        {% for property in accommodations %}
-        <div class="col-12 col-md-6 col-xl-4">
-            <article class="card h-100">
-                <div class="card-body">
-                    <h2 class="h5">{{ property.title }}</h2>
-                    <p class="text-muted mb-1">{{ property.city }}, {{ property.country }}</p>
-                    <p class="mb-0">{{ property.status }}</p>
-                </div>
-            </article>
+      {% for property in accommodations %}
+      <div class="col-12 col-md-6 col-xl-4">
+        <div class="panel" style="height: 100%;">
+          <div class="panel-body">
+            <h6 class="fw-semibold">{{ property.title }}</h6>
+            <p class="text-muted small mb-1">{{ property.city }}, {{ property.country }}</p>
+            <span class="badge badge-{{ 'approved' if property.status == 'active' else 'pending' }}">{{ property.status }}</span>
+            <div class="action-group mt-3">
+              <button class="btn btn-sm btn-outline" onclick="viewProperty('{{ property.id }}')">
+                <i class="bi bi-eye"></i> View
+              </button>
+              <button class="btn btn-sm btn-outline" onclick="editProperty('{{ property.id }}')">
+                <i class="bi bi-pencil"></i> Edit
+              </button>
+            </div>
+          </div>
         </div>
-        {% endfor %}
+      </div>
+      {% endfor %}
     </div>
-    {% else %}<p class="text-muted">No properties are listed for this organisation yet.</p>{% endif %}
-</main>
+    {% else %}
+    <div class="empty-state">
+      <i class="bi bi-building empty-icon"></i>
+      <h6>No properties yet</h6>
+      <p>Add your first property to start accepting bookings.</p>
+      <button class="btn btn-primary mt-3" onclick="createProperty()">
+        <i class="bi bi-plus me-1"></i> Add Property
+      </button>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+function createProperty() { console.log('Create property'); window.location.href = '{{ url_for("org.accommodation_create", org_id=org.slug) }}'; }
+function viewProperty(id) { console.log('View property', id); }
+function editProperty(id) { console.log('Edit property', id); }
+</script>
 {% endblock %}

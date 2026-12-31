@@ -1,27 +1,79 @@
-{% extends "base.html" %}
+{% extends "org/base_org.html" %}
 
 {% block title %}{{ org.legal_name }} — Events{% endblock %}
 
+{% block topbar_title %}Events{% endblock %}
+
 {% block content %}
-<main class="container py-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-            <p class="text-muted mb-1">{{ org.legal_name }}</p>
-            <h1 class="h3 mb-0">Organisation events</h1>
-        </div>
-        <a class="btn btn-outline-primary" href="{{ url_for('org.org_dashboard', org_id=org.slug) }}">Back to workspace</a>
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">Events</h1>
+    <p class="page-subheading">Manage your organization's events</p>
+  </div>
+  <div>
+    <a class="btn btn-primary" href="{{ url_for('org.events_create', org_id=org.slug) }}">
+      <i class="bi bi-plus me-1"></i> Create Event
+    </a>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">
+    <div class="panel-title">
+      <span class="panel-title-icon blue"><i class="bi bi-calendar-event"></i></span>
+      Organisation Events
     </div>
+  </div>
+  <div class="panel-body">
     {% if events %}
     <div class="table-responsive">
-        <table class="table align-middle">
-            <thead><tr><th>Event</th><th>Status</th><th>Start</th><th>Location</th></tr></thead>
-            <tbody>
-            {% for event in events %}
-            <tr><td>{{ event.name }}</td><td>{{ event.status }}</td><td>{{ event.start_date or '—' }}</td><td>{{ event.city }}</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Status</th>
+            <th>Start Date</th>
+            <th>Location</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for event in events %}
+          <tr>
+            <td>
+              <strong>{{ event.name }}</strong>
+              {% if event.description %}
+              <br><small class="text-muted">{{ event.description[:100] }}...</small>
+              {% endif %}
+            </td>
+            <td><span class="badge badge-pending">{{ event.status }}</span></td>
+            <td>{{ event.start_date or '—' }}</td>
+            <td>{{ event.city }}</td>
+            <td>
+              <div class="action-group">
+                <a class="btn btn-sm btn-outline" href="{{ url_for('org.event_detail', org_id=org.slug, event_id=event.id) }}">
+                  <i class="bi bi-eye"></i> View
+                </a>
+                <a class="btn btn-sm btn-outline" href="{{ url_for('org.event_edit', org_id=org.slug, event_id=event.id) }}">
+                  <i class="bi bi-pencil"></i> Edit
+                </a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-    {% else %}<p class="text-muted">No organisation events are available yet.</p>{% endif %}
-</main>
+    {% else %}
+    <div class="empty-state">
+      <i class="bi bi-calendar-event empty-icon"></i>
+      <h6>No events yet</h6>
+      <p>Create your first event to get started.</p>
+      <a class="btn btn-primary mt-3" href="{{ url_for('org.events_create', org_id=org.slug) }}">
+        <i class="bi bi-plus me-1"></i> Create Event
+      </a>
+    </div>
+    {% endif %}
+  </div>
+</div>
 {% endblock %}

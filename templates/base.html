@@ -832,6 +832,8 @@
   {% endif %}
   {% endblock %}
 
+  <!-- Socket.IO client for real-time notifications -->
+  <script nonce="{{ csp_nonce }}" src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/global/main.js') }}"></script> {# Global main script #}
   <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='js/global/frontend-console-tracker.js') }}"></script> {# Global frontend console tracker #}
