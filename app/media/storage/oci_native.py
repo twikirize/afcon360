@@ -156,7 +156,7 @@ class OCIInstancePrincipalBackend(StorageBackend):
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
         """Upload an object with Instance Principal authentication."""
         # Unknown namespaces fail closed before a write reaches the bucket.
-        self.resolve_visibility(storage_key)
+        visibility = self.resolve_visibility(storage_key)
 
         client = self._get_client()
         if hasattr(file_obj, "seek"):
@@ -177,7 +177,12 @@ class OCIInstancePrincipalBackend(StorageBackend):
             logger.error("OCI put_object failed for %s: %s", storage_key, exc)
             raise
 
-        return self._object_url(storage_key)
+        # Private and system-internal objects must not yield provider URLs.
+        return (
+            self._public_delivery_url(storage_key)
+            if visibility == "public"
+            else storage_key
+        )
 
     def promote_upload(
         self,
@@ -192,7 +197,7 @@ class OCIInstancePrincipalBackend(StorageBackend):
         staged object was uploaded with its declared Content-Type, which the
         server-side copy preserves on the final object.
         """
-        self.resolve_visibility(final_key)
+        final_visibility = self.resolve_visibility(final_key)
 
         client = self._get_client()
         namespace = self._namespace()
@@ -244,7 +249,11 @@ class OCIInstancePrincipalBackend(StorageBackend):
                 f"work-request status was {copy_status or 'unknown'}."
             )
 
-        return self._public_delivery_url(final_key)
+        return (
+            self._public_delivery_url(final_key)
+            if final_visibility == "public"
+            else final_key
+        )
 
     def delete(self, storage_key: str, version_id: str | None = None) -> bool:
         client = self._get_client()
