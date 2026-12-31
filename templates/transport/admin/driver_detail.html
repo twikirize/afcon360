@@ -96,11 +96,15 @@
             {% if override.granted_at or override.at %}
               Granted at <span class="dd-mono">{{ override.granted_at or override.at }}</span> UTC<br>
             {% endif %}
+            Granted by: {{ override_grantor_name or 'Original administrator unavailable' }}<br>
             {% if override.duration_hours %}
               Duration: {{ override.duration_hours }} hours<br>
             {% endif %}
             {% if override.expires_at %}
               Expires at <span class="dd-mono">{{ override.expires_at }}</span> UTC<br>
+              {% if override_remaining_label %}
+                Time remaining: <strong>{{ override_remaining_label }}</strong><br>
+              {% endif %}
             {% else %}
               <strong>No valid expiry is recorded.</strong><br>
             {% endif %}
