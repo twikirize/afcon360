@@ -32,7 +32,8 @@ from typing import Any, Tuple
 from flask import Blueprint, request, jsonify, current_app
 from flask_login import login_required, current_user
 
-from app.extensions import db
+from app.extensions import db, limiter
+from app.utils.bounded_imports import decode_bounded_csv, read_bounded_upload
 from app.events.models import (
     Event, EventGuest, EventRegistration, EventGroup, EventGroupMember,
 )
@@ -232,6 +233,7 @@ def archive_guest(event_ref, guest_ref):
 
 @guest_management_bp.route('/<event_ref>/guests/import', methods=['POST'])
 @login_required
+@limiter.limit("5 per minute")
 def import_guests(event_ref):
     """Bulk import guests from a CSV payload.
 
@@ -244,40 +246,65 @@ def import_guests(event_ref):
     if not allowed:
         return jsonify({'success': False, 'code': 'EVENT_GUEST_FORBIDDEN', 'error': message}), 403
 
-    csv_text = ''
-    if request.is_json:
-        csv_text = (request.get_json(silent=True) or {}).get('csv', '') or ''
-    if not csv_text and 'file' in request.files:
-        csv_text = request.files['file'].stream.read().decode('utf-8', 'ignore')
-    if not csv_text:
-        return jsonify({'success': False, 'code': 'INVALID_IMPORT',
-                        'error': 'No CSV data provided'}), 400
+    max_bytes = 2 * 1024 * 1024
+    if request.content_length is not None and request.content_length > max_bytes + 64 * 1024:
+        return jsonify({'success': False, 'code': 'IMPORT_TOO_LARGE',
+                        'error': 'The CSV import exceeds the allowed size.'}), 413
 
-    reader = csv.DictReader(io.StringIO(csv_text))
-    succeeded = 0
-    failed = 0
-    errors = []
-    for index, row in enumerate(reader, start=2):
-        full_name = (row.get('full_name') or '').strip()
-        email = (row.get('email') or '').strip()
-        if not full_name or not email:
-            failed += 1
-            errors.append({'row': index, 'error': 'full_name and email required'})
-            continue
-        guest = EventGuest(
-            full_name=full_name,
-            email=email,
-            phone=(row.get('phone') or '').strip() or None,
-            nationality=(row.get('nationality') or '').strip() or None,
-        )
-        db.session.add(guest)
-        succeeded += 1
     try:
+        if request.is_json:
+            payload = request.get_json(silent=True) or {}
+            csv_text = payload.get('csv', '') if isinstance(payload, dict) else ''
+            if not isinstance(csv_text, str) or not csv_text:
+                raise ValueError("No CSV data provided.")
+            encoded = csv_text.encode('utf-8')
+            if len(encoded) > max_bytes:
+                raise ValueError("The CSV import exceeds the allowed size.")
+        else:
+            if 'file' not in request.files:
+                raise ValueError("No CSV data provided.")
+            encoded = read_bounded_upload(request.files['file'], max_bytes=max_bytes)
+
+        headers, rows = decode_bounded_csv(
+            encoded,
+            max_data_rows=500,
+            encoding='utf-8-sig',
+        )
+        normalized_headers = [str(value).strip().lower() for value in headers]
+        if len(normalized_headers) != len(set(normalized_headers)):
+            raise ValueError("The CSV contains duplicate columns.")
+        if not {'full_name', 'email'}.issubset(set(normalized_headers)):
+            raise ValueError("The CSV must include full_name and email columns.")
+
+        succeeded = 0
+        failed = 0
+        errors = []
+        for index, values in enumerate(rows, start=2):
+            row = dict(zip(normalized_headers, values))
+            full_name = (row.get('full_name') or '').strip()
+            email = (row.get('email') or '').strip()
+            if not full_name or not email:
+                failed += 1
+                errors.append({'row': index, 'error': 'full_name and email required'})
+                continue
+            guest = EventGuest(
+                full_name=full_name,
+                email=email,
+                phone=(row.get('phone') or '').strip() or None,
+                nationality=(row.get('nationality') or '').strip() or None,
+            )
+            db.session.add(guest)
+            succeeded += 1
         db.session.commit()
-    except Exception as exc:
+    except ValueError as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'code': 'GUEST_IMPORT_FAILED',
+        return jsonify({'success': False, 'code': 'INVALID_IMPORT',
                         'error': str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Event guest CSV import failed")
+        return jsonify({'success': False, 'code': 'GUEST_IMPORT_FAILED',
+                        'error': 'The guest import could not be processed.'}), 500
 
     _audit(event, current_user, 'guest_import', 'bulk',
            status='completed', detail={'succeeded': succeeded, 'failed': failed})

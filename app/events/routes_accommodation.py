@@ -17,7 +17,8 @@ from app.events.guest_coordination_service import (
     GuestCoordinationService,
 )
 from app.accommodation.models.booking import AccommodationBooking
-from app.extensions import db
+from app.extensions import db, limiter
+from app.utils.bounded_imports import decode_bounded_csv, read_bounded_upload
 import csv
 import io
 
@@ -207,6 +208,7 @@ def api_accommodation_unassign(slug):
 
 @events_bp.route("/api/<slug>/accommodation/bulk-assign", methods=['POST'])
 @login_required
+@limiter.limit("5 per minute")
 def api_accommodation_bulk_assign(slug):
     """Compatibility CSV adapter for canonical bulk coordination."""
     event = EventService.get_event_model(slug)
@@ -217,30 +219,58 @@ def api_accommodation_bulk_assign(slug):
     if 'file' not in request.files:
         return jsonify({'success': False, 'error': 'No file provided'}), 400
     file = request.files['file']
-    if not file.filename.endswith('.csv'):
+    if not str(file.filename or '').lower().endswith('.csv'):
         return jsonify({'success': False, 'error': 'Please upload a CSV file'}), 400
 
     try:
-        stream = io.StringIO(file.stream.read().decode("UTF8"), newline=None)
-        csv_input = csv.reader(stream)
-        next(csv_input, None)
+        payload = read_bounded_upload(file, max_bytes=256 * 1024)
+        headers, rows = decode_bounded_csv(payload, max_data_rows=100)
+        normalized_headers = [value.strip().lower() for value in headers]
+        if len(normalized_headers) != len(set(normalized_headers)):
+            raise ValueError("The CSV contains duplicate columns.")
+        if (
+            'attendee_email' not in normalized_headers
+            or not {'booking_ref', 'inventory_id'}.intersection(normalized_headers)
+        ):
+            raise ValueError(
+                "The CSV must include attendee_email and booking_ref (or inventory_id) columns."
+            )
+
         requests = []
-        for row_num, row in enumerate(csv_input, start=2):
-            if len(row) < 2 or not row[0].strip() or not row[1].strip():
+        for row in rows:
+            values = dict(zip(normalized_headers, row))
+            email = (values.get('attendee_email') or '').strip()
+            booking_ref = (
+                values.get('booking_ref')
+                or values.get('inventory_id')
+                or ''
+            ).strip()
+            inventory_type = (values.get('inventory_type') or 'hotel').strip().lower()
+            if not email or not booking_ref:
                 continue
-            if len(requests) >= 100:
-                break
+            if inventory_type != 'hotel':
+                continue
             registration = EventRegistration.query.filter_by(
-                event_id=event.id, email=row[0].strip(), status='confirmed', is_deleted=False
+                event_id=event.id, email=email, status='confirmed', is_deleted=False
             ).first()
             if not registration:
                 continue
-            if (len(row) > 2 and row[2].strip().lower() != 'hotel'):
-                continue
-            requests.append({'registration_ref': registration.registration_ref, 'booking_ref': row[1].strip()})
+            requests.append({
+                'registration_ref': registration.registration_ref,
+                'booking_ref': booking_ref,
+            })
 
         result = GuestCoordinationService.bulk_assign(event, current_user, 'accommodation', requests)
         return jsonify(result), 200 if result['success'] else 207
+    except ValueError:
+        current_app.logger.info(
+            "Event accommodation assignment import rejected due to invalid input."
+        )
+        return jsonify({
+            'success': False,
+            'code': 'INVALID_IMPORT',
+            'error': 'The CSV is invalid or exceeds the supported import limits.',
+        }), 400
     except CoordinationError as error:
         db.session.rollback()
         return jsonify({'success': False, 'code': error.code, 'error': error.message}), 400

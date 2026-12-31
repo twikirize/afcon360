@@ -517,6 +517,16 @@ jobs:
             echo "Media security preflight files are not present in this PR; skipping."
           fi
 
+      - name: PR bounded import security preflight
+        if: github.event_name == 'pull_request'
+        run: |
+          if [[ -f tests/test_bounded_import_uploads.py ]]; then
+            python -m pytest -q --timeout=120 --timeout-method=signal \
+              tests/test_bounded_import_uploads.py
+          else
+            echo "Bounded import security tests are not present in this PR; skipping."
+          fi
+
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
       # not only the downstream request, assignment, and payment lifecycle tests.
 
