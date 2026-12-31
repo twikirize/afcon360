@@ -4667,9 +4667,11 @@ def moderate_vehicle(id):
 @module_enabled_required("transport")
 def moderate_driver(id):
     """Legacy integer-ID review URL — redirect to the public driver-code route."""
-    driver = DriverProfile.query.filter_by(
-        id=id, is_deleted=False
-    ).first_or_404()
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    driver = DriverReviewService.scope_driver_query(
+        DriverProfile.query.filter_by(is_deleted=False), current_user
+    ).filter(DriverProfile.id == id).first_or_404()
     return redirect(
         url_for(
             'admin.moderator.view_transport_driver',
