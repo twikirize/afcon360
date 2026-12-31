@@ -65,8 +65,12 @@ def decode_bounded_csv(
                 continue
             if len(rows) >= max_data_rows:
                 raise ValueError(f"The CSV file exceeds the {max_data_rows}-row limit.")
+            if len(row) != len(headers):
+                raise ValueError("The CSV file contains rows with inconsistent column counts.")
             if len(row) > DEFAULT_MAX_IMPORT_COLUMNS:
                 raise ValueError("The CSV file contains too many columns.")
+            if any(len(str(value or "")) > 64 * 1024 for value in row):
+                raise ValueError("A CSV cell exceeds the allowed size.")
             rows.append(row)
     except csv.Error as exc:
         raise ValueError("The CSV file is malformed.") from exc
@@ -123,10 +127,10 @@ def _validate_xlsx_archive(
             bad_member = archive.testzip()
             if bad_member is not None:
                 raise ValueError("The spreadsheet archive is damaged.")
-    except zipfile.BadZipFile as exc:
-        raise ValueError("The uploaded file is not a valid XLSX workbook.") from exc
-    except OSError as exc:
-        raise ValueError("The spreadsheet archive could not be inspected.") from exc
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("The spreadsheet archive is malformed or could not be inspected.") from exc
 
 
 def decode_bounded_xlsx(
@@ -181,6 +185,10 @@ def decode_bounded_xlsx(
                 raise ValueError("The spreadsheet contains too many columns.")
             if not any(value is not None and str(value).strip() for value in row):
                 continue
+            if len(row) != len(header):
+                raise ValueError("The spreadsheet contains rows with inconsistent column counts.")
+            if any(len(str(value or "")) > 64 * 1024 for value in row):
+                raise ValueError("A spreadsheet cell exceeds the allowed size.")
             rows.append(list(row))
         return list(header), rows
     except ValueError:
