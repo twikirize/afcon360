@@ -3662,7 +3662,7 @@ def transport_bookings():
 def view_transport_driver(driver_code):
     """View transport driver details for moderation - comprehensive with KYC, verifications, compliance"""
     from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.admin.models import ContentFlag, ModerationLog
+    from app.admin.models import ContentFlag
     from app.kyc.models import KycRecord
     from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.organisation_member import OrganisationMember
@@ -3715,15 +3715,6 @@ def view_transport_driver(driver_code):
     verifications = IndividualVerification.query.filter_by(
         user_id=driver.user_id
     ).order_by(IndividualVerification.requested_at.desc()).all()
-    
-    # Get moderation log entries for this driver
-    moderation_logs = ModerationLog.query.filter(
-        db.or_(
-            ModerationLog.entity_type == 'transport_driver',
-            ModerationLog.entity_type == 'driver',
-        ),
-        db.cast(ModerationLog.entity_id, db.String) == str(driver_id)
-    ).order_by(ModerationLog.created_at.desc()).limit(50).all()
     
     # Use the persisted Transport review events. DataChangeLog entries are
     # written in the same transaction as each decision, so this is the
@@ -3842,7 +3833,6 @@ def view_transport_driver(driver_code):
         driver_bookings=driver_bookings,
         kyc_records=kyc_records,
         verifications=verifications,
-        moderation_logs=moderation_logs,
         audit_trail=audit_trail,
         org_memberships=org_memberships,
         documents=documents,
