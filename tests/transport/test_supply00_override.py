@@ -1428,3 +1428,85 @@ def test_T22_force_claim_cannot_bypass_expired_override(app):
         (User, owner_id),
     )
 
+
+def test_T23_suspended_driver_is_excluded_by_real_available_supply_query(app):
+    from app.transport.services.availability_service import available_candidates
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT23")
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.compliance_status = ComplianceStatus.SUSPENDED
+        driver.is_online = True
+        driver.is_available = True
+        db.session.commit()
+
+        candidates = available_candidates(
+            service_type="on_demand",
+            passenger_count=1,
+        )
+        assert all(int(row["driver_id"]) != int(driver_id) for row in candidates)
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_T24_expired_override_is_rejected_by_event_assignment_contract(app):
+    from types import SimpleNamespace
+    from app.transport.services.coordination_contract import (
+        TransportCoordinationContract,
+        TransportCoordinationContractError,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT24")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        vehicle = db.session.get(Vehicle, vehicle_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-event-expired-{uuid.uuid4().hex}",
+            "by": user_id,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Test-only expired event assignment guard",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        booking = SimpleNamespace(
+            id=987654321,
+            status="confirmed",
+            driver=driver,
+            vehicle=vehicle,
+            assigned_driver_id=driver_id,
+            assigned_vehicle_id=vehicle_id,
+            passenger_count=1,
+        )
+        with pytest.raises(TransportCoordinationContractError) as caught:
+            TransportCoordinationContract._validate_booking(booking)
+        assert caught.value.code == "DRIVER_UNAVAILABLE"
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
