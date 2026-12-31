@@ -6,7 +6,9 @@ on:
       - fix/workspace-deep-links-test-baseline-20261102
       - test/wallet-transaction-integrity-pg15-pg18-20261106
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - work/media-storage-portability-20261230
     paths:
       - "app/transport/**"
       - "app/auth/mobile_api.py"
