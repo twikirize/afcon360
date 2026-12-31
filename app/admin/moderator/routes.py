@@ -3266,7 +3266,9 @@ def transport_drivers():
         joinedload(DriverProfile.user).joinedload(User.verifications),
         joinedload(DriverProfile.user).joinedload(User.kyc_records),
     ).filter(DriverProfile.is_deleted == False)
-    
+    from app.transport.services.driver_review_service import DriverReviewService
+    query = DriverReviewService.scope_driver_query(query, current_user)
+
     # Verification tier filter
     if status_filter in {'pending', 'pending_review'}:
         # Pending Approval is a lifecycle filter, not a verification-tier
@@ -3634,15 +3636,20 @@ def view_transport_driver(driver_code):
     from app.audit.forensic_audit import ForensicAuditService
     from sqlalchemy.orm import joinedload
     
-    # Load driver with all relationships
-    driver = db.session.query(DriverProfile).options(
+    # Load driver with all relationships inside the active organisation's
+    # roster boundary before exposing profile, KYC or document details.
+    from app.transport.services.driver_review_service import DriverReviewService
+    driver_query = db.session.query(DriverProfile).options(
         joinedload(DriverProfile.user).joinedload(User.profile),
         joinedload(DriverProfile.user).joinedload(User.verifications),
         joinedload(DriverProfile.user).joinedload(User.kyc_records),
         joinedload(DriverProfile.user).joinedload(User.documents),
-    ).filter(
-        DriverProfile.driver_code == driver_code,
-        DriverProfile.is_deleted.is_(False),
+    ).filter(DriverProfile.is_deleted.is_(False))
+    driver_query = DriverReviewService.scope_driver_query(
+        driver_query, current_user
+    )
+    driver = driver_query.filter(
+        DriverProfile.driver_code == driver_code
     ).first_or_404()
     driver_id = driver.id
     
