@@ -326,7 +326,7 @@ class VehicleMarketplaceService:
         "requirement not met" — the caller (submit_application) already
         surfaces a generic ineligibility error to the applicant.
         """
-        tier_order = ("pending", "basic_verified", "platform_verified", "event_certified")
+        tier_order = ("pending", "basic_verified", "platform_verified")
 
         # ── 1. Verification tier ──────────────────────────────────────────
         driver_tier = self._normalize_tier(driver.verification_tier)
@@ -801,7 +801,7 @@ class VehicleMarketplaceService:
         if not driver:
             return []
 
-        tier_order = ("pending", "basic_verified", "platform_verified", "event_certified")
+        tier_order = ("pending", "basic_verified", "platform_verified")
         driver_tier = self._normalize_tier(driver.verification_tier)
         if driver_tier not in tier_order:
             return []
