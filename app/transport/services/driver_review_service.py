@@ -321,11 +321,29 @@ class DriverReviewService:
             clarification = dict(review_meta.get("clarification") or {})
             now = datetime.now(timezone.utc)
 
+            # A legacy operational override bypasses KYC, compliance approval
+            # and licence gates in the normal go-live service. It must not
+            # survive an onboarding lifecycle decision: otherwise clarification
+            # could leave a pending driver online, and reinstatement could
+            # reactivate a stale exception after the eligibility check.
+            override = metadata.get("admin_online_override")
+            override_was_enabled = bool(
+                isinstance(override, dict) and override.get("enabled")
+            )
+            if action != "flag" and override_was_enabled:
+                metadata["admin_online_override"] = {
+                    "enabled": False,
+                    "by": int(actor.id),
+                    "at": now.isoformat(),
+                    "reason": f"Cleared by driver review action: {action}",
+                }
+
             old_state = {
                 "compliance_status": current_status,
                 "verification_tier": current_tier,
                 "is_online": bool(driver.is_online),
                 "is_available": bool(driver.is_available),
+                "admin_online_override_enabled": override_was_enabled,
             }
             flag_id = None
 
@@ -459,11 +477,16 @@ class DriverReviewService:
                 metadata["driver_review"] = review_meta
                 driver.driver_metadata = metadata
 
+            current_override = metadata.get("admin_online_override")
             new_state = {
                 "compliance_status": cls._value(driver.compliance_status),
                 "verification_tier": cls._value(driver.verification_tier),
                 "is_online": bool(driver.is_online),
                 "is_available": bool(driver.is_available),
+                "admin_online_override_enabled": bool(
+                    isinstance(current_override, dict)
+                    and current_override.get("enabled")
+                ),
             }
             cls._add_review_audit(
                 driver=driver, actor=actor, action=action,
