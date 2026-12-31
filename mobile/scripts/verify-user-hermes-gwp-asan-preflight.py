@@ -245,16 +245,38 @@ def run_cold_start_preflight(
             sleep(1)
         if not launched_pid:
             crash_log = adb("logcat", "-d", "-b", "all", "-v", "threadtime", check=False)
+            frame_walker_crash = is_hermes_gwp_asan_frame_walker_crash(crash_log, package)
+            target_fatal_crash = is_target_process_fatal_crash(crash_log, package)
+            category = (
+                "known Hermes/GWP-ASan frame-walker SIGSEGV"
+                if frame_walker_crash
+                else "fatal Native User process exit during launch"
+                if target_fatal_crash
+                else "Native User process did not become available after launch"
+            )
+            evidence["result"] = "failure"
+            evidence["failed_attempt"] = number
+            evidence["attempts"] = attempts + [{
+                "attempt": number,
+                "pid_after_launch": "",
+                "live_after_hold": False,
+                "hermes_gwp_asan_frame_walker_crash": frame_walker_crash,
+                "fatal_signature_seen": target_fatal_crash,
+            }]
             if evidence_dir is not None:
                 (evidence_dir / "failure-logcat.txt").write_text(
                     crash_log[-1_500_000:], encoding="utf-8"
                 )
+                (evidence_dir / "result.json").write_text(
+                    json.dumps(evidence, indent=2) + "\n",
+                    encoding="utf-8",
+                )
             raise PreflightFailure(
                 "Cold-start attempt "
                 + str(number)
-                + " did not create a live "
-                + package
-                + " process.\n"
+                + " failed: "
+                + category
+                + ". See the saved failure-logcat.txt.\n"
                 + crash_log[-6000:]
             )
 
