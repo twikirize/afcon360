@@ -4,8 +4,6 @@ from __future__ import annotations
 import json
 
 import click
-from flask import current_app
-
 from app.extensions import db
 
 
