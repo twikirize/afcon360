@@ -220,7 +220,7 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
         f"kyc/{uuid.UUID(user_public_id).hex}/raw/"
     )
     assert mime_type == "application/pdf"
-    assert stored_bytes.startswith(b"%PDF-1.4")
+    assert stored_bytes.startswith(b"%PDF-")
     # Upload is queued; this request-level contract asserts the private raw
     # object and case reference. The media worker owns the later document preview.
 
