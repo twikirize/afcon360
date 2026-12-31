@@ -190,6 +190,27 @@ document.addEventListener('DOMContentLoaded', function() {
   </div>
 
   {% if current_user.is_app_owner() %}
+  <h3 class="section-title">Deployment & Release Tracking</h3>
+  <div class="settings-grid">
+    <a href="{{ url_for('admin.owner.deployment_status.index') }}" class="settings-card" style="border-left:4px solid #2563eb;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.75rem;">
+        <div class="card-icon">🚀</div>
+        <span class="card-badge badge-system">Owner Controlled</span>
+      </div>
+      <div class="card-title">Server Git Version & Deployment Date</div>
+      <div class="card-description">
+        Record the deployed branch, full commit SHA, Git commit date and deployment date.
+        Compare the server's recorded version against main or another GitHub branch to see
+        how many commits it is behind, ahead or diverged. This stores one latest deployment
+        snapshot; saving a new environment replaces the previous snapshot.
+      </div>
+      <span class="card-badge badge-auth">Open deployment tracker <i class="bi bi-arrow-right"></i></span>
+    </a>
+  </div>
+  {% endif %}
+
+
+  {% if current_user.is_app_owner() %}
   <h3 class="section-title">Owner Security</h3>
   <div class="settings-grid">
     <div class="settings-card" style="border-left:4px solid #dc2626;">

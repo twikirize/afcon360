@@ -23,3 +23,7 @@ owner_bp.register_blueprint(escrow_bp)
 # Register backup & restore routes
 from app.admin.owner.backup_routes import owner_backup_bp
 owner_bp.register_blueprint(owner_backup_bp)
+
+# Register deployment version and Git drift tracking (read-only GitHub comparison).
+from app.admin.owner.deployment_status_routes import deployment_status_bp
+owner_bp.register_blueprint(deployment_status_bp)
