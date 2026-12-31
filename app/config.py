@@ -563,7 +563,11 @@ class Config:
         "BACKUP_OFFSITE_ENVIRONMENT", os.getenv("FLASK_ENV", "production")
     )
 
-    # Upload limits
+    # Upload limits. Keep the app ceiling aligned with Nginx client_max_body_size.
+    MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", str(50 * 1024 * 1024)))
+    MAX_SELFIE_DATA_URL_BYTES = int(
+        os.getenv("MAX_SELFIE_DATA_URL_BYTES", str(6 * 1024 * 1024))
+    )
     MEDIA_MAX_PHOTO_SIZE = int(os.getenv('MEDIA_MAX_PHOTO_SIZE', str(20 * 1024 * 1024)))  # 20MB
     MEDIA_MAX_DOCUMENT_SIZE = int(os.getenv('MEDIA_MAX_DOCUMENT_SIZE', str(10 * 1024 * 1024)))  # 10MB
     MEDIA_UPLOAD_RATE_LIMIT = os.getenv('MEDIA_UPLOAD_RATE_LIMIT', '50 per minute')
