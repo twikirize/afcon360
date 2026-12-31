@@ -1493,3 +1493,90 @@ def test_driver_review_approval_without_valid_override_rejects_incomplete_eligib
     ).count() == 0
 
 
+def test_driver_review_notification_retries_failed_channel_without_resending_successful_ones(
+    app, db_session, monkeypatch
+):
+    from app.notifications.delivery import deliver_driver_review_notification
+    from app.notifications.models import (
+        Notification,
+        NotificationChannel,
+        NotificationStatus,
+    )
+    from app.notifications.preferences import PreferenceService
+    from app.notifications.services import NotificationService
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    recipient = _create_user(db_session, "notification_partial_retry", ["driver"])
+    with app.app_context():
+        notification = DriverReviewService._add_in_app_notification(
+            user_id=recipient.id,
+            notification_type="system_alert",
+            title="Temporary override notice",
+            message="A temporary override notice for retry verification.",
+            link="/transport/driver-dashboard",
+            idempotency_key="override-retry-test:grant-01:user:" + str(recipient.id),
+            data={"event": "transport_admin_override_grant"},
+        )
+        db_session.commit()
+        notification_id = notification.id
+
+    class _FakeChannel:
+        def __init__(self, failures=0):
+            self.failures = failures
+            self.calls = 0
+
+        def validate_recipient(self, _recipient):
+            return True
+
+        def deliver(self, _notification, _recipient):
+            self.calls += 1
+            if self.failures:
+                self.failures -= 1
+                return {"success": False, "error_code": "temporary_provider_error"}
+            return {"success": True, "external_id": "test-delivery-" + str(self.calls)}
+
+    email_handler = _FakeChannel()
+    push_handler = _FakeChannel(failures=1)
+    handlers = dict(NotificationService.HANDLERS)
+    handlers["email"] = email_handler
+    handlers["push"] = push_handler
+    monkeypatch.setattr(NotificationService, "HANDLERS", handlers)
+    monkeypatch.setattr(
+        PreferenceService,
+        "get_enabled_channels",
+        lambda *_args, **_kwargs: ["email", "push"],
+    )
+    monkeypatch.setattr(
+        PreferenceService,
+        "is_allowed",
+        lambda *_args, **_kwargs: True,
+    )
+
+    with app.app_context():
+        with pytest.raises(RuntimeError, match="channels still failing"):
+            deliver_driver_review_notification(notification_id)
+
+        from app.notifications.models import NotificationLog
+        first_logs = NotificationLog.query.filter_by(
+            notification_id=notification_id
+        ).all()
+        assert any(row.channel == "email" and row.status == "success" for row in first_logs)
+        assert any(row.channel == "push" and row.status == "failure" for row in first_logs)
+
+        delivered = deliver_driver_review_notification(notification_id)
+        assert delivered.status == NotificationStatus.DELIVERED
+        assert email_handler.calls == 1
+        assert push_handler.calls == 2
+
+        latest_logs = (
+            NotificationLog.query.filter_by(notification_id=notification_id)
+            .order_by(NotificationLog.id.desc())
+            .all()
+        )
+        latest_by_channel = {}
+        for row in latest_logs:
+            latest_by_channel.setdefault(row.channel, row.status)
+        assert latest_by_channel["email"] == "success"
+        assert latest_by_channel["push"] == "success"
+
+
