@@ -62,8 +62,8 @@ def send_notification_task(self, notification_id: int) -> dict:
             db.session.commit()
 
             notification_context = dict(notification.context or {})
-            delivery_channels = notification_context.pop(
-                "_driver_review_delivery_channels", None
+            delivery_channels = notification_context.get(
+                "_driver_review_delivery_channels"
             )
             result = NotificationService.send(
                 user_id=notification.user_id,
