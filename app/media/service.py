@@ -322,50 +322,18 @@ class MediaService:
         if not is_clean:
             raise ValueError(f"File rejected: security scan detected {threat}")
 
-        # 4. Validate image structure and dimensions, or parse PDFs before
-        # any object is written. Antivirus scanning above covers both formats.
-        width, height = None, None
-        if actual_mime_type == "application/pdf":
-            from app.media.processors.document import DocumentProcessor
+        # 4. Apply the same byte/format/structure gate used by direct-upload
+        # confirmation before any object is written or promoted.
+        from app.media.content_validation import inspect_media_payload
 
-            try:
-                max_pdf_pages = int(current_app.config.get("MEDIA_MAX_PDF_PAGES", 100))
-                DocumentProcessor.validate_pdf(
-                    file,
-                    max_pages=max_pdf_pages,
-                    max_bytes=int(module_config.get("max_size", file_size)),
-                )
-            except ValueError:
-                raise
-            except Exception as exc:
-                raise ValueError("The uploaded PDF could not be safely inspected.") from exc
-            finally:
-                file.seek(0)
-        if actual_mime_type.startswith("image/"):
-            import warnings
-            from PIL import Image as PILImage
-
-            try:
-                file.seek(0)
-                with warnings.catch_warnings():
-                    warnings.simplefilter("error", PILImage.DecompressionBombWarning)
-                    with PILImage.open(file) as image:
-                        width, height = image.size
-                        image.verify()
-                file.seek(0)
-                is_safe, reason = ContentModerator.moderate(
-                    file, width=width, height=height
-                )
-                if not is_safe:
-                    raise ValueError(f"File rejected: {reason}")
-            except ValueError:
-                raise
-            except Exception as exc:
-                raise ValueError(
-                    "The uploaded image is invalid or exceeds supported dimensions."
-                ) from exc
-            finally:
-                file.seek(0)
+        content_metadata = inspect_media_payload(
+            file,
+            module_config,
+            expected_mime_type=actual_mime_type,
+            max_bytes=int(module_config.get("max_size", file_size)),
+        )
+        width = content_metadata["width"]
+        height = content_metadata["height"]
 
         # 5. Compute hashes
         sha256 = ImageProcessor.compute_hash(file)
