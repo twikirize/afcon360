@@ -556,11 +556,11 @@ def test_registration_reviewer_alerts_target_permission_holders_only(
     wallet_user = _create_user(db_session, "wallet_reviewer", ["wallet_admin"])
     driver, _ = _create_driver(db_session)
 
-    pending = DriverReviewService.add_submission_reviewer_notifications(driver)
+    pending = DriverReviewService.add_submission_reviewer_notifications(driver._record)
     db_session.flush()
     # The logical submission key is recipient-scoped and makes repeated
     # registration signals safe before the caller commits.
-    repeated = DriverReviewService.add_submission_reviewer_notifications(driver)
+    repeated = DriverReviewService.add_submission_reviewer_notifications(driver._record)
     db_session.flush()
 
     rows = [
