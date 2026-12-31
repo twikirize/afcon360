@@ -363,6 +363,38 @@ def test_clarification_keeps_application_pending_and_notifies_driver(
     ).count() == 1
 
 
+def test_rejection_closes_existing_clarification_request(app, db_session):
+    from app.transport.models import ComplianceStatus, DriverProfile
+
+    reviewer = _create_user(db_session, "reject_after_clarification", ["admin"])
+    driver, _ = _create_driver(db_session)
+
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="request_clarification",
+        actor=reviewer,
+        reason="Please provide a clearer licence image.",
+    )
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="reject",
+        actor=reviewer,
+        reason="The requested evidence was not supplied.",
+    )
+
+    db_session.expire_all()
+    reviewed = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    clarification = reviewed.driver_metadata["driver_review"]["clarification"]
+    assert reviewed.compliance_status == ComplianceStatus.REVOKED
+    assert clarification["open"] is False
+    assert clarification["close_reason"] == "application_rejected"
+    assert clarification["closed_by"] == reviewer._review_user_id
+
+
 def test_suspend_takes_driver_offline_and_reinstate_keeps_driver_offline(
     app, db_session, monkeypatch
 ):
