@@ -144,7 +144,7 @@ export default function UserHome() {
 
         <AdventureFeed loadImages={adventureImagesReady} />
       </ScrollView>
-    </SafeAreaView>
+    </SafeAreaFrame>
   );
 }
 
