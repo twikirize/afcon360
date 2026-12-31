@@ -469,7 +469,9 @@ def _serve_media_record(media_public_id: str, *, download: bool, variant: str | 
             safe_module, canonical_entity_id = MediaService.validate_storage_identity(
                 media.module, media.entity_id
             )
-            entity_hex = uuid_lib.UUID(canonical_entity_id).hex
+            entity_hex = MediaService.storage_entity_namespace_id(
+                safe_module, canonical_entity_id
+            )
             media_hex = uuid_lib.UUID(media.public_id).hex
         except (ValueError, TypeError, AttributeError):
             abort(404)
@@ -1421,7 +1423,7 @@ def presign(module: str):
     backend, location = get_active_storage_backend()
     try:
         # SHA-256 unknown pre-upload; use a random key to avoid collisions.
-        storage_entity_id = _uuid.UUID(entity_id).hex
+        storage_entity_id = MediaService.storage_entity_namespace_id(module, entity_id)
         storage_key = (
             f"{module}/{storage_entity_id}/staging/"
             f"{_uuid.uuid4().hex}_{safe_filename}"
@@ -1714,8 +1716,11 @@ def confirm_upload(media_public_id: str):
         safe_filename = MediaService.validate_storage_filename(
             media.original_filename or "upload"
         )
+        entity_namespace_id = MediaService.storage_entity_namespace_id(
+            media.module, media.entity_id
+        )
         final_key = (
-            f"{media.module}/{uuid_lib.UUID(media.entity_id).hex}/raw/"
+            f"{media.module}/{entity_namespace_id}/raw/"
             f"{uuid_lib.UUID(media.public_id).hex}_{safe_filename}"
         )
         if media.storage_version_id:

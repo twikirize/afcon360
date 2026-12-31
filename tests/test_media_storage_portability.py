@@ -810,3 +810,30 @@ def test_media_storage_identity_allows_only_transport_org_owner_reference(app):
             MediaService.validate_storage_identity(
                 "transport", "ORG-not-a-safe-reference"
             )
+
+def test_storage_entity_namespace_preserves_uuid_keys_and_hashes_transport_org_ids(app):
+    from app.media.service import MediaService
+
+    user_id = "11111111-1111-4111-8111-111111111111"
+    org_id = "ORG-ABCDEF123456"
+
+    with app.app_context():
+        # Do not change the historic namespace for UUID-backed media.
+        assert MediaService.storage_entity_namespace_id(
+            "kyc", user_id
+        ) == "11111111111141118111111111111111"
+
+        first = MediaService.storage_entity_namespace_id("transport", org_id)
+        second = MediaService.storage_entity_namespace_id("transport", org_id)
+        vehicle_documents = MediaService.storage_entity_namespace_id(
+            "transport_vehicle_documents", org_id
+        )
+
+        assert first == second
+        assert first.startswith("org-")
+        assert len(first) == 36
+        assert first != vehicle_documents
+        assert "/" not in first and "\\" not in first
+
+        with pytest.raises(ValueError):
+            MediaService.storage_entity_namespace_id("kyc", org_id)

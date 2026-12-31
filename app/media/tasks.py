@@ -221,8 +221,11 @@ def _process_photo(media, backend) -> Dict[str, Any]:
     private_segment = (
         "/private" if not media.is_public and module_public_default else ""
     )
+    entity_namespace_id = MediaService.storage_entity_namespace_id(
+        safe_module, canonical_entity_id
+    )
     prefix = (
-        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}"
+        f"{safe_module}/{entity_namespace_id}"
         f"{private_segment}/{safe_media_id}"
     )
 
@@ -283,9 +286,10 @@ def _process_document(media, backend) -> Dict[str, Any]:
         media.module, media.entity_id
     )
     safe_media_id = uuid.UUID(media.public_id).hex
-    prefix = (
-        f"{safe_module}/{uuid.UUID(canonical_entity_id).hex}/{safe_media_id}"
+    entity_namespace_id = MediaService.storage_entity_namespace_id(
+        safe_module, canonical_entity_id
     )
+    prefix = f"{safe_module}/{entity_namespace_id}/{safe_media_id}"
 
     try:
         urls = DocumentProcessor.process(file_data, prefix, backend)

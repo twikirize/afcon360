@@ -1,5 +1,6 @@
 # app/media/service.py
 
+import hashlib
 import re
 import uuid as uuid_lib
 from sqlalchemy import or_
@@ -65,6 +66,33 @@ class MediaService:
             raise ValueError("Media entity_id must use canonical UUID format.")
 
         return safe_module, canonical_entity_id
+
+    @classmethod
+    def storage_entity_namespace_id(cls, module: str, entity_id: str) -> str:
+        """Return the stable, path-safe storage namespace for a media entity.
+
+        UUID-backed entities keep their historic 32-hex directory names.
+        Transport organisation IDs use a deterministic, domain-separated
+        digest because Organisation.org_id is an opaque ORG-* identifier,
+        not a UUID. The same helper is used by writes, workers, and reads.
+        """
+        safe_module, canonical_entity_id = cls.validate_storage_identity(
+            module, entity_id
+        )
+        try:
+            return uuid_lib.UUID(canonical_entity_id).hex
+        except (ValueError, TypeError, AttributeError):
+            if (
+                safe_module not in {"transport", "transport_vehicle_documents"}
+                or re.fullmatch(
+                    r"ORG-[0-9A-F]{12}", canonical_entity_id, re.ASCII
+                ) is None
+            ):
+                raise ValueError("Media entity has no canonical storage namespace.")
+            digest = hashlib.sha256(
+                f"pamoja-media-entity:v1:{safe_module}:{canonical_entity_id}".encode("ascii")
+            ).hexdigest()
+            return f"org-{digest[:32]}"
 
     @classmethod
     def validate_storage_filename(cls, filename: str) -> str:
@@ -329,7 +357,7 @@ class MediaService:
             backend = build_storage_backend(location)
         else:
             backend, location = get_active_storage_backend()
-        storage_entity_id = uuid_lib.UUID(entity_id).hex
+        storage_entity_id = cls.storage_entity_namespace_id(module, entity_id)
         private_segment = (
             "private/" if not media_is_public and module_public_default else ""
         )
