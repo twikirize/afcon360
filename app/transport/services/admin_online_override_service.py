@@ -108,6 +108,36 @@ class AdminOnlineOverrideService:
         return _value(getattr(driver, "compliance_status", None)) in BLOCKED_STATES
 
     @classmethod
+    def _grant_metadata_error(cls, override: dict) -> Optional[str]:
+        """Return a stable failure reason for malformed finite-grant metadata."""
+        grant_id = str(override.get("grant_id") or "").strip()
+        reason = str(override.get("reason") or "").strip()
+        try:
+            grantor_id = int(override.get("by"))
+            duration = int(override.get("duration_hours"))
+        except (TypeError, ValueError):
+            return "missing_or_invalid_grantor_or_duration"
+        granted_at = _parse_utc(
+            override.get("granted_at") or override.get("at")
+        )
+        expires_at = _parse_utc(override.get("expires_at"))
+        if not grant_id:
+            return "missing_grant_id"
+        if grantor_id <= 0:
+            return "invalid_grantor"
+        if not 10 <= len(reason) <= 500:
+            return "invalid_reason"
+        if duration not in OVERRIDE_DURATIONS_HOURS:
+            return "invalid_duration"
+        if granted_at is None:
+            return "missing_or_invalid_grant_timestamp"
+        if expires_at is None:
+            return "missing_or_invalid_expiry"
+        if expires_at != granted_at + timedelta(hours=duration):
+            return "expiry_does_not_match_grant_duration"
+        return None
+
+    @classmethod
     def is_active(cls, driver: Any, *, now: Optional[datetime] = None) -> bool:
         """Return whether the current grant is valid at this exact instant.
 
@@ -124,31 +154,12 @@ class AdminOnlineOverrideService:
             # approved inventory/legacy-conversion rollout gate.
             return True
 
-        grant_id = str(override.get("grant_id") or "").strip()
-        reason = str(override.get("reason") or "").strip()
-        try:
-            grantor_id = int(override.get("by"))
-            duration = int(override.get("duration_hours"))
-        except (TypeError, ValueError):
+        if cls._grant_metadata_error(override):
             return False
-        granted_at = _parse_utc(
-            override.get("granted_at") or override.get("at")
-        )
         expires_at = _parse_utc(override.get("expires_at"))
-        if (
-            not grant_id
-            or grantor_id <= 0
-            or not 10 <= len(reason) <= 500
-            or duration not in OVERRIDE_DURATIONS_HOURS
-            or granted_at is None
-            or expires_at is None
-        ):
-            return False
-        if expires_at != granted_at + timedelta(hours=duration):
-            return False
         try:
             return _utc_now(now) < expires_at
-        except ValueError:
+        except (TypeError, ValueError):
             return False
 
     @classmethod
@@ -176,10 +187,14 @@ class AdminOnlineOverrideService:
         if not has_override_history:
             return False
 
+        # expires_at is the policy boundary; expired_at is the worker's
+        # later cleanup timestamp. Comparing normal_go_live_at against
+        # expired_at would incorrectly invalidate a valid normal reactivation
+        # that occurred after expiry but before the delayed worker ran.
         terminal_at = (
             _parse_utc(override.get("revoked_at"))
-            or _parse_utc(override.get("expired_at"))
             or _parse_utc(override.get("expires_at"))
+            or _parse_utc(override.get("expired_at"))
             or _parse_utc(override.get("at"))
         )
         normal_at = _parse_utc(override.get("normal_go_live_at"))
@@ -241,12 +256,10 @@ class AdminOnlineOverrideService:
             )
 
         # Respect the trusted server-selected organisation context when one is
-        # active. No request-supplied organisation id is used.
-        try:
-            from app.transport.services.driver_review_service import DriverReviewService
-            return fresh, DriverReviewService
-        except Exception:
-            return fresh, None
+        # active. No request-supplied organisation id is used. Import failure
+        # must not silently disable the organisation boundary.
+        from app.transport.services.driver_review_service import DriverReviewService
+        return fresh, DriverReviewService
 
     @classmethod
     def _assert_module_enabled(cls) -> None:
@@ -731,8 +744,13 @@ class AdminOnlineOverrideService:
         if not override.get("enabled"):
             return False, []
         expires_at = _parse_utc(override.get("expires_at"))
+        metadata_error = cls._grant_metadata_error(override)
         invalid_expiry = expires_at is None
-        if not invalid_expiry and now < expires_at:
+        # A structurally invalid grant fails closed immediately, even when an
+        # otherwise parseable expiry lies in the future. This also gives the
+        # worker a durable terminal event instead of leaving a dead grant
+        # enabled forever.
+        if metadata_error is None and expires_at is not None and now < expires_at:
             return False, []
         current_id = str(override.get("grant_id") or "")
         if not current_id:
@@ -750,7 +768,9 @@ class AdminOnlineOverrideService:
         reason = str(override.get("reason") or "No recorded reason")
         override["enabled"] = False
         override["expired_at"] = now.isoformat()
-        if invalid_expiry:
+        if metadata_error:
+            override["expiry_failure_reason"] = metadata_error
+        elif invalid_expiry:
             override["expiry_failure_reason"] = "missing_or_invalid_expiry"
         override["normal_reactivated"] = normal_reactivated
         if not normal_reactivated:
