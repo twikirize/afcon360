@@ -296,8 +296,10 @@ class MediaService:
             raise ValueError(error)
 
         file.seek(0)
-        actual_mime_type = sniff_type(file.read(32)) or (file.content_type or 'application/octet-stream').split(';')[0]
+        actual_mime_type = sniff_type(file.read(32))
         file.seek(0)
+        if not actual_mime_type:
+            raise ValueError("The uploaded file content type could not be verified.")
         media_type = 'document' if actual_mime_type == 'application/pdf' else 'photo'
         safe_filename = cls.validate_storage_filename(
             getattr(file, 'filename', '') or ''
@@ -320,10 +322,35 @@ class MediaService:
         if not is_clean:
             raise ValueError(f"File rejected: security scan detected {threat}")
 
-        # 4. Content moderation
-        is_safe, reason = ContentModerator.moderate(file)
-        if not is_safe:
-            raise ValueError(f"File rejected: {reason}")
+        # 4. Validate image structure and dimensions before pixel analysis.
+        # PDFs are scanned for malware and validated by the document processor;
+        # image-only heuristics must not silently be treated as PDF validation.
+        width, height = None, None
+        if actual_mime_type.startswith("image/"):
+            import warnings
+            from PIL import Image as PILImage
+
+            try:
+                file.seek(0)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", PILImage.DecompressionBombWarning)
+                    with PILImage.open(file) as image:
+                        width, height = image.size
+                        image.verify()
+                file.seek(0)
+                is_safe, reason = ContentModerator.moderate(
+                    file, width=width, height=height
+                )
+                if not is_safe:
+                    raise ValueError(f"File rejected: {reason}")
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError(
+                    "The uploaded image is invalid or exceeds supported dimensions."
+                ) from exc
+            finally:
+                file.seek(0)
 
         # 5. Compute hashes
         sha256 = ImageProcessor.compute_hash(file)
@@ -381,17 +408,6 @@ class MediaService:
 
         # 8. Check if animated
         is_animated = ImageProcessor.is_animated(file)
-
-        # 9. Get image dimensions
-        width, height = None, None
-        try:
-            file.seek(0)
-            from PIL import Image as PILImage
-            img = PILImage.open(file)
-            width, height = img.size
-            file.seek(0)
-        except Exception:
-            pass
 
         # Allocate the permanent media identity before writing its object.
         # New raw keys include this ID so a retained, soft-deleted object's
