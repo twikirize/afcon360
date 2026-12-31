@@ -792,7 +792,7 @@ jobs:
       - name: Check out backend main for disposable integration tests
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
           path: backend-main
 
       - name: Record backend revision under test
@@ -1073,7 +1073,7 @@ jobs:
           # Native User changes consume the canonical backend API contract. The PR
           # merge snapshot is based on the Native User feature baseline and can
           # omit User endpoints that already exist on backend main.
-          ref: main
+          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
           path: backend-under-test
 
       - name: Record canonical backend revision under test
@@ -1989,7 +1989,7 @@ jobs:
       - name: Check out canonical backend main for Android compatibility journeys
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
           path: backend-under-test
 
       - name: Record canonical backend revision under test
