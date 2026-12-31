@@ -567,7 +567,7 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
             "No tap is permitted when no fresh hierarchy proves a safe target.",
         )
 
-    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:
+    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:
         failure = journey.AndroidUiHierarchyUnavailable(
             "ANDROID_TEST_INFRA_FAILURE: UIAutomator snapshot timed out"
         )
