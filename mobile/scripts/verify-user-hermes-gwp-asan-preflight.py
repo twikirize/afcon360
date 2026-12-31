@@ -118,6 +118,7 @@ def run_cold_start_preflight(
     iterations: int = DEFAULT_ITERATIONS,
     hold_seconds: int = DEFAULT_HOLD_SECONDS,
     evidence_dir: Path | None = None,
+    apk_path: Path | None = None,
     adb: Callable[..., str] = run_adb,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, object]:
@@ -139,6 +140,11 @@ def run_cold_start_preflight(
     api_level = adb("shell", "getprop", "ro.build.version.sdk")
     abi = adb("shell", "getprop", "ro.product.cpu.abi")
     api, normalized_abi = require_qualifying_device(api_level, abi)
+    if apk_path is not None:
+        if not apk_path.is_file():
+            raise PreflightFailure("The exact APK for GWP-ASan preflight is missing: " + str(apk_path))
+        adb("reverse", "tcp:5000", "tcp:5000")
+        adb("install", "--no-streaming", str(apk_path), timeout=120)
     properties = configure_forced_gwp_asan_sampling(adb)
 
     evidence: dict[str, object] = {
@@ -280,6 +286,11 @@ def main() -> int:
     )
     parser.add_argument("--hold-seconds", type=int, default=DEFAULT_HOLD_SECONDS)
     parser.add_argument(
+        "--apk",
+        default=os.environ.get("AFCON360_USER_E2E_APK", ""),
+        help="Exact APK under qualification; defaults to AFCON360_USER_E2E_APK.",
+    )
+    parser.add_argument(
         "--evidence-dir",
         default=os.environ.get(
             "AFCON360_HERMES_GWP_ASAN_EVIDENCE_DIR",
@@ -287,12 +298,19 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    if not args.apk:
+        print(
+            "HERMES_GWP_ASAN_PREFLIGHT_FAILURE: AFCON360_USER_E2E_APK is required.",
+            file=sys.stderr,
+        )
+        return 1
     try:
         result = run_cold_start_preflight(
             package=args.package,
             iterations=args.iterations,
             hold_seconds=args.hold_seconds,
             evidence_dir=Path(args.evidence_dir),
+            apk_path=Path(args.apk) if args.apk else None,
         )
     except (PreflightFailure, ValueError) as error:
         print("HERMES_GWP_ASAN_PREFLIGHT_FAILURE: " + str(error), file=sys.stderr)
