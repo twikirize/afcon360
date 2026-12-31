@@ -1228,3 +1228,70 @@ def test_pending_status_alias_includes_pending_and_under_review(
     assert pending._review_driver_code.encode() not in under_review_only.data
     assert clarification._review_driver_code.encode() not in under_review_only.data
     assert approved._review_driver_code.encode() not in under_review_only.data
+
+
+def test_legacy_driver_verification_api_delegates_compliance_to_review_service(
+    app, client, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
+
+    reviewer = _create_user(db_session, "legacy_api_reviewer", ["owner"])
+    driver, _ = _create_driver(db_session)
+    _allow_go_live(monkeypatch)
+    _login(client, reviewer._review_public_id)
+
+    url = f"/api/transport/drivers/{driver._review_driver_id}/verification"
+
+    # Legacy direct-state requests are no longer allowed to manufacture a
+    # pending lifecycle state. The authoritative state remains unchanged.
+    unsupported = client.post(
+        url,
+        json={"action": "update_compliance", "status": "pending_review"},
+    )
+    assert unsupported.status_code == 400
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+
+    # The supported legacy approval alias now delegates to the canonical
+    # review service, including eligibility and the offline invariant.
+    approved = client.post(
+        url,
+        json={"action": "update_compliance", "status": "approved"},
+    )
+    assert approved.status_code == 200, approved.get_data(as_text=True)
+    payload = approved.get_json()
+    assert payload["success"] is True
+    assert payload["review"]["action"] == "approve"
+
+    db_session.expire_all()
+    reviewed = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert reviewed.compliance_status == ComplianceStatus.APPROVED
+    assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
+    assert reviewed.is_online is False
+    assert reviewed.is_available is False
+
+
+def test_legacy_driver_verification_api_requires_rejection_reason(
+    app, client, db_session
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+
+    reviewer = _create_user(db_session, "legacy_api_reject", ["owner"])
+    driver, _ = _create_driver(db_session)
+    _login(client, reviewer._review_public_id)
+
+    response = client.post(
+        f"/api/transport/drivers/{driver._review_driver_id}/verification",
+        json={"action": "update_compliance", "status": "rejected"},
+    )
+    assert response.status_code == 400
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
