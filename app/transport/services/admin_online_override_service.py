@@ -458,12 +458,35 @@ class AdminOnlineOverrideService:
             "is_available": bool(driver.is_available),
         }
         old_active = cls.is_active(driver, now=current_time)
+        old_expiry = _parse_utc(old.get("expires_at"))
+        old_duration_valid = old.get("duration_hours") in (24, 72, 168)
+        old_schema_valid = bool(
+            old.get("grant_id")
+            and old_expiry is not None
+            and old_duration_valid
+            and _parse_utc(old.get("granted_at") or old.get("at")) is not None
+            and 10 <= len(str(old.get("reason") or "").strip()) <= 500
+        )
 
         if action == "grant" and old_active:
             raise OverrideConflictError("An active override already exists; use explicit renewal.")
+        if action in {"grant", "renew"} and old.get("enabled") and not old_active:
+            if not old_schema_valid:
+                raise OverrideConflictError(
+                    "An enabled legacy or malformed override requires the approved "
+                    "read-only inventory and explicit transition before replacement."
+                )
+            if old_expiry is None or current_time < old_expiry:
+                raise OverrideConflictError(
+                    "The current enabled override is not a valid expired grant."
+                )
+            # Renewal after expiry is a new grant, not resurrection. Link the
+            # new grant to the completed prior grant but calculate a new expiry.
+            if action == "renew":
+                action = "grant"
+
         if action == "renew" and not old_active:
-            # The contract treats renewal after expiry as a fresh grant rather
-            # than resurrecting or backdating the expired grant.
+            # No existing active grant means the requested renewal is a new grant.
             action = "grant"
 
         if action == "revoke":
