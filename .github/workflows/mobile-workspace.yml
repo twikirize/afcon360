@@ -397,8 +397,15 @@ jobs:
             echo "::error::Run admission rejected: canonical backend SHA is missing or malformed."
             exit 1
           }
-          [[ "$RUNNER_IMAGE" == ubuntu-24.04-* && "$RUNNER_IMAGE" != *unknown* ]] || {
-            echo "::error::Run admission rejected: hosted runner image identity is unavailable."
+          case "$RUNNER_IMAGE" in
+            ubuntu24-*|ubuntu-24.04-*) ;;
+            *)
+              echo "::error::Run admission rejected: hosted runner image identity is unavailable or is not Ubuntu 24.04: $RUNNER_IMAGE"
+              exit 1
+              ;;
+          esac
+          [[ "$RUNNER_IMAGE" != *unknown* ]] || {
+            echo "::error::Run admission rejected: hosted runner image version is unknown."
             exit 1
           }
           test -n "$STATIC_KEY" && test -n "$PREBUILD_KEY" || {
@@ -902,6 +909,7 @@ jobs:
       SOCKETIO_ENABLED: "false"
       ANALYTICS_ENABLED: "false"
       MAIL_SUPPRESS_SEND: "true"
+      EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
       AFCON360_E2E_BACKEND_ROOT: ${{ github.workspace }}/backend-main
       AFCON360_E2E_USERNAME: native_e2e_user
       AFCON360_E2E_EMAIL: native-e2e@afcon360.test
