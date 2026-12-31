@@ -48,6 +48,28 @@ DRIVER-REVIEW-WORKFLOW-01 remains the authority for reviewer access and review d
 
 The approved Driver Review lifecycle mapping (including its approved `APPROVED` / `PLATFORM_VERIFIED` result for approval and reinstatement) is not changed here. This contract does not manufacture identity or KYC documents, alter KYC evidence, or silently reinterpret the existing verification-tier policy. Because the override can bypass ordinary eligibility checks while Driver Review currently records `PLATFORM_VERIFIED`, implementation must first trace every authorization, workspace, reporting, moderation and downstream consumer of that tier. It must prove that the tier does not falsely assert that skipped KYC/identity/licence checks were completed or grant privileges that assume those checks passed. If the tier's meaning is ambiguous or conflates review approval with KYC completion, stop and submit a separate explicit policy amendment for human approval before changing the tier or its consumers.
 
+### 2.3 Audited baseline gaps that this contract must close
+
+The following are the specific gaps observed in the merged baseline and the earlier Driver Review audit. They are recorded as implementation targets, not as claims that the fixes have already been made:
+
+1. **Indefinite grant:** the current override snapshot stores `enabled`, `by`, `at` and `reason`, without a finite expiry. The API and administration UI do not collect or display an expiry.
+2. **Service authorization gap:** the HTTP endpoint has route-level administrative checks, but the underlying `set_admin_online_override()` service does not independently enforce authorization. Direct service callers can therefore bypass the intended route boundary unless the service is hardened.
+3. **Reason validation gap:** the route accepts a reason field but does not itself reject an empty/whitespace-only reason; client-side requirements do not satisfy server-side validation.
+4. **No expiry enforcement:** there is no scheduled expiry/offline processor, and existing go-live logic treats the raw `enabled` metadata flag as sufficient without checking an expiry.
+5. **First-online notification bug:** `set_driver_operational_status()` mutates `driver.is_online` before checking whether the prior state was offline. The later `not driver.is_online` condition therefore fails for the transition it is intended to detect, and the override first-online notification can be skipped.
+6. **Best-effort grant notification:** the existing grant notification is sent after commit through a direct send path; errors are caught and logged rather than durably retried through the Driver Review dispatch pattern.
+7. **Missing notification lifecycle:** manual disable/revocation has no corresponding notification call; 24-hour warning, renewal and expiry notifications are not implemented.
+8. **Notification idempotency/privacy:** the existing override notification calls do not establish recipient-scoped idempotency for each event/channel, and the online notification context includes an internal driver database ID. User-facing notifications must instead use public driver codes and safe links.
+9. **Supply boundary that must be preserved:** normal candidate/claim paths still require `compliance_status=APPROVED`. The override is not permission to dispatch a pending, unreviewed driver. Driver Review must explicitly approve/reinstate the driver before supply eligibility can be considered.
+10. **Review proof gaps:** the earlier audit found missing end-to-end proof for active-override reinstatement, the incomplete-application/no-override rejection path, deleted/blocked action boundaries, real available-supply exclusion, and repeated submissions for every review action.
+11. **Review notification proof gaps:** the earlier tests did not fully prove action-specific recipient/type/reason/deep-link correctness, organisation-scoped reviewer alerts, or retrying a failed email/push channel without duplicating a channel that already succeeded.
+12. **Review UI proof gaps:** tests did not yet prove pagination retains filters/search, empty-state behavior, the pending driver's Review navigation, or the numeric legacy driver URL redirect.
+13. **Browser acceptance gap:** the required non-production browser walkthrough across all five Driver Review roles and an unauthorized role had not been recorded as complete.
+14. **Verification-tier semantic risk:** override-assisted review approval still follows the approved Driver Review mapping to `PLATFORM_VERIFIED`. All consumers of this tier must be traced to ensure the label does not incorrectly imply that bypassed KYC/identity/licence requirements were completed or grant unintended downstream access.
+15. **Legacy inventory unknown:** no live inventory has established the number, age, grantor, reason or online state of current indefinite overrides. This contract does not assume those records are absent.
+
+Every item above is mapped to one or more required proofs in §10. The contract is not PASS while a relevant item remains untested, unexplained or silently waived.
+
 ## 3. Authorization and input contract
 
 ### 3.1 Authorized actors
@@ -184,7 +206,13 @@ Administrative force/override flags in unrelated code must not bypass this expir
 
 ### 5.3 Blocked and deleted states remain absolute
 
-Deleted profiles and blocked compliance states (`SUSPENDED`, `REVOKED`, `BLACKLISTED`) remain non-overridable. Grant, renewal, go-live, review approval/reinstatement, matching and claim must fail closed for those states as required by their existing contracts.
+The override itself never bypasses a blocked state:
+
+- Deleted profiles cannot be granted, renewed, brought online, matched or claimed.
+- `REVOKED` and `BLACKLISTED` remain absolute denials for grant, renewal, go-live, review approval, supply, matching and claim. This node does not authorize reinstatement from either state.
+- `SUSPENDED` remains an absolute denial for override grant/renewal, go-live, supply, matching and claim while the driver remains suspended. The only permitted path out of `SUSPENDED` is the existing, explicit Driver Review `reinstate` action, under its own authorization, required reason, state-transition and audit rules. An override does not itself reinstate the driver and cannot bypass the suspended-state check. After a valid reinstate decision, the driver remains offline and unavailable until the ordinary operational activation flow permits otherwise.
+
+Tests must distinguish a blocked driver attempting to go online from a reviewer explicitly performing the permitted `SUSPENDED -> APPROVED` reinstate transition.
 
 ### 5.4 State restoration
 
@@ -305,7 +333,7 @@ Before the combined override/review workstream is marked closed, the evidence re
 5. **Approval without override:** an incomplete application without a current, valid override cannot be approved. An expired, revoked, malformed or legacy-unconverted override behaves exactly like no override.
 6. **Approval with override:** a valid active override permits only the already-approved Driver Review eligibility exception. It does not make a pending/unreviewed driver dispatchable. Test the entire review action boundary and the availability, candidate and claim boundaries.
 7. **Reinstatement:** a valid active override permits the existing approved reinstatement path from an allowed suspended lifecycle state only if the contract's absolute blocked-state rule permits that transition. Verify the state result and that `is_online=False` and `is_available=False` remain after reinstatement.
-8. **Absolute boundaries:** deleted profiles and `SUSPENDED`, `REVOKED` and `BLACKLISTED` states are denied at each applicable DriverReview, override, go-live, availability, matching and claim service boundary—not just by isolated go-live unit tests.
+8. **Absolute boundaries:** deleted profiles are denied at all applicable action boundaries. `REVOKED` and `BLACKLISTED` cannot be overridden or reinstated by this node. A `SUSPENDED` driver cannot receive/renew an override, go online, enter supply or be claimed while suspended; separately test that only the authorized Driver Review `reinstate` action can make the permitted `SUSPENDED -> APPROVED` transition, after which the driver remains offline/unavailable. Do not write a test that accidentally treats the authorized reinstate action itself as a prohibited go-live bypass.
 9. **Operational state invariant:** test `is_online => is_available` for grant, online, disable, renewal, expiry and revocation. Expiry/revocation must persist both `is_online=False` and `is_available=False` and must not set compliance to `REVOKED` or undo an approved review.
 10. **Real supply query:** verify suspended/blocked drivers and expired-override drivers are absent from the actual availability query path (including `availability_service.available_by_class()`, `nearest_eta_minutes_for_class()` and the canonical provider/matching supply selector as applicable). Do not treat persisted flags alone as proof.
 11. **Offer and claim freshness:** prove candidates are revalidated at matching, offer acceptance and assignment claim. A candidate/offer created before expiry cannot be claimed after expiry. Test ordinary and administrative/forced claim paths; no force flag may resurrect an expired override or bypass the approved-compliance requirement.
