@@ -1836,10 +1836,11 @@ def confirm_upload(media_public_id: str):
                 media.public_id,
                 exc_info=True,
             )
-        current_app.logger.info(
+        current_app.logger.warning(
             "Direct-upload structural validation rejected media %s: %s",
             media.public_id,
             exc,
+            exc_info=True,
         )
         return jsonify({
             "error": "The uploaded file is invalid or not supported for this upload."
