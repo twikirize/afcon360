@@ -843,13 +843,22 @@ class ProviderService:
                 from app.transport.services.driver_review_service import (
                     DriverReviewService,
                 )
-                DriverReviewService.add_submission_reviewer_notifications(driver)
+                pending_review_notifications = (
+                    DriverReviewService.add_submission_reviewer_notifications(driver)
+                )
 
                 # Note: Vehicle registration is a SEPARATE, later operation
                 # (owner_type='driver'). Driver registration creates only the
                 # DriverProfile — never a Vehicle (scope gate T-1/T-5).
 
                 db.session.commit()
+
+                # State, audit and the pending inbox rows are now durable.
+                # External channels are dispatched afterward and filtered by
+                # each recipient's notification preferences.
+                DriverReviewService.dispatch_notifications(
+                    pending_review_notifications
+                )
 
                 # Invalidate caches
                 self._invalidate_provider_caches()
