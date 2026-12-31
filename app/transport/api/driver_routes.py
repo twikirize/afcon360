@@ -2305,6 +2305,12 @@ class DriverAdminOnlineOverrideResource(Resource):
         if not isinstance(data, dict):
             return {"success": False, "error": "JSON body required"}, 400
 
+        if "expires_at" in data:
+            return {
+                "success": False,
+                "error": "expires_at is server-computed and cannot be supplied by the client",
+            }, 422
+
         action = str(data.get("action") or "").strip().lower()
         if not action:
             if "enabled" not in data:
