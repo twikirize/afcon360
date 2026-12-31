@@ -135,7 +135,7 @@ def deliver_driver_review_notification(notification_id):
         latest_by_channel.setdefault(log_row.channel, log_row.status)
     failed_channels = [
         channel for channel, status in latest_by_channel.items()
-        if status != "success"
+        if channel in channels and status != "success"
     ]
     if failed_channels:
         raise RuntimeError(
