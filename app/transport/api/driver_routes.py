@@ -377,7 +377,7 @@ class DriverDetailResource(Resource):
 class DriverVerificationResource(Resource):
     """POST /api/transport/drivers/<int:driver_id>/verification"""
 
-    @admin_required
+    @login_required
     def post(self, driver_id):
         """Update driver verification status through its owning authority."""
         data = request.get_json()
@@ -394,6 +394,11 @@ class DriverVerificationResource(Resource):
                 DriverReviewService,
             )
             from app.utils.exceptions import ValidationError
+
+            try:
+                DriverReviewService._authorize(current_user)
+            except DriverReviewAuthorizationError as exc:
+                return {"success": False, "error": str(exc)}, 403
 
             driver = DriverReviewService.scope_driver_query(
                 DriverProfile.query.filter_by(is_deleted=False), current_user
@@ -448,7 +453,16 @@ class DriverVerificationResource(Resource):
                 }, 500
 
         # The remaining actions verify individual credentials/documents; they
-        # do not change the driver's compliance lifecycle.
+        # are not onboarding-review decisions and retain their existing
+        # platform-admin-only authority.
+        from app.auth.helpers import has_global_role
+
+        if not has_global_role(current_user, "admin", "super_admin", "owner"):
+            return {
+                "success": False,
+                "error": "Platform administrator access is required for credential verification.",
+            }, 403
+
         driver = DriverProfile.query.filter_by(
             id=driver_id, is_deleted=False
         ).first_or_404()
