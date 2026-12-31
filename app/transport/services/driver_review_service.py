@@ -169,12 +169,37 @@ class DriverReviewService:
         if existing:
             return None
 
+        # The database-backed inbox entry is mandatory. External channels
+        # are included only when the recipient explicitly enabled them for
+        # this notification type; no preference means in-app only.
+        optional_channels = []
+        try:
+            from app.notifications.preferences import PreferenceService
+
+            enabled_channels = set(
+                PreferenceService.get_enabled_channels(
+                    int(user_id), str(notification_type)
+                )
+            )
+            optional_channels = [
+                channel
+                for channel in (
+                    NotificationChannel.EMAIL.value,
+                    NotificationChannel.PUSH.value,
+                )
+                if channel in enabled_channels
+            ]
+        except Exception:
+            # A preferences lookup must never prevent the required inbox row.
+            logger.exception(
+                "Could not resolve optional driver-review notification channels"
+            )
+
         notification_context = dict(data or {})
         notification_context["_driver_review_idempotency_key"] = str(idempotency_key)
         notification_context["_driver_review_delivery_channels"] = [
             NotificationChannel.IN_APP.value,
-            NotificationChannel.EMAIL.value,
-            NotificationChannel.PUSH.value,
+            *optional_channels,
         ]
         notification = Notification(
             user_id=int(user_id),
