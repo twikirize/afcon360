@@ -599,12 +599,14 @@ def test_legacy_accommodation_upload_adapter_uses_private_media_id_route(
 
         identity = inspect(test_user).identity
         assert identity is not None
-        owner = db.session.get(User, identity[0])
+        owner_id = identity[0]
+        owner = db.session.get(User, owner_id)
         assert owner is not None
+        property_public_id = "44444444-4444-4444-8444-444444444444"
         property_row = SimpleNamespace(
             id=901,
-            public_id="44444444-4444-4444-8444-444444444444",
-            owner_user_id=owner.id,
+            public_id=property_public_id,
+            owner_user_id=owner_id,
             owner_org_id=None,
             is_deleted=False,
         )
@@ -645,9 +647,7 @@ def test_legacy_accommodation_upload_adapter_uses_private_media_id_route(
                 entity_id=property_row.id,
             )
 
-        owner_id = owner.id
-        property_public_id = property_row.public_id
-
+ 
     assert result == (
         "/api/media/55555555-5555-4555-8555-555555555555/original"
     )
@@ -729,7 +729,7 @@ def test_vehicle_document_references_are_private_owner_scoped_media_ids(app, mon
             {"insurance": document_url, "registration": None},
             owner_entity_id=owner_id,
         )["insurance"] == document_url
-        with pytest.raises(ValueError, match="application media-ID"):
+        with pytest.raises(ValueError, match="External or modified media URLs"):
             _validate_vehicle_document_urls(
                 {"insurance": "https://object-storage.example/bucket/file.pdf"},
                 owner_entity_id=owner_id,
