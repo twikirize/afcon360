@@ -321,22 +321,15 @@ class DriverReviewService:
             clarification = dict(review_meta.get("clarification") or {})
             now = datetime.now(timezone.utc)
 
-            # A legacy operational override bypasses KYC, compliance approval
-            # and licence gates in the normal go-live service. It must not
-            # survive an onboarding lifecycle decision: otherwise clarification
-            # could leave a pending driver online, and reinstatement could
-            # reactivate a stale exception after the eligibility check.
+            # The operational online override belongs to its separate admin
+            # control and must not be changed as a side effect of review.
+            # Approval/reinstatement eligibility is evaluated independently
+            # by _assert_go_live_eligible(), which temporarily removes the
+            # override only from the in-memory eligibility projection.
             override = metadata.get("admin_online_override")
             override_was_enabled = bool(
                 isinstance(override, dict) and override.get("enabled")
             )
-            if action != "flag" and override_was_enabled:
-                metadata["admin_online_override"] = {
-                    "enabled": False,
-                    "by": int(actor.id),
-                    "at": now.isoformat(),
-                    "reason": f"Cleared by driver review action: {action}",
-                }
 
             old_state = {
                 "compliance_status": current_status,
