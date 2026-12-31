@@ -1,7 +1,6 @@
 """OCI native Instance Principal backend contracts (no live tenancy required)."""
 
 import io
-from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -28,12 +27,16 @@ def _location(**overrides):
 def storage_app():
     app = Flask(__name__)
     app.config.update(
-        MEDIA_PUBLIC_ENDPOINT="",
         CDN_BASE_URL="",
         MEDIA_MODULE_CONFIG={
             "accommodation": {"is_public": True},
+            "accommodation_documents": {"is_public": False},
             "user": {"is_public": True},
             "kyc": {"is_public": False},
+            "transport": {"is_public": True},
+            "transport_documents": {"is_public": False},
+            "events": {"is_public": True},
+            "tourism": {"is_public": False},
         },
         OCI_CREDENTIAL_PROFILES={},
         OCI_ACCESS_KEY=None,
@@ -120,15 +123,11 @@ def test_native_backend_request_shapes_and_versioned_operations(
 
     class FakeClient:
         def __init__(self):
-            self.put_kwargs = None
             self.copy_kwargs = None
             self.get_calls = []
             self.head_calls = []
             self.delete_calls = []
             self.head_status = 200
-
-        def put_object(self, **kwargs):
-            self.put_kwargs = kwargs
 
         def copy_object(self, **kwargs):
             self.copy_kwargs = kwargs
@@ -159,14 +158,52 @@ def test_native_backend_request_shapes_and_versioned_operations(
     backend = OCIInstancePrincipalBackend(storage_location=_location())
     monkeypatch.setattr(backend, "_get_client", lambda: client)
 
+    from app.media.storage import oci_native
+
+    upload_calls = []
+    manager_options = []
+
+    class FakeUploadManager:
+        def __init__(self, sdk_client, **kwargs):
+            manager_options.append(kwargs)
+
+        def upload_stream(
+            self, namespace_name, bucket_name, object_name, stream_ref, **kwargs
+        ):
+            chunks = []
+            while True:
+                block = stream_ref.read(4)
+                if not block:
+                    break
+                chunks.append(block)
+            upload_calls.append({
+                "namespace_name": namespace_name,
+                "bucket_name": bucket_name,
+                "object_name": object_name,
+                "payload": b"".join(chunks),
+                "kwargs": kwargs,
+            })
+
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.190.0"),
+    )
+
     key = "accommodation/entity/raw/photo.jpg"
-    backend.save(io.BytesIO(b"original bytes"), key, "image/jpeg")
-    assert client.put_kwargs["namespace_name"] == "test-namespace"
-    assert client.put_kwargs["bucket_name"] == "private-test-bucket"
-    assert client.put_kwargs["object_name"] == key
-    assert client.put_kwargs["put_object_body"] == b"original bytes"
-    assert client.put_kwargs["content_type"] == "image/jpeg"
-    assert "acl" not in {name.lower() for name in client.put_kwargs}
+    assert backend.save(io.BytesIO(b"original bytes"), key, "image/jpeg") == key
+    assert upload_calls[0]["namespace_name"] == "test-namespace"
+    assert upload_calls[0]["bucket_name"] == "private-test-bucket"
+    assert upload_calls[0]["object_name"] == key
+    assert upload_calls[0]["payload"] == b"original bytes"
+    assert upload_calls[0]["kwargs"]["content_type"] == "image/jpeg"
+    assert upload_calls[0]["kwargs"]["part_size"] == oci_native.OCI_UPLOAD_PART_SIZE
+    assert manager_options == [{
+        "allow_multipart_uploads": True,
+        "allow_parallel_uploads": True,
+        "parallel_process_count": oci_native.OCI_UPLOAD_PARALLEL_PROCESSES,
+    }]
 
     # Unknown modules fail closed before writing.
     with pytest.raises(ValueError, match="Unknown media module"):
@@ -175,8 +212,6 @@ def test_native_backend_request_shapes_and_versioned_operations(
             "not-a-module/entity/raw/file.txt",
             "text/plain",
         )
-
-    from app.media.storage import oci_native
 
     wait_calls = []
 
@@ -295,38 +330,56 @@ def test_native_backend_promotion_requires_completed_copy_work_request(
         )
 
 
-def test_native_backend_save_returns_storage_reference_for_nonpublic_objects(
+def test_native_backend_save_returns_only_storage_references(
     storage_app, monkeypatch
 ):
+    from app.media.storage import oci_native
     from app.media.storage.oci_native import OCIInstancePrincipalBackend
 
+    saved_keys = []
+
     class FakeClient:
-        def __init__(self):
-            self.saved_keys = []
+        pass
 
-        def put_object(self, **kwargs):
-            self.saved_keys.append(kwargs["object_name"])
+    class FakeUploadManager:
+        def __init__(self, sdk_client, **kwargs):
+            pass
 
-    client = FakeClient()
+        def upload_stream(
+            self, namespace_name, bucket_name, object_name, stream_ref, **kwargs
+        ):
+            while stream_ref.read(32):
+                pass
+            saved_keys.append(object_name)
+
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.190.0"),
+    )
     backend = OCIInstancePrincipalBackend(storage_location=_location())
-    monkeypatch.setattr(backend, "_get_client", lambda: client)
+    monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
 
-    nonpublic_keys = (
-        "user/entity/private/raw/photo.jpg",
+    storage_keys = (
+        "accommodation/entity/raw/photo.jpg",
+        "events/entity/raw/poster.jpg",
+        "user/entity/raw/avatar.jpg",
+        "transport/entity/raw/vehicle.jpg",
         "kyc/entity/raw/document.pdf",
         "user/entity/staging/upload.jpg",
         "chunks/upload/0/digest",
     )
-    for storage_key in nonpublic_keys:
+    for storage_key in storage_keys:
         result = backend.save(
-            io.BytesIO(b"private bytes"),
+            io.BytesIO(b"stored bytes"),
             storage_key,
             "application/octet-stream",
         )
         assert result == storage_key
-        assert not result.startswith("http")
+        assert not result.startswith(("http://", "https://"))
 
-    assert client.saved_keys == list(nonpublic_keys)
+    assert saved_keys == list(storage_keys)
 
 
 def test_native_backend_metadata_and_404_behaviour(storage_app, monkeypatch):
@@ -353,50 +406,75 @@ def test_native_backend_metadata_and_404_behaviour(storage_app, monkeypatch):
         backend.get_metadata("user/entity/raw/missing.jpg")
 
 
-def test_native_backend_visibility_tiers_and_urls(storage_app, monkeypatch):
+def test_native_backend_visibility_and_application_media_urls(
+    storage_app, monkeypatch
+):
     from app.media.storage.oci_native import OCIInstancePrincipalBackend
 
     backend = OCIInstancePrincipalBackend(storage_location=_location())
     assert backend.resolve_visibility("accommodation/entity/raw/photo.jpg") == "public"
-    # Segments are positional: a filename called "staging" is not a staging key.
+    assert backend.resolve_visibility("events/entity/raw/poster.jpg") == "public"
+    assert backend.resolve_visibility("user/entity/raw/avatar.jpg") == "public"
     assert backend.resolve_visibility("accommodation/entity/raw/staging") == "public"
     assert (
         backend.resolve_visibility("user/entity/private/raw/photo.jpg")
         == "owner_private"
     )
     assert backend.resolve_visibility("kyc/entity/raw/document.pdf") == "restricted"
-    assert backend.resolve_visibility("user/entity/staging/upload.jpg") == "system_internal"
+    assert backend.resolve_visibility(
+        "accommodation_documents/entity/raw/verification.pdf"
+    ) == "restricted"
+    assert backend.resolve_visibility(
+        "transport_documents/entity/raw/vehicle.pdf"
+    ) == "restricted"
+    # Transport has no stable public vehicle identity, even though its upload
+    # module remains enabled for public-facing photo submissions in the UI.
+    assert backend.resolve_visibility("transport/entity/raw/vehicle.jpg") == "restricted"
+    assert backend.resolve_visibility("tourism/entity/raw/place.jpg") == "restricted"
+    assert backend.resolve_visibility(
+        "user/entity/staging/upload.jpg"
+    ) == "system_internal"
     assert backend.resolve_visibility("chunks/upload/0/digest") == "system_internal"
     with pytest.raises(ValueError, match="Unknown media module"):
         backend.resolve_visibility("unknown/entity/raw/file.jpg")
 
-    public_key = "accommodation/entity/raw/photo.jpg"
-    storage_app.config["MEDIA_PUBLIC_ENDPOINT"] = "https://media.example.test"
-    assert backend.get_url(public_key) == f"https://media.example.test/{public_key}"
-
-    storage_app.config["MEDIA_PUBLIC_ENDPOINT"] = ""
-    cdn_backend = OCIInstancePrincipalBackend(
-        storage_location=_location(cdn_base_url="https://cdn.example.test/")
-    )
-    assert cdn_backend.get_url(public_key) == f"https://cdn.example.test/{public_key}"
-    assert backend.get_url(public_key) == (
-        f"https://object.example.test/private-test-bucket/{public_key}"
+    lookups = []
+    media_record = SimpleNamespace(
+        public_id="12345678-1234-4234-8234-123456789abc",
+        storage_version_id="version-42",
     )
 
-    # Owner-private and restricted media require a signed read URL.
-    for private_key in (
-        "user/entity/private/raw/photo.jpg",
+    def lookup(storage_key):
+        lookups.append(storage_key)
+        return media_record
+
+    monkeypatch.setattr(backend, "_get_media_record_for_key", lookup)
+
+    # Public, owner-private and restricted records all use the same Pamoja
+    # media-ID route; the route itself performs current entity/owner checks.
+    for storage_key in (
+        "accommodation/entity/raw/photo.jpg",
+        "events/entity/raw/poster.jpg",
+        "user/entity/private/raw/avatar.jpg",
         "kyc/entity/raw/document.pdf",
+        "transport/entity/raw/vehicle.jpg",
     ):
-        with pytest.raises(ValueError, match="expires_in"):
-            backend.get_url(private_key)
+        assert backend.get_url(storage_key, expires_in=300) == (
+            "/api/media/12345678-1234-4234-8234-123456789abc/original"
+        )
 
-    # Internal objects must never be converted into public or PAR URLs,
-    # even when a caller supplies a valid positive expiry.
-    def unexpected_par(*args, **kwargs):
-        pytest.fail("System-internal media must not create a pre-authenticated request.")
+    assert backend.get_url(
+        "kyc/entity/raw/document.pdf", version_id="version-42"
+    ).endswith("/original")
+    with pytest.raises(ValueError, match="does not match"):
+        backend.get_url(
+            "kyc/entity/raw/document.pdf", version_id="different-version"
+        )
 
-    monkeypatch.setattr(backend, "_create_preauthenticated_request", unexpected_par)
+    def unexpected_lookup(storage_key):
+        pytest.fail("System-internal media must not resolve to an external route.")
+
+    monkeypatch.setattr(backend, "_get_media_record_for_key", unexpected_lookup)
     for internal_key in (
         "user/entity/staging/upload.jpg",
         "chunks/upload/0/digest",
@@ -404,61 +482,165 @@ def test_native_backend_visibility_tiers_and_urls(storage_app, monkeypatch):
         with pytest.raises(ValueError, match="System-internal"):
             backend.get_url(internal_key, expires_in=120)
 
-    with pytest.raises(NotImplementedError, match="version"):
-        backend.get_url(public_key, version_id="version-42")
 
-
-def test_native_backend_signed_url_uses_preauthenticated_request(
+def test_native_backend_upload_manager_streams_large_data_and_restores_position(
     storage_app, monkeypatch
 ):
+    from app.media.storage import oci_native
     from app.media.storage.oci_native import OCIInstancePrincipalBackend
 
+    class TrackingStream:
+        def __init__(self, size, position=7):
+            self.size = size
+            self.position = position
+            self.unbounded_reads = 0
+
+        def tell(self):
+            return self.position
+
+        def seek(self, position):
+            self.position = position
+            return position
+
+        def read(self, size=-1):
+            if size is None or size < 0:
+                self.unbounded_reads += 1
+                size = self.size - self.position
+            count = min(size, self.size - self.position)
+            self.position += count
+            return b"x" * count
+
+    stream = TrackingStream(oci_native.OCI_UPLOAD_PART_SIZE * 2 + 17)
+    uploaded = {}
+    manager_settings = {}
+
     class FakeClient:
-        base_client = SimpleNamespace(
-            endpoint="https://objectstorage.eu-frankfurt-1.oraclecloud.com/"
-        )
+        pass
 
-        def __init__(self):
-            self.details = None
+    class FakeUploadManager:
+        def __init__(self, sdk_client, **kwargs):
+            manager_settings.update(kwargs)
 
-        def create_preauthenticated_request(self, **kwargs):
-            self.details = kwargs["create_preauthenticated_request_details"]
-            return SimpleNamespace(
-                data=SimpleNamespace(
-                    access_uri="/p/token/n/test-namespace/b/private-test-bucket/o/doc"
-                )
-            )
+        def upload_stream(
+            self, namespace_name, bucket_name, object_name, stream_ref, **kwargs
+        ):
+            part_sizes = []
+            while True:
+                part = stream_ref.read(kwargs["part_size"])
+                if not part:
+                    break
+                part_sizes.append(len(part))
+            uploaded.update({
+                "namespace": namespace_name,
+                "bucket": bucket_name,
+                "key": object_name,
+                "part_sizes": part_sizes,
+                "content_type": kwargs["content_type"],
+            })
 
-    client = FakeClient()
-    backend = OCIInstancePrincipalBackend(storage_location=_location())
-    monkeypatch.setattr(backend, "_get_client", lambda: client)
-
-    key = "kyc/entity/raw/document.pdf"
-    url = backend.get_url(key, expires_in=120)
-    assert url == (
-        "https://objectstorage.eu-frankfurt-1.oraclecloud.com"
-        "/p/token/n/test-namespace/b/private-test-bucket/o/doc"
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.190.0"),
     )
-    assert client.details.object_name == key
-    assert client.details.access_type == "ObjectRead"
-    expires = client.details.time_expires
-    assert expires.tzinfo is not None
-    assert expires > datetime.now(timezone.utc)
-
-
-def test_native_backend_maps_missing_par_permission_to_not_implemented(
-    storage_app, monkeypatch
-):
-    from app.media.storage.oci_native import OCIInstancePrincipalBackend
-
-    class FakeClient:
-        def create_preauthenticated_request(self, **kwargs):
-            raise ServiceError(404, "BucketNotFound", {}, "not authorized")
-
     backend = OCIInstancePrincipalBackend(storage_location=_location())
     monkeypatch.setattr(backend, "_get_client", lambda: FakeClient())
-    with pytest.raises(NotImplementedError, match="PAR_MANAGE"):
-        backend.get_url("kyc/entity/raw/document.pdf", expires_in=120)
+
+    key = "accommodation/entity/raw/large-photo.jpg"
+    assert backend.save(stream, key, "image/jpeg") == key
+
+    assert uploaded["part_sizes"] == [
+        oci_native.OCI_UPLOAD_PART_SIZE,
+        oci_native.OCI_UPLOAD_PART_SIZE,
+        17,
+    ]
+    assert uploaded["content_type"] == "image/jpeg"
+    assert uploaded["namespace"] == "test-namespace"
+    assert uploaded["bucket"] == "private-test-bucket"
+    assert uploaded["key"] == key
+    assert manager_settings == {
+        "allow_multipart_uploads": True,
+        "allow_parallel_uploads": True,
+        "parallel_process_count": oci_native.OCI_UPLOAD_PARALLEL_PROCESSES,
+    }
+    assert stream.unbounded_reads == 0
+    assert stream.tell() == 7
+
+
+def test_native_backend_upload_failure_propagates_and_restores_position(
+    storage_app, monkeypatch
+):
+    from app.media.storage import oci_native
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class FakeStream:
+        def __init__(self):
+            self.position = 9
+
+        def tell(self):
+            return self.position
+
+        def seek(self, position):
+            self.position = position
+
+        def read(self, size=-1):
+            self.position += 1
+            return b"x"
+
+    class FakeUploadManager:
+        def __init__(self, sdk_client, **kwargs):
+            pass
+
+        def upload_stream(self, *args, **kwargs):
+            raise RuntimeError("multipart upload failed")
+
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.190.0"),
+    )
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: object())
+    stream = FakeStream()
+
+    with pytest.raises(RuntimeError, match="multipart upload failed"):
+        backend.save(
+            stream,
+            "accommodation/entity/raw/failing-upload.jpg",
+            "image/jpeg",
+        )
+    assert stream.tell() == 9
+
+
+def test_native_backend_rejects_unsafe_oci_sdk_for_stream_upload(
+    storage_app, monkeypatch
+):
+    from app.media.storage import oci_native
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    manager_created = []
+
+    class FakeUploadManager:
+        def __init__(self, *args, **kwargs):
+            manager_created.append(True)
+
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.53.1"),
+    )
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+
+    with pytest.raises(RuntimeError, match="requires OCI Python SDK"):
+        backend.save(
+            io.BytesIO(b"data"),
+            "accommodation/entity/raw/file.jpg",
+            "image/jpeg",
+        )
+    assert manager_created == []
 
 
 def test_native_backend_refuses_unbounded_presigned_upload(storage_app):
