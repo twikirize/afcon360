@@ -2051,7 +2051,7 @@ jobs:
             serverSelection: c.extra?.allowServerSelection === true,
             metroScheme: c.scheme === "afcon360-preview-dev",
             updateChannel: c.updates?.requestHeaders?.["expo-channel-name"] === "user-development-client",
-            fingerprintRuntime: c.runtimeVersion?.policy === "fingerprint",
+            appVersionRuntime: c.runtimeVersion?.policy === "appVersion",
             updateProject: c.extra?.eas?.projectId === expectedProject,
             updateUrl: c.updates?.url === "https://u.expo.dev/" + expectedProject,
             automaticOta: c.updates?.checkAutomatically === "ON_LOAD"
