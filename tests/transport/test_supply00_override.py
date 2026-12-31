@@ -1523,6 +1523,47 @@ def test_T24_expired_override_is_rejected_by_event_assignment_contract(app):
     )
 
 
+def test_event_certified_legacy_tier_cannot_qualify_event_transport(app):
+    from types import SimpleNamespace
+    from app.transport.models import VerificationTier
+    from app.transport.services.coordination_contract import (
+        TransportCoordinationContract,
+        TransportCoordinationContractError,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "eventTier")
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_id)
+        vehicle = db.session.get(Vehicle, vehicle_id)
+        driver.verification_tier = VerificationTier.EVENT_CERTIFIED
+        driver.compliance_status = ComplianceStatus.APPROVED
+        driver.is_online = True
+        driver.is_available = True
+        driver.driver_metadata = {}
+        db.session.commit()
+
+        booking = SimpleNamespace(
+            id=987654322,
+            status="confirmed",
+            driver=driver,
+            vehicle=vehicle,
+            assigned_driver_id=driver_id,
+            assigned_vehicle_id=vehicle_id,
+            passenger_count=1,
+        )
+        with pytest.raises(TransportCoordinationContractError) as caught:
+            TransportCoordinationContract._validate_booking(booking)
+        assert caught.value.code == "DRIVER_NOT_PLATFORM_VERIFIED"
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
 def test_T25_24_hour_warning_is_once_only_for_72_hour_grant(app):
     from app.notifications.models import Notification
     from app.transport.services.admin_online_override_service import (
