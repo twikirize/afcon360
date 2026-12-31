@@ -4663,12 +4663,18 @@ def moderate_vehicle(id):
 
 @transport_bp.route("/moderate/driver/<int:id>")
 @login_required
-@require_moderator
+@require_permission("transport.driver_review")
+@module_enabled_required("transport")
 def moderate_driver(id):
-    """Legacy driver review page — redirects to the canonical view."""
-    DriverProfile.query.get_or_404(id)
+    """Legacy integer-ID review URL — redirect to the public driver-code route."""
+    driver = DriverProfile.query.filter_by(
+        id=id, is_deleted=False
+    ).first_or_404()
     return redirect(
-        url_for('admin.moderator.view_transport_driver', driver_id=id)
+        url_for(
+            'admin.moderator.view_transport_driver',
+            driver_code=driver.driver_code,
+        )
     )
 
 
