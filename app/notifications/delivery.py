@@ -68,6 +68,18 @@ def deliver_driver_review_notification(notification_id):
     if not idempotency_key:
         raise ValueError("Driver review notification is missing its logical idempotency key")
 
+    # The inbox row itself is the in-app delivery. It was committed atomically
+    # with the review decision, so do not route an in-app-only notice through
+    # the external-channel preference gate (which may be opted out).
+    if channels == ["in_app"]:
+        if notification.status not in {
+            NotificationStatus.DELIVERED,
+            NotificationStatus.READ,
+        }:
+            notification.mark_delivered()
+            db.session.commit()
+        return notification
+
     # Let NotificationService find the pre-created transactional inbox row by
     # its recipient-scoped digest. This also lets it skip channels already
     # confirmed by a previous attempt, rather than sending duplicates.
