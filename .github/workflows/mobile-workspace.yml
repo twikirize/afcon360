@@ -254,6 +254,30 @@ jobs:
             echo "prebuild_key=$PREBUILD_KEY"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Snapshot canonical backend main for this workflow run
+        shell: bash
+        env:
+          BACKEND_MAIN_SHA: ${{ steps.qualification-keys.outputs.backend_main_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Captured backend main SHA is invalid."
+            exit 1
+          }
+          git cat-file -e "${BACKEND_MAIN_SHA}^{commit}"
+          SNAPSHOT_DIR="$RUNNER_TEMP/afcon360-user-backend-main"
+          mkdir -p "$SNAPSHOT_DIR"
+          git archive --format=tar "$BACKEND_MAIN_SHA" | tar -xf - -C "$SNAPSHOT_DIR"
+          printf '%s\n' "$BACKEND_MAIN_SHA" > "$SNAPSHOT_DIR/.canonical-backend-sha"
+
+      - name: Upload immutable canonical backend source snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/afcon360-user-backend-main/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Restore successful User static qualification
         id: static-qualification-cache
         uses: actions/cache/restore@v5
@@ -789,30 +813,29 @@ jobs:
       - name: Check out User App source
         uses: actions/checkout@v7
 
-      - name: Check out backend main for disposable integration tests
-        uses: actions/checkout@v7
+      - name: Download captured canonical backend source snapshot for pre-build integration tests
+        uses: actions/download-artifact@v8
         with:
-          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}
           path: backend-main
 
-      - name: Record backend revision under test
+      - name: Verify backend source snapshot for pre-build integration tests
         working-directory: backend-main
         env:
           EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          ACTUAL_BACKEND_SHA="$(git rev-parse HEAD)"
+          ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"
           [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::The captured canonical backend SHA is invalid."
             exit 1
           }
           [[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
-            echo "::error::Canonical backend main moved after classification; rerun to keep one backend revision."
+            echo "::error::Downloaded backend snapshot does not match the captured main revision."
             exit 1
           }
-          echo "Backend source: $ACTUAL_BACKEND_SHA"
-          echo "Backend branch: $(git branch --show-current)"
+          echo "Backend source snapshot: $ACTUAL_BACKEND_SHA"
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -1067,33 +1090,29 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Check out canonical backend main for the authenticated User E2E API
-        uses: actions/checkout@v7
+      - name: Download captured canonical backend source snapshot for authenticated User E2E
+        uses: actions/download-artifact@v8
         with:
-          # Native User changes consume the canonical backend API contract. The PR
-          # merge snapshot is based on the Native User feature baseline and can
-          # omit User endpoints that already exist on backend main.
-          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}
           path: backend-under-test
 
-      - name: Record canonical backend revision under test
+      - name: Verify backend source snapshot for authenticated User E2E
         working-directory: backend-under-test
         env:
           EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          ACTUAL_BACKEND_SHA="$(git rev-parse HEAD)"
+          ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"
           [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::The captured canonical backend SHA is invalid."
             exit 1
           }
           [[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
-            echo "::error::Canonical backend main moved after classification; rerun to keep one backend revision."
+            echo "::error::Downloaded backend snapshot does not match the captured main revision."
             exit 1
           }
-          echo "Canonical backend source: $ACTUAL_BACKEND_SHA"
-          echo "Backend branch: $(git branch --show-current)"
+          echo "Backend source snapshot: $ACTUAL_BACKEND_SHA"
 
       - name: Set up Node.js for native fingerprinting and APK reuse
         uses: actions/setup-node@v7
@@ -1986,13 +2005,13 @@ jobs:
       - name: Check out User app and backend verification source
         uses: actions/checkout@v7
 
-      - name: Check out canonical backend main for Android compatibility journeys
-        uses: actions/checkout@v7
+      - name: Download captured canonical backend source snapshot for Android compatibility journeys
+        uses: actions/download-artifact@v8
         with:
-          ref: ${{ needs.classify-user-changes.outputs.backend_main_sha }}
+          name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}
           path: backend-under-test
 
-      - name: Record canonical backend revision under test
+      - name: Verify canonical backend revision under test
         id: backend-revision
         working-directory: backend-under-test
         env:
@@ -2000,18 +2019,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BACKEND_SHA="$(git rev-parse HEAD)"
+          ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"
           [[ "$EXPECTED_BACKEND_MAIN_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::The captured canonical backend SHA is invalid."
             exit 1
           }
-          [[ "$BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
-            echo "::error::Canonical backend main moved after classification; rerun to keep one backend revision."
+          [[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]] || {
+            echo "::error::Downloaded backend snapshot does not match the captured main revision."
             exit 1
           }
-          echo "backend_sha=$BACKEND_SHA" >> "$GITHUB_OUTPUT"
-          echo "Canonical backend source: $BACKEND_SHA"
-          echo "Backend branch: $(git branch --show-current)"
+          echo "backend_sha=$ACTUAL_BACKEND_SHA" >> "$GITHUB_OUTPUT"
+          echo "Canonical backend source snapshot: $ACTUAL_BACKEND_SHA"
 
       - name: Download the exact APK staged by the primary User journey
         uses: actions/download-artifact@v8
