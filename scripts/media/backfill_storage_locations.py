@@ -106,13 +106,92 @@ def _load_mapping(path: Path) -> dict:
     return payload
 
 
-def _record_exists_in_location(backend, key: str, label: str) -> None:
-    if not key:
+def _record_exists_in_location(
+    backend,
+    key: str,
+    label: str,
+    *,
+    version_id: str | None = None,
+    expected_size: int | None = None,
+    expected_sha256: str | None = None,
+    expected_content_type: str | None = None,
+) -> dict:
+    """Verify the exact object version and its content before mapping a row."""
+    import hashlib
+
+    if not isinstance(key, str) or not key.strip():
         raise ValueError(f"{label} has no stored object key; refusing to map it.")
-    if not backend.exists(key):
+
+    try:
+        exists = backend.exists(key, version_id=version_id)
+    except TypeError:
+        if version_id:
+            raise RuntimeError(
+                f"{label} backend cannot verify its pinned object version."
+            )
+        exists = backend.exists(key)
+    if not exists:
+        identity = f" (version {version_id})" if version_id else ""
         raise RuntimeError(
-            f"{label} object was not found at the declared storage location: {key}"
+            f"{label} object{identity} was not found at the declared storage location."
         )
+
+    metadata = backend.get_metadata(key, version_id=version_id)
+    actual_size = metadata.get("ContentLength")
+    if actual_size is None:
+        raise RuntimeError(f"{label} object metadata has no content length.")
+    actual_size = int(actual_size)
+    if expected_size is not None and actual_size != int(expected_size):
+        raise RuntimeError(
+            f"{label} size mismatch: database={expected_size}, object={actual_size}."
+        )
+
+    actual_content_type = (
+        (metadata.get("ContentType") or "").split(";", 1)[0].strip().lower()
+    )
+    expected_type = (
+        (expected_content_type or "").split(";", 1)[0].strip().lower()
+    )
+    if expected_type and actual_content_type and expected_type != actual_content_type:
+        raise RuntimeError(
+            f"{label} content-type mismatch: database={expected_type}, "
+            f"object={actual_content_type}."
+        )
+
+    actual_version_id = metadata.get("VersionId")
+    if version_id and actual_version_id and actual_version_id != version_id:
+        raise RuntimeError(f"{label} provider returned a different object version.")
+
+    stream = backend.get_raw(key, version_id=version_id)
+    digest = hashlib.sha256()
+    bytes_read = 0
+    try:
+        while True:
+            block = stream.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+            bytes_read += len(block)
+    finally:
+        close_stream = getattr(stream, "close", None)
+        if callable(close_stream):
+            close_stream()
+
+    if bytes_read != actual_size:
+        raise RuntimeError(
+            f"{label} streamed byte count does not match object metadata."
+        )
+
+    actual_sha256 = digest.hexdigest()
+    if expected_sha256 and actual_sha256.lower() != str(expected_sha256).strip().lower():
+        raise RuntimeError(f"{label} SHA-256 mismatch; refusing to map it.")
+
+    return {
+        "bytes_verified": bytes_read,
+        "sha256": actual_sha256,
+        "version_id": actual_version_id or version_id,
+        "content_type": actual_content_type or None,
+    }
 
 
 def main() -> int:
@@ -208,6 +287,7 @@ def main() -> int:
 
         db.session.rollback()
         registered = {}
+        verified_objects = []
         try:
             # Do not let LocalStorageBackend.exists() create a missing path as
             # a side effect of verifying a historical mapping.
@@ -240,12 +320,24 @@ def main() -> int:
                         f"Media backend mismatch for {public_id}: "
                         f"{row.storage_backend!r} vs {location.backend!r}"
                     )
-                if row.storage_key:
-                    _record_exists_in_location(
-                        build_storage_backend(location),
-                        row.storage_key,
-                        f"Media {public_id}",
+                if not row.storage_key:
+                    raise ValueError(
+                        f"Media {public_id} has no object key; URL-only media cannot be location-mapped."
                     )
+                verification = _record_exists_in_location(
+                    build_storage_backend(location),
+                    row.storage_key,
+                    f"Media {public_id}",
+                    version_id=row.storage_version_id,
+                    expected_size=row.file_size,
+                    expected_sha256=row.sha256_hash,
+                    expected_content_type=row.mime_type,
+                )
+                verified_objects.append({
+                    "record_type": "media",
+                    "record_id": public_id,
+                    **verification,
+                })
 
             for chunk_id, location_key in mapping.get(
                 "chunk_location_by_id", {}
@@ -253,11 +345,19 @@ def main() -> int:
                 row = db.session.get(MediaUploadChunk, int(chunk_id))
                 if row is None:
                     raise LookupError(f"Upload chunk row not found: {chunk_id}")
-                _record_exists_in_location(
+                verification = _record_exists_in_location(
                     build_storage_backend(registered[location_key]),
                     row.storage_key,
                     f"Upload chunk {chunk_id}",
+                    version_id=row.storage_version_id,
+                    expected_size=row.file_size,
+                    expected_sha256=row.sha256_hash,
                 )
+                verified_objects.append({
+                    "record_type": "upload_chunk",
+                    "record_id": int(chunk_id),
+                    **verification,
+                })
 
             for photo_id, location_key in mapping.get(
                 "property_photo_location_by_id", {}
@@ -267,11 +367,18 @@ def main() -> int:
                     raise LookupError(
                         f"Accommodation photo row not found: {photo_id}"
                     )
-                _record_exists_in_location(
+                verification = _record_exists_in_location(
                     build_storage_backend(registered[location_key]),
                     row.storage_key,
                     f"Accommodation photo {photo_id}",
+                    expected_size=row.file_size,
+                    expected_content_type=row.mime_type,
                 )
+                verified_objects.append({
+                    "record_type": "property_photo",
+                    "record_id": int(photo_id),
+                    **verification,
+                })
 
             session_map = mapping.get(
                 "upload_session_location_by_public_id", {}
@@ -309,6 +416,8 @@ def main() -> int:
         print(json.dumps({
             "database": database_name,
             "result": summary,
+            "verified_objects": verified_objects,
+            "verified_object_count": len(verified_objects),
             "note": (
                 "Unmapped rows remain unchanged and fail closed. "
                 "No objects were copied, deleted, or rewritten."
