@@ -290,28 +290,20 @@ class TestDriverEarnings:
 # ---------------------------------------------------------------------------
 
 class TestUpdateDriverStatusString:
-    """T15-04, T15-05, T15-15: update_driver_status contract."""
+    """T15-04, T15-05, T15-15: review lifecycle writes have one authority."""
 
-    def test_string_approved(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, "approved"
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'approved'
+    @pytest.mark.parametrize("status", ["approved", "rejected", "revoked", "suspended"])
+    def test_string_compliance_decisions_are_rejected(
+        self, provider_service, driver_profile, admin, req_ctx, db_session, status
+    ):
+        from app.utils.exceptions import ValidationError
+        from app.transport.models import ComplianceStatus
 
-    def test_string_rejected(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, "rejected"
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'revoked'
+        with pytest.raises(ValidationError):
+            provider_service.update_driver_status(driver_profile.id, status)
 
-    def test_string_suspended(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, "suspended"
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'suspended'
+        db_session.refresh(driver_profile)
+        assert driver_profile.compliance_status == ComplianceStatus.APPROVED
 
     def test_invalid_string_raises(self, provider_service, driver_profile, admin, req_ctx):
         from app.utils.exceptions import ValidationError
@@ -320,12 +312,19 @@ class TestUpdateDriverStatusString:
                 driver_profile.id, "invalid_action"
             )
 
-    def test_dict_compliance_status(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, {'compliance_status': 'pending_review'}
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'pending_review'
+    def test_dict_compliance_status_is_rejected(
+        self, provider_service, driver_profile, admin, req_ctx, db_session
+    ):
+        from app.utils.exceptions import ValidationError
+        from app.transport.models import ComplianceStatus
+
+        with pytest.raises(ValidationError):
+            provider_service.update_driver_status(
+                driver_profile.id, {"compliance_status": "pending_review"}
+            )
+
+        db_session.refresh(driver_profile)
+        assert driver_profile.compliance_status == ComplianceStatus.APPROVED
 
 
 class TestUpdateDriverStatusErrorPaths:
