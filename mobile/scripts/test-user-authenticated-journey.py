@@ -53,6 +53,129 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class AndroidUiHierarchyDumpTests(unittest.TestCase):
+    FRESH_XML = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<hierarchy><node class="android.widget.Button" '
+        'text="fresh tappable result" clickable="true" /></hierarchy>'
+    )
+
+    def test_reads_fresh_xml_when_ui_automator_finishes_before_adb_timeout(self) -> None:
+        dump_error = RuntimeError(
+            f"adb shell uiautomator dump {journey.UI_XML} timed out after 4s: "
+            f"UI hierchary dumped to: {journey.UI_XML}"
+        )
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append((args, kwargs))
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                self.assertTrue(kwargs.get("timeout"))
+                self.assertNotIn("check", kwargs)
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            if args == ("shell", "cat", journey.UI_XML):
+                self.assertNotIn("check", kwargs)
+                return self.FRESH_XML
+            raise AssertionError(f"Unexpected ADB command: {args!r}")
+
+        with patch.object(journey, "run_adb", side_effect=fake_adb):
+            root = journey.dump_tree(retries=1, command_timeout=4)
+
+        self.assertIn("fresh tappable result", journey.tree_text(root))
+        self.assertEqual(
+            [entry[0] for entry in calls],
+            [
+                ("shell", "rm", "-f", journey.UI_XML),
+                ("shell", "uiautomator", "dump", journey.UI_XML),
+                ("shell", "cat", journey.UI_XML),
+            ],
+        )
+
+    def test_timeout_without_exact_fresh_destination_marker_fails_closed(self) -> None:
+        dump_error = RuntimeError(
+            f"adb shell uiautomator dump {journey.UI_XML} timed out after 4s: "
+            "UIAutomator did not confirm the destination"
+        )
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            raise AssertionError(f"Unexpected ADB command after unverified timeout: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "ANDROID_TEST_INFRA_FAILURE",
+            ):
+                journey.dump_tree(retries=1, command_timeout=4)
+
+        self.assertEqual(
+            calls,
+            [
+                ("shell", "rm", "-f", journey.UI_XML),
+                ("shell", "uiautomator", "dump", journey.UI_XML),
+            ],
+        )
+
+    def test_timeout_marker_for_different_path_is_not_accepted(self) -> None:
+        dump_error = RuntimeError(
+            "adb shell uiautomator dump "
+            f"{journey.UI_XML} timed out after 4s: "
+            "UI hierchary dumped to: /sdcard/another-ui.xml"
+        )
+
+        def fake_adb(*args, **kwargs):
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            raise AssertionError(f"Unexpected ADB command after wrong-path marker: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "ANDROID_TEST_INFRA_FAILURE",
+            ):
+                journey.dump_tree(retries=1, command_timeout=4)
+
+    def test_marker_does_not_bypass_xml_parse_validation(self) -> None:
+        dump_error = RuntimeError(
+            f"adb shell uiautomator dump {journey.UI_XML} timed out after 4s: "
+            f"UI hierchary dumped to: {journey.UI_XML}"
+        )
+
+        def fake_adb(*args, **kwargs):
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            if args == ("shell", "cat", journey.UI_XML):
+                return "<hierarchy><node"
+            raise AssertionError(f"Unexpected ADB command: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "not valid XML",
+            ):
+                journey.dump_tree(retries=1, command_timeout=4)
+
+
 class AndroidScreenCaptureTests(unittest.TestCase):
     def test_save_screen_bounds_screencap_and_writes_all_evidence_formats(self) -> None:
         with TemporaryDirectory() as temp_dir:
