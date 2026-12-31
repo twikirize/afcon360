@@ -4050,10 +4050,15 @@ def cancel_booking(booking_id):
 @login_required
 @transport_admin_required
 def list_drivers():
-    """List all drivers with pagination"""
+    """List all drivers with pagination and the Pending Approval alias."""
     page, per_page = _paginate_args()
+    status = request.args.get("status", "").strip().lower() or None
+    if status == "pending":
+        status = "pending_review"
     try:
-        drivers = get_provider_service().list_drivers(page=page, per_page=per_page)
+        drivers = get_provider_service().list_drivers(
+            page=page, per_page=per_page, status=status
+        )
         logger.info(f"Drivers list accessed by user_id={_uid()} page={page}")
         return _json_or_template(
             "transport/admin/drivers.html",
