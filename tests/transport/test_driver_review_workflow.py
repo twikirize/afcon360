@@ -748,7 +748,7 @@ def test_lifecycle_review_preserves_separate_operational_online_override(
 
 
 def test_review_approval_honors_active_admin_online_override_for_requirements(
-    app, db_session
+    app, client, db_session
 ):
     from app.transport.models import (
         ComplianceStatus,
@@ -758,18 +758,19 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
 
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
-    metadata = dict(driver._record.driver_metadata or {})
-    metadata["admin_online_override"] = {
-        "enabled": True,
-        "by": reviewer.id,
-        "at": "2026-12-31T00:00:00+00:00",
-        "reason": "Product-owner-authorized eligibility exception",
-    }
-    driver._record.driver_metadata = metadata
-    db_session.commit()
+    _login(client, reviewer._review_public_id)
 
-    # The real go-live authority must honor the pre-existing override rather
-    # than forcing KYC/licence/vehicle eligibility checks during approval.
+    # Use the real, role-protected admin control so the override is granted
+    # through its audited service path rather than by editing metadata in test.
+    override_response = client.post(
+        f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
+        json={
+            "enabled": True,
+            "reason": "Product-owner-authorized eligibility exception",
+        },
+    )
+    assert override_response.status_code == 200, override_response.get_data(as_text=True)
+
     _act(
         app,
         driver_code=driver._review_driver_code,
@@ -784,6 +785,7 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
     assert reviewed.compliance_status == ComplianceStatus.APPROVED
     assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
     assert reviewed.driver_metadata["admin_online_override"]["enabled"] is True
+    assert reviewed.driver_metadata["admin_online_override"]["by"] == reviewer.id
     assert reviewed.driver_metadata["admin_online_override"]["reason"] == (
         "Product-owner-authorized eligibility exception"
     )
