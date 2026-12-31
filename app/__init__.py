@@ -2152,6 +2152,12 @@ def create_app(config_object=None) -> Flask:
         logger.debug("Driver simulator CLI not found – skipping")
 
     try:
+        from app.transport.cli_override import override_group
+        app.cli.add_command(override_group)
+    except ImportError:
+        logger.debug("Transport override inventory CLI not found – skipping")
+
+    try:
         from app.cli import register_all_cli_commands
         register_all_cli_commands(app)
     except ImportError:
