@@ -1529,12 +1529,16 @@ def rides_show(booking_reference):
     # timestamp) cross to the rider — never the acting admin's internal id.
     driver_override = None
     if driver is not None:
-        _meta = getattr(driver, "driver_metadata", None)
-        _ov = _meta.get("admin_online_override") if isinstance(_meta, dict) else None
-        if isinstance(_ov, dict) and _ov.get("enabled"):
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        _ov = AdminOnlineOverrideService.override_snapshot(driver)
+        if AdminOnlineOverrideService.is_active(driver):
             driver_override = {
+                "temporary": True,
                 "reason": (_ov.get("reason") or "").strip(),
-                "at": _ov.get("at"),
+                "at": _ov.get("granted_at") or _ov.get("at"),
+                "expires_at": _ov.get("expires_at"),
             }
 
     # CANCEL-FEE-SCHEDULED-P1: the rider dialog must show the same fee the
