@@ -26,22 +26,35 @@ def _create_user(db_session, tag, role_names=()):
     db_session.add(user)
     db_session.flush()
 
+    role_refs = []
     for role_name in role_names:
         role = Role.query.filter_by(name=role_name, scope="global").first()
         assert role is not None, f"seeded global role {role_name!r} is required"
         db_session.add(UserRole(user_id=user.id, role_id=role.id))
-    # Cache scalar identifiers before the ORM instance crosses Flask's
-    # request-context boundary. Request teardown removes its scoped session.
+        role_refs.append(SimpleNamespace(
+            role=SimpleNamespace(name=role.name, id=role.id),
+            role_id=role.id,
+        ))
+    # Snapshot public identity and role identifiers before request teardown
+    # removes the Flask-scoped session used by these test helpers.
     review_user_id = user.id
     review_public_id = user.public_id
     review_display_name = user.display_name
-    # Persist the actor and role links so authorization resolves the same
-    # identity in subsequent request/service contexts.
     db_session.commit()
-    user._review_user_id = review_user_id
-    user._review_public_id = review_public_id
-    user._review_display_name = review_display_name
-    return user
+    # This reference supplies exactly the identity/role surface used by the
+    # review service while staying independent of SQLAlchemy session lifetime.
+    return SimpleNamespace(
+        id=review_user_id,
+        public_id=review_public_id,
+        display_name=review_display_name,
+        is_authenticated=True,
+        is_active=True,
+        is_deleted=False,
+        roles=role_refs,
+        _review_user_id=review_user_id,
+        _review_public_id=review_public_id,
+        _review_display_name=review_display_name,
+    )
 
 
 def _create_driver(db_session, *, status="pending_review", online=False, available=False):
@@ -73,10 +86,16 @@ def _create_driver(db_session, *, status="pending_review", online=False, availab
     review_driver_id = driver.id
     review_driver_code = driver.driver_code
     db_session.commit()
-    # Store stable scalar identifiers; route requests can detach this ORM row.
-    driver._review_driver_id = review_driver_id
-    driver._review_driver_code = review_driver_code
-    return driver, owner
+    # Keep route URLs and assertions independent of the ORM session; the
+    # wrapped record remains available only where tests mutate JSON metadata.
+    driver_ref = SimpleNamespace(
+        id=review_driver_id,
+        driver_code=review_driver_code,
+        _review_driver_id=review_driver_id,
+        _review_driver_code=review_driver_code,
+        _record=driver,
+    )
+    return driver_ref, owner
 
 
 def _act(app, **kwargs):
@@ -642,7 +661,7 @@ def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
 
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
-    metadata = dict(driver.driver_metadata or {})
+    metadata = dict(driver._record.driver_metadata or {})
     metadata["admin_online_override"] = {
         "enabled": True,
         "reason": "Legacy operational override",
@@ -1015,7 +1034,7 @@ def test_pending_status_alias_includes_pending_and_under_review(
     pending, _ = _create_driver(db_session, status="pending_review")
     under_review, _ = _create_driver(db_session, status="under_review")
     clarification, _ = _create_driver(db_session, status="pending_review")
-    clarification.driver_metadata = {
+    clarification._record.driver_metadata = {
         "driver_review": {
             "clarification": {
                 "open": True,
