@@ -1,0 +1,116 @@
+"""Regression tests for strict media signatures and KYC data URL decoding."""
+
+import base64
+import io
+
+from werkzeug.datastructures import FileStorage
+
+from app.kyc.upload_utils import decode_selfie_data_url
+from app.media.validators import UploadValidator, sniff_type
+
+
+def _file(payload: bytes, content_type: str, filename: str = "upload.bin"):
+    return FileStorage(
+        stream=io.BytesIO(payload),
+        filename=filename,
+        content_type=content_type,
+    )
+
+
+def test_unrecognized_bytes_cannot_fall_back_to_client_mime_type():
+    upload = _file(b"<html><script>alert(1)</script></html>", "image/png", "photo.png")
+    valid, reason = UploadValidator.validate(
+        upload,
+        "user",
+        {"max_size": 1024, "allowed_types": ["image/png"]},
+    )
+    assert valid is False
+    assert "could not be verified" in reason.lower()
+
+
+def test_unknown_pdf_bytes_are_rejected_even_when_client_declares_pdf():
+    upload = _file(b"not a pdf document", "application/pdf", "proof.pdf")
+    valid, _reason = UploadValidator.validate(
+        upload,
+        "kyc",
+        {"max_size": 1024, "allowed_types": ["application/pdf"]},
+    )
+    assert valid is False
+
+
+def test_riff_wave_container_is_not_misidentified_as_webp():
+    header = b"RIFF" + (16).to_bytes(4, "little") + b"WAVE" + b"fmt "
+    assert sniff_type(header) == ""
+
+
+def test_riff_avi_container_is_not_misidentified_as_webp():
+    header = b"RIFF" + (16).to_bytes(4, "little") + b"AVI " + b"LIST"
+    assert sniff_type(header) == ""
+
+
+def test_webp_requires_riff_and_webp_fourcc():
+    header = b"RIFF" + (16).to_bytes(4, "little") + b"WEBP" + b"VP8 "
+    assert sniff_type(header) == "image/webp"
+
+
+def test_heic_and_heif_ftyp_brands_are_classified_separately():
+    assert sniff_type((24).to_bytes(4, "big") + b"ftypheic" + b"\0" * 12) == "image/heic"
+    assert sniff_type((24).to_bytes(4, "big") + b"ftypmif1" + b"\0" * 12) == "image/heif"
+
+
+def test_avif_is_not_mislabeled_as_heic():
+    assert sniff_type((24).to_bytes(4, "big") + b"ftypavif" + b"\0" * 12) == "image/avif"
+
+
+def test_valid_jpeg_data_url_decodes_with_a_verified_mime_type():
+    raw = b"\xff\xd8\xff" + b"small-test-image"
+    data_url = "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+    upload = decode_selfie_data_url(data_url, max_encoded_bytes=1024)
+    assert upload.filename == "selfie-captured.jpg"
+    assert upload.content_type == "image/jpeg"
+    assert upload.read() == raw
+
+
+def test_valid_png_data_url_decodes_with_a_verified_mime_type():
+    raw = b"\x89PNG\r\n\x1a\n" + b"small-test-image"
+    data_url = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+    upload = decode_selfie_data_url(data_url, max_encoded_bytes=1024)
+    assert upload.filename == "selfie-captured.png"
+    assert upload.content_type == "image/png"
+    assert upload.read() == raw
+
+
+def test_selfie_data_url_rejects_size_before_decode():
+    raw = b"\xff\xd8\xff" + (b"A" * 200)
+    data_url = "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+    try:
+        decode_selfie_data_url(data_url, max_encoded_bytes=32)
+    except ValueError as exc:
+        assert "too large" in str(exc).lower()
+    else:
+        raise AssertionError("oversized data URL must be rejected")
+
+
+def test_selfie_data_url_rejects_mime_spoofing():
+    raw = b"<svg><script>alert(1)</script></svg>"
+    data_url = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+    try:
+        decode_selfie_data_url(data_url, max_encoded_bytes=1024)
+    except ValueError as exc:
+        assert "bytes do not match" in str(exc).lower()
+    else:
+        raise AssertionError("MIME spoofing must be rejected")
+
+
+def test_selfie_data_url_rejects_non_base64_and_non_image_content():
+    for data_url in (
+        "data:image/jpeg;base64,%%%not-base64%%%",
+        "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode("ascii"),
+        "data:image/jpeg,not-base64",
+    ):
+        try:
+            decode_selfie_data_url(data_url, max_encoded_bytes=1024)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid data URL must be rejected")
