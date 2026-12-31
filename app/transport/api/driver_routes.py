@@ -2028,6 +2028,7 @@ class DriverStatusResource(Resource):
         # suspended / unapproved / otherwise ineligible driver must receive
         # the authoritative 403 checklist regardless of the requested
         # availability combination.
+        checklist = None
         if is_online:
             checklist = can_go_live(driver)
             if not checklist.ready:
@@ -2040,7 +2041,6 @@ class DriverStatusResource(Resource):
         # SUPPLY-00b: corrected invariant -- is_online => is_available.
         # Project the end state so partial payloads are validated against the
         # resulting state, not only against fields present in the request.
-        checklist = None
         projected_online = is_online if is_online is not None else driver.is_online
         projected_available = is_available if is_available is not None else driver.is_available
         if projected_online and not projected_available:
