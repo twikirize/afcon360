@@ -759,6 +759,7 @@ def test_media_service_marks_public_module_upload_private_when_requested(
 ):
     """An internal private-item request changes both the row and the object-key ACL namespace."""
     import base64
+    import uuid
     from io import BytesIO
     from werkzeug.datastructures import FileStorage
     from app.extensions import db
@@ -843,6 +844,29 @@ def test_media_service_marks_public_module_upload_private_when_requested(
 
     with app.app_context():
         user = db.session.merge(test_user)
+        from app.media.storage.registry import get_or_create_storage_location
+        location = get_or_create_storage_location()
+        existing_public_id = str(uuid.uuid4())
+        existing_public = Media(
+            public_id=existing_public_id,
+            module=public_module,
+            entity_id=user.public_id,
+            uploaded_by=user.id,
+            media_type="photo",
+            storage_key=f"{public_module}/{user.public_id}/raw/previous-public.png",
+            storage_backend=location.backend,
+            storage_location_key=location.location_key,
+            original_filename="previous-public.png",
+            file_size=len(png),
+            mime_type="image/png",
+            sha256_hash="a" * 64,
+            status="ready",
+            urls={"original": f"/api/media/{existing_public_id}/original"},
+            is_public=True,
+        )
+        db.session.add(existing_public)
+        db.session.commit()
+
         result = MediaService.upload_photo(
             file=uploaded,
             module=public_module,
@@ -853,7 +877,9 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         )
         media = Media.query.filter_by(public_id=result["media_id"]).one()
 
+        assert media.public_id != existing_public_id
         assert media.is_public is False
+        assert Media.query.filter_by(public_id=existing_public_id).one().is_public is True
         assert media.file_size == len(png)
         assert "/private/raw/" in media.storage_key
         assert saved[0][0] == media.storage_key
