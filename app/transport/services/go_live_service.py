@@ -98,20 +98,15 @@ def service_requires_own_vehicle(driver: Any) -> bool:
 def can_go_live(driver: Any) -> "GoLiveChecklist":
     """Compose the authoritative go-live gates for a DriverProfile.
 
-    A driver may go online ONLY when BOTH gates pass:
-    1. Driver is certified (PLATFORM_VERIFIED or EVENT_CERTIFIED), compliance
-       APPROVED, licence verified, valid unexpired licence, KYC Tier 2+ met,
-       not blocked.
-    2. Assigned vehicle is verified: status active (moderator-approved),
-       insurance verified and unexpired, roadworthiness unexpired.
+    Without an active admin override, all configured identity/KYC, compliance,
+    licence, certification and assigned-vehicle requirements are enforced.
 
-    Admin override bypasses KYC, compliance, licence, vehicle gates but NEVER
-    bypasses driver certification or vehicle verification. Profile existence
-    and blocked status are never bypassed.
+    An already-active, independently authorized and audited admin override is
+    an explicit exception to those normal requirements. It bypasses them while
+    retaining two absolute protections: the driver profile must exist and be
+    active, and suspended/revoked/blacklisted compliance states remain blocked.
     """
     from app.auth.context import _BLOCKED_DRIVER_STATES
-    from app.transport.models import VerificationTierEnum
-
     now = datetime.now(timezone.utc)
 
     # DB-backed go-live vehicle verification gate (default OFF).
@@ -125,13 +120,9 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     except Exception:
         require_vehicle_verification = False
 
-    # --- 0. Admin online override (bypass for testing / verification-  --
-    #         system failure / controlled rollout) ------------------------
-    # When active, requirement gates (KYC, approval, licence, vehicle) are
-    # bypassed.  Three gates are NEVER bypassed:
-    #   * profile existence -- a driver profile must exist and be live;
-    #   * blocked state    -- suspended/revoked/blacklisted is absolute;
-    #   * driver certification + vehicle verification -- safety requirements.
+    # --- 0. Admin online override (independently authorized + audited) --
+    # An active override bypasses normal eligibility requirements. Profile
+    # existence and blocked compliance states remain absolute safeguards.
     meta = getattr(driver, "driver_metadata", None) or {}
     _ov = meta.get("admin_online_override") if isinstance(meta, dict) else None
     override_active = bool(isinstance(_ov, dict) and _ov.get("enabled"))
@@ -140,14 +131,6 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     profile_ok = bool(getattr(driver, "id", None)) and not bool(
         getattr(driver, "is_deleted", False)
     )
-
-    # --- 2. KYC capability (go-live threshold) ---------------------------
-    try:
-        from app.auth.kyc_compliance import driver_go_live_kyc_qualified
-
-        kyc_ok = bool(driver_go_live_kyc_qualified(getattr(driver, "user_id", None)))
-    except Exception:
-        kyc_ok = False
 
     # --- 3. Blocked states ------------------------------------------------
     compliance_raw = getattr(getattr(driver, "compliance_status", None), "value", None)
