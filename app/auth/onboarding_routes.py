@@ -752,6 +752,9 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             module="kyc",
             entity_id=str(current_user.public_id),
             uploader_user_id=current_user.id,
+            category="other",
+            process_async=False,
+            is_public=False,
         )
         media_id = result.get("media_id")
         if media_id:
