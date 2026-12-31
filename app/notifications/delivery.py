@@ -61,10 +61,7 @@ def deliver_driver_review_notification(notification_id):
         raise ValueError("Driver review notification must belong to Transport")
 
     context = dict(notification.context or {})
-    channels = context.pop(
-        "_driver_review_delivery_channels",
-        ["in_app"],
-    )
+    channels = context.get("_driver_review_delivery_channels") or ["in_app"]
     if not isinstance(channels, list) or not channels:
         channels = ["in_app"]
 
@@ -83,5 +80,27 @@ def deliver_driver_review_notification(notification_id):
     if result is None or result.status == NotificationStatus.FAILED:
         raise RuntimeError(
             f"Driver review notification {notification_id} remains undelivered"
+        )
+
+    # A partially delivered row is retryable. NotificationService logs one
+    # result per channel; retry attempts skip successful channels and retry
+    # only channels whose latest attempt failed.
+    from app.notifications.models import NotificationLog
+    latest_by_channel = {}
+    for log_row in (
+        NotificationLog.query
+        .filter_by(notification_id=notification.id)
+        .order_by(NotificationLog.id.desc())
+        .all()
+    ):
+        latest_by_channel.setdefault(log_row.channel, log_row.status)
+    failed_channels = [
+        channel for channel, status in latest_by_channel.items()
+        if status != "success"
+    ]
+    if failed_channels:
+        raise RuntimeError(
+            "Driver review notification channels still failing: "
+            + ", ".join(sorted(failed_channels))
         )
     return result
