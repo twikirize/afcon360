@@ -262,13 +262,17 @@ def _rider_driver_display(booking):
     vehicle_class = getattr(vehicle, "vehicle_class", None)
     # Rider transparency: an active admin online override must be visible to
     # the rider (reason + timestamp only; never the acting admin's internal id).
-    _meta = getattr(driver, "driver_metadata", None)
-    _ov = _meta.get("admin_online_override") if isinstance(_meta, dict) else None
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    _ov = AdminOnlineOverrideService.override_snapshot(driver)
     override = None
-    if isinstance(_ov, dict) and _ov.get("enabled"):
+    if AdminOnlineOverrideService.is_active(driver):
         override = {
+            "temporary": True,
             "reason": (_ov.get("reason") or "").strip(),
-            "at": _ov.get("at"),
+            "at": _ov.get("granted_at") or _ov.get("at"),
+            "expires_at": _ov.get("expires_at"),
         }
     return {
         "name": name,
