@@ -33,6 +33,7 @@ from app.auth.decorators import (
     require_profile_completion,
     require_moderator,
     admin_required,
+    require_permission,
 )
 from app.auth.context import (
     ContextType,
@@ -4048,27 +4049,17 @@ def cancel_booking(booking_id):
 @transport_admin_bp.route("/drivers", methods=["GET"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
+@require_permission("transport.driver_review")
 def list_drivers():
-    """List all drivers with pagination and the Pending Approval alias."""
-    page, per_page = _paginate_args()
-    status = request.args.get("status", "").strip().lower() or None
-    if status == "pending":
-        status = "pending_review"
-    try:
-        drivers = get_provider_service().list_drivers(
-            page=page, per_page=per_page, status=status
-        )
-        logger.info(f"Drivers list accessed by user_id={_uid()} page={page}")
-        return _json_or_template(
-            "transport/admin/drivers.html",
-            drivers=drivers, page=page, per_page=per_page
-        )
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Error listing drivers for user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to load drivers", "danger")
-        return redirect(url_for("transport.home"))
+    """Transport admin entry point to the canonical onboarding review queue."""
+    values = {}
+    for key in ("status", "compliance", "kyc", "page", "search", "sort"):
+        value = request.args.get(key)
+        if value not in (None, ""):
+            values[key] = "pending_review" if key == "status" and value == "pending" else value
+    return redirect(
+        url_for("admin.moderator.transport_drivers", **values)
+    )
 
 
 @transport_admin_bp.route("/drivers/filter", methods=["GET"])
@@ -4102,59 +4093,80 @@ def drivers_filter():
 @transport_admin_bp.route("/drivers/<int:driver_id>/approve", methods=["POST"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
+@require_permission("transport.driver_review")
 def approve_driver(driver_id):
-    """Approve a driver registration"""
+    """Compatibility approval endpoint delegated to DriverReviewService."""
+    from app.transport.services.driver_review_service import (
+        DriverReviewAuthorizationError,
+        DriverReviewService,
+    )
+
+    driver = DriverProfile.query.filter_by(
+        id=driver_id, is_deleted=False
+    ).first_or_404()
     try:
-        get_provider_service().update_driver_status(driver_id, "approved")
-        logger.info(f"Driver {driver_id} approved by user_id={_uid()}")
-        audit_log(action="driver_approved", resource_type="driver",
-                  resource_id=driver_id, user_id=current_user.id, details={"status": "approved"})
-        flash(f"Driver {driver_id} approved", "success")
-
-    except NotFoundError as e:
-        logger.warning(f"Approve driver {driver_id} - not found - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
-
-    except ValidationError as e:
-        logger.warning(f"Validation error approving driver {driver_id} - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
-
-    except Exception as e:
+        result = DriverReviewService.act(
+            driver_code=driver.driver_code,
+            action="approve",
+            actor=current_user,
+        )
+        flash(f"Driver {result['driver_code']} approved.", "success")
+    except DriverReviewAuthorizationError:
+        abort(403)
+    except Exception as exc:
         db.session.rollback()
-        logger.error(f"Error approving driver {driver_id} - user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to approve driver", "danger")
-
-    return redirect(url_for("transport_admin.list_drivers"))
+        logger.exception(
+            "Legacy transport approval failed (driver_code=%s)",
+            driver.driver_code,
+        )
+        flash(
+            getattr(exc, "message", "Unable to approve this driver application."),
+            "danger",
+        )
+    return redirect(url_for(
+        "admin.moderator.view_transport_driver",
+        driver_code=driver.driver_code,
+    ))
 
 
 @transport_admin_bp.route("/drivers/<int:driver_id>/reject", methods=["POST"])
 @module_enabled_required("transport")
 @login_required
-@transport_admin_required
+@require_permission("transport.driver_review")
 def reject_driver(driver_id):
-    """Reject a driver registration"""
+    """Compatibility rejection endpoint delegated to DriverReviewService."""
+    from app.transport.services.driver_review_service import (
+        DriverReviewAuthorizationError,
+        DriverReviewService,
+    )
+
+    driver = DriverProfile.query.filter_by(
+        id=driver_id, is_deleted=False
+    ).first_or_404()
     try:
-        get_provider_service().update_driver_status(driver_id, "rejected")
-        logger.info(f"Driver {driver_id} rejected by user_id={_uid()}")
-        audit_log(action="driver_rejected", resource_type="driver",
-                  resource_id=driver_id, user_id=current_user.id, details={"status": "rejected"})
-        flash(f"Driver {driver_id} rejected", "warning")
-
-    except NotFoundError as e:
-        logger.warning(f"Reject driver {driver_id} - not found - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
-
-    except ValidationError as e:
-        logger.warning(f"Validation error rejecting driver {driver_id} - user_id={_uid()}: {e}")
-        flash(str(e), "danger")
-
-    except Exception as e:
+        result = DriverReviewService.act(
+            driver_code=driver.driver_code,
+            action="reject",
+            actor=current_user,
+            reason=request.form.get("reason", ""),
+        )
+        flash(f"Driver {result['driver_code']} application rejected.", "warning")
+    except DriverReviewAuthorizationError:
+        abort(403)
+    except Exception as exc:
         db.session.rollback()
-        logger.error(f"Error rejecting driver {driver_id} - user_id={_uid()}: {e}", exc_info=True)
-        flash("Unable to reject driver", "danger")
-
-    return redirect(url_for("transport_admin.list_drivers"))
+        logger.exception(
+            "Legacy transport rejection failed (driver_code=%s)",
+            driver.driver_code,
+        )
+        flash(
+            getattr(exc, "message", "Unable to reject this driver application."),
+            "danger",
+        )
+    return redirect(url_for(
+        "admin.moderator.view_transport_driver",
+        driver_code=driver.driver_code,
+    ))
 
 
 @transport_admin_bp.route("/drivers/<string:driver_code>/detail", methods=["GET"])
