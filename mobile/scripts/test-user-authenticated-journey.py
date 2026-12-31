@@ -142,7 +142,7 @@ class DashboardBundleGateTests(unittest.TestCase):
         with (
             patch.object(journey, "run_adb", return_value="Physical size: 1080x2400") as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(3)),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
