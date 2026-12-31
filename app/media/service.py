@@ -176,9 +176,13 @@ class MediaService:
         Upload a photo for any module.
         entity_id MUST be a public UUID string (not BIGINT).
         uploader_user_id is the internal BIGINT (for DB FK only).
-        process_async: if False, skip async processing and return raw URL immediately.
-                       Useful when caller needs raw URL immediately (e.g., KYC record creation).
-        Returns: {'media_id': str, 'status': 'processing'|'pending', 'poll_url': str, 'raw_url': str}
+        process_async: when True, enqueue derivative processing; when False,
+                      keep the validated/scanned original and mark it ready without
+                      producing thumbnails or responsive variants. The latter is
+                      intended for private evidence documents that are retrieved
+                      through their permanent media-ID original route.
+        Returns: {'media_id': str, 'status': 'ready'|'processing'|'pending',
+                  'poll_url': str, 'raw_url': str}
         """
         from app.media.models import Media
         from app.media.validators import UploadValidator
@@ -340,7 +344,13 @@ class MediaService:
                     exc_info=True,
                 )
 
-        # 11. Create Media record
+        # 11. Create Media record. Synchronous/original-only uploads are
+        # already validated, virus-scanned, hashed and stored above; they do
+        # not need to remain in a permanently pending processing state.
+        from datetime import datetime, timezone
+
+        raw_url = f"/api/media/{public_id}/original"
+        completed_at = datetime.now(timezone.utc) if not process_async else None
         media = Media(
             public_id=public_id,
             module=module,
@@ -360,7 +370,9 @@ class MediaService:
             sha256_hash=sha256,
             perceptual_hash=perceptual_hash,
             upload_session_id=upload_session_id,
-            status='pending',
+            status='pending' if process_async else 'ready',
+            urls={} if process_async else {'original': raw_url},
+            processing_completed_at=completed_at,
             caption=caption,
             processing_metadata={'photo_category': category},
             is_cover=is_cover,
@@ -386,10 +398,7 @@ class MediaService:
             )
 
         # 13. Commit the media record before publishing to the optional broker.
-        from datetime import datetime, timezone
-
         media_id = media.id
-        raw_url = f"/api/media/{public_id}/original"
         try:
             db.session.commit()
         except Exception:
@@ -408,7 +417,7 @@ class MediaService:
             raise
 
         celery_task_id = None
-        processing_mode = 'pending'
+        processing_mode = 'pending' if process_async else 'original_only'
         if process_async:
             media.processing_enqueued_at = datetime.now(timezone.utc)
             db.session.commit()

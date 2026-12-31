@@ -859,6 +859,13 @@ def test_media_service_marks_public_module_upload_private_when_requested(
         assert saved[0][0] == media.storage_key
         assert raw_url_requests == []
         assert result["raw_url"] == f"/api/media/{media.public_id}/original"
+        assert media.status == "ready"
+        assert media.processing_completed_at is not None
+        assert media.urls == {
+            "original": f"/api/media/{media.public_id}/original"
+        }
+        assert result["status"] == "ready"
+        assert result["processing_mode"] == "original_only"
 
 
 
