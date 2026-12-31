@@ -171,6 +171,24 @@ class AssignmentService:
                 booking_ref=booking_ref,
             )
 
+        # The force flag does not bypass a terminal/expired override. The
+        # driver must first complete a successful normal go-live transition.
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        locked_driver = db.session.get(DriverProfile, driver_id)
+        if (
+            locked_driver is None
+            or AdminOnlineOverrideService.requires_normal_reactivation(locked_driver, now=now)
+        ):
+            db.session.rollback()
+            raise DispatchClaimError(
+                "driver_unavailable",
+                "driver override is expired/revoked and normal go-live reactivation is required",
+                driver_id=driver_id,
+                booking_ref=booking_ref,
+            )
+
         # The Driver must still hold this exact active vehicle assignment.
         # Lock the history row so an assignment change cannot race between
         # offer acceptance and the subsequent vehicle claim.
