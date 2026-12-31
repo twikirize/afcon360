@@ -3804,7 +3804,7 @@ def view_transport_driver(driver_code):
     org_memberships = org_membership_query.join(Organisation).all()
     
     # Get document uploads
-    from app.kyc.models import IndividualKYCDocument
+    from app.identity.individuals.individual_document import IndividualKYCDocument
     documents = IndividualKYCDocument.query.filter_by(
         user_id=driver.user_id
     ).order_by(IndividualKYCDocument.created_at.desc()).all()
