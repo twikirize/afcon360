@@ -12,6 +12,7 @@ from scripts.media.inventory_legacy_media import (
     _pointer_kind,
     _pointer_record,
     _safe_pointer_preview,
+    _string_leaves,
 )
 
 
@@ -182,3 +183,22 @@ def test_pointer_preview_strips_query_and_fragment_from_relative_reference():
     assert _safe_pointer_preview(
         "/legacy/kyc/document.pdf?download_token=private#page=1"
     ) == "/legacy/kyc/document.pdf"
+
+def test_json_inventory_keeps_media_pointer_values_not_captions():
+    source = {
+        "caption": "A lovely day at the match",
+        "poster_image_url": "https://cdn.example/event/poster.jpg?sig=private",
+        "assets": [
+            "media/hero.webp",
+            "not a file label",
+            {"document_path": "/srv/private/event/permit.pdf"},
+        ],
+    }
+
+    leaves = list(_string_leaves(source))
+
+    assert leaves == [
+        ("poster_image_url", "https://cdn.example/event/poster.jpg?sig=private"),
+        ("assets[0]", "media/hero.webp"),
+        ("assets[2].document_path", "/srv/private/event/permit.pdf"),
+    ]
