@@ -226,3 +226,31 @@ def test_kyc_upload_template_has_no_external_url_or_unlinked_presign_paths():
         assert field not in template
     assert "handlePresignedUpload" not in template
     assert "presign/kyc" not in template
+
+
+
+def test_companion_selfie_does_not_fall_back_to_filename(monkeypatch):
+    """A missing Media reference must not be persisted as a bare filename."""
+    from app.kyc import selfie_pair
+
+    captured = {}
+
+    def fake_upload_photo(**kwargs):
+        captured.update(kwargs)
+        return {"media_id": None, "raw_url": None}
+
+    monkeypatch.setattr(
+        selfie_pair.MediaService,
+        "upload_photo",
+        fake_upload_photo,
+    )
+    result = selfie_pair._persist_media(
+        SimpleNamespace(filename="phone-selfie.jpg"),
+        "selfie-owner-public-id",
+        88,
+    )
+
+    assert result is None
+    assert captured["is_public"] is False
+    assert captured["entity_id"] == "selfie-owner-public-id"
+    assert captured["uploader_user_id"] == 88
