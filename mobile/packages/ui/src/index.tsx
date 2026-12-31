@@ -1,6 +1,45 @@
 import React, { ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, ViewStyle } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View, ViewStyle } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import type { Edge } from "react-native-safe-area-context";
+
+/**
+ * Android versions can occasionally report a zero top safe-area inset while
+ * the system status bar is still visible. Prefer the measured safe-area value,
+ * but never place app content above the native Android status-bar boundary.
+ */
+export function getEffectiveTopInset(safeAreaTop: number): number {
+  const statusBarHeight = Platform.OS === "android" ? StatusBar.currentHeight ?? 0 : 0;
+  return Math.max(0, safeAreaTop, statusBarHeight);
+}
+
+type SafeAreaFrameProps = {
+  children: ReactNode;
+  style?: ViewStyle;
+  edges?: Edge[];
+};
+
+/**
+ * Shared root frame for User screens. Top inset is resolved in one place;
+ * the remaining safe-area edges continue to be provided by safe-area-context.
+ */
+export function SafeAreaFrame({
+  children,
+  style,
+  edges = ["top", "left", "right"],
+}: SafeAreaFrameProps) {
+  const insets = useSafeAreaInsets();
+  const topInset = edges.includes("top") ? getEffectiveTopInset(insets.top) : 0;
+  const nonTopEdges = edges.filter((edge) => edge !== "top");
+
+  return (
+    <View style={[styles.safeAreaFrame, style, { paddingTop: topInset }]}>
+      <SafeAreaView style={styles.safeAreaContent} edges={nonTopEdges}>
+        {children}
+      </SafeAreaView>
+    </View>
+  );
+}
 
 export const palette = {
   canvas: "#F4F7F5", surface: "#FFFFFF", ink: "#14231D", muted: "#68776F",
@@ -12,7 +51,7 @@ export function AppScreen({ children, footer }: { children: ReactNode; footer?: 
   // `footer` sits outside the ScrollView, so it stays on screen while the page
   // scrolls. Screens that omit it render exactly as before.
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right", "bottom"]}>
+    <SafeAreaFrame style={styles.safe} edges={["top", "left", "right", "bottom"]}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         {children}
       </ScrollView>
@@ -76,6 +115,8 @@ export function EmptyState({ title, description }: { title: string; description:
 }
 
 const styles = StyleSheet.create({
+  safeAreaFrame: { flex: 1 },
+  safeAreaContent: { flex: 1 },
   safe: { flex: 1, backgroundColor: palette.canvas },
   content: { padding: 20, paddingBottom: 36, gap: 18 },
   header: { gap: 7, paddingTop: 6 },
