@@ -837,3 +837,85 @@ def test_storage_entity_namespace_preserves_uuid_keys_and_hashes_transport_org_i
 
         with pytest.raises(ValueError):
             MediaService.storage_entity_namespace_id("kyc", org_id)
+
+def test_chunk_storage_pins_provider_version_and_retries_without_overwrite():
+    from io import BytesIO
+
+    from app.media.storage.chunks import (
+        delete_chunk_object,
+        read_chunk_object,
+        save_chunk_object,
+    )
+
+    class VersionedBackend:
+        def __init__(self):
+            self.objects = {}
+            self.current = {}
+            self.counter = 0
+            self.read_requests = []
+            self.delete_requests = []
+            self.save_calls = 0
+
+        def exists(self, key, version_id=None):
+            return key in self.objects and (
+                version_id in self.objects[key] if version_id else bool(self.objects[key])
+            )
+
+        def save(self, file_obj, key, content_type):
+            self.counter += 1
+            version_id = f"version-{self.counter}"
+            self.objects.setdefault(key, {})[version_id] = file_obj.read()
+            self.current[key] = version_id
+            self.save_calls += 1
+
+        def get_metadata(self, key, version_id=None):
+            selected = version_id or self.current[key]
+            payload = self.objects[key][selected]
+            return {"ContentLength": len(payload), "VersionId": selected}
+
+        def get_raw(self, key, version_id=None):
+            selected = version_id or self.current[key]
+            self.read_requests.append((key, selected))
+            return BytesIO(self.objects[key][selected])
+
+        def delete(self, key, version_id=None):
+            self.delete_requests.append((key, version_id))
+            if version_id:
+                self.objects.get(key, {}).pop(version_id, None)
+                if self.current.get(key) == version_id:
+                    remaining = list(self.objects.get(key, {}))
+                    if remaining:
+                        self.current[key] = remaining[-1]
+                    else:
+                        self.current.pop(key, None)
+            else:
+                self.objects.pop(key, None)
+                self.current.pop(key, None)
+            return True
+
+    backend = VersionedBackend()
+    payload = b"chunk bytes"
+    key = "chunks/session/0/" + __import__("hashlib").sha256(payload).hexdigest()
+
+    version_id, created = save_chunk_object(
+        backend, key, payload, "application/octet-stream"
+    )
+    assert version_id == "version-1"
+    assert created is True
+    assert backend.save_calls == 1
+
+    retry_version, retry_created = save_chunk_object(
+        backend,
+        key,
+        payload,
+        "application/octet-stream",
+        expected_version_id=version_id,
+    )
+    assert retry_version == version_id
+    assert retry_created is False
+    assert backend.save_calls == 1
+
+    assert read_chunk_object(backend, key, version_id).read() == payload
+    delete_chunk_object(backend, key, version_id)
+    assert backend.delete_requests == [(key, version_id)]
+    assert key not in backend.objects

@@ -453,7 +453,12 @@ def cleanup_expired_upload_sessions(batch_size: int = 50):
                         "Upload chunk has no recorded location; refusing active-backend deletion."
                     )
                 backend = get_storage_backend_for_location(location_key)
-                backend.delete(chunk.storage_key)
+                from app.media.storage.chunks import delete_chunk_object
+                delete_chunk_object(
+                    backend,
+                    chunk.storage_key,
+                    getattr(chunk, "storage_version_id", None),
+                )
             except Exception:
                 cleanup_ok = False
                 logger.warning(

@@ -454,6 +454,8 @@ class MediaUploadChunk(BaseModel):
         ForeignKey("media_storage_locations.location_key", ondelete="RESTRICT"),
         nullable=True,
     )
+    # Pin a chunk to the exact object version used for assembly and cleanup.
+    storage_version_id = Column(String(255), nullable=True)
 
     __table_args__ = (
         UniqueConstraint(

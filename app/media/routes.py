@@ -1115,20 +1115,55 @@ def upload_chunk(upload_id: str):
 
     # Use the database-resolved session UUID, not the untrusted URL segment.
     safe_upload_id = uuid_lib.UUID(upload_session.public_id).hex
-    storage_key = f"chunks/{safe_upload_id}/{chunk_index:d}"
+    digest = sha256(payload).hexdigest()
     if not upload_session.storage_location_key:
         return jsonify({'error': 'Upload storage location is unavailable; restart this upload.'}), 409
+
     backend = get_storage_backend_for_location(upload_session.storage_location_key)
-    backend.save(
-        BytesIO(payload),
-        storage_key,
-        chunk.content_type or upload_session.content_type or 'application/octet-stream',
+    previous = None
+    if existing:
+        previous = {
+            "storage_key": existing.storage_key,
+            "storage_version_id": existing.storage_version_id,
+            "storage_location_key": (
+                existing.storage_location_key or upload_session.storage_location_key
+            ),
+        }
+
+    # Same-content retries reuse the stored chunk. New content gets a new
+    # content-addressed key, so versioned buckets never overwrite an old chunk.
+    same_existing_chunk = bool(
+        existing
+        and existing.file_size == len(payload)
+        and existing.sha256_hash == digest
+        and existing.storage_location_key == upload_session.storage_location_key
+        and existing.storage_key
+    )
+    storage_key = (
+        existing.storage_key
+        if same_existing_chunk
+        else f"chunks/{safe_upload_id}/{chunk_index:d}/{digest}"
+    )
+    expected_version_id = (
+        existing.storage_version_id if same_existing_chunk else None
     )
 
-    digest = sha256(payload).hexdigest()
+    from app.media.storage.chunks import (
+        delete_chunk_object,
+        save_chunk_object,
+    )
+    storage_version_id, object_created = save_chunk_object(
+        backend,
+        storage_key,
+        payload,
+        chunk.content_type or upload_session.content_type or 'application/octet-stream',
+        expected_version_id=expected_version_id,
+    )
+
     if existing:
         existing.storage_key = storage_key
         existing.storage_location_key = upload_session.storage_location_key
+        existing.storage_version_id = storage_version_id
         existing.file_size = len(payload)
         existing.sha256_hash = digest
     else:
@@ -1139,9 +1174,47 @@ def upload_chunk(upload_id: str):
             file_size=len(payload),
             sha256_hash=digest,
             storage_location_key=upload_session.storage_location_key,
+            storage_version_id=storage_version_id,
         ))
     upload_session.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        if object_created:
+            try:
+                delete_chunk_object(backend, storage_key, storage_version_id)
+            except Exception:
+                current_app.logger.warning(
+                    "Could not remove uncommitted chunk object %s",
+                    storage_key,
+                    exc_info=True,
+                )
+        raise
+
+    if previous and (
+        previous["storage_key"] != storage_key
+        or previous["storage_location_key"] != upload_session.storage_location_key
+        or (
+            previous["storage_version_id"]
+            and previous["storage_version_id"] != storage_version_id
+        )
+    ):
+        try:
+            previous_backend = get_storage_backend_for_location(
+                previous["storage_location_key"]
+            )
+            delete_chunk_object(
+                previous_backend,
+                previous["storage_key"],
+                previous["storage_version_id"],
+            )
+        except Exception:
+            current_app.logger.warning(
+                "Could not remove replaced upload chunk %s",
+                previous["storage_key"],
+                exc_info=True,
+            )
 
     uploaded_count = db.session.query(MediaUploadChunk.id).filter_by(
         session_id=upload_session.id
@@ -1256,6 +1329,7 @@ def complete_chunked_upload(upload_id: str):
             'file_size': row.file_size,
             'sha256_hash': row.sha256_hash,
             'storage_location_key': row.storage_location_key or upload_session.storage_location_key,
+            'storage_version_id': row.storage_version_id,
         }
         for row in chunks
     ]
@@ -1268,7 +1342,12 @@ def complete_chunked_upload(upload_id: str):
             if not row['storage_location_key']:
                 raise RuntimeError("Upload chunk has no recorded storage location.")
             backend = get_storage_backend_for_location(row['storage_location_key'])
-            chunk_stream = backend.get_raw(row['storage_key'])
+            from app.media.storage.chunks import read_chunk_object
+            chunk_stream = read_chunk_object(
+                backend,
+                row['storage_key'],
+                row.get('storage_version_id'),
+            )
             if not chunk_stream:
                 raise ValueError("A stored upload chunk is missing")
             payload = chunk_stream.read()
