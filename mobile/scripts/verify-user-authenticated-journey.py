@@ -24,6 +24,7 @@ EMAIL = os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test")
 PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
 EVIDENCE = Path(os.environ.get("AFCON360_E2E_EVIDENCE_DIR", "mobile-e2e-evidence"))
 UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
+ANDROID_SCREENSHOT_TIMEOUT_SECONDS = 30
 
 PROGRESS = EVIDENCE / "journey-progress.json"
 LAUNCHER_ANR_MAX_RECOVERIES = 4
@@ -1830,10 +1831,25 @@ def resolve_android_location_prompt(root: ET.Element, dismiss_timeout: int = 12)
 
 def save_screen(name: str) -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
-    data = subprocess.run(
-        ["adb", "exec-out", "screencap", "-p"],
-        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ).stdout
+    try:
+        data = subprocess.run(
+            ["adb", "exec-out", "screencap", "-p"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=ANDROID_SCREENSHOT_TIMEOUT_SECONDS,
+        ).stdout
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: Android screenshot capture "
+            f"{name!r} did not complete within "
+            f"{ANDROID_SCREENSHOT_TIMEOUT_SECONDS}s."
+        ) from error
+    if not data:
+        raise RuntimeError(
+            f"ANDROID_TEST_INFRA_FAILURE: Android screenshot capture {name!r} "
+            "returned no image data."
+        )
     # Preserve the visual checkpoint even if Android's accessibility bridge
     # transiently fails to provide a hierarchy snapshot.
     (EVIDENCE / f"{name}.png").write_bytes(data)

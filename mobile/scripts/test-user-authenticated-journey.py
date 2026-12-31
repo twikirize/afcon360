@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import itertools
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 # The production script intentionally uses hyphens in its filename; load that
@@ -49,6 +51,68 @@ def make_ui_tree(
         + '</node></node></hierarchy>'
     )
     return ET.fromstring(xml)
+
+
+class AndroidScreenCaptureTests(unittest.TestCase):
+    def test_save_screen_bounds_screencap_and_writes_all_evidence_formats(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            evidence = Path(temp_dir)
+            root = ET.fromstring(
+                '<hierarchy><node text="rider request form" /></hierarchy>'
+            )
+            command = ["adb", "exec-out", "screencap", "-p"]
+            result = subprocess.CompletedProcess(
+                args=command,
+                returncode=0,
+                stdout=b"synthetic-png-bytes",
+                stderr=b"",
+            )
+            with (
+                patch.object(journey, "EVIDENCE", evidence),
+                patch.object(
+                    journey.subprocess, "run", return_value=result
+                ) as capture,
+                patch.object(journey, "dump_tree", return_value=root),
+            ):
+                journey.save_screen("07-ride")
+
+            capture.assert_called_once_with(
+                command,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=journey.ANDROID_SCREENSHOT_TIMEOUT_SECONDS,
+            )
+            self.assertEqual(
+                (evidence / "07-ride.png").read_bytes(),
+                b"synthetic-png-bytes",
+            )
+            self.assertIn("rider request form", (evidence / "07-ride.txt").read_text())
+            self.assertIn("hierarchy", (evidence / "07-ride.xml").read_text())
+
+    def test_save_screen_fails_as_infrastructure_when_screencap_hangs(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            evidence = Path(temp_dir)
+            command = ["adb", "exec-out", "screencap", "-p"]
+            timeout = journey.ANDROID_SCREENSHOT_TIMEOUT_SECONDS
+            with (
+                patch.object(journey, "EVIDENCE", evidence),
+                patch.object(
+                    journey.subprocess,
+                    "run",
+                    side_effect=subprocess.TimeoutExpired(command, timeout),
+                ) as capture,
+                patch.object(journey, "dump_tree") as dump,
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    rf"ANDROID_TEST_INFRA_FAILURE.*07-ride.*{timeout}s",
+                ):
+                    journey.save_screen("07-ride")
+
+            capture.assert_called_once()
+            dump.assert_not_called()
+            self.assertFalse((evidence / "07-ride.png").exists())
 
 
 class AndroidOtaDnsReadinessTests(unittest.TestCase):
