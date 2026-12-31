@@ -274,6 +274,70 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             timeout=20,
         )
 
+    def test_resolves_legacy_android_home_from_the_resumed_home_task(self) -> None:
+        launcher = "com.google.android.apps.nexuslauncher"
+        package_manager_help = (
+            "Package Manager shell help\n"
+            "pm clear: deletes all data associated with a package.\n"
+            "Options:\n"
+        )
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "  Stack #0:\n"
+            "    * TaskRecord{f68db4c #5 "
+            "I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity U=0 StackId=0 sz=1}\n"
+            "      intent={act=android.intent.action.MAIN "
+            "cat=[android.intent.category.HOME] flg=0x10000100 "
+            "cmp=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}\n"
+            "      realActivity=com.google.android.apps.nexuslauncher/.NexusLauncherActivity\n"
+            "      * Hist #0: ActivityRecord{f19113b u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t5}\n"
+            "          state=RESUMED stopped=false\n"
+            "          mActivityType=HOME_ACTIVITY_TYPE\n"
+            "  mResumedActivity: ActivityRecord{f19113b u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t5}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ) as adb:
+            package = journey.resolve_android_home_package()
+
+        self.assertEqual(package, launcher)
+        self.assertEqual(adb.call_count, 2)
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "dumpsys", "activity", "activities"),
+        )
+
+    def test_does_not_resolve_an_arbitrary_resumed_app_as_android_home(self) -> None:
+        package_manager_help = "Package Manager shell help\nOptions:\n"
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "    * TaskRecord{abc #7 I=space.pamoja.afcon360.user.preview/.MainActivity}\n"
+            "      intent={act=android.intent.action.MAIN "
+            "cat=[android.intent.category.LAUNCHER] "
+            "cmp=space.pamoja.afcon360.user.preview/.MainActivity}\n"
+            "      realActivity=space.pamoja.afcon360.user.preview/.MainActivity\n"
+            "      * Hist #0: ActivityRecord{def u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t7}\n"
+            "          state=RESUMED stopped=false\n"
+            "          mActivityType=STANDARD\n"
+            "  mResumedActivity: ActivityRecord{def u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t7}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "no resumed task explicitly identified as HOME",
+            ):
+                journey.resolve_android_home_package()
+
     def test_home_readiness_requires_resumed_activity_and_focused_window(self) -> None:
         launcher = "com.android.launcher3"
         activity = (
