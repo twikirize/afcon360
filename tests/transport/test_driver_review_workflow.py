@@ -1295,3 +1295,64 @@ def test_legacy_driver_verification_api_requires_rejection_reason(
         driver_code=driver._review_driver_code
     ).one()
     assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+
+
+def test_transport_moderation_dashboard_uses_scoped_driver_review_query(
+    app, client, db_session, monkeypatch
+):
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "dashboard_scope_reviewer", ["moderator"])
+    allowed, _ = _create_driver(db_session)
+    outside, _ = _create_driver(db_session)
+
+    allowed_user = db_session.get(User, allowed._record.user_id)
+    outside_user = db_session.get(User, outside._record.user_id)
+    assert allowed_user is not None and outside_user is not None
+
+    monkeypatch.setattr(
+        DriverReviewService,
+        "scope_driver_query",
+        classmethod(
+            lambda cls, query, actor: query.filter(
+                DriverProfile.id == allowed._review_driver_id
+            )
+        ),
+    )
+    _login(client, reviewer._review_public_id)
+
+    response = client.get("/admin/moderator/transport")
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert allowed_user.email in body
+    assert outside_user.email not in body
+
+
+def test_transport_moderation_dashboard_hides_driver_data_without_review_permission(
+    app, client, db_session, monkeypatch
+):
+    from app.auth import policy
+    from app.identity.models.user import User
+
+    reviewer = _create_user(db_session, "dashboard_no_permission", ["moderator"])
+    driver, _ = _create_driver(db_session)
+    driver_user = db_session.get(User, driver._record.user_id)
+    assert driver_user is not None
+
+    original_can = policy.can
+
+    def deny_driver_review(user, permission, *args, **kwargs):
+        if permission == "transport.driver_review":
+            return False
+        return original_can(user, permission, *args, **kwargs)
+
+    monkeypatch.setattr(policy, "can", deny_driver_review)
+    _login(client, reviewer._review_public_id)
+
+    response = client.get("/admin/moderator/transport")
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert driver_user.email not in body
+    assert "Review Drivers" not in body
