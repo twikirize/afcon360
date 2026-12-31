@@ -1235,7 +1235,7 @@ def test_legacy_driver_verification_api_delegates_compliance_to_review_service(
 ):
     from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
 
-    reviewer = _create_user(db_session, "legacy_api_reviewer", ["owner"])
+    reviewer = _create_user(db_session, "legacy_api_reviewer", ["transport_admin"])
     driver, _ = _create_driver(db_session)
     _allow_go_live(monkeypatch)
     _login(client, reviewer._review_public_id)
@@ -1281,7 +1281,7 @@ def test_legacy_driver_verification_api_requires_rejection_reason(
 ):
     from app.transport.models import ComplianceStatus, DriverProfile
 
-    reviewer = _create_user(db_session, "legacy_api_reject", ["owner"])
+    reviewer = _create_user(db_session, "legacy_api_reject", ["moderator"])
     driver, _ = _create_driver(db_session)
     _login(client, reviewer._review_public_id)
 
@@ -1356,3 +1356,17 @@ def test_transport_moderation_dashboard_hides_driver_data_without_review_permiss
     body = response.get_data(as_text=True)
     assert driver_user.email not in body
     assert "Review Drivers" not in body
+
+
+def test_legacy_driver_verification_api_keeps_credential_checks_admin_only(
+    app, client, db_session
+):
+    reviewer = _create_user(db_session, "legacy_api_credential_reviewer", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
+    _login(client, reviewer._review_public_id)
+
+    response = client.post(
+        f"/api/transport/drivers/{driver._review_driver_id}/verification",
+        json={"action": "verify_license"},
+    )
+    assert response.status_code == 403
