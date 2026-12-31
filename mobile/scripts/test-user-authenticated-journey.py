@@ -251,6 +251,20 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             "com.google.android.apps.nexuslauncher",
         )
 
+    def test_focused_input_window_parser_supports_input_manager_focus_list(self) -> None:
+        dump = (
+            "FocusedWindows:\n"
+            "  displayId=0, name='Window{abc u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}', "
+            "displayId=0\n"
+        )
+        line = journey.focused_input_window_line(dump)
+        self.assertIn("Window{abc", line)
+        self.assertEqual(
+            journey._focused_package_from_line(line),
+            "com.android.launcher3",
+        )
+
     def test_focused_window_parser_extracts_system_dialog_package(self) -> None:
         dump = "  mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
         self.assertEqual(journey.focused_window_package_from_dump(dump), "android")
@@ -474,6 +488,52 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
                     check=False,
                     timeout=45,
                 ),
+            ],
+        )
+
+    def test_home_readiness_uses_input_manager_when_window_dump_omits_focus(self) -> None:
+        launcher = "com.android.launcher3"
+        activity = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}\n"
+        )
+        no_window_focus = "WINDOW MANAGER WINDOWS (dumpsys window windows)\n"
+        focused_input = (
+            "FocusedWindows:\n"
+            "  displayId=0, name='Window{abc u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}', "
+            "displayId=0\n"
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                side_effect=[
+                    activity, no_window_focus, focused_input,
+                    activity, no_window_focus, focused_input,
+                ],
+            ) as adb,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            ready, resumed, focused = journey.wait_for_android_home_stability(
+                launcher,
+                timeout=10,
+                stable_checks=2,
+            )
+
+        self.assertTrue(ready)
+        self.assertIn(launcher, resumed)
+        self.assertIn(launcher, focused)
+        self.assertEqual(
+            [call.args[:3] for call in adb.call_args_list],
+            [
+                ("shell", "dumpsys", "activity"),
+                ("shell", "dumpsys", "window"),
+                ("shell", "dumpsys", "input"),
+                ("shell", "dumpsys", "activity"),
+                ("shell", "dumpsys", "window"),
+                ("shell", "dumpsys", "input"),
             ],
         )
 
