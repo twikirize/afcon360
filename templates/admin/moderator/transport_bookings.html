@@ -195,6 +195,7 @@
                   {% if booking.status == 'disputed' %}
                   <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='booking', entity_id=booking.id, action='approve') }}" 
                         style="display:inline;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-xs btn-success" 
                             onclick="return confirm('Resolve this dispute in favor of customer?')">
                       <i class="fas fa-check"></i> Resolve

@@ -15,9 +15,9 @@
 
 <div class="heading-row">
   <div style="display:flex;align-items:center;gap:12px;">
-    <div style="width:40px;height:40px;border-radius:8px;background:var(--accent-lt);border:1.5px solid var(--accent);display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:700;font-size:14px;color:var(--accent-dk);text-transform:uppercase;">{{ org.name[0] }}</div>
-    <h1 class="page-heading" style="margin:0;">{{ org.name }}</h1>
-    <span class="badge {% if org.is_verified %}badge-verified{% else %}badge-unverified{% endif %}">{{ 'Verified' if org.is_verified else 'Unverified' }}</span>
+    <div style="width:40px;height:40px;border-radius:8px;background:var(--accent-lt);border:1.5px solid var(--accent);display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:700;font-size:14px;color:var(--accent-dk);text-transform:uppercase;">{{ org.legal_name[0] }}</div>
+    <h1 class="page-heading" style="margin:0;">{{ org.legal_name }}</h1>
+    <span class="badge {% if org.verification_status == 'verified' %}badge-verified{% else %}badge-unverified{% endif %}">{{ 'Verified' if org.verification_status == 'verified' else org.verification_status|capitalize }}</span>
   </div>
 </div>
 
@@ -34,7 +34,7 @@
       <div class="panel-body">
         <div class="form-group">
           <label class="form-label">Organisation Name</label>
-          <div style="font-weight:600;font-size:15px;">{{ org.name }}</div>
+          <div style="font-weight:600;font-size:15px;">{{ org.legal_name }}</div>
         </div>
         <div class="form-group">
           <label class="form-label">Contact Email</label>
@@ -42,15 +42,11 @@
         </div>
         <div class="form-group">
           <label class="form-label">Phone</label>
-          <div>{{ org.phone or '-' }}</div>
+          <div>{{ org.contact_phone or '-' }}</div>
         </div>
         <div class="form-group">
           <label class="form-label">Address</label>
-          <div>{{ org.address or '-' }}</div>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Description</label>
-          <div style="background:var(--bg);padding:12px;border-radius:var(--radius);line-height:1.6;">{{ org.description or '-' }}</div>
+          <div>{{ org.headquarters_address or '-' }}</div>
         </div>
         <div class="form-group">
           <label class="form-label">Organisation ID</label>
@@ -58,7 +54,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">Status</label>
-          <div><span class="badge {% if org.is_verified %}badge-verified{% else %}badge-unverified{% endif %}">{{ 'Verified' if org.is_verified else 'Unverified' }}</span></div>
+          <div><span class="badge {% if org.verification_status == 'verified' %}badge-verified{% else %}badge-unverified{% endif %}">{{ 'Verified' if org.verification_status == 'verified' else org.verification_status|capitalize }}</span></div>
         </div>
         <div class="form-group">
           <label class="form-label">Created At</label>
@@ -125,7 +121,7 @@
         </form>
         {% endif %}
 
-        <form action="{{ url_for('admin.moderator.refer_compliance', org_id=org.id) }}" method="POST">
+        <form action="{{ url_for('admin.moderator.refer_org_compliance', org_id=org.id) }}" method="POST">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label class="form-label">Compliance Issue Details *</label>
           <textarea name="reason" class="form-control" rows="3" placeholder="Describe the compliance issue..." required></textarea>

@@ -23,12 +23,14 @@
   <div class="action-buttons">
     {% if booking.status == 'disputed' %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='booking', entity_id=booking.id, action='approve') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-success" onclick="return confirm('Resolve this dispute in favor of customer?')">
         <i class="fas fa-check"></i> Resolve Dispute
       </button>
     </form>
     {% endif %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='booking', entity_id=booking.id, action='flag') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="reason" value="Flagged for review">
       <input type="hidden" name="priority" value="medium">
       <button type="submit" class="btn btn-outline">
@@ -379,11 +381,13 @@
         <div class="action-list">
           {% if booking.status == 'disputed' %}
           <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='booking', entity_id=booking.id, action='approve') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-success btn-block" onclick="return confirm('Resolve this dispute in favor of customer?')">
               <i class="fas fa-check"></i> Resolve Dispute
             </button>
           </form>
           <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='booking', entity_id=booking.id, action='reject') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="width:100%;margin-bottom:8px;">
             <button type="submit" class="btn btn-danger btn-block" onclick="return confirm('Reject this dispute?')">
               <i class="fas fa-times"></i> Reject Dispute
@@ -391,6 +395,7 @@
           </form>
           {% endif %}
           <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='booking', entity_id=booking.id, action='flag') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="reason" value="Flagged for review">
             <input type="hidden" name="priority" value="medium">
             <button type="submit" class="btn btn-outline btn-block">

@@ -23,11 +23,13 @@
   <div class="action-buttons">
     {% if driver.verification_tier == 'pending' %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-success" onclick="return confirm('Approve this driver?')">
         <i class="fas fa-check"></i> Approve Driver
       </button>
     </form>
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='reject') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="margin-right:6px;">
       <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this driver?')">
         <i class="fas fa-times"></i> Reject Driver
@@ -35,6 +37,7 @@
     </form>
     {% endif %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="reason" value="Flagged for review">
       <input type="hidden" name="priority" value="medium">
       <button type="submit" class="btn btn-outline">

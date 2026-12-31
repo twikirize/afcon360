@@ -1628,43 +1628,83 @@ def orgs_queue():
     from app.admin.models import ContentFlag
     from app.identity.models.organisation import Organisation
     
-    # Get organizations with flags or pending status
-    flagged_orgs_query = db.session.query(Organisation).join(
+    page = request.args.get('page', 1, type=int)
+    per_page = 20
+    search = request.args.get('search', '').strip()
+    filter_type = request.args.get('filter', 'all')
+    
+    # Get IDs for flagged orgs (no JSON columns)
+    flagged_ids_query = db.session.query(Organisation.id).join(
         ContentFlag, Organisation.id == ContentFlag.entity_id
     ).filter(
         ContentFlag.entity_type == 'organisation',
         ContentFlag.status.in_(['pending', 'under_review'])
     ).distinct()
     
-    # Get organizations with verification status issues
-    pending_orgs_query = Organisation.query.filter(
-        Organisation.verification_status.in_(['pending', 'flagged', 'under_review'])
+    # Get IDs for pending verification orgs
+    pending_ids_query = Organisation.query.filter(
+        Organisation.verification_status.in_(['pending', 'unverified'])
+    ).with_entities(Organisation.id)
+    
+    # Apply search filter to both
+    if search:
+        search_filter = db.or_(
+            Organisation.legal_name.ilike(f'%{search}%'),
+            Organisation.slug.ilike(f'%{search}%'),
+            Organisation.contact_email.ilike(f'%{search}%')
+        )
+        flagged_ids_query = flagged_ids_query.filter(search_filter)
+        pending_ids_query = pending_ids_query.filter(search_filter)
+    
+    # Apply filter tabs
+    if filter_type == 'pending':
+        pending_ids_query = pending_ids_query.filter(
+            Organisation.verification_status.in_(['pending', 'unverified'])
+        )
+        flagged_ids_query = flagged_ids_query.filter(db.false())
+    elif filter_type == 'flagged':
+        pending_ids_query = pending_ids_query.filter(db.false())
+    
+    # Combine IDs using union
+    combined_ids_query = flagged_ids_query.union(pending_ids_query).subquery()
+    
+    # Get full org objects ordered by activity
+    orgs_query = Organisation.query.filter(
+        Organisation.id.in_(combined_ids_query)
+    ).order_by(
+        db.desc(db.func.coalesce(Organisation.updated_at, Organisation.created_at))
     )
     
-    # Combine both queries
-    flagged_orgs = flagged_orgs_query.all()
-    pending_orgs = pending_orgs_query.all()
+    # Paginate
+    orgs = orgs_query.paginate(page=page, per_page=per_page, error_out=False)
     
-    # Remove duplicates
-    all_orgs = list({org.id: org for org in flagged_orgs + pending_orgs}.values())
+    # Stats (use separate count queries to avoid pagination issues)
+    flagged_count = flagged_ids_query.count()
+    verification_pending = Organisation.query.filter(
+        Organisation.verification_status.in_(['pending', 'unverified'])
+    ).count()
     
-    # Sort by most recent activity
-    all_orgs.sort(key=lambda x: x.updated_at or x.created_at, reverse=True)
+    critical_org_ids = db.session.query(ContentFlag.entity_id).filter(
+        ContentFlag.entity_type == 'organisation',
+        ContentFlag.priority == 'critical',
+        ContentFlag.status.in_(['pending', 'under_review'])
+    ).distinct().subquery()
     
-    # Get moderation stats
+    high_priority = Organisation.query.filter(Organisation.id.in_(critical_org_ids)).count()
+    
     org_stats = {
-        'total_pending': len(all_orgs),
-        'flagged_count': len(flagged_orgs),
-        'verification_pending': len([org for org in all_orgs if org.verification_status in ['pending', 'under_review']]),
-        'high_priority': len([org for org in all_orgs if any(
-            flag.priority == 'critical' for flag in org.flags if hasattr(org, 'flags')
-        )])
+        'total_pending': orgs.total,
+        'flagged_count': flagged_count,
+        'verification_pending': verification_pending,
+        'high_priority': high_priority
     }
     
     return render_template(
         'admin/moderator/orgs.html',
-        orgs=all_orgs,
+        orgs=orgs,
         org_stats=org_stats,
+        current_filter=filter_type,
+        search=search,
         title="Organisation Moderation"
     )
 
@@ -1691,7 +1731,7 @@ def view_org(org_id):
         org_activity.append({
             'type': 'created',
             'timestamp': org.created_at,
-            'description': f'Organization "{org.name}" was created'
+            'description': f'Organization "{org.legal_name}" was created'
         })
     
     # Add flag activity
@@ -1722,7 +1762,7 @@ def view_org(org_id):
         org_flags=org_flags,
         org_activity=org_activity,
         recommendations=recommendations,
-        title=f"Review Organization: {org.name}"
+        title=f"Review Organization: {org.legal_name}"
     )
 
 
@@ -3247,7 +3287,7 @@ def transport_drivers():
     from app.transport.models import DriverProfile
     from app.kyc.models import KycRecord
     from app.admin.models import ContentFlag
-    from app.identity.models.verification import IndividualVerification
+    from app.identity.individuals.individual_verification import IndividualVerification
     from sqlalchemy.orm import joinedload
     
     # Filters
@@ -3659,17 +3699,9 @@ def view_transport_driver(driver_id):
         user_id=driver.user_id
     ).order_by(IndividualVerification.requested_at.desc()).all()
     
-    # Get moderation log entries for this driver
-    moderation_logs = ModerationLog.query.filter(
-        db.or_(
-            ModerationLog.entity_type == 'transport_driver',
-            ModerationLog.entity_type == 'driver',
-        ),
-        db.cast(ModerationLog.entity_id, db.String) == str(driver_id)
-    ).order_by(ModerationLog.created_at.desc()).limit(50).all()
-    
     # Get forensic audit trail for this driver
     audit_trail = []
+    moderation_logs = []
     try:
         audit_trail = ForensicAuditService.get_timeline(
             entity_type='transport_driver',
@@ -3686,7 +3718,7 @@ def view_transport_driver(driver_id):
     ).join(Organisation).all()
     
     # Get document uploads
-    from app.kyc.models import IndividualKYCDocument
+    from app.identity.individuals.individual_document import IndividualKYCDocument
     documents = IndividualKYCDocument.query.filter_by(
         user_id=driver.user_id
     ).order_by(IndividualKYCDocument.created_at.desc()).all()
@@ -3765,6 +3797,7 @@ def view_transport_vehicle(vehicle_id):
     # Get forensic audit trail (ModerationLog is for content submissions only)
     # Get forensic audit trail
     audit_trail = []
+    moderation_logs = []
     try:
         audit_trail = ForensicAuditService.get_timeline(
             entity_type='transport_vehicle',
