@@ -142,8 +142,12 @@ class MediaService:
         # boundary. The endpoint resolves the recorded provider/location and
         # authorizes each request before reading the original object.
         public_id = getattr(media, "public_id", None)
-        if storage_key and public_id:
-            return f"/api/media/{public_id}/original"
+        if storage_key:
+            return (
+                f"/api/media/{public_id}/original"
+                if public_id
+                else None
+            )
 
         # URL-only media (for example, YouTube) has no object-store identity.
         urls = getattr(media, 'urls', None)
@@ -174,16 +178,45 @@ class MediaService:
         if cls.is_system_internal_storage_key(storage_key):
             return {}
 
-        original_url = cls.get_original_url(media)
-        if original_url:
-            urls["original"] = original_url
         public_id = getattr(media, "public_id", None)
-        if public_id:
-            for variant in ("tiny", "small", "medium", "large"):
-                if urls.get(variant):
-                    urls[variant] = (
-                        f"/api/media/{public_id}/variants/{variant}"
-                    )
+        original_url = cls.get_original_url(media)
+        if not public_id or not original_url:
+            return {}
+
+        # Replace every persisted delivery alias. Never leave an old provider,
+        # bucket, signed or thumbnail URL alongside the application-owned route.
+        existing_variants = {
+            variant
+            for variant in ("tiny", "small", "medium", "large")
+            if urls.get(variant)
+        }
+        has_url_alias = "url" in urls
+        has_thumbnail_alias = "thumbnail" in urls
+        has_thumbnail_url_alias = "thumbnail_url" in urls
+        urls = {
+            key: value
+            for key, value in urls.items()
+            if key not in {
+                "original", "url", "thumbnail", "thumbnail_url",
+                "tiny", "small", "medium", "large",
+            }
+        }
+
+        route_base = f"/api/media/{public_id}"
+        urls["original"] = original_url
+        if has_url_alias:
+            urls["url"] = original_url
+        thumbnail_route = (
+            f"{route_base}/variants/small"
+            if "small" in existing_variants
+            else original_url
+        )
+        if has_thumbnail_alias:
+            urls["thumbnail"] = thumbnail_route
+        if has_thumbnail_url_alias:
+            urls["thumbnail_url"] = thumbnail_route
+        for variant in existing_variants:
+            urls[variant] = f"{route_base}/variants/{variant}"
         return urls
 
     @classmethod
