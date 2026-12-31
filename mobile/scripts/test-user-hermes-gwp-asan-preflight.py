@@ -169,7 +169,8 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
                 "app=user\npackage=" + preflight.PACKAGE + "\n",
                 encoding="utf-8",
             )
-            adb = self._fake_adb()
+            calls = []
+            adb = self._fake_adb(calls=calls)
             result = preflight.run_cold_start_preflight(
                 iterations=2,
                 hold_seconds=4,
