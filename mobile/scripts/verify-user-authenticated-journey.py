@@ -25,6 +25,8 @@ PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
 EVIDENCE = Path(os.environ.get("AFCON360_E2E_EVIDENCE_DIR", "mobile-e2e-evidence"))
 UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
 ANDROID_SCREENSHOT_TIMEOUT_SECONDS = 30
+ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MIN_SECONDS = 4
+ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MAX_SECONDS = 10
 
 PROGRESS = EVIDENCE / "journey-progress.json"
 LAUNCHER_ANR_MAX_RECOVERIES = 4
@@ -831,10 +833,20 @@ def tap_text(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            root = dump_tree(
-                retries=1,
-                command_timeout=min(4, max(1, math.ceil(remaining))),
+            # Keep the ADB hierarchy command independently useful even when
+            # the outer tap deadline is nearly exhausted. A one-second tail
+            # budget is too short for Android Settings/UIAutomator on loaded
+            # hosted emulators and can turn a transient delay into a false
+            # infrastructure failure. The tap deadline still bounds retries;
+            # each individual ADB operation remains capped.
+            command_timeout = min(
+                ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MAX_SECONDS,
+                max(
+                    ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MIN_SECONDS,
+                    math.ceil(remaining),
+                ),
             )
+            root = dump_tree(retries=1, command_timeout=command_timeout)
             fresh_hierarchy_seen = True
             last_snapshot_error = None
             parents = {
