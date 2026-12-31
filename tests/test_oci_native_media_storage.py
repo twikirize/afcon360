@@ -585,8 +585,10 @@ def test_native_backend_upload_failure_propagates_and_restores_position(
             self.position = position
 
         def read(self, size=-1):
-            self.position += 1
-            return b"x"
+            if self.position == 0:
+                self.position = 1
+                return b"x"
+            return b""
 
     class FakeUploadManager:
         def __init__(self, sdk_client, **kwargs):
@@ -661,3 +663,76 @@ def test_native_backend_refuses_unbounded_presigned_upload(storage_app):
             expected_size=8,
             max_size=1024,
         )
+
+
+def test_native_backend_rejects_empty_files_before_creating_upload_manager(
+    storage_app, monkeypatch
+):
+    from app.media.storage import oci_native
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    manager_created = []
+
+    class FakeUploadManager:
+        def __init__(self, *args, **kwargs):
+            manager_created.append(True)
+
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.190.0"),
+    )
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+
+    with pytest.raises(ValueError, match="Empty media files"):
+        backend.save(
+            io.BytesIO(b""),
+            "accommodation/entity/raw/empty.jpg",
+            "image/jpeg",
+        )
+    assert manager_created == []
+
+
+def test_native_backend_source_read_failure_occurs_before_multipart_session(
+    storage_app, monkeypatch
+):
+    from app.media.storage import oci_native
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    manager_created = []
+
+    class BrokenStream:
+        def __init__(self):
+            self.position = 12
+
+        def tell(self):
+            return self.position
+
+        def seek(self, position):
+            self.position = position
+
+        def read(self, size=-1):
+            raise OSError("source media stream failed")
+
+    class FakeUploadManager:
+        def __init__(self, *args, **kwargs):
+            manager_created.append(True)
+
+    monkeypatch.setattr(oci_native, "UploadManager", FakeUploadManager)
+    monkeypatch.setattr(
+        oci_native,
+        "_installed_oci_sdk_version",
+        lambda: oci_native.Version("2.190.0"),
+    )
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    stream = BrokenStream()
+
+    with pytest.raises(OSError, match="source media stream failed"):
+        backend.save(
+            stream,
+            "accommodation/entity/raw/source-failure.jpg",
+            "image/jpeg",
+        )
+    assert manager_created == []
+    assert stream.tell() == 12
