@@ -27,7 +27,14 @@ CRASH_SIGNATURE = re.compile(
     r"hoost_make_fcontext",
     re.IGNORECASE,
 )
-FATAL_SIGNATURE = re.compile(r"Fatal signal 11|SIGSEGV|Process .* has died", re.IGNORECASE)
+FATAL_SIGNATURE = re.compile(
+    r"FATAL EXCEPTION:|Fatal signal (?:6|11)|SIGSEGV",
+    re.IGNORECASE,
+)
+PACKAGE_CRASH_CONTEXT = re.compile(
+    r"(?:Process|Cmdline):\\s*" + re.escape(PACKAGE) + r"(?:\\s|,|$)",
+    re.IGNORECASE,
+)
 
 
 class PreflightFailure(RuntimeError):
@@ -109,8 +116,30 @@ def configure_forced_gwp_asan_sampling(adb: Callable[..., str]) -> dict[str, str
     return values
 
 
-def is_hermes_gwp_asan_frame_walker_crash(logcat: str) -> bool:
-    return bool(CRASH_SIGNATURE.search(logcat))
+def _has_target_process_context(lines: list[str], index: int, package: str) -> bool:
+    start = max(0, index - 120)
+    end = min(len(lines), index + 121)
+    context = "\\n".join(lines[start:end])
+    return (
+        package in context
+        or bool(PACKAGE_CRASH_CONTEXT.search(context))
+    )
+
+
+def is_hermes_gwp_asan_frame_walker_crash(logcat: str, package: str = PACKAGE) -> bool:
+    lines = logcat.splitlines()
+    for index, line in enumerate(lines):
+        if CRASH_SIGNATURE.search(line) and _has_target_process_context(lines, index, package):
+            return True
+    return False
+
+
+def is_target_process_fatal_crash(logcat: str, package: str = PACKAGE) -> bool:
+    lines = logcat.splitlines()
+    for index, line in enumerate(lines):
+        if FATAL_SIGNATURE.search(line) and _has_target_process_context(lines, index, package):
+            return True
+    return False
 
 
 def run_cold_start_preflight(
@@ -193,8 +222,11 @@ def run_cold_start_preflight(
 
     attempts: list[dict[str, object]] = []
     for number in range(1, iterations + 1):
-        adb("logcat", "-c", check=False)
+        # A normal force-stop generates process-death log entries. Clear those
+        # records after the stop and immediately before the next launch so they
+        # cannot be misclassified as a native crash from the new process.
         adb("shell", "am", "force-stop", package)
+        adb("logcat", "-c", check=False)
         adb(
             "shell",
             "monkey",
@@ -230,8 +262,8 @@ def run_cold_start_preflight(
         sleep(hold_seconds)
         crash_log = adb("logcat", "-d", "-b", "all", "-v", "threadtime", check=False)
         live_pid = adb("shell", "pidof", package, check=False)
-        frame_walker_crash = is_hermes_gwp_asan_frame_walker_crash(crash_log)
-        fatal_seen = bool(FATAL_SIGNATURE.search(crash_log))
+        frame_walker_crash = is_hermes_gwp_asan_frame_walker_crash(crash_log, package)
+        fatal_seen = is_target_process_fatal_crash(crash_log, package)
         attempt = {
             "attempt": number,
             "pid_after_launch": launched_pid,
