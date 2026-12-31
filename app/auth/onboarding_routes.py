@@ -5,7 +5,6 @@ Users choose their path after OTP verification.
 from __future__ import annotations
 
 import uuid
-import hashlib
 import secrets
 from typing import Optional, Dict, Any, List
 from functools import wraps
@@ -881,15 +880,16 @@ def _commit_organisation_onboarding(
         # stored by MediaService before this transaction; only the reference
         # row is added here so the whole organisation commit stays atomic.
         if registration_document_ref:
-            from app.identity.models.kyb import OrganisationKYBDocument
+            from app.identity.models.kyb import (
+                OrganisationKYBDocument,
+                kyb_storage_reference_checksum,
+            )
             db.session.add(
                 OrganisationKYBDocument(
                     organisation_id=org.id,
                     document_type="registration_certificate",
                     storage_key=registration_document_ref,
-                    checksum=hashlib.md5(
-                        registration_document_ref.encode()
-                    ).hexdigest(),
+                    checksum=kyb_storage_reference_checksum(registration_document_ref),
                     verification_status="pending",
                 )
             )
