@@ -291,7 +291,7 @@ class HermesGwpAsanColdStartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaisesRegex(
                 preflight.PreflightFailure,
-                "did not create a live",
+                "Native User process did not become available",
             ):
                 preflight.run_cold_start_preflight(
                     iterations=1,
