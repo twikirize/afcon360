@@ -1649,10 +1649,11 @@ class ProviderService:
 
         When enabled: forces is_available=True and records the audit fields
         under driver_metadata.admin_online_override.  can_go_live then
-        returns ready=True for this driver, bypassing KYC, compliance-
-        approval, licence and vehicle gates.  Blocked states remain
-        absolute: a suspended / revoked / blacklisted driver cannot be
-        override-enabled.
+        bypasses normal identity/KYC, compliance, licence, certification and
+        vehicle eligibility checks. Active-profile and blocked-state safeguards
+        remain absolute. The override does not itself change the compliance
+        lifecycle; the canonical DriverReviewService approval/reinstatement
+        action records that decision while leaving the driver offline.
 
         When disabled: clears the flag, reverts is_available to the
         compliance-driven state, and forces is_online=False if the driver
