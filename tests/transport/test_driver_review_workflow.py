@@ -365,7 +365,11 @@ def test_registration_reviewer_alerts_target_permission_holders_only(
     wallet_user = _create_user(db_session, "wallet_reviewer", ["wallet_admin"])
     driver, _ = _create_driver(db_session)
 
-    count = DriverReviewService.add_submission_reviewer_notifications(driver)
+    pending = DriverReviewService.add_submission_reviewer_notifications(driver)
+    db_session.flush()
+    # The logical submission key is recipient-scoped and makes repeated
+    # registration signals safe before the caller commits.
+    repeated = DriverReviewService.add_submission_reviewer_notifications(driver)
     db_session.flush()
 
     rows = [
@@ -376,7 +380,8 @@ def test_registration_reviewer_alerts_target_permission_holders_only(
         if (row.context or {}).get("event") == "driver_review_submitted"
     ]
     notified_ids = {row.user_id for row in rows}
-    assert count >= 2
+    assert len(pending) >= 2
+    assert repeated == []
     assert reviewer_a.id in notified_ids
     assert reviewer_b.id in notified_ids
     assert wallet_user.id not in notified_ids
