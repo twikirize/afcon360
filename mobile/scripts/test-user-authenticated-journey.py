@@ -312,24 +312,72 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
         self.assertFalse(ready)
         self.assertIn(journey.PACKAGE, focused)
 
+    def test_home_launcher_anr_requires_matching_last_anr_and_native_dialog(self) -> None:
+        dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'resource-id="android:id/alertTitle" '
+            'text="Launcher isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
+        )
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.android.launcher3"),
+            patch.object(
+                journey, "run_adb",
+                return_value="packageName=com.android.launcher3 processName=com.android.launcher3",
+            ) as adb,
+        ):
+            self.assertTrue(journey.is_home_launcher_anr_dialog(dialog))
+
+        adb.assert_called_once_with(
+            "shell", "dumpsys", "activity", "lastanr",
+            check=False,
+            timeout=20,
+        )
+
+    def test_anr_for_an_unrelated_app_is_not_treated_as_home_launcher_dialog(self) -> None:
+        dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'resource-id="android:id/alertTitle" '
+            'text="Another app isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
+        )
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.android.launcher3"),
+            patch.object(
+                journey, "run_adb",
+                return_value="packageName=com.example.other processName=com.example.other",
+            ),
+        ):
+            self.assertFalse(journey.is_home_launcher_anr_dialog(dialog))
+
     def test_wait_ignores_stale_launcher_anr_hierarchy_when_pamoja_has_focus(self) -> None:
         stale_dialog = ET.fromstring(
             '<hierarchy><node package="android" class="android.widget.TextView" '
-            'text="Pixel Launcher isn&#39;t responding" /></hierarchy>'
+            'resource-id="android:id/alertTitle" '
+            'text="Pixel Launcher isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
         )
         wallet = ET.fromstring(
             '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
             'class="android.widget.TextView" '
             'text="Power Your Payments with Our Wallet" /></hierarchy>'
         )
+        last_anr = "packageName=com.google.android.apps.nexuslauncher processName=com.google.android.apps.nexuslauncher"
         focused_pamoja = (
             "mCurrentFocus=Window{cd9c157 u0 "
             "space.pamoja.afcon360.user.preview/"
             "space.pamoja.afcon360.user.preview.MainActivity}\n"
         )
         with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.google.android.apps.nexuslauncher"),
             patch.object(journey, "dump_tree", side_effect=[stale_dialog, wallet]),
-            patch.object(journey, "run_adb", return_value=focused_pamoja) as adb,
+            patch.object(journey, "run_adb", side_effect=[last_anr, focused_pamoja]) as adb,
             patch.object(journey, "tap_text") as tap,
             patch.object(journey.time, "sleep"),
         ):
@@ -340,7 +388,13 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             )
 
         self.assertIn("Power Your Payments with Our Wallet", observed)
-        adb.assert_called_once_with(
+        self.assertEqual(adb.call_count, 2)
+        adb.assert_any_call(
+            "shell", "dumpsys", "activity", "lastanr",
+            check=False,
+            timeout=20,
+        )
+        adb.assert_any_call(
             "shell", "dumpsys", "window", "windows",
             check=False,
             timeout=20,
@@ -350,19 +404,25 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
     def test_wait_dismisses_only_a_focused_android_error_dialog(self) -> None:
         stale_dialog = ET.fromstring(
             '<hierarchy><node package="android" class="android.widget.TextView" '
-            'text="Pixel Launcher isn&#39;t responding" /></hierarchy>'
+            'resource-id="android:id/alertTitle" '
+            'text="Pixel Launcher isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
         )
         wallet = ET.fromstring(
             '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
             'class="android.widget.TextView" '
             'text="Power Your Payments with Our Wallet" /></hierarchy>'
         )
+        last_anr = "packageName=com.google.android.apps.nexuslauncher processName=com.google.android.apps.nexuslauncher"
         focused_system_dialog = (
             "mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
         )
         with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.google.android.apps.nexuslauncher"),
             patch.object(journey, "dump_tree", side_effect=[stale_dialog, wallet]),
-            patch.object(journey, "run_adb", return_value=focused_system_dialog),
+            patch.object(journey, "run_adb", side_effect=[last_anr, focused_system_dialog]),
             patch.object(
                 journey, "require_user_app_foreground",
                 return_value=("3178", "topResumedActivity=space.pamoja.afcon360.user.preview/.MainActivity"),
