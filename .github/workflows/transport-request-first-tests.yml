@@ -6,7 +6,9 @@ on:
       - fix/workspace-deep-links-test-baseline-20261102
       - test/wallet-transaction-integrity-pg15-pg18-20261106
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - work/media-storage-portability-20261230
     paths:
       - "app/transport/**"
       - "app/auth/mobile_api.py"
@@ -500,7 +502,8 @@ jobs:
                 -f tests/test_oci_media_storage_contract.py &&
                 -f tests/test_oci_native_media_storage.py &&
                 -f tests/test_kyc_upload_validation.py &&
-                -f tests/test_media_storage_mapping_inventory.py ]]; then
+                -f tests/test_media_storage_mapping_inventory.py &&
+                -f tests/test_media_upload_ingress_security.py ]]; then
             python -m pytest -q --continue-on-collection-errors \
               --timeout=120 --timeout-method=signal \
               --junitxml=artifacts/media-security-preflight.xml \
@@ -510,9 +513,20 @@ jobs:
               tests/test_oci_media_storage_contract.py \
               tests/test_oci_native_media_storage.py \
               tests/test_kyc_upload_validation.py \
-              tests/test_media_storage_mapping_inventory.py
+              tests/test_media_storage_mapping_inventory.py \
+              tests/test_media_upload_ingress_security.py
           else
             echo "Media security preflight files are not present in this PR; skipping."
+          fi
+
+      - name: PR bounded import security preflight
+        if: github.event_name == 'pull_request'
+        run: |
+          if [[ -f tests/test_bounded_import_uploads.py ]]; then
+            python -m pytest -q --timeout=120 --timeout-method=signal \
+              tests/test_bounded_import_uploads.py
+          else
+            echo "Bounded import security tests are not present in this PR; skipping."
           fi
 
       # Include pre-confirmation no-dispatch assertions and rider-facing confirmed-fare copy,
@@ -558,6 +572,10 @@ jobs:
               tests/test_transport_ride_options.py
               tests/test_h3_baseline_pg_version_compat.py
               tests/test_moderator_transport_sqlalchemy_loaders.py
+              # Driver onboarding review lifecycle, RBAC and legacy route regression.
+              tests/transport/test_driver_review_workflow.py
+              # ProviderService must reject legacy direct compliance writes.
+              tests/test_transport_service_integrity.py
               tests/test_transport_admin_canonical_overview.py
               tests/test_url_utils.py
               tests/transport/test_road_distance_service.py

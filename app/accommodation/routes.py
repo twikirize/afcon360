@@ -4824,6 +4824,7 @@ def host_earnings():
 
 @accommodation_bp.route("/host/property/<int:property_id>/documents", methods=["GET", "POST"], endpoint="host_property_documents")
 @login_required
+@limiter.limit("10 per hour")
 def host_property_documents(property_id):
     """Upload and manage property verification documents."""
     from app.accommodation.models.property_document import PropertyDocument, PropertyDocumentType, PropertyDocumentStatus
@@ -4837,27 +4838,74 @@ def host_property_documents(property_id):
     if request.method == "POST":
         file = request.files.get("document")
         document_type = request.form.get("document_type")
-        if not file or not document_type:
+        if not file or not file.filename or not document_type:
             flash("Please select a file and document type.", "warning")
         else:
+            uploaded_media_id = None
             try:
-                from app.media.service import upload_file
+                try:
+                    validated_document_type = PropertyDocumentType(document_type)
+                except ValueError as exc:
+                    raise ValueError("Select a supported property document type.") from exc
+
+                from app.media.models import Media
+                from app.media.service import MediaService, upload_file
+
                 file_url = upload_file(file, module="accommodation", entity_id=property_id)
+                expected_prefix = "/api/media/"
+                if not isinstance(file_url, str) or not file_url.startswith(expected_prefix):
+                    raise RuntimeError("The media service did not return an application media reference.")
+                uploaded_media_id = file_url[len(expected_prefix):].split("/", 1)[0]
+                media = db.session.query(Media).filter(
+                    Media.public_id == uploaded_media_id,
+                    Media.module == "accommodation_documents",
+                    Media.entity_id == str(prop.public_id),
+                    Media.uploaded_by == current_user.id,
+                    Media.is_public.is_(False),
+                    Media.is_deleted.is_(False),
+                ).first()
+                if media is None or not media.storage_key:
+                    raise RuntimeError("The private property document upload could not be confirmed.")
+
                 doc = PropertyDocument(
                     property_id=property_id,
                     host_user_id=current_user.id,
-                    document_type=PropertyDocumentType(document_type),
+                    document_type=validated_document_type,
                     file_url=file_url,
-                    file_name=file.filename,
-                    file_size=file.content_length,
-                    mime_type=file.mimetype,
+                    file_name=media.original_filename,
+                    file_size=media.file_size,
+                    mime_type=media.mime_type,
                 )
                 db.session.add(doc)
                 db.session.commit()
+                uploaded_media_id = None
                 flash("Document uploaded successfully.", "success")
-            except Exception as e:
+            except ValueError as exc:
                 db.session.rollback()
-                flash(f"Upload failed: {e}", "danger")
+                if uploaded_media_id:
+                    try:
+                        MediaService.delete(uploaded_media_id, current_user.id)
+                    except Exception:
+                        current_app.logger.exception(
+                            "Rejected property document cleanup failed for media %s",
+                            uploaded_media_id,
+                        )
+                flash(str(exc), "danger")
+            except Exception:
+                db.session.rollback()
+                if uploaded_media_id:
+                    try:
+                        MediaService.delete(uploaded_media_id, current_user.id)
+                    except Exception:
+                        current_app.logger.exception(
+                            "Property document cleanup failed for media %s",
+                            uploaded_media_id,
+                        )
+                current_app.logger.exception(
+                    "Property document upload failed for property %s",
+                    property_id,
+                )
+                flash("The document could not be uploaded securely. Please retry.", "danger")
 
     documents = PropertyDocument.query.filter_by(property_id=property_id).order_by(PropertyDocument.created_at.desc()).all()
     return render_template(

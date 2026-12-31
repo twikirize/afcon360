@@ -57,6 +57,31 @@ def send_notification_task(self, notification_id: int) -> dict:
                 self.retry(countdown=30)
                 return {"status": "deferred", "notification_id": notification_id}
 
+            notification_context = dict(notification.context or {})
+            delivery_channels = notification_context.get(
+                "_driver_review_delivery_channels"
+            )
+            driver_review_key = notification_context.get(
+                "_driver_review_idempotency_key"
+            )
+            if driver_review_key:
+                # Reuse the driver-review dispatcher so its in-app-first and
+                # current-preference policy is identical with or without Celery.
+                notification.increment_attempts()
+                db.session.commit()
+                from app.notifications.delivery import (
+                    deliver_driver_review_notification,
+                )
+
+                delivered = deliver_driver_review_notification(notification.id)
+                status_value = getattr(
+                    delivered.status, "value", delivered.status
+                )
+                return {
+                    "status": status_value,
+                    "notification_id": notification_id,
+                }
+
             notification.increment_attempts()
             notification.status = NotificationStatus.PENDING
             db.session.commit()
@@ -66,12 +91,17 @@ def send_notification_task(self, notification_id: int) -> dict:
                 notification_type=notification.type,
                 title=notification.subject,
                 message=notification.body,
-                data=notification.context or {},
-                channels=[notification.channel] if notification.channel else ['in_app'],
+                data=notification_context,
+                channels=(
+                    delivery_channels
+                    if isinstance(delivery_channels, list) and delivery_channels
+                    else ([notification.channel] if notification.channel else ['in_app'])
+                ),
                 link=notification.link,
                 priority=notification.priority,
                 module=notification.module,
-                existing_notification=notification,
+                existing_notification=None if driver_review_key else notification,
+                idempotency_key=driver_review_key,
             )
 
             if result is None:
@@ -81,6 +111,28 @@ def send_notification_task(self, notification_id: int) -> dict:
                 # A handler can return a failed result instead of raising.
                 # Do not let Celery report that delivery as SUCCESS.
                 raise RuntimeError("notification_delivery_failed")
+
+            if delivery_channels:
+                from app.notifications.models import NotificationLog
+
+                latest_by_channel = {}
+                for log_row in (
+                    NotificationLog.query
+                    .filter_by(notification_id=notification.id)
+                    .order_by(NotificationLog.id.desc())
+                    .all()
+                ):
+                    latest_by_channel.setdefault(log_row.channel, log_row.status)
+                failed_channels = [
+                    channel
+                    for channel, channel_status in latest_by_channel.items()
+                    if channel_status != "success"
+                ]
+                if failed_channels:
+                    raise RuntimeError(
+                        "notification_channels_failed:"
+                        + ",".join(sorted(failed_channels))
+                    )
 
             status_value = getattr(result.status, "value", result.status)
             logger.info(

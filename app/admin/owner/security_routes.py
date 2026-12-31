@@ -7,7 +7,9 @@ import logging
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, flash, redirect, url_for, render_template, make_response
 from flask_login import login_required, current_user
-from app.extensions import db
+from app.extensions import db, limiter
+from app.utils.bounded_imports import read_bounded_upload
+import re
 from app.admin.owner.decorators import owner_required
 from app.admin.owner.security_service import SecuritySettingsService
 from app.models.system_config import SystemConfig as SystemSetting
@@ -204,10 +206,12 @@ def add_security_routes(owner_bp):
         settings = SystemSetting.query.all()
         data = [{
             'key': s.key,
-            'value': s.value,
+            'value': '[REDACTED]' if s.key in SystemSetting._SECRET_KEYS else s.value,
             'value_type': s.value_type,
             'category': s.category,
-            'description': s.description
+            'description': s.description,
+            'is_public': bool(s.is_public),
+            'requires_restart': bool(s.requires_restart),
         } for s in settings]
         response = make_response(jsonify(data))
         response.headers['Content-Disposition'] = 'attachment; filename=settings.json'
@@ -216,6 +220,7 @@ def add_security_routes(owner_bp):
 
     @owner_bp.route('/import-settings', methods=['POST'])
     @owner_login_required
+    @limiter.limit("3 per hour")
     def import_settings():
         """Import settings from JSON"""
         if 'settings_file' not in request.files:
@@ -228,20 +233,120 @@ def add_security_routes(owner_bp):
             return redirect(url_for('admin.owner.security_dashboard'))
 
         try:
-            data = json.load(file)
+            payload = read_bounded_upload(file, max_bytes=1024 * 1024)
+            data = json.loads(payload.decode("utf-8", errors="strict"))
+            if not isinstance(data, list) or not data or len(data) > 500:
+                raise ValueError("The settings file must contain between 1 and 500 settings.")
+
+            allowed_fields = {
+                "key", "value", "value_type", "category", "description",
+                "is_public", "requires_restart",
+            }
+            seen_keys = set()
+            validated = []
             for item in data:
+                if not isinstance(item, dict) or not set(item).issubset(allowed_fields):
+                    raise ValueError("The settings file contains an invalid entry.")
+                key = item.get("key")
+                value = item.get("value")
+                value_type = item.get("value_type", "str")
+                category = item.get("category", "general")
+                description = item.get("description")
+                is_public = item.get("is_public", False)
+                requires_restart = item.get("requires_restart", False)
+
+                if not isinstance(value_type, str):
+                    raise ValueError("A settings value type is invalid.")
+                if not isinstance(is_public, bool) or not isinstance(requires_restart, bool):
+                    raise ValueError("Settings visibility/restart flags must be booleans.")
+                if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,99}", key):
+                    raise ValueError("A settings key is invalid.")
+                if key in seen_keys:
+                    raise ValueError("The settings file contains duplicate keys.")
+                seen_keys.add(key)
+                if value_type not in {"str", "bool", "int", "json"}:
+                    raise ValueError(f"The value type for {key} is not supported.")
+                if not isinstance(category, str) or len(category) > 50:
+                    raise ValueError(f"The category for {key} is invalid.")
+                if description is not None and (
+                    not isinstance(description, str) or len(description) > 2000
+                ):
+                    raise ValueError(f"The description for {key} is invalid.")
+
+                # A redacted secret is a round-trip placeholder, never an
+                # instruction to erase or replace the stored credential.
+                if key in SystemSetting._SECRET_KEYS and value == "[REDACTED]":
+                    continue
+
+                if value_type == "bool":
+                    if isinstance(value, bool):
+                        normalized_value = value
+                    elif isinstance(value, str) and value.strip().lower() in {
+                        "true", "false", "1", "0", "yes", "no", "on", "off"
+                    }:
+                        normalized_value = value.strip().lower() in {"true", "1", "yes", "on"}
+                    else:
+                        raise ValueError(f"The boolean value for {key} is invalid.")
+                elif value_type == "int":
+                    if isinstance(value, bool):
+                        raise ValueError(f"The integer value for {key} is invalid.")
+                    try:
+                        normalized_value = int(value)
+                    except (TypeError, ValueError, OverflowError) as exc:
+                        raise ValueError(f"The integer value for {key} is invalid.") from exc
+                    if abs(normalized_value) > 2**63 - 1:
+                        raise ValueError(f"The integer value for {key} is out of range.")
+                elif value_type == "str":
+                    if value is not None and not isinstance(value, str):
+                        raise ValueError(f"The string value for {key} is invalid.")
+                    normalized_value = value
+                else:
+                    if isinstance(value, str):
+                        try:
+                            normalized_value = json.loads(value)
+                        except (ValueError, TypeError):
+                            raise ValueError(f"The JSON value for {key} is invalid.")
+                    else:
+                        normalized_value = value
+                    try:
+                        serialized_value = json.dumps(normalized_value, ensure_ascii=False)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"The JSON value for {key} is invalid.") from exc
+                    if len(serialized_value.encode("utf-8")) > 64 * 1024:
+                        raise ValueError(f"The JSON value for {key} exceeds the allowed size.")
+
+                if value_type in {"str", "bool", "int"} and normalized_value is not None:
+                    if len(str(normalized_value).encode("utf-8")) > 64 * 1024:
+                        raise ValueError(f"The value for {key} exceeds the allowed size.")
+                validated.append((
+                    key, normalized_value, value_type, category, description,
+                    is_public, requires_restart,
+                ))
+
+            for (
+                key, value, value_type, category, description,
+                is_public, requires_restart,
+            ) in validated:
                 SystemSetting.set(
-                    key=item['key'],
-                    value=item['value'],
-                    value_type=item.get('value_type', 'str'),
-                    category=item.get('category', 'general'),
-                    description=item.get('description'),
-                    updated_by=current_user.id
+                    key=key,
+                    value=value,
+                    value_type=value_type,
+                    category=category,
+                    description=description,
+                    is_public=is_public,
+                    requires_restart=requires_restart,
+                    updated_by=current_user.id,
+                    commit=False,
                 )
             db.session.commit()
             flash('Settings imported successfully', 'success')
-        except Exception as e:
-            flash(f'Error importing settings: {e}', 'danger')
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            db.session.rollback()
+            flash(f'Error importing settings: {exc}', 'danger')
+        except Exception:
+            db.session.rollback()
+            logger.exception("Owner settings import failed")
+            flash('The settings file could not be imported.', 'danger')
 
         return redirect(url_for('admin.owner.security_dashboard'))
 

@@ -1756,6 +1756,20 @@ def create_app(config_object=None) -> Flask:
 
             threading.Thread(target=_auto_seed_organisation_catalogues, daemon=True).start()
 
+            # Deferred post-install seed — runs all idempotent seeds on first
+            # worker startup as safety net. Explicit post-install should use:
+            #   flask seed-post-install
+            def _auto_seed_post_install():
+                try:
+                    with app.app_context():
+                        from app.auth.post_install_seed import seed_post_install
+                        seed_post_install(verbose=False)
+                        logger.info("✅ Post-install seed complete (deferred)")
+                except Exception as exc:
+                    logger.warning(f"Deferred post-install seed failed: {exc}")
+
+            threading.Thread(target=_auto_seed_post_install, daemon=True).start()
+
     # ------------------------------------------------------------------
     # Lazy Imports - Blueprints & Models
     # ------------------------------------------------------------------
