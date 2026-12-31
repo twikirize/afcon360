@@ -527,30 +527,50 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
 # ============================================================================
 # T10: override lets driver go online
 # ============================================================================
-def test_T10_override_lets_driver_go_online(app, admin_client):
+def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
+    app, admin_client, monkeypatch
+):
+    from app.transport.models import VerificationTier
+    import app.auth.kyc_compliance as kyc_compliance
+
+    # Prove that the override bypasses even when the feature flag requires
+    # vehicle verification and the KYC authority reports the driver unqualified.
+    monkeypatch.setattr(
+        "app.transport.models.get_setting",
+        lambda key, default=False: (
+            True if key == "require_vehicle_verification_for_go_live" else default
+        ),
+    )
+    monkeypatch.setattr(
+        kyc_compliance,
+        "driver_go_live_kyc_qualified",
+        lambda user_id: False,
+    )
+
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "drv_T10")
     with app.app_context():
         drv = db.session.get(DriverProfile, drv_id)
         drv.is_online = False
         drv.is_available = False
         drv.compliance_status = ComplianceStatus.PENDING_REVIEW
-        # Override may bypass pending compliance, but never missing driver
-        # certification/licence verification or an unverified assigned car.
-        drv.license_number = f"DL-{uuid.uuid4().hex[:8].upper()}"
-        drv.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
-        drv.license_verified = True
+        drv.verification_tier = VerificationTier.PENDING
+        drv.license_number = None
+        drv.license_expiry = None
+        drv.license_verified = False
+
         vehicle = db.session.get(Vehicle, veh_id)
-        vehicle.status = "active"
-        vehicle.insurance_verified = True
-        vehicle.insurance_expiry = datetime.now(timezone.utc) + timedelta(days=365)
-        vehicle.roadworthiness_certificate = "RW-T10-VERIFIED"
-        vehicle.roadworthiness_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        vehicle.status = "pending"
+        vehicle.insurance_verified = False
+        vehicle.insurance_expiry = None
+        vehicle.roadworthiness_certificate = None
+        vehicle.roadworthiness_expiry = None
         db.session.commit()
 
-    admin_client.post(
+    override_response = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "reason": "T10"},
+        json={"enabled": True, "reason": "Authorized controlled exception"},
     )
+    assert override_response.status_code == 200, override_response.get_data(as_text=True)
 
     with app.app_context():
         drv = db.session.get(DriverProfile, drv_id)
