@@ -642,11 +642,12 @@ class AdminOnlineOverrideService:
         metadata["admin_online_override"] = override
         driver.driver_metadata = metadata
         cls._audit(
-            driver=driver, actor_id=int(override["by"]),
+            driver=driver, actor_id=int(driver.user_id),
             event="first_online",
             old_state=old_state,
             new_state={
                 "grant_id": override.get("grant_id"),
+                "grantor_user_id": int(override["by"]),
                 "first_used_at": current_time.isoformat(),
                 "is_online": True,
             },
