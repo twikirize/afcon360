@@ -184,6 +184,14 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
         classmethod(lambda _cls, *_args, **_kwargs: None),
     )
 
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    pdf_buffer = BytesIO()
+    writer.write(pdf_buffer)
+    valid_pdf = pdf_buffer.getvalue()
+
     response = authenticated_client.post(
         "/profile/identity-corrections",
         data={
@@ -191,7 +199,7 @@ def test_customer_appeal_uploads_supporting_document_through_private_kyc_media(
             "new_full_name": "Amina Nabirye",
             "reason": "The name order on my verified profile differs from the official identity document.",
             "evidence_files": (
-                BytesIO(b"%PDF-1.4\nidentity evidence\n%%EOF"),
+                BytesIO(valid_pdf),
                 "identity-evidence.pdf",
                 "application/pdf",
             ),
