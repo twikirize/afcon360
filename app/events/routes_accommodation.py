@@ -262,8 +262,15 @@ def api_accommodation_bulk_assign(slug):
 
         result = GuestCoordinationService.bulk_assign(event, current_user, 'accommodation', requests)
         return jsonify(result), 200 if result['success'] else 207
-    except ValueError as error:
-        return jsonify({'success': False, 'code': 'INVALID_IMPORT', 'error': str(error)}), 400
+    except ValueError:
+        current_app.logger.info(
+            "Event accommodation assignment import rejected due to invalid input."
+        )
+        return jsonify({
+            'success': False,
+            'code': 'INVALID_IMPORT',
+            'error': 'The CSV is invalid or exceeds the supported import limits.',
+        }), 400
     except CoordinationError as error:
         db.session.rollback()
         return jsonify({'success': False, 'code': error.code, 'error': error.message}), 400
