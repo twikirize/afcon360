@@ -1196,16 +1196,25 @@ def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | Non
     """
     deadline = time.monotonic() + timeout
     last_root: ET.Element | None = None
+    last_snapshot_error = ""
     while time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
-        command_timeout = min(4, max(1, int(remaining)))
+        command_timeout = min(8, max(2, int(remaining)))
         try:
             root = dump_tree(retries=1, command_timeout=command_timeout)
-        except Exception:
-            # The absence of a fresh tree is never treated as an opened drawer
-            # or as permission to repeat a tap. Continue only within this
-            # bounded observation window.
-            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+        except Exception as error:
+            # A missing accessibility snapshot is not proof that the drawer
+            # stayed closed. Keep observing the same screen; never send a
+            # second tap without a fresh tree proving the trigger is still open.
+            if not last_snapshot_error:
+                print(
+                    "ANDROID_WORKSPACE_DRAWER_SNAPSHOT_RETRY: "
+                    f"fresh hierarchy unavailable ({str(error)[:350]}); "
+                    "retrying observation without another gesture.",
+                    flush=True,
+                )
+            last_snapshot_error = str(error)
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
             continue
 
         current = tree_text(root)
@@ -1216,6 +1225,12 @@ def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | Non
         if remaining > 0:
             time.sleep(min(0.25, remaining))
 
+    if last_root is None and last_snapshot_error:
+        print(
+            "ANDROID_WORKSPACE_DRAWER_SNAPSHOT_UNAVAILABLE: "
+            + last_snapshot_error[:500],
+            flush=True,
+        )
     return "", last_root
 
 
@@ -1294,7 +1309,11 @@ def open_workspace_navigation(timeout: int = 25) -> str:
         # Poll using fresh, single-attempt UI snapshots; don't burn the retry
         # budget on dump_tree's four-attempt recovery loop.
         remaining = deadline - time.monotonic()
-        observe_budget = min(4, int(remaining - retry_reserve))
+        # Older/slow emulator APIs can take several seconds to deliver a
+        # fresh accessibility tree after a React Native modal transition.
+        # Spend more of the overall deadline observing; a missing snapshot is
+        # never evidence that the open drawer failed to render.
+        observe_budget = min(10, int(remaining - retry_reserve))
         if observe_budget < 1:
             break
 
