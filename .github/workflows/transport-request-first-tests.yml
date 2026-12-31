@@ -502,7 +502,8 @@ jobs:
                 -f tests/test_oci_media_storage_contract.py &&
                 -f tests/test_oci_native_media_storage.py &&
                 -f tests/test_kyc_upload_validation.py &&
-                -f tests/test_media_storage_mapping_inventory.py ]]; then
+                -f tests/test_media_storage_mapping_inventory.py &&
+                -f tests/test_media_upload_ingress_security.py ]]; then
             python -m pytest -q --continue-on-collection-errors \
               --timeout=120 --timeout-method=signal \
               --junitxml=artifacts/media-security-preflight.xml \
@@ -512,7 +513,8 @@ jobs:
               tests/test_oci_media_storage_contract.py \
               tests/test_oci_native_media_storage.py \
               tests/test_kyc_upload_validation.py \
-              tests/test_media_storage_mapping_inventory.py
+              tests/test_media_storage_mapping_inventory.py \
+              tests/test_media_upload_ingress_security.py
           else
             echo "Media security preflight files are not present in this PR; skipping."
           fi
