@@ -63,6 +63,14 @@ def _create_driver(db_session, *, status="pending_review", online=False, availab
     return driver, owner
 
 
+def _act(app, **kwargs):
+    """Execute the service with a request/session context for role resolution."""
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    with app.test_request_context():
+        return _act(app,**kwargs)
+
+
 def _allow_go_live(monkeypatch):
     import app.transport.services.go_live_service as go_live
 
@@ -128,7 +136,7 @@ def test_approve_persists_approval_audit_and_driver_notification(
     reviewer = _create_user(db_session, "reviewer", ["transport_admin"])
     driver, owner = _create_driver(db_session)
 
-    result = DriverReviewService.act(
+    result = _act(app,
         driver_code=driver.driver_code,
         action="approve",
         actor=reviewer,
@@ -162,8 +170,9 @@ def test_reject_requires_reason_and_persists_revocation(
     reviewer = _create_user(db_session, "reviewer", ["moderator"])
     driver, _ = _create_driver(db_session)
 
-    with pytest.raises(Exception, match="reason|Reason"):
-        DriverReviewService.act(
+    from app.utils.exceptions import ValidationError
+    with pytest.raises(ValidationError):
+        _act(app,
             driver_code=driver.driver_code,
             action="reject",
             actor=reviewer,
@@ -174,7 +183,7 @@ def test_reject_requires_reason_and_persists_revocation(
         driver_code=driver.driver_code
     ).one().compliance_status == ComplianceStatus.PENDING_REVIEW
 
-    DriverReviewService.act(
+    _act(app,
         driver_code=driver.driver_code,
         action="reject",
         actor=reviewer,
@@ -198,7 +207,7 @@ def test_clarification_keeps_application_pending_and_notifies_driver(
     reviewer = _create_user(db_session, "reviewer", ["moderator"])
     driver, owner = _create_driver(db_session)
 
-    DriverReviewService.act(
+    _act(app,
         driver_code=driver.driver_code,
         action="request_clarification",
         actor=reviewer,
@@ -229,7 +238,7 @@ def test_suspend_takes_driver_offline_and_reinstate_keeps_driver_offline(
         db_session, status="approved", online=True, available=True
     )
 
-    DriverReviewService.act(
+    _act(app,
         driver_code=driver.driver_code,
         action="suspend",
         actor=reviewer,
@@ -242,7 +251,7 @@ def test_suspend_takes_driver_offline_and_reinstate_keeps_driver_offline(
     assert suspended.is_available is False
 
     _allow_go_live(monkeypatch)
-    DriverReviewService.act(
+    _act(app,
         driver_code=driver.driver_code,
         action="reinstate",
         actor=reviewer,
@@ -276,7 +285,7 @@ def test_reinstatement_fails_closed_when_go_live_checks_fail(
     )
 
     with pytest.raises(ValidationError):
-        DriverReviewService.act(
+        _act(app,
             driver_code=driver.driver_code,
             action="reinstate",
             actor=reviewer,
@@ -299,7 +308,7 @@ def test_flag_creates_content_flag_without_changing_driver_status(
     reviewer = _create_user(db_session, "reviewer", ["moderator"])
     driver, _ = _create_driver(db_session)
 
-    result = DriverReviewService.act(
+    result = _act(app,
         driver_code=driver.driver_code,
         action="flag",
         actor=reviewer,
@@ -327,14 +336,14 @@ def test_decision_rolls_back_when_required_notification_persistence_fails(
     reviewer = _create_user(db_session, "reviewer", ["transport_admin"])
     driver, _ = _create_driver(db_session)
 
-    def fail_notification(**kwargs):
+    def fail_notification(cls, **kwargs):
         raise RuntimeError("in-app inbox unavailable")
 
     monkeypatch.setattr(
         DriverReviewService, "_add_in_app_notification", fail_notification
     )
     with pytest.raises(RuntimeError, match="in-app inbox unavailable"):
-        DriverReviewService.act(
+        _act(app,
             driver_code=driver.driver_code,
             action="approve",
             actor=reviewer,
@@ -359,10 +368,13 @@ def test_registration_reviewer_alerts_target_permission_holders_only(
     count = DriverReviewService.add_submission_reviewer_notifications(driver)
     db_session.flush()
 
-    rows = Notification.query.filter(
-        Notification.type == "admin_notification",
-        Notification.module == "transport",
-    ).all()
+    rows = [
+        row for row in Notification.query.filter(
+            Notification.type == "admin_notification",
+            Notification.module == "transport",
+        ).all()
+        if (row.context or {}).get("event") == "driver_review_submitted"
+    ]
     notified_ids = {row.user_id for row in rows}
     assert count >= 2
     assert reviewer_a.id in notified_ids
