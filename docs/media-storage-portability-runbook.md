@@ -23,9 +23,32 @@ mutation or object migration.
 - The backfill script verifies each explicitly mapped physical object before
   assigning the row. It does not copy, move, rewrite, or delete objects.
 
-## 1. Build a verified location inventory
+## 1. Export the database inventory, then reconstruct physical locations
 
-Create one entry for every historical physical storage location. For local
+First generate a read-only inventory from the exact database being assessed:
+
+```bash
+python scripts/media/inventory_legacy_media.py \
+  --output /protected/pamoja-media-inventory-<date>.json
+```
+
+The output directory must already exist and be access-controlled. The command
+refuses to overwrite an existing report and creates the file with restrictive
+permissions on POSIX systems. The report records the database/environment,
+registered storage locations, every unmapped unified Media/session/chunk/
+PropertyPhoto row, and the known legacy pointer fields in the code inventory.
+It deliberately omits raw legacy pointer values, credentials, personal names,
+emails, document numbers, and signed URL query strings. Each legacy value has
+a sanitized preview and SHA-256 fingerprint for later owner-authorized
+reconciliation. The report contains operational row IDs and storage keys; keep
+it out of Git and treat it as sensitive operational evidence.
+
+This is a database inventory, not proof that any physical object exists. It
+does not read object contents, query historical object stores, infer locations,
+or change database rows. It must be generated against a read-only or otherwise
+approved database connection.
+
+Next create one entry for every historical physical storage location. For local
 storage, record the exact host-mounted directory and URL prefix. For OCI,
 record the namespace, bucket, endpoint, region, optional CDN base, and the name
 of the runtime credentials profile that can read that location.
@@ -112,10 +135,15 @@ That extra flag is a guardrail, not an approval. Do not use it until the owner
 separately authorizes the production operation.
 
 The script registers immutable location snapshots, verifies explicitly mapped
-Media/chunk/accommodation objects, then invokes the existing per-record
-backfill helper. It refuses unknown rows, missing objects, backend mismatches,
-and conflicting immutable locations. It never assumes that chunks share the
-session location.
+Media/chunk/accommodation objects by exact key and pinned provider version
+(when recorded), streams the object to calculate SHA-256, and compares the
+stored byte count, MIME type (when the backend reports it), and existing
+database checksum before invoking the per-record backfill helper. It refuses
+unknown rows, Media records without object keys, missing object versions,
+integrity mismatches, backend mismatches, and conflicting immutable locations.
+The returned report lists the verified record IDs, byte counts, digests and
+provider versions without exposing object keys. It never assumes that chunks
+share the session location.
 
 ## 5. Review the result and unresolved rows
 
@@ -196,6 +224,8 @@ empty.
 | `KycRecord.document_url`, `selfie_url`, `front_image_url`, `back_image_url` (`kyc_records`) | New KYC web/native uploads, address proof, replacement files and companion selfies persist private Media references; the browser form no longer accepts document/selfie URLs or uses the unlinked presigned shortcut. Compliance resolves referenced Media through the record-scoped `kyc_media_original` route. `front_image_url`/`back_image_url` remain supported for historic records but no current writer was found. Historical URL-only records remain unmapped and must be inventoried. | `KycRecord.id`, `user_id`, each populated document URL field |
 | `IndividualKYCDocument.file_path` (`individual_documents`) | The legacy admin review template links directly to this field. No active writer/constructor was found in the current code search. Existing rows may still contain local paths or old URLs. | `IndividualKYCDocument.id`, `user_id`, `file_path` |
 | `UserProfile.id_document_url` (`user_profiles`) | The field remains in the profile model and UI state, but no current upload writer was found in the code search. | `UserProfile.id`, `user_id`, `id_document_url` |
+| `UserProfile.avatar_url` (`user_profiles`) | The profile avatar may be a third-party/static URL or a legacy media pointer; classify it before deciding whether it belongs in storage migration. | `UserProfile.id`, `user_id`, `avatar_url` |
+| `OrganisationKYBDocument.storage_key` (`organisation_kyb_documents`) | Current KYB submissions use the Media-backed flow, but pre-existing rows may still have provider object keys or URL-like values. | `OrganisationKYBDocument.id`, `organisation_id`, `storage_key` |
 | `GuestRegistration.id_document_url` (`accommodation_guest_registrations`) | The model contains the field, but no current guest-ID upload writer or reader was found. Do not assume the guest ID upload flow is implemented. | `GuestRegistration.id`, `booking_id`, `id_document_url` |
 | `OrganisationDocument.storage_key` (`organisation_documents`) | This is a separate legacy model from the active `OrganisationKYBDocument`; no current writer/query path was found. | `OrganisationDocument.id`, `organisation_id`, `storage_key` |
 | Existing `PropertyDocument.file_url` | New uploads use private Media IDs; old rows are not backfilled by the Media/PropertyPhoto location mapper. | `PropertyDocument.id`, property/host owner, `file_url` |
@@ -205,10 +235,14 @@ empty.
 
 ### Required procedure for these legacy fields
 
-1. Export a read-only inventory from each owning table. Preserve the row ID,
-   parent/resource ID, owner identity, field name, original value, and whether
-   the value is a Media-ID route, external URL, local application URL, absolute
-   filesystem path, or bare object key.
+1. Run `scripts/media/inventory_legacy_media.py` against the approved
+   database to enumerate the audited model fields. Preserve the row ID,
+   parent/resource ID, owner references, field and nested JSON path, pointer
+   classification, sanitized preview, and reference fingerprint. The exporter
+   does not include the raw value. Retrieve a raw value only through an
+   owner-authorized, access-controlled review of the exact row when required.
+   Re-run the model/code search before closure to catch fields introduced
+   outside the explicit inventory list.
 2. Group values only when there is evidence that they share the same physical
    storage location. Recover the actual historical local root or object-store
    bucket/namespace/endpoint from deployment records and backup inventories;
