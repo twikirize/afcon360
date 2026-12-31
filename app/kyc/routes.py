@@ -1421,6 +1421,28 @@ def verify_upload():
             org_doc_type = request.form.get('org_doc_type')
             org_doc_number = request.form.get('org_doc_number', '')
 
+            if not all([org_id, org_doc_type]):
+                flash_form_error('Organisation and document type are required.')
+                return redirect(url_for('kyc.upload'))
+
+            # Verify user belongs to the org BEFORE creating a Media object.
+            # ``user_orgs`` is the authorized membership set; the selected
+            # identifier is resolved only against that set so persistence uses
+            # an internal ID derived from verified membership.
+            selected_identifier = (org_id or '').strip()
+            selected_org = next(
+                (
+                    o for o in user_orgs
+                    if (o.slug and o.slug == selected_identifier)
+                    or (o.org_id and o.org_id == selected_identifier)
+                ),
+                None,
+            )
+            if selected_org is None:
+                flash_form_error('You are not authorized to submit documents for this organization.')
+                return redirect(url_for('kyc.upload'))
+            org_id_int = selected_org.id
+
             # Organisation KYB evidence must enter the unified private Media pipeline.
             org_doc_file = request.files.get('org_doc_file')
             if not org_doc_file or not (org_doc_file.filename or '').strip():
@@ -1435,29 +1457,6 @@ def verify_upload():
             if not org_document_ref:
                 flash_form_error('The organisation document could not be stored securely. Please try again.')
                 return redirect(url_for('kyc.upload'))
-
-            if not all([org_id, org_doc_type]):
-                flash_form_error('Organisation and document type are required.')
-                return redirect(url_for('kyc.upload'))
-
-            # Verify user belongs to the org.  ``user_orgs`` is the
-            # authorized membership set; the selected identifier (slug or
-            # legacy org_id) is resolved ONLY against that set so the internal
-            # id used for persistence is always derived from an authorized
-            # membership — never from an unverified request value.
-            selected_identifier = (org_id or '').strip()
-            selected_org = next(
-                (
-                    o for o in user_orgs
-                    if (o.slug and o.slug == selected_identifier)
-                    or (o.org_id and o.org_id == selected_identifier)
-                ),
-                None,
-            )
-            if selected_org is None:
-                flash_form_error('You are not authorized to submit documents for this organization.')
-                return redirect(url_for('kyc.upload'))
-            org_id_int = selected_org.id
 
             try:
                 org_document_ref = _validate_organisation_kyb_media_reference(
