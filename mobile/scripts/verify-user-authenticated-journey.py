@@ -251,7 +251,7 @@ def android_error_dialog_has_focus(window_dump: str) -> bool:
     line = focused_window_line(window_dump)
     package = focused_window_package_from_dump(window_dump)
     return (
-        package in {"android", "com.android.systemui"}
+        package == "android"
         or "application error" in line.casefold()
     )
 
