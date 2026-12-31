@@ -167,14 +167,14 @@ class MediaService:
     @classmethod
     def get_access_urls(cls, media) -> dict:
         """Return only application-owned delivery URLs for stored Media objects."""
-        urls = (
+        persisted_urls = (
             dict(media.urls or {})
             if isinstance(getattr(media, "urls", None), dict)
             else {}
         )
         storage_key = getattr(media, "storage_key", None)
         if not storage_key:
-            return urls
+            return persisted_urls
         if cls.is_system_internal_storage_key(storage_key):
             return {}
 
@@ -183,37 +183,28 @@ class MediaService:
         if not public_id or not original_url:
             return {}
 
-        # Replace every persisted delivery alias. Never leave an old provider,
-        # bucket, signed or thumbnail URL alongside the application-owned route.
+        # A stored Media record may only return URLs owned by this application.
+        # Do not preserve unknown provider fields or stale signed/object URLs.
         existing_variants = {
             variant
             for variant in ("tiny", "small", "medium", "large")
-            if urls.get(variant)
+            if persisted_urls.get(variant)
         }
-        has_url_alias = "url" in urls
-        has_thumbnail_alias = "thumbnail" in urls
-        has_thumbnail_url_alias = "thumbnail_url" in urls
-        urls = {
-            key: value
-            for key, value in urls.items()
-            if key not in {
-                "original", "url", "thumbnail", "thumbnail_url",
-                "tiny", "small", "medium", "large",
-            }
-        }
-
         route_base = f"/api/media/{public_id}"
-        urls["original"] = original_url
-        if has_url_alias:
+        urls = {"original": original_url}
+        if "url" in persisted_urls:
             urls["url"] = original_url
+        if "download" in persisted_urls:
+            urls["download"] = f"{route_base}/download"
+
         thumbnail_route = (
             f"{route_base}/variants/small"
             if "small" in existing_variants
             else original_url
         )
-        if has_thumbnail_alias:
+        if "thumbnail" in persisted_urls:
             urls["thumbnail"] = thumbnail_route
-        if has_thumbnail_url_alias:
+        if "thumbnail_url" in persisted_urls:
             urls["thumbnail_url"] = thumbnail_route
         for variant in existing_variants:
             urls[variant] = f"{route_base}/variants/{variant}"
