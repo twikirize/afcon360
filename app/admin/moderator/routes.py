@@ -4253,7 +4253,7 @@ def transport_moderate_action(entity_type, entity_id, action):
         db.session.commit()
         flash(f'Clarification requested for {entity_type}. Driver/owner will be notified to resubmit.', 'success')
 
-    elif action == 'reject':
+    elif action == 'flag':
         reason = request.form.get('reason', '').strip()
         priority = request.form.get('priority', 'medium')
 
