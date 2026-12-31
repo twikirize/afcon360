@@ -37,11 +37,13 @@ refuses to overwrite an existing report and creates the file with restrictive
 permissions on POSIX systems. The report records the database/environment,
 registered storage locations, every unmapped unified Media/session/chunk/
 PropertyPhoto row, and the known legacy pointer fields in the code inventory.
-It deliberately omits raw legacy pointer values, credentials, personal names,
-emails, document numbers, and signed URL query strings. Each legacy value has
-a sanitized preview and SHA-256 fingerprint for later owner-authorized
-reconciliation. The report contains operational row IDs and storage keys; keep
-it out of Git and treat it as sensitive operational evidence.
+It omits credentials, signed URL query strings, and separate personal
+identity fields such as names, emails and document numbers. Each legacy value
+has a sanitized preview and SHA-256 fingerprint for later owner-authorized
+reconciliation. A preview may still reveal a host, path or filename embedded
+in the original pointer; the report also contains operational row IDs and
+storage keys. Keep it out of Git and treat it as sensitive operational
+evidence.
 
 This is a database inventory, not proof that any physical object exists. It
 does not read object contents, query historical object stores, infer locations,
