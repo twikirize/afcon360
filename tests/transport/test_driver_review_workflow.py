@@ -994,13 +994,23 @@ def test_driver_review_history_shows_actor_name_not_internal_ids(
     assert b"Please provide a clearer copy of the driving licence." in response.data
 
 
-def test_transport_driver_flag_registry_uses_guarded_review_redirect(app):
+def test_transport_driver_flag_registry_uses_public_review_url(
+    app, db_session
+):
     from app.admin.moderator.registry import get_review_url
 
+    driver, _ = _create_driver(db_session)
+    expected = (
+        "/admin/moderator/transport/driver/"
+        f"{driver._review_driver_code}"
+    )
     with app.test_request_context():
-        assert get_review_url("transport_driver", 4321) == (
-            "/admin/moderator/transport/driver/4321"
-        )
+        assert get_review_url(
+            "transport_driver", driver._review_driver_id
+        ) == expected
+        assert get_review_url(
+            "driver", driver._review_driver_id
+        ) == expected
 
 
 def test_driver_review_detail_exposes_flag_priority_options(
