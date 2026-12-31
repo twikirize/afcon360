@@ -823,6 +823,8 @@ def tap_text(
 
     deadline = time.monotonic() + timeout
     last_diagnostics = []
+    fresh_hierarchy_seen = False
+    last_snapshot_error: AndroidUiHierarchyUnavailable | None = None
     while time.monotonic() < deadline:
         try:
             remaining = deadline - time.monotonic()
@@ -832,6 +834,8 @@ def tap_text(
                 retries=1,
                 command_timeout=min(4, max(1, math.ceil(remaining))),
             )
+            fresh_hierarchy_seen = True
+            last_snapshot_error = None
             parents = {
                 child: parent
                 for parent in root.iter("node")
@@ -1012,14 +1016,26 @@ def tap_text(
                 last_diagnostics = [
                     f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
                 ]
-        except AndroidUiHierarchyUnavailable:
-            # Without a fresh hierarchy, the requested control's presence and
-            # bounds are unknown. Do not turn an observation failure into a
-            # missing-label assertion that lets callers swipe blindly.
-            raise
+        except AndroidUiHierarchyUnavailable as error:
+            # Retry observation inside the bounded tap timeout. A failed snapshot
+            # is not proof that the requested text is absent or off-screen.
+            last_snapshot_error = error
+            last_diagnostics = [f"{type(error).__name__}: {error}"]
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+            continue
         except Exception as error:
             last_diagnostics = [f"{type(error).__name__}: {error}"]
         time.sleep(0.5)
+    if last_snapshot_error is not None:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not resolve tappable UI text {value!r}; "
+            f"the final hierarchy observation failed. {last_snapshot_error}"
+        ) from last_snapshot_error
+    if not fresh_hierarchy_seen:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not resolve tappable UI text {value!r}; "
+            "no fresh Android UI hierarchy was obtained."
+        )
     raise AssertionError(
         f"Could not find tappable Android UI text: {value!r}. "
         + "; ".join(last_diagnostics)

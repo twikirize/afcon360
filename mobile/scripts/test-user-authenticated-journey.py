@@ -510,7 +510,42 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
             ):
                 journey.dump_tree(retries=2, command_timeout=1)
 
-    def test_tap_text_propagates_snapshot_failure_instead_of_saying_label_is_missing(self) -> None:
+    def test_tap_text_retries_transient_snapshot_failure_then_taps_verified_target(self) -> None:
+        failure = journey.AndroidUiHierarchyUnavailable(
+            "ANDROID_TEST_INFRA_FAILURE: transient UIAutomator timeout"
+        )
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.ViewGroup" bounds="[0,0][748,2400]">'
+            '<node class="android.widget.Button" content-desc="Close navigation" '
+            'clickable="true" enabled="true" bounds="[615,191][710,286]" />'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[37,370][725,2185]">'
+            '<node class="android.widget.Button" text="Events" content-desc="Events" '
+            'clickable="true" enabled="true" bounds="[37,491][725,607]" />'
+            '</node></node></hierarchy>'
+        )
+        with (
+            patch.object(
+                journey, "run_adb",
+                side_effect=lambda *args: (
+                    "Physical size: 1080x2400"
+                    if args == ("shell", "wm", "size") else ""
+                ),
+            ) as adb,
+            patch.object(journey, "dump_tree", side_effect=[failure, root]) as dump,
+            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Events", timeout=8, allow_drawer_navigation=True)
+
+        self.assertEqual(dump.call_count, 2)
+        self.assertEqual(
+            adb.call_args_list[-1].args,
+            ("shell", "input", "tap", "381", "549"),
+        )
+
+    def test_tap_text_reports_infrastructure_if_all_snapshots_fail(self) -> None:
         failure = journey.AndroidUiHierarchyUnavailable(
             "ANDROID_TEST_INFRA_FAILURE: UIAutomator snapshot timed out"
         )
@@ -518,19 +553,21 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
             patch.object(journey, "run_adb",
                          return_value="Physical size: 1080x2400") as adb,
             patch.object(journey, "dump_tree", side_effect=failure),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 2.0, 2.0]),
+            patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
                 journey.AndroidUiHierarchyUnavailable,
                 "UIAutomator snapshot timed out",
             ):
-                journey.tap_text("Events", timeout=2, allow_drawer_navigation=True)
+                journey.tap_text("Events", timeout=1, allow_drawer_navigation=True)
 
         self.assertFalse(
             any(call.args[1:3] == ("input", "tap") for call in adb.call_args_list),
             "No tap is permitted when no fresh hierarchy proves a safe target.",
         )
 
-    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:
+    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:
         failure = journey.AndroidUiHierarchyUnavailable(
             "ANDROID_TEST_INFRA_FAILURE: UIAutomator snapshot timed out"
         )
@@ -570,7 +607,7 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
         )
         with (
             patch.object(journey, "dump_tree", side_effect=failure),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.5, 2.0]),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -578,6 +615,9 @@ class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
                 "ANDROID_TEST_INFRA_FAILURE.*Could not inspect",
             ):
                 journey.wait_for_text("Events", timeout=1, label="Events drawer item")
+
+
+class DrawerNavigationScrollTests
 
 
 class DrawerNavigationScrollTests(unittest.TestCase):
