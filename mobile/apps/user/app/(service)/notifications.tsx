@@ -12,7 +12,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaFrame } from "@afcon360/mobile-ui";
 import { useRouter } from "expo-router";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { useNotifications } from "../../src/auth/NotificationProvider";
@@ -310,7 +310,7 @@ export default function NotificationsScreen() {
 
   if (!user) {
     return (
-      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      <SafeAreaFrame style={styles.safe} edges={["top", "left", "right"]}>
         <StatusBar barStyle="dark-content" />
         <View style={styles.screenHeader}>
           <Pressable
@@ -331,7 +331,7 @@ export default function NotificationsScreen() {
             <Text style={styles.primaryButtonText}>Sign in</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </SafeAreaFrame>
     );
   }
 
