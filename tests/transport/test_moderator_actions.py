@@ -301,7 +301,8 @@ def test_bl19_reject_forms_require_reason_field(app, client, db_session):
     # BL-17/18: transport.moderate* detail pages are retired onto the
     # canonical admin views. Legacy URLs stay guarded and redirect.
     vid = _vehicle(db_session, status="pending").id
-    pid = _driver(db_session).id
+    driver = _driver(db_session)
+    pid = driver.id
     _authed = _mod_client(client, _moderator_public_id(app, db_session))
 
     resp = _authed.get(f"/transport/moderate/vehicle/{vid}")
@@ -310,7 +311,6 @@ def test_bl19_reject_forms_require_reason_field(app, client, db_session):
         f"/admin/moderator/transport/vehicle/{vid}"
     )
 
-    driver = DriverProfile.query.get(pid)
     resp = _authed.get(f"/transport/moderate/driver/{pid}")
     assert resp.status_code == 302
     assert resp.headers.get("Location", "").endswith(
