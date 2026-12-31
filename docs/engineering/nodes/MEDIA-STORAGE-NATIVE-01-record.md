@@ -61,3 +61,13 @@ Revert `b10f1c13`. No database changes, no production activation. The feature br
 **Human (Contract Author)**: ✅ Approved contract
 **Agent (Implementation)**: ✅ Delivered per contract, evidence recorded
 **Gate**: PASS
+
+## Post-Merge Status Clarification — 2026-12-31
+
+The original PASS records the source implementation and its initial DB-free contract tests only. It is not a production deployment or live OCI acceptance sign-off.
+
+PR #331 and PR #334 are now merged into `main`. The running application host remains on its previously reported deployed commit until a separately approved deployment is performed.
+
+The native OCI implementation has two post-merge hardening corrections under review: preserve streaming on object reads and classify 404s by the exact OCI error code. The current test suite adds regression coverage for those behaviours.
+
+Remaining activation gates are live native OCI acceptance against a dedicated non-production bucket, the scoped Frankfurt copy-service authorization, historical media-location mapping, and file-preserving local-volume planning. No PAR_MANAGE grant is required by the merged native upload/read path. Do not use the production media bucket or production database for acceptance tests.
