@@ -103,7 +103,11 @@ def _validate_xlsx_archive(
                     raise ValueError("Encrypted spreadsheet archives are not supported.")
                 if entry.is_dir():
                     continue
+                if normalized in names:
+                    raise ValueError("The spreadsheet archive contains duplicate paths.")
                 names.add(normalized)
+                if normalized.lower().endswith("vbaproject.bin"):
+                    raise ValueError("Macro-enabled spreadsheets are not supported.")
                 total_uncompressed += entry.file_size
                 if total_uncompressed > max_uncompressed_bytes:
                     raise ValueError("The expanded spreadsheet exceeds the allowed size.")
@@ -153,6 +157,13 @@ def decode_bounded_xlsx(
             keep_links=False,
         )
         worksheet = workbook.active
+        # Read-only mode trusts worksheet dimension metadata. Reject an
+        # attacker-controlled oversized dimension before iter_rows can expand
+        # it into millions of blank cells.
+        if worksheet.max_row is not None and worksheet.max_row > max_data_rows + 1:
+            raise ValueError(f"The spreadsheet exceeds the {max_data_rows}-row limit.")
+        if worksheet.max_column is not None and worksheet.max_column > DEFAULT_MAX_IMPORT_COLUMNS:
+            raise ValueError("The spreadsheet contains too many columns.")
         iterator = worksheet.iter_rows(values_only=True)
         header = next(iterator, None)
         if not header:
