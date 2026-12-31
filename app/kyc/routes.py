@@ -20,8 +20,10 @@ from app.kyc.models import KycRecord
 from app.kyc.services import KycService
 from app.profile.services.canonical_identity import get_canonical_identity
 from app.media.service import MediaService
-from app.identity.models.kyb import OrganisationKYBDocument
-import hashlib
+from app.identity.models.kyb import (
+    OrganisationKYBDocument,
+    kyb_storage_reference_checksum,
+)
 from app.auth.kyc_compliance import (
     TIER_0_UNREGISTERED, TIER_1_BASIC, TIER_2_STANDARD,
     TIER_5_CORPORATE, REQUIREMENT_LABELS,
@@ -1358,7 +1360,7 @@ def verify_upload():
                         replacement_ref, current_user
                     )
                     target.storage_key = replacement_ref
-                    target.checksum = hashlib.md5(replacement_ref.encode()).hexdigest()
+                    target.checksum = kyb_storage_reference_checksum(replacement_ref)
                     target.verification_status = 'pending'
                     organisation.compliance_notes = clear_organisation_reupload_request(
                         organisation.compliance_notes,
@@ -1448,7 +1450,7 @@ def verify_upload():
                 return redirect(url_for('kyc.upload'))
 
             try:
-                checksum = hashlib.md5(org_document_ref.encode()).hexdigest()
+                checksum = kyb_storage_reference_checksum(org_document_ref)
                 kyb_doc = OrganisationKYBDocument(
                     organisation_id=org_id_int,
                     document_type=org_doc_type,
