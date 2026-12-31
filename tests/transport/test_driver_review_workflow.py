@@ -1121,14 +1121,25 @@ def test_active_organisation_scope_allows_matching_driver_action(
 
 
 def test_pending_status_alias_includes_pending_and_under_review(
-    app, db_session
+    app, client, db_session
 ):
     from app.transport.models import ComplianceStatus, DriverProfile
     from app.transport.services.provider_service import ProviderService
 
+    reviewer = _create_user(db_session, "pending_queue_reviewer", ["transport_admin"])
     pending, _ = _create_driver(db_session, status="pending_review")
     under_review, _ = _create_driver(db_session, status="under_review")
+    clarification, _ = _create_driver(db_session, status="pending_review")
+    clarification.driver_metadata = {
+        "driver_review": {
+            "clarification": {
+                "open": True,
+                "message": "Please upload a clearer licence image.",
+            }
+        }
+    }
     approved, _ = _create_driver(db_session, status="approved")
+    db_session.flush()
 
     page = ProviderService().list_drivers(
         page=1, per_page=100, status="pending_review"
@@ -1137,3 +1148,36 @@ def test_pending_status_alias_includes_pending_and_under_review(
     assert pending.id in ids
     assert under_review.id in ids
     assert approved.id not in ids
+
+    _login(client, reviewer.public_id)
+    legacy_pending = client.get(
+        "/admin/moderator/transport/drivers?status=pending"
+    )
+    canonical_pending = client.get(
+        "/admin/moderator/transport/drivers?status=pending_review"
+    )
+    clarification_only = client.get(
+        "/admin/moderator/transport/drivers?status=clarification_requested"
+    )
+    under_review_only = client.get(
+        "/admin/moderator/transport/drivers?status=under_review"
+    )
+
+    for response in (legacy_pending, canonical_pending):
+        assert response.status_code == 200
+        for driver in (pending, under_review, clarification):
+            assert driver.driver_code.encode() in response.data
+        assert approved.driver_code.encode() not in response.data
+
+    assert clarification_only.status_code == 200
+    assert clarification.driver_code.encode() in clarification_only.data
+    assert b"Awaiting clarification" in clarification_only.data
+    assert pending.driver_code.encode() not in clarification_only.data
+    assert under_review.driver_code.encode() not in clarification_only.data
+    assert approved.driver_code.encode() not in clarification_only.data
+
+    assert under_review_only.status_code == 200
+    assert under_review.driver_code.encode() in under_review_only.data
+    assert pending.driver_code.encode() not in under_review_only.data
+    assert clarification.driver_code.encode() not in under_review_only.data
+    assert approved.driver_code.encode() not in under_review_only.data
