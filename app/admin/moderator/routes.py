@@ -3968,9 +3968,6 @@ def transport_moderate_action(entity_type, entity_id, action):
     # Get the appropriate non-driver entity
     if entity_type == 'vehicle':
         entity = Vehicle.query.get_or_404(entity_id)
-        redirect_url = url_for('admin.moderator.view_transport_driver', driver_id=entity_id)
-    elif entity_type == 'vehicle':
-        entity = Vehicle.query.get_or_404(entity_id)
         redirect_url = url_for('admin.moderator.view_transport_vehicle', vehicle_id=entity_id)
     elif entity_type == 'booking':
         entity = Booking.query.get_or_404(entity_id)
