@@ -747,51 +747,49 @@ def test_lifecycle_review_preserves_separate_operational_online_override(
     assert reviewed.is_available is False
 
 
-def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
-    app, db_session, monkeypatch
+def test_review_approval_honors_active_admin_online_override_for_requirements(
+    app, db_session
 ):
-    from app.transport.models import ComplianceStatus, DriverProfile
-    from app.transport.services.driver_review_service import DriverReviewService
-    from app.utils.exceptions import ValidationError
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        VerificationTier,
+    )
 
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
     metadata = dict(driver._record.driver_metadata or {})
     metadata["admin_online_override"] = {
         "enabled": True,
-        "reason": "Legacy operational override",
+        "by": reviewer.id,
+        "at": "2026-12-31T00:00:00+00:00",
+        "reason": "Product-owner-authorized eligibility exception",
     }
     driver._record.driver_metadata = metadata
-    # The review service rolls back a rejected transition. Persist the
-    # pre-existing override so the failure assertion checks durable state.
     db_session.commit()
 
-    import app.transport.services.go_live_service as go_live
-    monkeypatch.setattr(
-        go_live,
-        "can_go_live",
-        lambda profile: SimpleNamespace(
-            ready=True,
-            checks=[
-                SimpleNamespace(
-                    key="kyc", required=True, ok=False,
-                    hint="Identity verification is incomplete.",
-                )
-            ],
-        ),
+    # The real go-live authority must honor the pre-existing override rather
+    # than forcing KYC/licence/vehicle eligibility checks during approval.
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="approve",
+        actor=reviewer,
     )
 
-    with pytest.raises(ValidationError):
-        _act(
-            app,
-            driver_code=driver._review_driver_code,
-            action="approve",
-            actor=reviewer,
-        )
     db_session.expire_all()
-    unchanged = DriverProfile.query.filter_by(driver_code=driver._review_driver_code).one()
-    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
-    assert unchanged.driver_metadata["admin_online_override"]["enabled"] is True
+    reviewed = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert reviewed.compliance_status == ComplianceStatus.APPROVED
+    assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
+    assert reviewed.driver_metadata["admin_online_override"]["enabled"] is True
+    assert reviewed.driver_metadata["admin_online_override"]["reason"] == (
+        "Product-owner-authorized eligibility exception"
+    )
+    # An approval decision does not silently turn supply online or available.
+    assert reviewed.is_online is False
+    assert reviewed.is_available is False
 
 
 @pytest.mark.parametrize(
