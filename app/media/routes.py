@@ -86,7 +86,7 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
         allowed, _reason = can_manage_event(user, event)
         return bool(allowed)
 
-    if module == "transport":
+    if module in {"transport", "transport_vehicle_documents"}:
         from app.identity.models.user import User
         from app.identity.models.organisation import Organisation
         from app.identity.services.organization_permissions import OrganizationPermissionService

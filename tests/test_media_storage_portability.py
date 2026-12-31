@@ -656,3 +656,135 @@ def test_legacy_accommodation_upload_adapter_uses_private_media_id_route(
     assert captured["uploader_user_id"] == owner_id
     assert captured["process_async"] is False
     assert captured["is_public"] is False
+
+def test_vehicle_media_owner_resolver_handles_user_driver_and_organisation(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.extensions import db
+    from app.identity.models.organisation import Organisation
+    from app.identity.models.user import User
+    from app.transport.models import DriverProfile
+    from app.transport.api.vehicle_routes import _vehicle_media_owner_entity_id
+
+    user = SimpleNamespace(
+        public_id="11111111-1111-4111-8111-111111111111",
+        is_deleted=False,
+        is_active=True,
+    )
+    driver = SimpleNamespace(user_id=41, is_deleted=False)
+    organisation = SimpleNamespace(
+        org_id="22222222-2222-4222-8222-222222222222",
+        is_deleted=False,
+        is_active=True,
+    )
+    rows = {
+        (User, 41): user,
+        (DriverProfile, 91): driver,
+        (Organisation, 72): organisation,
+    }
+    monkeypatch.setattr(db.session, "get", lambda model, key: rows.get((model, key)))
+
+    with app.app_context():
+        assert _vehicle_media_owner_entity_id("user", 41) == user.public_id
+        assert _vehicle_media_owner_entity_id("driver", 91) == user.public_id
+        assert _vehicle_media_owner_entity_id("organisation", 72) == organisation.org_id
+        assert _vehicle_media_owner_entity_id("unknown", 72) is None
+
+
+def test_vehicle_document_references_are_private_owner_scoped_media_ids(app, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+
+    from app.media.models import Media
+    from app.transport.api.vehicle_routes import _validate_vehicle_document_urls
+
+    owner_id = "33333333-3333-4333-8333-333333333333"
+    media = SimpleNamespace(
+        public_id="44444444-4444-4444-8444-444444444444",
+        module="transport_vehicle_documents",
+        entity_id=owner_id,
+        is_deleted=False,
+        storage_key="transport_vehicle_documents/entity/raw/document.pdf",
+        storage_location_key="test-location",
+        status="ready",
+        mime_type="application/pdf",
+    )
+
+    class Query:
+        def filter_by(self, **filters):
+            self.filters = filters
+            return self
+
+        def first(self):
+            return media if all(
+                getattr(media, key, None) == value
+                for key, value in self.filters.items()
+            ) else None
+
+    monkeypatch.setattr(Media, "query", Query())
+    document_url = f"/api/media/{media.public_id}/original"
+
+    with app.app_context():
+        assert _validate_vehicle_document_urls(
+            {"insurance": document_url, "registration": None},
+            owner_entity_id=owner_id,
+        )["insurance"] == document_url
+        with pytest.raises(ValueError, match="application media-ID"):
+            _validate_vehicle_document_urls(
+                {"insurance": "https://object-storage.example/bucket/file.pdf"},
+                owner_entity_id=owner_id,
+            )
+        with pytest.raises(ValueError, match="belong to the owner"):
+            _validate_vehicle_document_urls(
+                {"insurance": document_url},
+                owner_entity_id="55555555-5555-4555-8555-555555555555",
+            )
+
+
+def test_vehicle_photo_references_require_owner_scoped_image_media(app, monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+
+    from app.media.models import Media
+    from app.transport.api.vehicle_routes import _validate_vehicle_photo_urls
+
+    owner_id = "66666666-6666-4666-8666-666666666666"
+    photo = SimpleNamespace(
+        public_id="77777777-7777-4777-8777-777777777777",
+        module="transport",
+        entity_id=owner_id,
+        is_deleted=False,
+        storage_key="transport/entity/raw/photo.jpg",
+        storage_location_key="test-location",
+        status="ready",
+        mime_type="image/jpeg",
+    )
+
+    class Query:
+        def filter_by(self, **filters):
+            self.filters = filters
+            return self
+
+        def first(self):
+            return photo if all(
+                getattr(photo, key, None) == value
+                for key, value in self.filters.items()
+            ) else None
+
+    monkeypatch.setattr(Media, "query", Query())
+    photo_url = f"/api/media/{photo.public_id}/original"
+
+    with app.app_context():
+        assert _validate_vehicle_photo_urls(
+            [photo_url], owner_entity_id=owner_id
+        ) == [photo_url]
+        with pytest.raises(ValueError, match="uploaded image"):
+            photo.mime_type = "application/pdf"
+            _validate_vehicle_photo_urls([photo_url], owner_entity_id=owner_id)
+
+        legacy_url = "https://legacy.example/vehicle.jpg"
+        assert _validate_vehicle_photo_urls(
+            [legacy_url],
+            owner_entity_id=owner_id,
+            previous_urls=[legacy_url],
+        ) == [legacy_url]

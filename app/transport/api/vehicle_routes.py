@@ -17,6 +17,9 @@ from flask_login import login_required, current_user
 from app.transport.utils.helpers import paginate, filter_query, sort_query
 from datetime import datetime, timezone
 import logging
+import re
+import uuid
+from urllib.parse import urlsplit
 from app.identity.services.organization_permissions import OrganizationPermissionService
 from app.identity.models.user import User
 from app.identity.models.organisation import Organisation
@@ -150,9 +153,31 @@ class VehicleListResource(Resource):
 
         try:
             vehicle = Vehicle(**{k: data[k] for k in required})
-            # Optional fields
+            document_payload = data.get("document_urls")
+            has_new_media = bool(data.get("photo_urls")) or (
+                isinstance(document_payload, dict)
+                and any(value not in (None, "") for value in document_payload.values())
+            )
+            owner_entity_id = (
+                _vehicle_media_owner_entity_id(vehicle.owner_type, vehicle.owner_id)
+                if has_new_media else None
+            )
+            if has_new_media and owner_entity_id is None:
+                return {"success": False, "error": "Vehicle owner could not be resolved for media."}, 400
+
+            if "photo_urls" in data:
+                vehicle.photo_urls = _validate_vehicle_photo_urls(
+                    data["photo_urls"],
+                    owner_entity_id=owner_entity_id,
+                )
+            if "document_urls" in data:
+                vehicle.document_urls = _validate_vehicle_document_urls(
+                    data["document_urls"],
+                    owner_entity_id=owner_entity_id,
+                )
+
             for field in ["color", "vin_number", "registration_number", "features",
-                          "safety_features", "accessibility_features", "photo_urls"]:
+                          "safety_features", "accessibility_features"]:
                 if field in data:
                     setattr(vehicle, field, data[field])
 
@@ -162,6 +187,9 @@ class VehicleListResource(Resource):
             logger.info(f"Vehicle registered: plate={vehicle.license_plate}, id={vehicle.id}")
             return {"success": True, "data": vehicle.to_dict()}, 201
 
+        except ValueError as e:
+            db.session.rollback()
+            return {"success": False, "error": str(e)}, 400
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error registering vehicle: {e}", exc_info=True)
@@ -217,20 +245,40 @@ class VehicleDetailResource(Resource):
         if not data:
             return {"success": False, "error": "JSON body required"}, 400
 
-        updatable = [
-            "color", "features", "accessibility_features", "safety_features",
-            "passenger_capacity", "max_passenger_capacity", "luggage_capacity",
-            "is_available", "is_trackable", "tracking_device_id",
-            "status", "maintenance_status", "photo_urls", "document_urls",
-        ]
-        for field in updatable:
-            if field in data:
-                setattr(vehicle, field, data[field])
-
         try:
+            if "photo_urls" in data or "document_urls" in data:
+                owner_entity_id = _vehicle_media_owner_entity_id(
+                    vehicle.owner_type, vehicle.owner_id
+                )
+                if "photo_urls" in data:
+                    vehicle.photo_urls = _validate_vehicle_photo_urls(
+                        data["photo_urls"],
+                        owner_entity_id=owner_entity_id,
+                        previous_urls=vehicle.photo_urls,
+                    )
+                if "document_urls" in data:
+                    vehicle.document_urls = _validate_vehicle_document_urls(
+                        data["document_urls"],
+                        owner_entity_id=owner_entity_id,
+                        previous_urls=vehicle.document_urls,
+                    )
+
+            updatable = [
+                "color", "features", "accessibility_features", "safety_features",
+                "passenger_capacity", "max_passenger_capacity", "luggage_capacity",
+                "is_available", "is_trackable", "tracking_device_id",
+                "status", "maintenance_status",
+            ]
+            for field in updatable:
+                if field in data:
+                    setattr(vehicle, field, data[field])
+
             db.session.commit()
             logger.info(f"Vehicle {vehicle_id} updated")
             return {"success": True, "data": vehicle.to_dict()}
+        except ValueError as e:
+            db.session.rollback()
+            return {"success": False, "error": str(e)}, 400
         except Exception as e:
             db.session.rollback()
             logger.error(f"Error updating vehicle {vehicle_id}: {e}", exc_info=True)
@@ -871,3 +919,150 @@ class MarketplaceApplicationWithdrawResource(Resource):
             }
         except Exception as e:
             return {"success": False, "error": str(e)}, 500
+
+_VEHICLE_MEDIA_REFERENCE = re.compile(
+    r"^/api/media/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/original$",
+    re.ASCII,
+)
+_VEHICLE_DOCUMENT_FIELDS = frozenset({"insurance", "registration", "inspection"})
+
+
+def _vehicle_media_owner_entity_id(owner_type: str, owner_id: int) -> str | None:
+    """Resolve the public owner identity used by this vehicle's private media."""
+    try:
+        internal_id = int(owner_id)
+    except (TypeError, ValueError):
+        return None
+
+    if owner_type == "user":
+        owner = db.session.get(User, internal_id)
+    elif owner_type == "driver":
+        driver = db.session.get(DriverProfile, internal_id)
+        if driver is None or getattr(driver, "is_deleted", False):
+            return None
+        owner = db.session.get(User, driver.user_id)
+    elif owner_type == "organisation":
+        owner = db.session.get(Organisation, internal_id)
+    else:
+        return None
+
+    if owner is None or getattr(owner, "is_deleted", False):
+        return None
+    if hasattr(owner, "is_active") and not owner.is_active:
+        return None
+
+    public_id = (
+        getattr(owner, "org_id", None)
+        if owner_type == "organisation"
+        else getattr(owner, "public_id", None)
+    )
+    if not isinstance(public_id, str):
+        return None
+    try:
+        canonical = str(uuid.UUID(public_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return canonical if canonical == public_id else None
+
+
+def _validate_vehicle_media_reference(
+    url: str,
+    *,
+    module: str,
+    owner_entity_id: str,
+    require_image: bool = False,
+) -> None:
+    """Require a media-ID original belonging to this exact owner and location."""
+    from app.media.models import Media
+
+    if not isinstance(url, str) or not url:
+        raise ValueError("Vehicle media references must be application media-ID URLs.")
+    parsed = urlsplit(url)
+    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment or parsed.path != url:
+        raise ValueError("External or modified media URLs are not accepted.")
+    match = _VEHICLE_MEDIA_REFERENCE.fullmatch(url)
+    if not match:
+        raise ValueError("Vehicle media references must use /api/media/{id}/original.")
+
+    media_id = match.group(1)
+    media = Media.query.filter_by(
+        public_id=media_id,
+        module=module,
+        entity_id=owner_entity_id,
+        is_deleted=False,
+    ).first()
+    if (
+        media is None
+        or not media.storage_key
+        or not media.storage_location_key
+        or media.status == "failed"
+    ):
+        raise ValueError("Vehicle media must belong to the owner and have a recorded storage location.")
+
+    mime_type = str(media.mime_type or "").lower()
+    if require_image and not mime_type.startswith("image/"):
+        raise ValueError("Vehicle photos must reference an uploaded image.")
+    if not require_image and not (
+        mime_type == "application/pdf" or mime_type.startswith("image/")
+    ):
+        raise ValueError("Vehicle documents must reference a PDF or image.")
+
+
+def _validate_vehicle_photo_urls(
+    photo_urls,
+    *,
+    owner_entity_id: str | None,
+    previous_urls=None,
+) -> list:
+    """Validate new photo references; leave unchanged legacy references alone."""
+    if photo_urls is None:
+        photo_urls = []
+    if not isinstance(photo_urls, list) or len(photo_urls) > 50:
+        raise ValueError("photo_urls must be a list containing at most 50 items.")
+    if any(not isinstance(value, str) for value in photo_urls):
+        raise ValueError("Every vehicle photo must be an application media-ID URL.")
+    if len(set(photo_urls)) != len(photo_urls):
+        raise ValueError("Duplicate vehicle photo references are not accepted.")
+
+    previous = set(previous_urls) if isinstance(previous_urls, list) else set()
+    for url in photo_urls:
+        if url in previous:
+            continue
+        if not owner_entity_id:
+            raise ValueError("Vehicle owner could not be resolved for media.")
+        _validate_vehicle_media_reference(
+            url,
+            module="transport",
+            owner_entity_id=owner_entity_id,
+            require_image=True,
+        )
+    return photo_urls
+
+
+def _validate_vehicle_document_urls(
+    document_urls,
+    *,
+    owner_entity_id: str | None,
+    previous_urls=None,
+) -> dict:
+    """Validate private insurance/registration/inspection media references."""
+    if not isinstance(document_urls, dict):
+        raise ValueError("document_urls must be an object.")
+
+    previous = previous_urls if isinstance(previous_urls, dict) else {}
+    for field, url in document_urls.items():
+        if field not in _VEHICLE_DOCUMENT_FIELDS and url == previous.get(field):
+            continue
+        if field not in _VEHICLE_DOCUMENT_FIELDS:
+            raise ValueError("Unsupported vehicle document category.")
+        if url in (None, "") or url == previous.get(field):
+            continue
+        if not owner_entity_id:
+            raise ValueError("Vehicle owner could not be resolved for media.")
+        _validate_vehicle_media_reference(
+            url,
+            module="transport_vehicle_documents",
+            owner_entity_id=owner_entity_id,
+            require_image=False,
+        )
+    return document_urls

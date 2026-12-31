@@ -633,6 +633,15 @@ class Config:
             'is_public': False,
             'audit_required': True,
         },
+        'transport_vehicle_documents': {
+            'max_size': 10 * 1024 * 1024,
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin'],
+            'allow_driver': True,
+            'allow_org': True,
+            'is_public': False,
+            'audit_required': True,
+        },
         'events': {
             'max_size': 20 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
