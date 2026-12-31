@@ -138,6 +138,42 @@ assert.throws(
   "An unknown RN Gradle structure must fail before attempting a blind source patch."
 );
 
+
+const installedHermesGradleFile = path.join(
+  appRoot,
+  "node_modules/react-native/ReactAndroid/hermes-engine/build.gradle.kts"
+);
+assert.ok(
+  fs.existsSync(installedHermesGradleFile),
+  "The pinned React Native package must expose its actual Hermes Gradle build script."
+);
+const installedHermesGradle = fs.readFileSync(installedHermesGradleFile, "utf8");
+const patchedInstalledHermesGradle = helpers.patchHermesGradleScript(installedHermesGradle);
+assert.ok(
+  patchedInstalledHermesGradle.includes(
+    'tasks.getByName("configureBuildForHermesWithDebugger").dependsOn(applyHermesX8664FramePointerPatch)'
+  ),
+  "The actual RN 0.88.1 Hermes module must attach the patch to both host compiler variants."
+);
+const generatedTaskStart = patchedInstalledHermesGradle.indexOf(
+  "val applyHermesX8664FramePointerPatch by"
+);
+const generatedTaskEnd = patchedInstalledHermesGradle.indexOf("val installCMake by");
+assert.ok(generatedTaskStart >= 0 && generatedTaskEnd > generatedTaskStart);
+const generatedTask = patchedInstalledHermesGradle.slice(generatedTaskStart, generatedTaskEnd);
+assert.ok(generatedTask.includes('val framePointerBlock = """'));
+assert.ok(generatedTask.includes('CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64"'));
+assert.ok(generatedTask.includes('append("-fno-omit-frame-pointer" CMAKE_CXX_FLAGS CMAKE_C_FLAGS)'));
+assert.ok(
+  !generatedTask.includes(String.fromCharCode(92) + '"x86_64'),
+  "The generated Kotlin triple-quoted CMake block must not contain escaped quote characters."
+);
+assert.equal(
+  helpers.patchHermesGradleScript(patchedInstalledHermesGradle),
+  patchedInstalledHermesGradle,
+  "The patch must also be idempotent against the actual installed RN 0.88.1 Gradle script."
+);
+
 const appConfig = fs.readFileSync(path.join(appRoot, "app.config.ts"), "utf8");
 const userPackage = JSON.parse(
   fs.readFileSync(path.join(appRoot, "package.json"), "utf8")
