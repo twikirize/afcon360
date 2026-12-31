@@ -457,7 +457,12 @@ def _serve_media_record(media_public_id: str, *, download: bool, variant: str | 
         Media.public_id == media_public_id,
         Media.is_deleted == False,
     ).first()
-    if not media or not media.storage_key or not _media_record_can_be_read(media):
+    if (
+        not media
+        or not media.storage_key
+        or MediaService.is_system_internal_storage_key(media.storage_key)
+        or not _media_record_can_be_read(media)
+    ):
         abort(404)
 
     storage_key = media.storage_key

@@ -2,6 +2,7 @@
 
 import boto3
 from botocore.client import Config as BotoConfig
+from urllib.parse import quote
 
 from app.media.storage import StorageBackend
 
@@ -67,11 +68,9 @@ class OCIStorageBackend(StorageBackend):
             storage_key,
             ExtraArgs={"ContentType": content_type}
         )
-        cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
-        if cdn_base:
-            return f"{cdn_base}/{storage_key}"
-        endpoint = self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")
-        return f"{endpoint}/{bucket}/{storage_key}"
+        # The Media row and application-owned media-ID route are created by
+        # MediaService after upload. Do not return a provider or CDN URL.
+        return storage_key
 
     def promote_upload(
         self,
@@ -93,11 +92,9 @@ class OCIStorageBackend(StorageBackend):
             ContentType=content_type,
             MetadataDirective='REPLACE',
         )
-        cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
-        if cdn_base:
-            return f"{cdn_base}/{final_key}"
-        endpoint = self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")
-        return f"{endpoint}/{bucket}/{final_key}"
+        # The caller finalizes the Media row and obtains the application-owned
+        # media-ID route after the copy and integrity checks complete.
+        return final_key
 
     def delete(self, storage_key: str, version_id: str | None = None) -> bool:
         from flask import current_app
@@ -111,30 +108,46 @@ class OCIStorageBackend(StorageBackend):
         client.delete_object(**params)
         return True
 
+    def _get_media_record_for_key(self, storage_key: str):
+        """Resolve a key to its active Media row in this exact location."""
+        from app.media.models import Media
+
+        query = Media.query.filter_by(storage_key=storage_key, is_deleted=False)
+        location_key = getattr(self.storage_location, "location_key", None)
+        if location_key:
+            query = query.filter_by(storage_location_key=location_key)
+        media = query.first()
+        if media is None:
+            raise LookupError(
+                "Media storage keys are not addressable without an active Media record."
+            )
+        return media
+
     def get_url(
         self,
         storage_key: str,
         expires_in: int = None,
         version_id: str | None = None,
     ) -> str:
-        from flask import current_app
-        if expires_in:
-            # Signed URL for private content (KYC docs)
-            client = self._get_client()
-            params = {
-                "Bucket": self._location_value("oci_bucket", "OCI_BUCKET_NAME"),
-                "Key": storage_key,
-            }
-            if version_id:
-                params["VersionId"] = version_id
-            return client.generate_presigned_url(
-                "get_object", Params=params, ExpiresIn=expires_in
+        """Return an application-owned media-ID route, never a provider URL.
+
+        expires_in is retained for interface compatibility; it does not mint
+        a bearer URL. Each read is authorized against the current Media row and
+        its owning entity by the application route.
+        """
+        from app.media.service import MediaService
+
+        if MediaService.is_system_internal_storage_key(storage_key):
+            raise ValueError(
+                "System-internal media objects cannot be exposed through an external URL."
             )
-        cdn_base = self._location_value("cdn_base_url", "CDN_BASE_URL") or ''
-        bucket = self._location_value("oci_bucket", "OCI_BUCKET_NAME")
-        endpoint = self._location_value("oci_endpoint", "OCI_ENDPOINT_URL")
-        base = cdn_base if cdn_base else f"{endpoint}/{bucket}"
-        return f"{base}/{storage_key}"
+        media = self._get_media_record_for_key(storage_key)
+        recorded_version_id = getattr(media, "storage_version_id", None)
+        if version_id and str(version_id) != str(recorded_version_id or ""):
+            raise ValueError(
+                "The requested object version does not match the active Media record."
+            )
+        return f"/api/media/{quote(str(media.public_id), safe='')}/original"
 
     def exists(self, storage_key: str, version_id: str | None = None) -> bool:
         from flask import current_app

@@ -114,19 +114,40 @@ class MediaService:
             raise ValueError('Invalid photo category')
         return category
 
+    @staticmethod
+    def is_system_internal_storage_key(storage_key: str | None) -> bool:
+        """Identify staging/chunk keys that must never be media-ID addressable."""
+        parts = [part for part in str(storage_key or "").split("/") if part]
+        return bool(
+            parts
+            and (
+                parts[0] == "chunks"
+                or (len(parts) >= 3 and parts[2] == "staging")
+            )
+        )
+
     @classmethod
     def get_original_url(cls, media):
         """Return the best usable URL from current and legacy media records."""
         if not media or getattr(media, "is_deleted", False):
             return None
 
+        # Staging and chunk objects are internal processing data, not media.
+        # Never fall through to stale persisted URLs for these records.
+        storage_key = getattr(media, "storage_key", None)
+        if storage_key and cls.is_system_internal_storage_key(storage_key):
+            return None
+
         # Keep the permanent application-owned media ID as the retrieval
         # boundary. The endpoint resolves the recorded provider/location and
         # authorizes each request before reading the original object.
-        storage_key = getattr(media, "storage_key", None)
         public_id = getattr(media, "public_id", None)
-        if storage_key and public_id:
-            return f"/api/media/{public_id}/original"
+        if storage_key:
+            return (
+                f"/api/media/{public_id}/original"
+                if public_id
+                else None
+            )
 
         # URL-only media (for example, YouTube) has no object-store identity.
         urls = getattr(media, 'urls', None)
@@ -146,24 +167,47 @@ class MediaService:
     @classmethod
     def get_access_urls(cls, media) -> dict:
         """Return only application-owned delivery URLs for stored Media objects."""
-        urls = (
+        persisted_urls = (
             dict(media.urls or {})
             if isinstance(getattr(media, "urls", None), dict)
             else {}
         )
-        if not getattr(media, "storage_key", None):
-            return urls
+        storage_key = getattr(media, "storage_key", None)
+        if not storage_key:
+            return persisted_urls
+        if cls.is_system_internal_storage_key(storage_key):
+            return {}
 
-        original_url = cls.get_original_url(media)
-        if original_url:
-            urls["original"] = original_url
         public_id = getattr(media, "public_id", None)
-        if public_id:
-            for variant in ("tiny", "small", "medium", "large"):
-                if urls.get(variant):
-                    urls[variant] = (
-                        f"/api/media/{public_id}/variants/{variant}"
-                    )
+        original_url = cls.get_original_url(media)
+        if not public_id or not original_url:
+            return {}
+
+        # A stored Media record may only return URLs owned by this application.
+        # Do not preserve unknown provider fields or stale signed/object URLs.
+        existing_variants = {
+            variant
+            for variant in ("tiny", "small", "medium", "large")
+            if persisted_urls.get(variant)
+        }
+        route_base = f"/api/media/{public_id}"
+        urls = {"original": original_url}
+        if "url" in persisted_urls:
+            urls["url"] = original_url
+        if "download" in persisted_urls:
+            urls["download"] = f"{route_base}/download"
+
+        thumbnail_route = (
+            f"{route_base}/variants/small"
+            if "small" in existing_variants
+            else original_url
+        )
+        if "thumbnail" in persisted_urls:
+            urls["thumbnail"] = thumbnail_route
+        if "thumbnail_url" in persisted_urls:
+            urls["thumbnail_url"] = thumbnail_route
+        for variant in existing_variants:
+            urls[variant] = f"{route_base}/variants/{variant}"
         return urls
 
     @classmethod

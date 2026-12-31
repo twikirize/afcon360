@@ -219,6 +219,41 @@ def get_storage_location(location_key: str):
     return location
 
 
+def _default_profile_has_static_credentials() -> bool:
+    """Return True when any S3-compatible credential material is configured."""
+    cfg = current_app.config
+    profiles = cfg.get("OCI_CREDENTIAL_PROFILES", {}) or {}
+    profile = (
+        (profiles.get("default", {}) or {}) if isinstance(profiles, dict) else {}
+    )
+    return bool(
+        profile.get("access_key")
+        or profile.get("secret_key")
+        or cfg.get("OCI_ACCESS_KEY")
+        or cfg.get("OCI_SECRET_KEY")
+    )
+
+
+def _use_instance_principal_location(location) -> bool:
+    """Select the native OCI backend for Instance Principal authenticated buckets.
+
+    An explicit ``instance-principal`` credential profile always selects the
+    native backend. The default profile also selects it when no static
+    S3-compatible keys are configured, because that backend cannot sign
+    requests without keys. Named historical profiles stay strict so an
+    archive can never silently read with the active instance's identity.
+    """
+    from app.media.storage.oci_native import INSTANCE_PRINCIPAL_PROFILE
+
+    profile_name = str(getattr(location, "credentials_profile", "") or "").strip()
+    normalized = profile_name.lower() or "default"
+    if normalized == INSTANCE_PRINCIPAL_PROFILE:
+        return True
+    if normalized == "default":
+        return not _default_profile_has_static_credentials()
+    return False
+
+
 def build_storage_backend(location):
     """Construct a backend using the immutable location snapshot."""
     if location.backend == "local":
@@ -229,6 +264,10 @@ def build_storage_backend(location):
             url_prefix=location.local_url_prefix,
         )
     if location.backend == "oci":
+        if _use_instance_principal_location(location):
+            from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+            return OCIInstancePrincipalBackend(storage_location=location)
         from app.media.storage.oci import OCIStorageBackend
 
         return OCIStorageBackend(storage_location=location)

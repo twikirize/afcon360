@@ -526,6 +526,8 @@ class Config:
     MEDIA_STORAGE_CREDENTIAL_PROFILE = os.getenv(
         "MEDIA_STORAGE_CREDENTIAL_PROFILE", "default"
     )
+    # Set MEDIA_STORAGE_CREDENTIAL_PROFILE=instance-principal to use the native
+    # OCI SDK with Instance Principals instead of S3-compatible access keys.
 
     # Local storage (dev)
     MEDIA_LOCAL_PATH = os.getenv('MEDIA_LOCAL_PATH', '/tmp/afcon360_media')
