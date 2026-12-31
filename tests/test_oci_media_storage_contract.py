@@ -88,6 +88,10 @@ def test_oci_upload_copy_and_presign_never_send_object_acl(app, monkeypatch):
 
 def test_oci_reads_and_deletes_the_recorded_object_version(app, monkeypatch):
     from io import BytesIO
+    from types import SimpleNamespace
+
+    import pytest
+
     from app.media.storage.oci import OCIStorageBackend
 
     class FakeClient:
