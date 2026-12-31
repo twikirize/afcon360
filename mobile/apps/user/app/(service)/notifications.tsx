@@ -336,7 +336,7 @@ export default function NotificationsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+    <SafeAreaFrame style={styles.safe} edges={["top", "left", "right"]}>
       <StatusBar barStyle="dark-content" />
       <View style={styles.screenHeader}>
         <Pressable
@@ -551,7 +551,7 @@ export default function NotificationsScreen() {
           ) : null}
         </Pressable>
       </Modal>
-    </SafeAreaView>
+    </SafeAreaFrame>
   );
 }
 
