@@ -453,6 +453,7 @@ def test_twin_reject_requires_reason_and_audits(app, client, db_session):
     from unittest.mock import patch
 
     import app.admin.moderator.routes as twin_mod
+    from app.audit.comprehensive_audit import DataChangeLog
     from app.transport.models import DriverProfile, Vehicle
 
     vid = _vehicle(db_session, status="pending").id
@@ -483,18 +484,26 @@ def test_twin_reject_requires_reason_and_audits(app, client, db_session):
         )
     db_session.expire_all()
     assert db_session.get(Vehicle, vid).status == "rejected"
-    assert mock_audit.call_count == 2
+    assert mock_audit.call_count == 1
     assert mock_audit.call_args_list[0].args[2] == "stolen plates"
+    driver_audit = DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(pid),
+        operation="driver_review_reject",
+    ).one()
+    assert driver_audit.new_value["reason"] == "fake licence"
 
 
 def test_twin_suspend_persists_real_state(app, client, db_session):
     from unittest.mock import patch
 
     import app.admin.moderator.routes as twin_mod
-    from app.transport.models import DriverProfile, Vehicle
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.transport.models import ComplianceStatus, DriverProfile, Vehicle
 
     vid = _vehicle(db_session, status="active").id
-    pid = _driver(db_session).id
+    profile = _driver(db_session, status="approved", online=True, available=True)
+    pid = profile.id
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
     with patch.object(
@@ -515,16 +524,25 @@ def test_twin_suspend_persists_real_state(app, client, db_session):
             == 302
         )
     db_session.expire_all()
+    suspended = db_session.get(DriverProfile, pid)
     assert db_session.get(Vehicle, vid).is_available is False
-    assert db_session.get(DriverProfile, pid).is_available is False
-    assert mock_audit.call_count == 2
+    assert suspended.compliance_status == ComplianceStatus.SUSPENDED
+    assert suspended.is_online is False
+    assert suspended.is_available is False
+    assert mock_audit.call_count == 1
+    driver_audit = DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(pid),
+        operation="driver_review_suspend",
+    ).one()
+    assert driver_audit.new_value["reason"] == "reckless"
 
 
 def test_twin_driver_view_renders(app, client, db_session):
-    pid = _driver(db_session).id
+    driver = _driver(db_session)
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
-    resp = authed.get(f"/admin/moderator/transport/driver/{pid}")
+    resp = authed.get(f"/admin/moderator/transport/driver/{driver.driver_code}")
     assert resp.status_code == 200
 
 
@@ -538,14 +556,14 @@ def test_twin_driver_search(app, client, db_session):
 
 def test_twin_reject_forms_have_reason(app, client, db_session):
     vid = _vehicle(db_session, status="pending").id
-    pid = _driver(db_session).id
+    driver = _driver(db_session)
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
     resp = authed.get(f"/admin/moderator/transport/vehicle/{vid}")
     assert resp.status_code == 200
     assert b"Rejection Reason" in resp.data
 
-    resp = authed.get(f"/admin/moderator/transport/driver/{pid}")
+    resp = authed.get(f"/admin/moderator/transport/driver/{driver.driver_code}")
     assert resp.status_code == 200
     assert b"Rejection Reason" in resp.data
 
