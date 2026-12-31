@@ -5,7 +5,7 @@
 **Domain:** Transport / Driver Supply  
 **Node:** SUPPLY-ADMIN-OVERRIDE-TTL-01  
 **Prepared:** 31 December 2026  
-**Base:** `main` at `a7dc026606ea9512a63bf04c8e4995abd106940e`  
+**Base:** `main` at `a710c9b3ca51c7ddd70fc8d1313653cfdcdddd34`  
 **Revision:** Amendment to the initial proposal merged by PR #344; this revision adds moderator authorization and records the complete audited gap/closure matrix.  
 **Related approved contracts:** [SUPPLY-ELIGIBILITY-v1](./SUPPLY-ELIGIBILITY-v1.md) and [DRIVER-REVIEW-WORKFLOW-01](./DRIVER-REVIEW-WORKFLOW-01-contract.md).
 
@@ -460,9 +460,9 @@ The override node is PASS only when all applicable items below are evidenced:
 
 ## 14. Human approval record
 
-**Decision:** PENDING.  
-**Approver:** Product owner / authorized human approver.  
-**Approval date:** Not yet recorded.  
-**Approval reference:** To be recorded on the approving PR review and merged contract commit.
+**Decision:** APPROVED for scoped implementation.  
+**Approver:** Product owner.  
+**Approval date:** 31 December 2026.  
+**Approval reference:** Explicit product-owner instruction in the conversation on 31 December 2026 to proceed after the contract PRs #344–#346 had merged, followed by the clarification that platform verification and event-specific organiser certification are separate gates. This records the implementation authorization; it is not represented as a separate GitHub review.
 
-Approval of this contract confirms the policy and acceptance criteria above. It is not a claim that implementation, CI, browser acceptance, legacy inventory, production readiness or deployment has already happened.
+Approval is limited to implementation on the dedicated branch and reviewable PR. It does not authorize merge, production legacy inventory or transition, migration, deployment, release, or any change to production configuration/data. The event-scoped organiser certification capability remains a separate Events-owned node. This approval record confirms policy authorization only; it is not a claim that implementation, CI, browser acceptance, legacy inventory, or production readiness has passed.
