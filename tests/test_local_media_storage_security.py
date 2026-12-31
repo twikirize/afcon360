@@ -1681,7 +1681,7 @@ def test_presigned_upload_is_scanned_before_processing(
 
     response = client.post(f"/api/media/confirm/{media_public_id}")
 
-    assert response.status_code == 202
+    assert response.status_code == 202, response.get_json()
     assert scanner_calls == [(payload, "evidence.pdf")]
     assert len(queued) == 1
     staging_key = f"kyc/{uuid.UUID(user_public_id).hex}/staging/evidence.pdf"
