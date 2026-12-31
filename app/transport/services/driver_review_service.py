@@ -199,7 +199,7 @@ class DriverReviewService:
     def _add_review_audit(
         cls, *, driver, actor, action: str, old_state: dict,
         new_state: dict, reason: Optional[str], now: datetime,
-        flag_id: Optional[int] = None,
+        flag_id: Optional[int] = None, priority: Optional[str] = None,
     ) -> None:
         from app.audit.comprehensive_audit import DataChangeLog
 
@@ -214,6 +214,7 @@ class DriverReviewService:
                 "actor_user_id": int(actor.id),
                 "reason": reason,
                 "flag_id": flag_id,
+                "priority": priority,
                 "recorded_at": now.isoformat(),
                 "driver_code": driver.driver_code,
             },
@@ -221,6 +222,7 @@ class DriverReviewService:
             extra_data={
                 "workflow": "DRIVER-REVIEW-WORKFLOW-01",
                 "driver_code": driver.driver_code,
+                "priority": priority,
             },
         )
 
@@ -467,6 +469,7 @@ class DriverReviewService:
                 driver=driver, actor=actor, action=action,
                 old_state=old_state, new_state=new_state,
                 reason=reason or None, now=now, flag_id=flag_id,
+                priority=priority if action == "flag" else None,
             )
 
             notification_type = DRIVER_NOTIFICATION_TYPES.get(action)
