@@ -30,6 +30,7 @@ from flask_login import login_required, current_user
 from sqlalchemy import func, or_
 
 from app.auth.decorators import require_role, require_permission, require_fresh_user
+from app.transport.decorator import module_enabled_required
 
 from app.extensions import db
 from app.identity.models.user import User
@@ -3242,6 +3243,7 @@ def transport_moderation():
 @moderator_bp.route('/transport/drivers')
 @login_required
 @require_permission('transport.driver_review')
+@module_enabled_required("transport")
 def transport_drivers():
     """Transport driver moderation queue - comprehensive view with KYC and filters"""
     from app.transport.models import DriverProfile
@@ -3620,6 +3622,7 @@ def transport_bookings():
 @moderator_bp.route('/transport/driver/<string:driver_code>')
 @login_required
 @require_permission('transport.driver_review')
+@module_enabled_required("transport")
 def view_transport_driver(driver_code):
     """View transport driver details for moderation - comprehensive with KYC, verifications, compliance"""
     from app.transport.models import DriverProfile, Vehicle, Booking
@@ -3746,6 +3749,7 @@ def view_transport_driver(driver_code):
 @moderator_bp.route('/transport/driver/<int:driver_id>', endpoint='view_transport_driver_legacy')
 @login_required
 @require_permission('transport.driver_review')
+@module_enabled_required("transport")
 def view_transport_driver_legacy(driver_id):
     """Compatibility redirect from the former internal-ID review URL."""
     from app.transport.models import DriverProfile
@@ -3762,6 +3766,7 @@ def view_transport_driver_legacy(driver_id):
 @moderator_bp.post('/transport/driver/<string:driver_code>/review/<action>')
 @login_required
 @require_permission('transport.driver_review')
+@module_enabled_required("transport")
 def transport_driver_review_action(driver_code, action):
     """Dedicated driver review mutation route; all logic lives in DriverReviewService."""
     from app.transport.services.driver_review_service import (
