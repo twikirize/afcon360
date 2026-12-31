@@ -126,8 +126,24 @@ try:
     register_module('vehicle', 'Vehicle',
                    review_url_fn=lambda id: url_for('admin.moderator.view_transport_vehicle', vehicle_id=id),
                    module_name='Transport', icon='fa-truck')
+    def _driver_review_url(driver_id):
+        from app.transport.models import DriverProfile
+
+        driver = DriverProfile.query.filter_by(
+            id=int(driver_id), is_deleted=False
+        ).first()
+        if driver is None:
+            return None
+        return url_for(
+            'admin.moderator.view_transport_driver',
+            driver_code=driver.driver_code,
+        )
+
     register_module('driver', 'Driver',
-                   review_url_fn=lambda id: url_for('admin.moderator.view_transport_driver', driver_id=id),
+                   review_url_fn=_driver_review_url,
+                   module_name='Transport', icon='fa-id-card')
+    register_module('transport_driver', 'Driver',
+                   review_url_fn=_driver_review_url,
                    module_name='Transport', icon='fa-id-card')
 except Exception:
     pass

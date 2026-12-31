@@ -30,6 +30,7 @@ from flask_login import login_required, current_user
 from sqlalchemy import func, or_
 
 from app.auth.decorators import require_role, require_permission, require_fresh_user
+from app.transport.decorator import module_enabled_required
 
 from app.extensions import db
 from app.identity.models.user import User
@@ -3165,18 +3166,45 @@ def cross_platform():
 def transport_moderation():
     """Transport moderation dashboard with drivers, vehicles, and bookings"""
     from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.utils.enums import VerificationTier
     from app.admin.models import ContentFlag
-    
+    from app.utils.enums import VerificationTier
+    from app.auth.policy import can
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    # Driver application data is shown only to users with the dedicated review
+    # capability and is constrained by the server-resolved active organisation.
+    try:
+        can_review_drivers = bool(can(current_user, "transport.driver_review"))
+    except Exception:
+        logger.exception("Could not resolve driver-review capability for dashboard")
+        can_review_drivers = False
+
+    if can_review_drivers:
+        scoped_drivers = DriverReviewService.scope_driver_query(
+            DriverProfile.query.filter_by(is_deleted=False), current_user
+        )
+        pending_driver_query = scoped_drivers.filter(
+            DriverProfile.compliance_status.in_(["pending_review", "under_review"])
+        )
+        total_drivers = scoped_drivers.count()
+        pending_driver_count = pending_driver_query.count()
+        verified_driver_count = scoped_drivers.filter(
+            DriverProfile.verification_tier == VerificationTier.PLATFORM_VERIFIED
+        ).count()
+        pending_drivers = pending_driver_query.order_by(
+            DriverProfile.created_at.desc()
+        ).limit(5).all()
+    else:
+        total_drivers = 0
+        pending_driver_count = 0
+        verified_driver_count = 0
+        pending_drivers = []
+
     # Get transport statistics
     transport_stats = {
-        'total_drivers': DriverProfile.query.filter_by(is_deleted=False).count(),
-        'pending_drivers': DriverProfile.query.filter_by(
-            verification_tier=VerificationTier.PENDING, is_deleted=False
-        ).count(),
-        'verified_drivers': DriverProfile.query.filter_by(
-            verification_tier=VerificationTier.PLATFORM_VERIFIED, is_deleted=False
-        ).count(),
+        'total_drivers': total_drivers,
+        'pending_drivers': pending_driver_count,
+        'verified_drivers': verified_driver_count,
         'total_vehicles': Vehicle.query.filter_by(is_deleted=False).count(),
         'pending_vehicles': Vehicle.query.filter_by(
             status='pending', is_deleted=False
@@ -3199,11 +3227,7 @@ def transport_moderation():
         ContentFlag.entity_type.like('transport_%')
     ).order_by(ContentFlag.created_at.desc()).limit(10).all()
     
-    # Get pending items for review
-    pending_drivers = DriverProfile.query.filter_by(
-        verification_tier=VerificationTier.PENDING, is_deleted=False
-    ).order_by(DriverProfile.created_at.desc()).limit(5).all()
-    
+    # Get pending vehicle and booking items for their existing moderation flow.
     pending_vehicles = Vehicle.query.filter_by(
         status='pending', is_deleted=False
     ).order_by(Vehicle.created_at.desc()).limit(5).all()
@@ -3213,7 +3237,6 @@ def transport_moderation():
     ).order_by(Booking.created_at.desc()).limit(5).all()
     
     try:
-        from app.auth.policy import can
         from app.transport.models import get_setting
 
         vehicle_verification_required = bool(
@@ -3229,6 +3252,7 @@ def transport_moderation():
     return render_template(
         'admin/moderator/transport.html',
         transport_stats=transport_stats,
+        can_review_drivers=can_review_drivers,
         vehicle_verification_required=vehicle_verification_required,
         can_manage_transport_settings=can_manage_transport_settings,
         transport_flags=transport_flags,
@@ -3241,13 +3265,13 @@ def transport_moderation():
 
 @moderator_bp.route('/transport/drivers')
 @login_required
-@require_role(*_MOD)
+@require_permission('transport.driver_review')
+@module_enabled_required("transport")
 def transport_drivers():
     """Transport driver moderation queue - comprehensive view with KYC and filters"""
     from app.transport.models import DriverProfile
     from app.kyc.models import KycRecord
     from app.admin.models import ContentFlag
-    from app.identity.models.verification import IndividualVerification
     from sqlalchemy.orm import joinedload
     
     # Filters
@@ -3264,12 +3288,38 @@ def transport_drivers():
         joinedload(DriverProfile.user).joinedload(User.verifications),
         joinedload(DriverProfile.user).joinedload(User.kyc_records),
     ).filter(DriverProfile.is_deleted == False)
-    
+    from app.transport.services.driver_review_service import DriverReviewService
+    query = DriverReviewService.scope_driver_query(query, current_user)
+
+    online_filter = request.args.get('online')
+    if online_filter is not None:
+        online_value = online_filter.strip().lower() in {'true', '1', 'yes', 'online'}
+        query = query.filter(DriverProfile.is_online.is_(online_value))
+
     # Verification tier filter
-    if status_filter and status_filter != 'all':
+    if status_filter in {'pending', 'pending_review'}:
+        # Pending Approval is a lifecycle filter, not a verification-tier
+        # filter. Include both queued and actively reviewed applications;
+        # clarification requests remain part of the pending lifecycle.
+        query = query.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review'])
+        )
+    elif status_filter == 'under_review':
+        query = query.filter(DriverProfile.compliance_status == 'under_review')
+    elif status_filter == 'clarification_requested':
+        query = query.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review']),
+            DriverProfile.driver_metadata.contains({
+                "driver_review": {"clarification": {"open": True}}
+            }),
+        )
+    elif status_filter and status_filter != 'all':
         query = query.filter(DriverProfile.verification_tier == status_filter)
     
-    # Compliance status filter
+    # Compliance status filter. Keep the retired UI label as an alias;
+    # the canonical lifecycle value is revoked, not rejected.
+    if compliance_filter == 'rejected':
+        compliance_filter = 'revoked'
     if compliance_filter and compliance_filter != 'all':
         query = query.filter(DriverProfile.compliance_status == compliance_filter)
     
@@ -3345,7 +3395,9 @@ def transport_drivers():
     # Stats for filter tabs
     stats = {}
     try:
-        base_q = DriverProfile.query.filter_by(is_deleted=False)
+        base_q = DriverReviewService.scope_driver_query(
+            DriverProfile.query.filter_by(is_deleted=False), current_user
+        )
         stats['total'] = base_q.count()
         stats['pending'] = base_q.filter_by(verification_tier='pending').count()
         stats['basic_verified'] = base_q.filter_by(verification_tier='basic_verified').count()
@@ -3353,29 +3405,45 @@ def transport_drivers():
         stats['event_certified'] = base_q.filter_by(verification_tier='event_certified').count()
         
         stats['compliance_approved'] = base_q.filter_by(compliance_status='approved').count()
-        stats['compliance_pending'] = base_q.filter_by(compliance_status='pending_review').count()
+        stats['compliance_pending'] = base_q.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review'])
+        ).count()
+        stats['compliance_clarification'] = base_q.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review']),
+            DriverProfile.driver_metadata.contains({
+                "driver_review": {"clarification": {"open": True}}
+            }),
+        ).count()
         stats['compliance_suspended'] = base_q.filter_by(compliance_status='suspended').count()
         
         # KYC stats
-        stats['kyc_verified'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+        stats['kyc_verified'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).join(User, DriverProfile.user_id == User.id).filter(
             db.exists().where(
                 db.and_(KycRecord.user_id == User.id, KycRecord.status == 'verified')
             ),
             DriverProfile.is_deleted == False
         ).count()
-        stats['kyc_pending'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+        stats['kyc_pending'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).join(User, DriverProfile.user_id == User.id).filter(
             db.exists().where(
                 db.and_(KycRecord.user_id == User.id, KycRecord.status == 'pending')
             ),
             DriverProfile.is_deleted == False
         ).count()
-        stats['kyc_rejected'] = db.session.query(DriverProfile).join(User, DriverProfile.user_id == User.id).filter(
+        stats['kyc_rejected'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).join(User, DriverProfile.user_id == User.id).filter(
             db.exists().where(
                 db.and_(KycRecord.user_id == User.id, KycRecord.status == 'rejected')
             ),
             DriverProfile.is_deleted == False
         ).count()
-        stats['kyc_none'] = db.session.query(DriverProfile).filter(
+        stats['kyc_none'] = DriverReviewService.scope_driver_query(
+            db.session.query(DriverProfile), current_user
+        ).filter(
             ~DriverProfile.user.has(db.exists().where(KycRecord.user_id == User.id)),
             DriverProfile.is_deleted == False
         ).count()
@@ -3384,8 +3452,10 @@ def transport_drivers():
     
     # Filter options for template
     tier_options = [
-        ('all', 'All Tiers'),
-        ('pending', 'Pending'),
+        ('all', 'All Review States / Tiers'),
+        ('pending_review', 'Pending Approval'),
+        ('under_review', 'Under Review'),
+        ('clarification_requested', 'Clarification Requested'),
         ('basic_verified', 'Basic Verified'),
         ('platform_verified', 'Platform Verified'),
         ('event_certified', 'Event Certified'),
@@ -3394,9 +3464,10 @@ def transport_drivers():
         ('all', 'All Compliance'),
         ('approved', 'Approved'),
         ('pending_review', 'Pending Review'),
+        ('under_review', 'Under Review'),
         ('suspended', 'Suspended'),
-        ('rejected', 'Rejected'),
-        ('expired', 'Expired'),
+        ('revoked', 'Rejected'),
+        ('blacklisted', 'Blacklisted'),
     ]
     kyc_options = [
         ('all', 'All KYC'),
@@ -3608,13 +3679,14 @@ def transport_bookings():
     )
 
 
-@moderator_bp.route('/transport/driver/<int:driver_id>')
+@moderator_bp.route('/transport/driver/<string:driver_code>')
 @login_required
-@require_role(*_MOD)
-def view_transport_driver(driver_id):
+@require_permission('transport.driver_review')
+@module_enabled_required("transport")
+def view_transport_driver(driver_code):
     """View transport driver details for moderation - comprehensive with KYC, verifications, compliance"""
     from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.admin.models import ContentFlag, ModerationLog
+    from app.admin.models import ContentFlag
     from app.kyc.models import KycRecord
     from app.identity.individuals.individual_verification import IndividualVerification
     from app.identity.models.organisation_member import OrganisationMember
@@ -3622,13 +3694,22 @@ def view_transport_driver(driver_id):
     from app.audit.forensic_audit import ForensicAuditService
     from sqlalchemy.orm import joinedload
     
-    # Load driver with all relationships
-    driver = db.session.query(DriverProfile).options(
+    # Load driver with all relationships inside the active organisation's
+    # roster boundary before exposing profile, KYC or document details.
+    from app.transport.services.driver_review_service import DriverReviewService
+    driver_query = db.session.query(DriverProfile).options(
         joinedload(DriverProfile.user).joinedload(User.profile),
         joinedload(DriverProfile.user).joinedload(User.verifications),
         joinedload(DriverProfile.user).joinedload(User.kyc_records),
         joinedload(DriverProfile.user).joinedload(User.documents),
-    ).filter(DriverProfile.id == driver_id).first_or_404()
+    ).filter(DriverProfile.is_deleted.is_(False))
+    driver_query = DriverReviewService.scope_driver_query(
+        driver_query, current_user
+    )
+    driver = driver_query.filter(
+        DriverProfile.driver_code == driver_code
+    ).first_or_404()
+    driver_id = driver.id
     
     # Get driver-related flags
     driver_flags = ContentFlag.query.filter_by(
@@ -3659,34 +3740,95 @@ def view_transport_driver(driver_id):
         user_id=driver.user_id
     ).order_by(IndividualVerification.requested_at.desc()).all()
     
-    # Get moderation log entries for this driver
-    moderation_logs = ModerationLog.query.filter(
-        db.or_(
-            ModerationLog.entity_type == 'transport_driver',
-            ModerationLog.entity_type == 'driver',
-        ),
-        db.cast(ModerationLog.entity_id, db.String) == str(driver_id)
-    ).order_by(ModerationLog.created_at.desc()).limit(50).all()
-    
-    # Get forensic audit trail for this driver
+    # Use the persisted Transport review events. DataChangeLog entries are
+    # written in the same transaction as each decision, so this is the
+    # authoritative timeline rather than a swallowed call to a missing method.
+    from app.transport.services.driver_review_service import DriverReviewService
+    review_events = DriverReviewService.history(driver_id, limit=100)
+    review_metadata = DriverReviewService.review_metadata(driver)
+
+    # Resolve reviewer display names once and keep internal database keys out
+    # of the rendered audit/clarification payload.
+    actor_ids = {
+        int(entry.changed_by)
+        for entry in review_events
+        if entry.changed_by is not None
+    }
+    metadata_actor_fields = (
+        ("rejection", "by"),
+        ("suspension", "by"),
+        ("reinstatement", "by"),
+        ("clarification", "requested_by"),
+        ("last_decision", "by"),
+    )
+    for metadata_key, actor_field in metadata_actor_fields:
+        record = review_metadata.get(metadata_key)
+        if isinstance(record, dict) and record.get(actor_field) is not None:
+            try:
+                actor_ids.add(int(record[actor_field]))
+            except (TypeError, ValueError):
+                pass
+
+    review_actors = (
+        {
+            int(user.id): (
+                getattr(user, "display_name", None)
+                or getattr(user, "username", None)
+                or "Reviewer account unavailable"
+            )
+            for user in User.query.filter(User.id.in_(actor_ids)).all()
+        }
+        if actor_ids else {}
+    )
+
     audit_trail = []
-    try:
-        audit_trail = ForensicAuditService.get_timeline(
-            entity_type='transport_driver',
-            entity_id=str(driver_id),
-            limit=100
+    for entry in review_events:
+        details = dict(entry.new_value or {})
+        actor_id = details.pop("actor_user_id", None)
+        details.pop("flag_id", None)
+        details.pop("by", None)
+        try:
+            actor_id = int(actor_id if actor_id is not None else entry.changed_by)
+        except (TypeError, ValueError):
+            actor_id = None
+        audit_trail.append({
+            "action": entry.operation,
+            "details": details,
+            "timestamp": entry.created_at.isoformat() if entry.created_at else "",
+            "actor_label": review_actors.get(
+                actor_id, "Reviewer account unavailable"
+            ),
+        })
+
+    for metadata_key, actor_field in metadata_actor_fields:
+        record = review_metadata.get(metadata_key)
+        if not isinstance(record, dict):
+            continue
+        record = dict(record)
+        try:
+            actor_id = int(record.pop(actor_field, None))
+        except (TypeError, ValueError):
+            actor_id = None
+        record["reviewer_name"] = review_actors.get(
+            actor_id, "Reviewer account unavailable"
         )
-    except Exception:
-        pass
+        review_metadata[metadata_key] = record
     
-    # Get organisation memberships for context
-    org_memberships = OrganisationMember.query.filter_by(
+    # Show only the selected organisation to organisation-scoped reviewers.
+    # Platform reviewers with no active organisation retain the full context.
+    active_org_id = DriverReviewService._active_organisation_id(current_user)
+    org_membership_query = OrganisationMember.query.filter_by(
         user_id=driver.user_id,
-        is_deleted=False
-    ).join(Organisation).all()
+        is_deleted=False,
+    )
+    if active_org_id is not None:
+        org_membership_query = org_membership_query.filter(
+            OrganisationMember.organisation_id == active_org_id
+        )
+    org_memberships = org_membership_query.join(Organisation).all()
     
     # Get document uploads
-    from app.kyc.models import IndividualKYCDocument
+    from app.identity.individuals.individual_document import IndividualKYCDocument
     documents = IndividualKYCDocument.query.filter_by(
         user_id=driver.user_id
     ).order_by(IndividualKYCDocument.created_at.desc()).all()
@@ -3715,13 +3857,74 @@ def view_transport_driver(driver_id):
         driver_bookings=driver_bookings,
         kyc_records=kyc_records,
         verifications=verifications,
-        moderation_logs=moderation_logs,
         audit_trail=audit_trail,
         org_memberships=org_memberships,
         documents=documents,
         stats=stats,
+        review_metadata=review_metadata,
         title=f"Driver: {driver.driver_code}"
     )
+
+
+@moderator_bp.route('/transport/driver/<int:driver_id>', endpoint='view_transport_driver_legacy')
+@login_required
+@require_permission('transport.driver_review')
+@module_enabled_required("transport")
+def view_transport_driver_legacy(driver_id):
+    """Compatibility redirect from the former internal-ID review URL."""
+    from app.transport.models import DriverProfile
+
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    driver = DriverReviewService.scope_driver_query(
+        DriverProfile.query.filter_by(is_deleted=False), current_user
+    ).filter(DriverProfile.id == driver_id).first_or_404()
+    return redirect(url_for(
+        'admin.moderator.view_transport_driver',
+        driver_code=driver.driver_code,
+    ))
+
+
+@moderator_bp.post('/transport/driver/<string:driver_code>/review/<action>')
+@login_required
+@require_permission('transport.driver_review')
+@module_enabled_required("transport")
+def transport_driver_review_action(driver_code, action):
+    """Dedicated driver review mutation route; all logic lives in DriverReviewService."""
+    from app.transport.services.driver_review_service import (
+        DriverReviewAuthorizationError,
+        DriverReviewService,
+    )
+
+    try:
+        result = DriverReviewService.act(
+            driver_code=driver_code,
+            action=action,
+            actor=current_user,
+            reason=request.form.get('reason', ''),
+            priority=request.form.get('priority', 'medium'),
+        )
+        flash(
+            f"Driver {result['driver_code']} {action.replace('_', ' ')} completed.",
+            'success',
+        )
+    except DriverReviewAuthorizationError:
+        abort(403)
+    except Exception as exc:
+        db.session.rollback()
+        if type(exc).__name__ in {'ValidationError', 'NotFoundError'}:
+            flash(getattr(exc, 'message', str(exc)), 'warning')
+        else:
+            logger.exception(
+                "Driver review action failed for driver_code=%s action=%s",
+                driver_code, action,
+            )
+            flash("The driver review action could not be completed.", 'danger')
+
+    return redirect(url_for(
+        'admin.moderator.view_transport_driver',
+        driver_code=driver_code,
+    ))
 
 
 @moderator_bp.route('/transport/vehicle/<int:vehicle_id>')
@@ -3864,17 +4067,65 @@ def _audit_moderation_reason(entity_type, entity_id, reason, action="rejected"):
 
 @moderator_bp.route('/transport/action/<entity_type>/<int:entity_id>/<action>', methods=['POST'])
 @login_required
-@require_role(*_MOD)
+@module_enabled_required("transport")
 def transport_moderate_action(entity_type, entity_id, action):
-    """Perform moderation actions on transport entities"""
-    from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.utils.enums import VerificationTier
+    """Compatibility route; driver actions use the dedicated review capability.
 
-    # Get the appropriate entity
+    Keep the former moderator-role gate for vehicle and booking actions; do not
+    expand those unrelated moderation powers to transport_admin.
+    """
     if entity_type == 'driver':
-        entity = DriverProfile.query.get_or_404(entity_id)
-        redirect_url = url_for('admin.moderator.view_transport_driver', driver_id=entity_id)
-    elif entity_type == 'vehicle':
+        from app.auth.policy import can
+
+        if not can(current_user, 'transport.driver_review'):
+            abort(403)
+    else:
+        # Preserve require_role's legacy global-role and dynamic-transport
+        # permission fallback for non-driver moderation.
+        require_role(*_MOD)(lambda: None)()
+
+    from app.transport.models import DriverProfile, Vehicle, Booking
+
+    if entity_type == 'driver':
+        from app.transport.services.driver_review_service import (
+            DriverReviewAuthorizationError,
+            DriverReviewService,
+        )
+
+        legacy_driver = DriverReviewService.scope_driver_query(
+            DriverProfile.query.filter_by(is_deleted=False), current_user
+        ).filter(DriverProfile.id == entity_id).first_or_404()
+        try:
+            DriverReviewService.act(
+                driver_code=legacy_driver.driver_code,
+                action=action,
+                actor=current_user,
+                reason=request.form.get('reason', ''),
+                priority=request.form.get('priority', 'medium'),
+            )
+            flash(
+                f"Driver {legacy_driver.driver_code} {action.replace('_', ' ')} completed.",
+                'success',
+            )
+        except DriverReviewAuthorizationError:
+            abort(403)
+        except Exception as exc:
+            db.session.rollback()
+            if type(exc).__name__ in {'ValidationError', 'NotFoundError'}:
+                flash(getattr(exc, 'message', str(exc)), 'warning')
+            else:
+                logger.exception(
+                    "Legacy driver moderation failed (driver_code=%s action=%s)",
+                    legacy_driver.driver_code, action,
+                )
+                flash("The driver review action could not be completed.", 'danger')
+        return redirect(url_for(
+            'admin.moderator.view_transport_driver',
+            driver_code=legacy_driver.driver_code,
+        ))
+
+    # Get the appropriate non-driver entity
+    if entity_type == 'vehicle':
         entity = Vehicle.query.get_or_404(entity_id)
         redirect_url = url_for('admin.moderator.view_transport_vehicle', vehicle_id=entity_id)
     elif entity_type == 'booking':
@@ -3886,16 +4137,7 @@ def transport_moderate_action(entity_type, entity_id, action):
 
     # Perform the action
     if action == 'approve':
-        if entity_type == 'driver':
-            entity.verification_tier = VerificationTier.PLATFORM_VERIFIED
-            # Merged transport-surface semantics: approval must also
-            # set compliance APPROVED (dispatch claims require it).
-            from app.transport import get_provider_service
-            get_provider_service().update_driver_status(entity_id, 'approved')
-            # Add verified_at field if it exists
-            if hasattr(entity, 'verified_at'):
-                entity.verified_at = datetime.now(timezone.utc)
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             entity.status = 'active'
             # A clarification is stored in its dedicated nullable fields; do not
             # encode it in Vehicle.status (VARCHAR(20)). Clear the open request
@@ -3944,17 +4186,7 @@ def transport_moderate_action(entity_type, entity_id, action):
             flash('Rejection reason is required.', 'warning')
             return redirect(redirect_url)
 
-        if entity_type == 'driver':
-            entity.verification_tier = VerificationTier.PENDING
-            # Merged transport-surface semantics: rejection sets
-            # compliance REVOKED via the service.
-            from app.transport import get_provider_service
-            get_provider_service().update_driver_status(entity_id, 'rejected')
-            # Add rejection_reason field if it exists
-            if hasattr(entity, 'rejection_reason'):
-                entity.rejection_reason = reason
-            _audit_moderation_reason('driver', entity_id, reason)
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             entity.status = 'rejected'
             # The rejection supersedes any open clarification request. Its
             # reason is retained in the moderation audit trail above the model.
@@ -3999,15 +4231,7 @@ def transport_moderate_action(entity_type, entity_id, action):
             flash('Clarification reason is required.', 'warning')
             return redirect(redirect_url)
 
-        if entity_type == 'driver':
-            # For drivers, set verification_tier back to PENDING and add clarification reason
-            entity.verification_tier = VerificationTier.PENDING
-            from app.transport import get_provider_service
-            get_provider_service().update_driver_status(entity_id, 'rejected')
-            if hasattr(entity, 'rejection_reason'):
-                entity.rejection_reason = f'Clarification requested: {reason}'
-            _audit_moderation_reason('driver', entity_id, f'Clarification requested: {reason}')
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             # Vehicle.status is VARCHAR(20), so the 23-character
             # 'clarification_requested' value cannot be persisted. The
             # existing nullable clarification fields are the canonical record.
@@ -4041,7 +4265,7 @@ def transport_moderate_action(entity_type, entity_id, action):
         db.session.commit()
         flash(f'Clarification requested for {entity_type}. Driver/owner will be notified to resubmit.', 'success')
 
-    elif action == 'reject':
+    elif action == 'flag':
         reason = request.form.get('reason', '').strip()
         priority = request.form.get('priority', 'medium')
 
@@ -4064,16 +4288,11 @@ def transport_moderate_action(entity_type, entity_id, action):
             flash(f'Failed to flag: {flag}', 'danger')
 
     elif action == 'suspend':
-        # Suspend verb preserved. Only real columns persist here:
-        # DriverProfile/Vehicle have is_available; suspension_reason /
-        # suspended_at exist on NEITHER model (migration-batch finding),
-        # so the operator reason is audit-captured instead of written
-        # to phantom attributes.
+        # Driver actions already returned through DriverReviewService above.
+        # For vehicles, only the existing availability field is changed;
+        # the operator reason remains in the moderation audit.
         reason = request.form.get('reason', 'Suspended by moderator')
-        if entity_type == 'driver':
-            entity.is_available = False
-            _audit_moderation_reason('driver', entity_id, reason, action='suspended')
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             entity.is_available = False
             _audit_moderation_reason('vehicle', entity_id, reason, action='suspended')
 

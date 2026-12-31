@@ -52,6 +52,7 @@
 
 <!-- Transport Statistics -->
 <div class="stat-grid">
+{% if can_review_drivers %}
   <div class="stat-card">
     <div class="stat-icon">👤</div>
     <div class="stat-content">
@@ -60,6 +61,7 @@
     </div>
     <div class="stat-trend up">+12%</div>
   </div>
+{% endif %}
   <div class="stat-card">
     <div class="stat-icon">🚗</div>
     <div class="stat-content">
@@ -112,6 +114,7 @@
   </div>
   <div class="panel-body">
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;">
+{% if can_review_drivers %}
       <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-outline" style="display:flex;align-items:center;gap:8px;">
         <i class="fas fa-users"></i>
         Review Drivers
@@ -119,6 +122,7 @@
         <span class="badge badge-amber">{{ transport_stats.pending_drivers }}</span>
         {% endif %}
       </a>
+      {% endif %}
       <a href="{{ url_for('admin.moderator.transport_vehicles') }}" class="btn btn-outline" style="display:flex;align-items:center;gap:8px;">
         <i class="fas fa-car"></i>
         Review Vehicles
@@ -144,6 +148,7 @@
 <div class="col-layout-2-1">
   <!-- Pending Items -->
   <div>
+{% if can_review_drivers %}
     <!-- Pending Drivers -->
     <div class="panel">
       <div class="panel-header">
@@ -151,7 +156,7 @@
           <i class="fas fa-user-tie" style="background:var(--blue-lt);color:var(--blue);"></i>
           Pending Drivers
         </div>
-        <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-xs btn-outline">View All</a>
+        <a href="{{ url_for('admin.moderator.transport_drivers', status='pending_review') }}" class="btn btn-xs btn-outline">View All</a>
       </div>
       <div class="panel-body">
         {% if pending_drivers %}
@@ -169,7 +174,7 @@
                 </div>
               </div>
               <div class="data-list-actions">
-                <a href="{{ url_for('admin.moderator.view_transport_driver', driver_id=driver.id) }}" class="btn btn-xs btn-outline">Review</a>
+                <a href="{{ url_for('admin.moderator.view_transport_driver', driver_code=driver.driver_code) }}" class="btn btn-xs btn-outline">Review</a>
               </div>
             </div>
             {% endfor %}
@@ -182,6 +187,7 @@
         {% endif %}
       </div>
     </div>
+    {% endif %}
 
     <!-- Pending Vehicles -->
     <div class="panel">
