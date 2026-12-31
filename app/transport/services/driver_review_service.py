@@ -133,7 +133,7 @@ class DriverReviewService:
             idempotency_key=digest
         ).first()
         if existing:
-            return False
+            return None
 
         notification_context = dict(data or {})
         notification_context["_driver_review_delivery_channels"] = [
