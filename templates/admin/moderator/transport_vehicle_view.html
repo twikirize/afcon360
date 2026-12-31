@@ -23,17 +23,20 @@
   <div class="action-buttons">
     {% if vehicle.status == 'pending' and not vehicle.clarification_requested_at %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='approve') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-success" onclick="return confirm('Approve this vehicle?')">
         <i class="fas fa-check"></i> Approve Vehicle
       </button>
     </form>
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='reject') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="margin-right:6px;">
       <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this vehicle?')">
         <i class="fas fa-times"></i> Reject Vehicle
       </button>
     </form>
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='request_clarification') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Clarification Reason *</label><input type="text" name="reason" required placeholder="What needs to be clarified? (required)" style="margin-right:6px;">
       <button type="submit" class="btn btn-warning" onclick="return confirm('Request clarification for this vehicle?')">
         <i class="fas fa-comment-dots"></i> Request Clarification
@@ -41,11 +44,13 @@
     </form>
     {% elif vehicle.clarification_requested_at %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='approve') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="btn btn-success" onclick="return confirm('Approve this vehicle after clarification?')">
         <i class="fas fa-check"></i> Approve After Clarification
       </button>
     </form>
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='reject') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="margin-right:6px;">
       <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this vehicle?')">
         <i class="fas fa-times"></i> Reject Vehicle
@@ -53,6 +58,7 @@
     </form>
     {% endif %}
     <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='vehicle', entity_id=vehicle.id, action='flag') }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="reason" value="Flagged for review">
       <input type="hidden" name="priority" value="medium">
       <button type="submit" class="btn btn-outline">

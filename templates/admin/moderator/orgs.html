@@ -80,13 +80,13 @@
 
 <!-- Filter Tabs -->
 <div class="tab-bar">
-  <a href="{{ url_for('admin.moderator.orgs') }}" class="tab-link {% if current_filter == 'all' or current_filter is none %}active{% endif %}">
+  <a href="{{ url_for('admin.moderator.orgs_queue') }}" class="tab-link {% if current_filter == 'all' or not current_filter %}active{% endif %}">
     All Orgs
   </a>
-  <a href="{{ url_for('admin.moderator.orgs', filter='pending') }}" class="tab-link {% if current_filter == 'pending' %}active{% endif %}">
+  <a href="{{ url_for('admin.moderator.orgs_queue', filter='pending') }}" class="tab-link {% if current_filter == 'pending' %}active{% endif %}">
     Pending Verification
   </a>
-  <a href="{{ url_for('admin.moderator.orgs', filter='flagged') }}" class="tab-link {% if current_filter == 'flagged' %}active{% endif %}">
+  <a href="{{ url_for('admin.moderator.orgs_queue', filter='flagged') }}" class="tab-link {% if current_filter == 'flagged' %}active{% endif %}">
     Flagged
   </a>
 </div>
@@ -95,17 +95,11 @@
 <form method="GET" class="search-row">
   <div class="search-input-wrap">
     <i class="fas fa-search"></i>
-    <input type="text" class="search-input" placeholder="Search organisations..." name="search" value="{{ request.args.get('search', '') }}">
+    <input type="text" class="search-input" placeholder="Search organisations..." name="search" value="{{ search }}">
   </div>
-  <select class="form-control" style="width: auto;" name="status">
-    <option value="">All Status</option>
-    <option value="pending" {% if request.args.get('status') == 'pending' %}selected{% endif %}>Pending</option>
-    <option value="flagged" {% if request.args.get('status') == 'flagged' %}selected{% endif %}>Flagged</option>
-    <option value="under_review" {% if request.args.get('status') == 'under_review' %}selected{% endif %}>Under Review</option>
-  </select>
   <button type="submit" class="btn btn-primary">Search</button>
-  {% if request.args.get('search') or request.args.get('status') %}
-  <a href="{{ url_for('admin.moderator.orgs') }}" class="btn btn-ghost">Clear</a>
+  {% if search %}
+  <a href="{{ url_for('admin.moderator.orgs_queue') }}" class="btn btn-ghost">Clear</a>
   {% endif %}
 </form>
 
@@ -128,12 +122,12 @@
       {% for org in orgs.items %}
       <tr>
         <td class="mono">{{ org.id }}</td>
-        <td style="font-weight:600;">{{ org.name }}</td>
+        <td style="font-weight:600;">{{ org.legal_name }}</td>
         <td style="color:var(--muted);">{{ org.contact_email or '-' }}</td>
         <td class="mono">{{ org.created_at.strftime('%Y-%m-%d') if org.created_at else '-' }}</td>
         <td>
-          <span class="badge {% if org.is_verified %}badge-verified{% else %}badge-unverified{% endif %}">
-            {% if org.is_verified %}Verified{% else %}Unverified{% endif %}
+          <span class="badge {% if org.verification_status == 'verified' %}badge-verified{% else %}badge-unverified{% endif %}">
+            {% if org.verification_status == 'verified' %}Verified{% else %}{{ org.verification_status|capitalize }}{% endif %}
           </span>
         </td>
         <td class="mono">{{ org.users|length if org.users else 0 }}</td>
