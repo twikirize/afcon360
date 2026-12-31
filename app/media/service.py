@@ -322,10 +322,21 @@ class MediaService:
         if not is_clean:
             raise ValueError(f"File rejected: security scan detected {threat}")
 
-        # 4. Validate image structure and dimensions before pixel analysis.
-        # PDFs are scanned for malware and validated by the document processor;
-        # image-only heuristics must not silently be treated as PDF validation.
+        # 4. Validate image structure and dimensions, or parse PDFs before
+        # any object is written. Antivirus scanning above covers both formats.
         width, height = None, None
+        if actual_mime_type == "application/pdf":
+            from app.media.processors.document import DocumentProcessor
+
+            try:
+                max_pdf_pages = int(current_app.config.get("MEDIA_MAX_PDF_PAGES", 100))
+                DocumentProcessor.validate_pdf(file, max_pages=max_pdf_pages)
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError("The uploaded PDF could not be safely inspected.") from exc
+            finally:
+                file.seek(0)
         if actual_mime_type.startswith("image/"):
             import warnings
             from PIL import Image as PILImage
