@@ -1648,7 +1648,15 @@ def test_presigned_upload_is_scanned_before_processing(
     from app.media.utils import virus_scanner
     from app.media import tasks as media_tasks
 
-    payload = b"%PDF-1.4\nidentity evidence\n%%EOF"
+    from pypdf import PdfWriter
+    from io import BytesIO
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    pdf_buffer = BytesIO()
+    writer.write(pdf_buffer)
+    payload = pdf_buffer.getvalue()
+
     media_public_id, _user_id, user_public_id = _create_presigned_kyc_media(
         app, test_user, file_size=len(payload)
     )
@@ -1692,7 +1700,9 @@ def test_presigned_upload_is_scanned_before_processing(
         assert media.storage_version_id == "test-oci-version-42"
         import hashlib
         assert media.sha256_hash == hashlib.sha256(payload).hexdigest()
-        assert backend.read_versions == ["test-oci-version-42"] * 4
+        # Hash, malware scan, signature probe, bounded structural validation,
+        # and post-promotion hash each read the pinned staged/final version.
+        assert backend.read_versions == ["test-oci-version-42"] * 5
 
 
 def test_presigned_upload_is_not_processed_when_clamav_is_unavailable(
@@ -2342,6 +2352,8 @@ def test_chunk_upload_reads_no_more_than_declared_chunk_size(
             storage_location_key=get_active_storage_location().location_key,
         )
         db.session.add(session_row)
+        db.session.flush()
+        session_id = session_row.id
         db.session.commit()
 
     response = authenticated_client.put(
@@ -2358,5 +2370,5 @@ def test_chunk_upload_reads_no_more_than_declared_chunk_size(
     with authenticated_client.application.app_context():
         from app.media.models import MediaUploadChunk
         assert db.session.query(MediaUploadChunk).filter_by(
-            session_id=session_row.id
+            session_id=session_id
         ).count() == 0
