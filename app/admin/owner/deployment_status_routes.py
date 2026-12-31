@@ -240,7 +240,7 @@ def refresh_deployment_comparison():
         return redirect(url_for("admin.owner.deployment_status.index"))
 
     try:
-        encoded_branch = quote(compare_branch, safe="/")
+        encoded_branch = quote(compare_branch, safe="")
         target_commit = _github_api_get(f"commits/{encoded_branch}")
         comparison = _github_api_get(
             f"compare/{deployed_sha}...{encoded_branch}"
@@ -259,9 +259,13 @@ def refresh_deployment_comparison():
             reference_ahead_by,
             deployed_ahead_by,
         )
-        reference_message = str(
-            ((target_commit.get("commit") or {}).get("message") or "").splitlines()[0]
-        )[:180]
+        reference_message_lines = (
+            (target_commit.get("commit") or {}).get("message") or ""
+        ).splitlines()
+        reference_message = (
+            str(reference_message_lines[0])[:180]
+            if reference_message_lines else ""
+        )
         result = {
             "status": status,
             "summary": summary,
