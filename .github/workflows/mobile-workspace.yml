@@ -247,10 +247,12 @@ jobs:
           RUNNER_IMAGE="${ImageOS:-ubuntu-24.04}-${ImageVersion:-unknown}"
           STATIC_KEY="afcon360-user-static-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-${RUNNER_IMAGE}-node22-pnpm10-py313-${STATIC_INPUT_HASH}"
           PREBUILD_KEY="afcon360-user-prebuild-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-${RUNNER_IMAGE}-py313-pg15-redis7-backend-${BACKEND_MAIN_SHA}-${PREBUILD_INPUT_HASH}"
-          echo "runner_image=$RUNNER_IMAGE" >> "$GITHUB_OUTPUT"
-          echo "backend_main_sha=$BACKEND_MAIN_SHA" >> "$GITHUB_OUTPUT"
-          echo "static_key=$STATIC_KEY" >> "$GITHUB_OUTPUT"
-          echo "prebuild_key=$PREBUILD_KEY" >> "$GITHUB_OUTPUT"
+          {
+            echo "runner_image=$RUNNER_IMAGE"
+            echo "backend_main_sha=$BACKEND_MAIN_SHA"
+            echo "static_key=$STATIC_KEY"
+            echo "prebuild_key=$PREBUILD_KEY"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful User static qualification
         id: static-qualification-cache
@@ -1750,9 +1752,11 @@ jobs:
           }
           INPUT_DIGEST="$(printf '%s\n' "$SOURCE_INPUT_HASH" "$WORKFLOW_INPUT_HASH" "$BACKEND_SHA" "$APK_SHA256" "$API_LEVELS" "$ACTUAL_RUNNER_IMAGE" "reactivecircus/android-emulator-runner@v2.38.0" | sha256sum | awk '{print $1}')"
           KEY="afcon360-user-android-matrix-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-$INPUT_DIGEST"
-          echo "api_levels=$API_LEVELS" >> "$GITHUB_OUTPUT"
-          echo "input_digest=$INPUT_DIGEST" >> "$GITHUB_OUTPUT"
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          {
+            echo "api_levels=$API_LEVELS"
+            echo "input_digest=$INPUT_DIGEST"
+            echo "key=$KEY"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful Android compatibility matrix qualification
         id: matrix-qualification-cache
@@ -2019,10 +2023,12 @@ jobs:
           LANE_DIGEST="$(printf '%s\n' "$INPUT_DIGEST" "$ANDROID_LABEL" "$API_LEVEL" "$SYSTEM_IMAGE_API_LEVEL" "$TARGET" "$PROFILE" "$RAM_SIZE" | sha256sum | awk '{print $1}')"
           KEY="afcon360-user-android-lane-qualification-v1-${RUNNER_OS}-${RUNNER_ARCH}-${ANDROID_LABEL}-$LANE_DIGEST"
           MANIFEST=".ci-user-qualification/android/${ANDROID_LABEL}/manifest.json"
-          echo "input_digest=$INPUT_DIGEST" >> "$GITHUB_OUTPUT"
-          echo "lane_digest=$LANE_DIGEST" >> "$GITHUB_OUTPUT"
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
-          echo "manifest_path=$MANIFEST" >> "$GITHUB_OUTPUT"
+          {
+            echo "input_digest=$INPUT_DIGEST"
+            echo "lane_digest=$LANE_DIGEST"
+            echo "key=$KEY"
+            echo "manifest_path=$MANIFEST"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful Android lane qualification
         id: lane-qualification-cache
