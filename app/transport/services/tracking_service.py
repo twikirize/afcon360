@@ -494,7 +494,14 @@ class TrackingService:
                 is_available=True
             ).limit(50).all()
 
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
             for driver in online_drivers:
+                # An expired/revoked exception must not continue to appear as
+                # online on nearby-driver surfaces while the cleanup worker is late.
+                if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+                    continue
                 if not driver.last_location or not driver.location_updated_at:
                     continue
                 if driver.location_updated_at < cutoff:
