@@ -3166,7 +3166,6 @@ def cross_platform():
 def transport_moderation():
     """Transport moderation dashboard with drivers, vehicles, and bookings"""
     from app.transport.models import DriverProfile, Vehicle, Booking
-    from app.utils.enums import VerificationTier
     from app.admin.models import ContentFlag
     
     # Get transport statistics
@@ -4126,16 +4125,7 @@ def transport_moderate_action(entity_type, entity_id, action):
 
     # Perform the action
     if action == 'approve':
-        if entity_type == 'driver':
-            entity.verification_tier = VerificationTier.PLATFORM_VERIFIED
-            # Merged transport-surface semantics: approval must also
-            # set compliance APPROVED (dispatch claims require it).
-            from app.transport import get_provider_service
-            get_provider_service().update_driver_status(entity_id, 'approved')
-            # Add verified_at field if it exists
-            if hasattr(entity, 'verified_at'):
-                entity.verified_at = datetime.now(timezone.utc)
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             entity.status = 'active'
             # A clarification is stored in its dedicated nullable fields; do not
             # encode it in Vehicle.status (VARCHAR(20)). Clear the open request
@@ -4184,17 +4174,7 @@ def transport_moderate_action(entity_type, entity_id, action):
             flash('Rejection reason is required.', 'warning')
             return redirect(redirect_url)
 
-        if entity_type == 'driver':
-            entity.verification_tier = VerificationTier.PENDING
-            # Merged transport-surface semantics: rejection sets
-            # compliance REVOKED via the service.
-            from app.transport import get_provider_service
-            get_provider_service().update_driver_status(entity_id, 'rejected')
-            # Add rejection_reason field if it exists
-            if hasattr(entity, 'rejection_reason'):
-                entity.rejection_reason = reason
-            _audit_moderation_reason('driver', entity_id, reason)
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             entity.status = 'rejected'
             # The rejection supersedes any open clarification request. Its
             # reason is retained in the moderation audit trail above the model.
@@ -4239,15 +4219,7 @@ def transport_moderate_action(entity_type, entity_id, action):
             flash('Clarification reason is required.', 'warning')
             return redirect(redirect_url)
 
-        if entity_type == 'driver':
-            # For drivers, set verification_tier back to PENDING and add clarification reason
-            entity.verification_tier = VerificationTier.PENDING
-            from app.transport import get_provider_service
-            get_provider_service().update_driver_status(entity_id, 'rejected')
-            if hasattr(entity, 'rejection_reason'):
-                entity.rejection_reason = f'Clarification requested: {reason}'
-            _audit_moderation_reason('driver', entity_id, f'Clarification requested: {reason}')
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             # Vehicle.status is VARCHAR(20), so the 23-character
             # 'clarification_requested' value cannot be persisted. The
             # existing nullable clarification fields are the canonical record.
@@ -4304,16 +4276,11 @@ def transport_moderate_action(entity_type, entity_id, action):
             flash(f'Failed to flag: {flag}', 'danger')
 
     elif action == 'suspend':
-        # Suspend verb preserved. Only real columns persist here:
-        # DriverProfile/Vehicle have is_available; suspension_reason /
-        # suspended_at exist on NEITHER model (migration-batch finding),
-        # so the operator reason is audit-captured instead of written
-        # to phantom attributes.
+        # Driver actions already returned through DriverReviewService above.
+        # For vehicles, only the existing availability field is changed;
+        # the operator reason remains in the moderation audit.
         reason = request.form.get('reason', 'Suspended by moderator')
-        if entity_type == 'driver':
-            entity.is_available = False
-            _audit_moderation_reason('driver', entity_id, reason, action='suspended')
-        elif entity_type == 'vehicle':
+        if entity_type == 'vehicle':
             entity.is_available = False
             _audit_moderation_reason('vehicle', entity_id, reason, action='suspended')
 
