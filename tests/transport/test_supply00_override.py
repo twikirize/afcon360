@@ -649,9 +649,22 @@ def test_T11_disable_override_forces_offline_if_no_longer_eligible(app, admin_cl
     )
     assert resp.status_code == 200
     with app.app_context():
+        from app.notifications.models import Notification
+
         drv = db.session.get(DriverProfile, drv_id)
         assert drv.is_online is False
         assert drv.is_available is False
+        override = drv.driver_metadata["admin_online_override"]
+        grantor_id = int(override["by"])
+        revocation_notices = [
+            row for row in Notification.query.filter(
+                Notification.user_id.in_([user_id, grantor_id])
+            ).all()
+            if isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_revoke"
+        ]
+        assert {row.user_id for row in revocation_notices} == {user_id, grantor_id}
+        assert all("T11 revoking controlled exception" in row.body for row in revocation_notices)
 
     _delete(
         app,
