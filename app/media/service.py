@@ -290,6 +290,9 @@ class MediaService:
             Media.sha256_hash == sha256,
             Media.module == module,
             Media.entity_id == entity_id,
+            # Do not let a private upload inherit a public object's URL/access
+            # policy (or a public request inherit a private-only reference).
+            Media.is_public == media_is_public,
             Media.is_deleted == False
         ).first()
         if existing:
