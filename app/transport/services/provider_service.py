@@ -642,8 +642,13 @@ class ProviderService:
             if status:
                 status_value = str(status).strip().lower()
                 if status_value == "pending":
-                    status_value = "pending_review"
-                query = query.filter_by(compliance_status=status_value)
+                    query = query.filter(
+                        DriverProfile.compliance_status.in_(
+                            ("pending_review", "under_review")
+                        )
+                    )
+                else:
+                    query = query.filter_by(compliance_status=status_value)
 
             if online is not None:
                 is_online = online.lower() in ('true', '1', 'yes')
