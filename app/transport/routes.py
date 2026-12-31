@@ -4175,9 +4175,15 @@ def admin_driver_detail(driver_code):
     can_operate_transport = has_global_role(
         current_user, "owner", "super_admin", "admin", "transport_admin"
     )
-    can_manage_override = has_global_role(
-        current_user, "owner", "super_admin", "admin", "transport_admin", "moderator"
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideAuthorizationError,
     )
+    try:
+        AdminOnlineOverrideService.authorize_actor(current_user)
+        can_manage_override = True
+    except OverrideAuthorizationError:
+        can_manage_override = False
     # Wallet Admin may inspect Transport's driver payout policy, but policy
     # ownership remains with the platform's top-level authorities.
     can_view_payout_policy = has_global_role(current_user, "wallet_admin")
