@@ -499,7 +499,7 @@ class DriverReviewService:
                     notification_type=notification_type,
                     title=titles[action],
                     message=messages[action],
-                    link="/transport/driver/dashboard",
+                    link="/transport/driver-dashboard",
                     idempotency_key=decision_notification_key,
                     data={
                         "driver_code": driver.driver_code,
