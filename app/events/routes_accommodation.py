@@ -226,16 +226,25 @@ def api_accommodation_bulk_assign(slug):
         payload = read_bounded_upload(file, max_bytes=256 * 1024)
         headers, rows = decode_bounded_csv(payload, max_data_rows=100)
         normalized_headers = [value.strip().lower() for value in headers]
-        if not {'attendee_email', 'booking_ref'}.issubset(set(normalized_headers)):
-            raise ValueError("The CSV must include attendee_email and booking_ref columns.")
         if len(normalized_headers) != len(set(normalized_headers)):
             raise ValueError("The CSV contains duplicate columns.")
+        if (
+            'attendee_email' not in normalized_headers
+            or not {'booking_ref', 'inventory_id'}.intersection(normalized_headers)
+        ):
+            raise ValueError(
+                "The CSV must include attendee_email and booking_ref (or inventory_id) columns."
+            )
 
         requests = []
         for row in rows:
             values = dict(zip(normalized_headers, row))
             email = (values.get('attendee_email') or '').strip()
-            booking_ref = (values.get('booking_ref') or '').strip()
+            booking_ref = (
+                values.get('booking_ref')
+                or values.get('inventory_id')
+                or ''
+            ).strip()
             inventory_type = (values.get('inventory_type') or 'hotel').strip().lower()
             if not email or not booking_ref:
                 continue
