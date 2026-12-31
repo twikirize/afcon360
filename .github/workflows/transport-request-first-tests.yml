@@ -533,6 +533,8 @@ jobs:
               tests/test_moderator_transport_sqlalchemy_loaders.py
               # Driver onboarding review lifecycle, RBAC and legacy route regression.
               tests/transport/test_driver_review_workflow.py
+              # ProviderService must reject legacy direct compliance writes.
+              tests/test_transport_service_integrity.py
               tests/test_transport_admin_canonical_overview.py
               tests/test_url_utils.py
               tests/transport/test_road_distance_service.py
