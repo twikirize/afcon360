@@ -1973,10 +1973,18 @@ class DriverStatusResource(Resource):
         projected_online = is_online if is_online is not None else driver.is_online
         projected_available = is_available if is_available is not None else driver.is_available
         if projected_online and not projected_available:
-            return {
-                "success": False,
-                "error": "Driver must be available to become online",
-            }, 422
+            # The go-live checklist above is authoritative. When the driver
+            # explicitly requests online and does not override availability in
+            # the payload, a successful normal eligibility check may restore
+            # qualification after an expired/revoked override forced both
+            # operational flags off. An explicit is_available=False still fails.
+            if is_online is True and is_available is None and checklist.ready:
+                projected_available = True
+            else:
+                return {
+                    "success": False,
+                    "error": "Driver must be available to become online",
+                }, 422
 
         try:
             result = get_provider_service().set_driver_operational_status(
@@ -2031,12 +2039,15 @@ class DriverStatusResource(Resource):
             }, 403
 
         checklist = can_go_live(driver)
-        
-        # Include override details if active
-        meta = dict(driver.driver_metadata or {})
-        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
-        override_active = bool(isinstance(override, dict) and override.get("enabled"))
-        
+
+        # Report only a currently valid grant; do not leak the grantor's
+        # internal user ID through a driver-facing status response.
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        override = AdminOnlineOverrideService.override_snapshot(driver)
+        override_active = AdminOnlineOverrideService.is_active(driver)
+
         return {
             "success": True,
             "data": {
@@ -2045,10 +2056,11 @@ class DriverStatusResource(Resource):
                 "is_available": driver.is_available,
                 "go_live": checklist.to_dict(),
                 "admin_override": {
-                    "active": override_active,
-                    "reason": override.get("reason") if override_active else None,
-                    "by": override.get("by") if override_active else None,
-                    "at": override.get("at") if override_active else None,
+                    "active": True,
+                    "reason": override.get("reason"),
+                    "at": override.get("granted_at") or override.get("at"),
+                    "duration_hours": override.get("duration_hours"),
+                    "expires_at": override.get("expires_at"),
                 } if override_active else None,
             }
         }, 200
