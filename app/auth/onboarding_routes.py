@@ -22,7 +22,7 @@ from app.identity.services.provider_participation_service import (
     activate_individual_intention,
 )
 
-from app.extensions import db
+from app.extensions import db, limiter
 from app.utils.transactions import db_transaction
 
 onboarding_bp = Blueprint("onboarding", __name__, url_prefix="/onboarding")
@@ -267,6 +267,7 @@ def _store_driver_licence_document(file_storage, user) -> str:
 @onboarding_bp.route("/driver", methods=["GET", "POST"])
 @onboarding_bp.route("/driver/step/<int:step>", methods=["GET", "POST"])
 @login_required
+@limiter.limit("10 per hour", methods=["POST"])
 def driver_onboarding(step: int = 1):
     """Multi-step driver onboarding wizard."""
     if "driver_onboarding" not in session:
@@ -609,6 +610,7 @@ def _normalise_capabilities(raw: Optional[List[str]]) -> List[str]:
 @onboarding_bp.route("/organisation", methods=["GET", "POST"])
 @onboarding_bp.route("/organisation/step/<int:step>", methods=["GET", "POST"])
 @login_required
+@limiter.limit("5 per hour", methods=["POST"])
 def organisation_onboarding(step: int = 1):
     """
     Organisation registration wizard: one organisation type + zero or more
@@ -750,6 +752,9 @@ def _store_onboarding_registration_document(file_storage) -> Optional[str]:
             module="kyc",
             entity_id=str(current_user.public_id),
             uploader_user_id=current_user.id,
+            category="other",
+            process_async=False,
+            is_public=False,
         )
         media_id = result.get("media_id")
         if media_id:
