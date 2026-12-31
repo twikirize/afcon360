@@ -131,7 +131,7 @@ The matrix is capability-specific. It does not grant these roles additional perm
 |---|---|---|
 | Submitted / awaiting review | `PENDING_REVIEW` | Not approved or dispatchable by this status alone |
 | Request clarification | `PENDING_REVIEW` | Persist an open clarification request and message; never `REVOKED` |
-| Approve | `APPROVED` | `verification_tier=PLATFORM_VERIFIED`; no automatic online/available state |
+| Approve | `APPROVED` | Set `PLATFORM_VERIFIED` only after normal Pamoja verification passes; when approval relies on an active override, preserve the existing tier; no automatic online/available state |
 | Reject | `REVOKED` | Reason required; remains unverified |
 | Suspend | `SUSPENDED` | `is_online=False` and `is_available=False` |
 | Reinstate | `APPROVED` | Reason required; remains offline/unavailable pending normal activation |
