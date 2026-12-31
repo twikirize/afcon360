@@ -694,7 +694,7 @@ def test_roles_without_driver_review_permission_are_denied(
         ("reinstate", "suspended"),
     ],
 )
-def test_lifecycle_review_clears_legacy_online_override(
+def test_lifecycle_review_preserves_separate_operational_online_override(
     app, db_session, monkeypatch, action, initial_status
 ):
     from app.transport.models import DriverProfile
@@ -703,7 +703,7 @@ def test_lifecycle_review_clears_legacy_online_override(
     if action in {"approve", "reinstate"}:
         _allow_go_live(monkeypatch)
 
-    reviewer = _create_user(db_session, f"clear_override_{action}", ["moderator"])
+    reviewer = _create_user(db_session, f"preserve_override_{action}", ["moderator"])
     driver, owner = _create_driver(
         db_session,
         status=initial_status,
@@ -735,7 +735,14 @@ def test_lifecycle_review_clears_legacy_online_override(
     reviewed = DriverProfile.query.filter_by(
         driver_code=driver._review_driver_code
     ).one()
-    assert reviewed.driver_metadata["admin_online_override"]["enabled"] is False
+    assert reviewed.driver_metadata["admin_online_override"] == {
+        "enabled": True,
+        "by": owner.id,
+        "at": "2026-12-31T00:00:00+00:00",
+        "reason": "Legacy operational exception",
+    }
+    # Review decisions must leave supply offline without mutating the
+    # independently controlled operational override.
     assert reviewed.is_online is False
     assert reviewed.is_available is False
 
