@@ -320,8 +320,11 @@ class DriverReviewService:
             # by _assert_go_live_eligible(), which temporarily removes the
             # override only from the in-memory eligibility projection.
             override = metadata.get("admin_online_override")
-            override_was_enabled = bool(
-                isinstance(override, dict) and override.get("enabled")
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            override_was_enabled = AdminOnlineOverrideService.is_active(
+                driver, now=now
             )
 
             old_state = {
@@ -479,9 +482,16 @@ class DriverReviewService:
                 "verification_tier": cls._value(driver.verification_tier),
                 "is_online": bool(driver.is_online),
                 "is_available": bool(driver.is_available),
-                "admin_online_override_enabled": bool(
-                    isinstance(current_override, dict)
-                    and current_override.get("enabled")
+                "admin_online_override_enabled": AdminOnlineOverrideService.is_active(
+                    driver, now=now
+                ),
+                "admin_online_override_grant_id": (
+                    current_override.get("grant_id")
+                    if isinstance(current_override, dict) else None
+                ),
+                "admin_online_override_expires_at": (
+                    current_override.get("expires_at")
+                    if isinstance(current_override, dict) else None
                 ),
             }
             cls._add_review_audit(
