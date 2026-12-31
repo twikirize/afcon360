@@ -357,6 +357,20 @@ class DriverDetailResource(Resource):
             bool(requested_available)
             if requested_available is not None else bool(driver.is_available)
         )
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if (
+            requested_available is True
+            and not projected_online
+            and AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        ):
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "Normal go-live reactivation is required before restoring availability.",
+            }, 422
+
         if projected_online:
             from app.transport.services.go_live_service import can_go_live
             checklist = can_go_live(driver)
@@ -2043,6 +2057,18 @@ class DriverStatusResource(Resource):
         # resulting state, not only against fields present in the request.
         projected_online = is_online if is_online is not None else driver.is_online
         projected_available = is_available if is_available is not None else driver.is_available
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if (
+            is_available is True
+            and not projected_online
+            and AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        ):
+            return {
+                "success": False,
+                "error": "Normal go-live reactivation is required before restoring availability.",
+            }, 422
         if projected_online and not projected_available:
             # The go-live checklist above is authoritative. When the driver
             # explicitly requests online and does not override availability in
