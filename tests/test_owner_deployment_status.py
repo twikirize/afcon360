@@ -92,8 +92,14 @@ def test_deployment_tracker_page_is_not_available_to_super_admin(
     )
     _login(client, super_admin_public_id)
 
-    response = client.get("/admin/owner/deployment-status/")
-    assert response.status_code == 403
+    response = client.get(
+        "/admin/owner/deployment-status/",
+        follow_redirects=False,
+    )
+    # The parent admin blueprint converts a 403 into the Super Admin's safe
+    # landing page; the Owner-only deployment page itself must not render.
+    assert response.status_code == 302
+    assert response.location == "/admin/super"
 
 
 def test_owner_can_save_deployment_record_and_invalid_sha_is_rejected(
@@ -150,7 +156,10 @@ def test_only_owner_can_change_the_deployment_record(app, client, db_session):
         data=_valid_record_form(),
         follow_redirects=False,
     )
-    assert response.status_code == 403
+    # Non-admin users are redirected to the public landing page by the
+    # parent admin blueprint's established 403 handler.
+    assert response.status_code == 302
+    assert response.location == "/"
     with app.app_context():
         assert SystemConfig.get("DEPLOYED_GIT_SHA", "") == ""
 
