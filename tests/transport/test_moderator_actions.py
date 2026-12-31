@@ -262,9 +262,7 @@ def test_bl19_vehicle_reject_requires_reason(app, client, db_session):
 
 
 def test_bl19_driver_reject_requires_reason(app, client, db_session):
-    from unittest.mock import patch
-
-    import app.admin.moderator.routes as twin_mod
+    from app.audit.comprehensive_audit import DataChangeLog
     from app.transport.models import ComplianceStatus, DriverProfile
 
     pid = _driver(db_session).id
@@ -282,21 +280,21 @@ def test_bl19_driver_reject_requires_reason(app, client, db_session):
         == ComplianceStatus.PENDING_REVIEW
     )
 
-    with patch.object(
-        twin_mod, "_audit_moderation_reason", autospec=True
-    ) as mock_audit:
-        resp = _authed.post(
-            f"/transport/moderate/driver/{pid}/reject",
-            data={"reason": "expired licence"},
-            follow_redirects=False,
-        )
+    resp = _authed.post(
+        f"/transport/moderate/driver/{pid}/reject",
+        data={"reason": "expired licence"},
+        follow_redirects=False,
+    )
     assert resp.status_code == 302
     db_session.expire_all()
-    assert (
-        db_session.get(DriverProfile, pid).compliance_status
-        == ComplianceStatus.REVOKED
-    )
-    mock_audit.assert_called_once_with("driver", pid, "expired licence")
+    reviewed = db_session.get(DriverProfile, pid)
+    assert reviewed.compliance_status == ComplianceStatus.REVOKED
+    audit = DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(pid),
+        operation="driver_review_reject",
+    ).one()
+    assert audit.new_value["reason"] == "expired licence"
 
 
 def test_bl19_reject_forms_require_reason_field(app, client, db_session):
@@ -312,10 +310,11 @@ def test_bl19_reject_forms_require_reason_field(app, client, db_session):
         f"/admin/moderator/transport/vehicle/{vid}"
     )
 
+    driver = DriverProfile.query.get(pid)
     resp = _authed.get(f"/transport/moderate/driver/{pid}")
     assert resp.status_code == 302
     assert resp.headers.get("Location", "").endswith(
-        f"/admin/moderator/transport/driver/{pid}"
+        f"/admin/moderator/transport/driver/{driver.driver_code}"
     )
 
     resp = _authed.get("/transport/moderate")
