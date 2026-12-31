@@ -2312,3 +2312,51 @@ def test_oci_native_presign_fails_closed_without_reserving_media_record(
             ).all()
         }
     assert after_ids == before_ids
+
+
+
+def test_chunk_upload_reads_no_more_than_declared_chunk_size(
+    authenticated_client, test_user
+):
+    """A tiny session cannot force the server to buffer a huge chunk."""
+    from datetime import datetime, timedelta, timezone
+    from io import BytesIO
+    from app.extensions import db
+    from app.media.models import MediaUploadSession
+    from app.media.storage.registry import get_active_storage_location
+
+    with authenticated_client.application.app_context():
+        owner = db.session.merge(test_user)
+        upload_id = str(uuid.uuid4())
+        session_row = MediaUploadSession(
+            public_id=upload_id,
+            module="kyc",
+            entity_id=owner.public_id,
+            filename="identity.pdf",
+            content_type="application/pdf",
+            total_size=10,
+            total_chunks=2,
+            uploaded_by=owner.id,
+            status="uploading",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            storage_location_key=get_active_storage_location().location_key,
+        )
+        db.session.add(session_row)
+        db.session.commit()
+
+    response = authenticated_client.put(
+        f"/api/media/upload/chunk/{upload_id}",
+        data={
+            "chunk_index": "0",
+            "chunk": (BytesIO(b"A" * 6), "chunk.bin"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 413
+    assert "authorized chunk size" in response.get_json()["error"].lower()
+
+    with authenticated_client.application.app_context():
+        from app.media.models import MediaUploadChunk
+        assert db.session.query(MediaUploadChunk).filter_by(
+            session_id=session_row.id
+        ).count() == 0
