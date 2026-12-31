@@ -1168,6 +1168,18 @@ def test_pending_status_alias_includes_pending_and_under_review(
     assert approved._review_driver_id not in ids
 
     _login(client, reviewer._review_public_id)
+    # The Transport admin dashboard's existing Pending Approval menu still
+    # enters through its compatibility route, which must land on the same
+    # canonical queue with the normalized pending-review filter.
+    dashboard_pending = client.get(
+        "/transport/admin/drivers?status=pending",
+        follow_redirects=False,
+    )
+    assert dashboard_pending.status_code == 302
+    assert dashboard_pending.headers["Location"].endswith(
+        "/admin/moderator/transport/drivers?status=pending_review"
+    )
+
     legacy_pending = client.get(
         "/admin/moderator/transport/drivers?status=pending"
     )
