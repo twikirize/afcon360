@@ -3278,12 +3278,19 @@ def transport_drivers():
     if status_filter in {'pending', 'pending_review'}:
         # Pending Approval is a lifecycle filter, not a verification-tier
         # filter. Include both queued and actively reviewed applications;
-        # clarification requests remain pending_review.
+        # clarification requests remain part of the pending lifecycle.
         query = query.filter(
             DriverProfile.compliance_status.in_(['pending_review', 'under_review'])
         )
     elif status_filter == 'under_review':
         query = query.filter(DriverProfile.compliance_status == 'under_review')
+    elif status_filter == 'clarification_requested':
+        query = query.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review']),
+            DriverProfile.driver_metadata.contains({
+                "driver_review": {"clarification": {"open": True}}
+            }),
+        )
     elif status_filter and status_filter != 'all':
         query = query.filter(DriverProfile.verification_tier == status_filter)
     
@@ -3379,6 +3386,12 @@ def transport_drivers():
         stats['compliance_pending'] = base_q.filter(
             DriverProfile.compliance_status.in_(['pending_review', 'under_review'])
         ).count()
+        stats['compliance_clarification'] = base_q.filter(
+            DriverProfile.compliance_status.in_(['pending_review', 'under_review']),
+            DriverProfile.driver_metadata.contains({
+                "driver_review": {"clarification": {"open": True}}
+            }),
+        ).count()
         stats['compliance_suspended'] = base_q.filter_by(compliance_status='suspended').count()
         
         # KYC stats
@@ -3417,8 +3430,10 @@ def transport_drivers():
     
     # Filter options for template
     tier_options = [
-        ('all', 'All Tiers'),
-        ('pending', 'Pending'),
+        ('all', 'All Review States / Tiers'),
+        ('pending_review', 'Pending Approval'),
+        ('under_review', 'Under Review'),
+        ('clarification_requested', 'Clarification Requested'),
         ('basic_verified', 'Basic Verified'),
         ('platform_verified', 'Platform Verified'),
         ('event_certified', 'Event Certified'),
