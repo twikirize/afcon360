@@ -79,6 +79,12 @@ def _auto_register_core():
         register_module('driver', 'Driver',
                        review_url_fn=lambda id: url_for('admin.moderator.view_transport_driver_legacy', driver_id=id),
                        module_name='Transport', icon='fa-id-card')
+        # Driver review flags use the explicit transport_driver entity type.
+        # Keep both spellings registered while all links redirect through the
+        # permission-checked public-driver-code review route.
+        register_module('transport_driver', 'Driver',
+                       review_url_fn=lambda id: url_for('admin.moderator.view_transport_driver_legacy', driver_id=id),
+                       module_name='Transport', icon='fa-id-card')
     except:
         pass
     
