@@ -272,8 +272,14 @@ def upload_bulk(identifier):
             'preview': attendees[:10],
         })
 
-    except ValueError as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 400
+    except ValueError:
+        # Parser details are logged server-side only; do not echo exception
+        # text from archive/XML/CSV libraries to a remote uploader.
+        logger.info("Event bulk import rejected due to invalid input.")
+        return jsonify({
+            'success': False,
+            'error': 'The upload is invalid or exceeds the supported import limits.',
+        }), 400
     except Exception:
         logger.exception("Bulk event registration upload failed")
         return jsonify({'success': False, 'error': 'Upload could not be processed.'}), 500
