@@ -143,6 +143,7 @@ const config: ExpoConfig = {
       { enabled: isPreview }
     ],
     "./plugins/withReactNativeGradlePluginPortal",
+    "./plugins/withHermesGwpAsanFramePointers",
     "expo-secure-store",
     ["expo-sqlite", { useSQLCipher: true }],
     [
