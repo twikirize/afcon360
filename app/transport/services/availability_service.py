@@ -385,7 +385,15 @@ def available_candidates(
 
     rows = db.session.execute(stmt).all()
     candidates: List[Dict[str, Any]] = []
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
     for driver, vehicle in rows:
+        # The SQL predicate covers the ordinary flags/compliance state. This
+        # service-level guard is the time boundary: an expired/revoked override
+        # cannot remain matchable while its one-minute cleanup worker is late.
+        if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+            continue
         actual_class = str(getattr(vehicle.vehicle_class, "value", vehicle.vehicle_class)).lower()
         driver_classes = [
             str(getattr(item, "value", item)).strip().lower()
@@ -463,68 +471,35 @@ def nearest_eta_minutes_for_class(
     vehicle_class: str,
     pickup: Optional[Tuple[float, float]],
 ) -> Optional[int]:
-    """Straight-line ETA to the nearest AVAILABLE vehicle of this class.
-
-    Uses the same availability predicate as ``available_by_class`` — the
-    vehicle that supplies the ETA is a vehicle the rider could actually
-    ride, not just a vehicle that exists.
-    """
+    """Estimate ETA using the same canonical, currently dispatchable pool."""
     if pickup is None:
-        return None
-    try:
-        vehicle_class_enum = CentralVehicleClass(vehicle_class)
-    except ValueError:
         return None
     try:
         from app.geo.interfaces import GeoPoint
         from app.geo.services import straight_line_distance_m
+        candidates = available_candidates(
+            service_type="on_demand",
+            passenger_count=1,
+            vehicle_class=vehicle_class,
+        )
     except Exception:
         return None
 
     lat_p, lng_p = pickup
     if not (-90.0 <= lat_p <= 90.0 and -180.0 <= lng_p <= 180.0):
         return None
-
-    fresh = _freshness_cutoff()
-    stmt = (
-        select(DriverProfile.last_location)
-        .join(
-            DriverVehicleHistory,
-            and_(
-                DriverVehicleHistory.driver_id == DriverProfile.id,
-                DriverVehicleHistory.ended_at.is_(None),
-                DriverVehicleHistory.is_deleted.is_(False),
-            ),
-        )
-        .join(Vehicle, Vehicle.id == DriverVehicleHistory.vehicle_id)
-        .where(
-            Vehicle.is_deleted.is_(False),
-            Vehicle.status == "active",
-            Vehicle.vehicle_class == vehicle_class_enum,
-            DriverProfile.is_deleted.is_(False),
-            DriverProfile.is_online.is_(True),
-            DriverProfile.is_available.is_(True),
-            DriverProfile.compliance_status == CentralComplianceStatus.APPROVED,
-            DriverProfile.location_updated_at.isnot(None),
-            DriverProfile.location_updated_at >= fresh,
-            DriverProfile.last_location.isnot(None),
-            ~_driver_engaged_elsewhere(),
-            ~_vehicle_engaged_elsewhere(),
-        )
-    )
     origin = GeoPoint(lat_p, lng_p)
     best_km: Optional[float] = None
-    for row in db.session.execute(stmt).all():
-        loc = row.last_location or {}
+    for candidate in candidates:
+        loc = candidate.get("current_location") or {}
         try:
             lat = float(loc.get("latitude"))
             lng = float(loc.get("longitude"))
-        except (TypeError, ValueError):
-            continue
-        if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
-            continue
-        try:
+            if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+                continue
             km = straight_line_distance_m(origin, GeoPoint(lat, lng)) / 1000.0
+        except (TypeError, ValueError, AttributeError):
+            continue
         except Exception:
             continue
         if best_km is None or km < best_km:
@@ -533,3 +508,4 @@ def nearest_eta_minutes_for_class(
     if best_km is None:
         return None
     return max(1, round((best_km / _PLANNING_SPEED_KMH) * 60))
+
