@@ -31,10 +31,6 @@ FATAL_SIGNATURE = re.compile(
     r"FATAL EXCEPTION:|Fatal signal (?:6|11)|SIGSEGV",
     re.IGNORECASE,
 )
-PACKAGE_CRASH_CONTEXT = re.compile(
-    r"(?:Process|Cmdline):\s*" + re.escape(PACKAGE) + r"(?:\s|,|$)",
-    re.IGNORECASE,
-)
 
 
 class PreflightFailure(RuntimeError):
@@ -119,11 +115,14 @@ def configure_forced_gwp_asan_sampling(adb: Callable[..., str]) -> dict[str, str
 def _has_target_process_context(lines: list[str], index: int, package: str) -> bool:
     start = max(0, index - 120)
     end = min(len(lines), index + 121)
-    context = "\\n".join(lines[start:end])
-    return (
-        package in context
-        or bool(PACKAGE_CRASH_CONTEXT.search(context))
+    context = "\n".join(lines[start:end])
+    package_pattern = re.compile(
+        r"(?:Process|Cmdline):\s*" + re.escape(package) + r"(?:\s|,|$)|"
+        r"\bProcess\s+" + re.escape(package) + r"(?:\s|,|$)",
+        re.IGNORECASE,
     )
+    return bool(package_pattern.search(context))
+
 
 
 def is_hermes_gwp_asan_frame_walker_crash(logcat: str, package: str = PACKAGE) -> bool:
