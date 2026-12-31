@@ -2073,24 +2073,49 @@ def test_organisation_kyb_media_download_requires_uploader_org_membership(app, m
     media = SimpleNamespace(uploaded_by=uploader.id, entity_id=uploader.public_id)
 
     class Query:
+        """Small query double that honours the filter predicates used by the route."""
+
         def __init__(self, value):
             self.value = value
-            self.filters = None
+            self.filters = {}
+
         def filter_by(self, **kwargs):
-            self.filters = kwargs
+            self.filters.update(kwargs)
             return self
+
         def first(self):
+            if self.value is None:
+                return None
+            if any(getattr(self.value, key, None) != expected for key, expected in self.filters.items()):
+                return None
             return self.value
 
     with app.app_context():
-        monkeypatch.setattr(User, "query", Query(uploader))
+        user_query = Query(uploader)
+        monkeypatch.setattr(User, "query", user_query)
         monkeypatch.setattr(OrganisationMember, "query", Query(None))
         assert not compliance_routes._kyb_media_belongs_to_organisation(media, organisation)
+        assert user_query.filters == {
+            "id": uploader.id,
+            "public_id": uploader.public_id,
+        }
 
-        monkeypatch.setattr(OrganisationMember, "query", Query(SimpleNamespace()))
+        membership = SimpleNamespace(
+            user_id=uploader.id,
+            organisation_id=organisation.id,
+        )
+        membership_query = Query(membership)
+        monkeypatch.setattr(OrganisationMember, "query", membership_query)
         assert compliance_routes._kyb_media_belongs_to_organisation(media, organisation)
+        assert membership_query.filters == {
+            "user_id": uploader.id,
+            "organisation_id": organisation.id,
+        }
 
-        mismatched_media = SimpleNamespace(uploaded_by=uploader.id, entity_id="other-public-id")
+        mismatched_media = SimpleNamespace(
+            uploaded_by=uploader.id,
+            entity_id="other-public-id",
+        )
         assert not compliance_routes._kyb_media_belongs_to_organisation(
             mismatched_media, organisation
         )
