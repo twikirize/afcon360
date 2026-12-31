@@ -640,32 +640,6 @@
     </div>
   </div>
   
-  <div class="panel">
-    <div class="panel-header">
-      <div class="panel-title">
-        <i class="fas fa-clipboard-list" style="background:var(--purple-lt);color:var(--purple);"></i>
-        Moderation Log ({{ moderation_logs|length }})
-      </div>
-    </div>
-    <div class="panel-body">
-      {% if moderation_logs %}
-        <div class="log-list">
-          {% for log in moderation_logs %}
-          <div class="log-item">
-            <div class="log-action">{{ log.action|upper }}</div>
-            <div class="log-details">{{ log.notes or '—' }}</div>
-            <div class="log-meta">
-              <small>{{ log.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
-              <small>by {{ log.moderator.username if log.moderator else 'system' }}</small>
-            </div>
-          </div>
-          {% endfor %}
-        </div>
-      {% else %}
-        <div class="empty-state">No moderation logs</div>
-      {% endif %}
-    </div>
-  </div>
 </div>
 
 <!-- History & Audit Tab -->
