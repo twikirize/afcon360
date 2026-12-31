@@ -601,6 +601,12 @@ class AdminOnlineOverrideService:
     ) -> dict:
         """Grant, renew or revoke one override and atomically persist audit/inbox."""
         cls._assert_module_enabled()
+        # Always resolve the actor's current persisted global role before
+        # evaluating feature gates or request semantics. This keeps the
+        # service boundary authoritative even when rollout is disabled:
+        # unauthorized callers must be denied as unauthorized, not receive
+        # a feature-state response that can mask a missing permission.
+        cls.authorize_actor(actor)
         action = str(action or "").strip().lower()
         if action not in {"grant", "renew", "revoke"}:
             raise ValidationError("Unsupported override action.", field="action")
