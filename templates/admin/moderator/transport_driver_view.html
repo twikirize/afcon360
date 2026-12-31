@@ -20,32 +20,71 @@
     <h1 class="page-heading">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</h1>
     <p class="page-subheading">Driver Code: {{ driver.driver_code }} | {{ driver.user.email }}</p>
   </div>
-  <div class="action-buttons">
-    {% if driver.verification_tier == 'pending' %}
-    <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}" style="display:inline;">
-      <button type="submit" class="btn btn-success" onclick="return confirm('Approve this driver?')">
+  <div class="action-buttons" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+    {% set review_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
+    {% if review_status in ['pending_review', 'under_review'] %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}">
+      <button type="submit" class="btn btn-success" onclick="return confirm('Approve this driver application?')">
         <i class="fas fa-check"></i> Approve Driver
       </button>
     </form>
-    <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='reject') }}" style="display:inline;">
-      <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="margin-right:6px;">
-      <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this driver?')">
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='reject') }}">
+      <label class="form-label">Rejection Reason *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="Explain why the application is not approved"></textarea>
+      <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this driver application?')">
         <i class="fas fa-times"></i> Reject Driver
       </button>
     </form>
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='request_clarification') }}">
+      <label class="form-label">Clarification Request *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="Tell the driver exactly what information or evidence is needed"></textarea>
+      <button type="submit" class="btn btn-warning">
+        <i class="fas fa-comment-dots"></i> Request Clarification
+      </button>
+    </form>
+    {% elif review_status == 'approved' %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='suspend') }}">
+      <label class="form-label">Suspension Reason *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="State the safety, compliance or operational reason"></textarea>
+      <button type="submit" class="btn btn-danger" onclick="return confirm('Suspend this driver and take them offline?')">
+        <i class="fas fa-ban"></i> Suspend Driver
+      </button>
+    </form>
+    {% elif review_status == 'suspended' %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='reinstate') }}">
+      <label class="form-label">Reinstatement Reason *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="Record the basis for reinstatement"></textarea>
+      <button type="submit" class="btn btn-success" onclick="return confirm('Reinstate this driver? They will remain offline.')">
+        <i class="fas fa-undo"></i> Reinstate Driver
+      </button>
+    </form>
     {% endif %}
-    <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}" style="display:inline;">
-      <input type="hidden" name="reason" value="Flagged for review">
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='flag') }}">
+      <label class="form-label">Flag Reason *</label>
+      <input type="text" name="reason" required maxlength="2000" placeholder="Reason for follow-up">
       <input type="hidden" name="priority" value="medium">
       <button type="submit" class="btn btn-outline">
-        <i class="fas fa-flag"></i> Flag
+        <i class="fas fa-flag"></i> Flag for Follow-up
       </button>
     </form>
     <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-outline">
-      <i class="fas fa-arrow-left"></i> Back to List
+      <i class="fas fa-arrow-left"></i> Back to Queue
     </a>
   </div>
 </div>
+
+{% set open_clarification = review_metadata.clarification if review_metadata and review_metadata.clarification else none %}
+{% if open_clarification and open_clarification.open %}
+<div class="panel" style="margin-bottom:18px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-comment-dots"></i> Open Clarification Request</div>
+  </div>
+  <div class="panel-body">
+    <p>{{ open_clarification.message }}</p>
+    <small class="text-muted">Requested {{ open_clarification.requested_at }} by reviewer {{ open_clarification.requested_by }}</small>
+  </div>
+</div>
+{% endif %}
 
 <!-- Quick Stats -->
 <div class="stats-bar">
