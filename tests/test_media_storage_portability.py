@@ -593,8 +593,14 @@ def test_legacy_accommodation_upload_adapter_uses_private_media_id_route(
 
     with app.app_context():
         # test_user may be detached/expired by the fixture teardown boundary.
-        # Reattach it before reading attributes or passing it to login_user.
-        owner = db.session.merge(test_user)
+        # Read only its SQLAlchemy identity token, then load a fresh row.
+        from sqlalchemy import inspect
+        from app.identity.models.user import User
+
+        identity = inspect(test_user).identity
+        assert identity is not None
+        owner = db.session.get(User, identity[0])
+        assert owner is not None
         property_row = SimpleNamespace(
             id=901,
             public_id="44444444-4444-4444-8444-444444444444",
