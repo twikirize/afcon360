@@ -234,6 +234,14 @@ def test_native_backend_request_shapes_and_versioned_operations(
     # The staging version is deleted by the caller, not inside promote_upload.
     assert client.delete_calls == []
 
+    restricted_final_key = "kyc/entity/raw/document.pdf"
+    assert backend.promote_upload(
+        staging_key,
+        restricted_final_key,
+        "application/pdf",
+        source_version_id="staged-version-42",
+    ) == restricted_final_key
+
     assert backend.get_raw(key, version_id="version-42").read() == b"historical version"
     assert client.get_calls[0][1]["version_id"] == "version-42"
 
@@ -285,6 +293,40 @@ def test_native_backend_promotion_requires_completed_copy_work_request(
             "image/jpeg",
             source_version_id="staged-version-42",
         )
+
+
+def test_native_backend_save_returns_storage_reference_for_nonpublic_objects(
+    storage_app, monkeypatch
+):
+    from app.media.storage.oci_native import OCIInstancePrincipalBackend
+
+    class FakeClient:
+        def __init__(self):
+            self.saved_keys = []
+
+        def put_object(self, **kwargs):
+            self.saved_keys.append(kwargs["object_name"])
+
+    client = FakeClient()
+    backend = OCIInstancePrincipalBackend(storage_location=_location())
+    monkeypatch.setattr(backend, "_get_client", lambda: client)
+
+    nonpublic_keys = (
+        "user/entity/private/raw/photo.jpg",
+        "kyc/entity/raw/document.pdf",
+        "user/entity/staging/upload.jpg",
+        "chunks/upload/0/digest",
+    )
+    for storage_key in nonpublic_keys:
+        result = backend.save(
+            io.BytesIO(b"private bytes"),
+            storage_key,
+            "application/octet-stream",
+        )
+        assert result == storage_key
+        assert not result.startswith("http")
+
+    assert client.saved_keys == list(nonpublic_keys)
 
 
 def test_native_backend_metadata_and_404_behaviour(storage_app, monkeypatch):
