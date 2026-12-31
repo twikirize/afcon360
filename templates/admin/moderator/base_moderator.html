@@ -742,13 +742,29 @@
   {% block head_extra %}{% endblock %}
 </head>
 <body>
+  {% set is_transport_review_only = (
+    current_user.has_global_role('transport_admin')
+    and not (
+      current_user.has_global_role('owner')
+      or current_user.has_global_role('super_admin')
+      or current_user.has_global_role('admin')
+      or current_user.has_global_role('moderator')
+    )
+  ) %}
   <!-- SIDEBAR -->
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-logo">
       <div class="wordmark">AFCON<span>360</span></div>
-      <div class="role-chip"><i class="fas fa-shield-halved"></i> Moderator</div>
+      <div class="role-chip"><i class="fas fa-shield-halved"></i> {% if is_transport_review_only %}Transport Reviewer{% else %}Moderator{% endif %}</div>
     </div>
 
+    {% if is_transport_review_only %}
+    <div class="sidebar-section">TRANSPORT</div>
+    <a href="{{ url_for('admin.moderator.transport_drivers') }}"
+       class="nav-item {% if request.endpoint in ['admin.moderator.transport_drivers', 'admin.moderator.view_transport_driver', 'admin.moderator.transport_driver_review_action'] %}active{% endif %}">
+      <i class="fas fa-id-card"></i> Driver Reviews
+    </a>
+    {% else %}
     <div class="sidebar-section">TRIAGE</div>
     <a href="{{ url_for('admin.moderator.dashboard') }}"
        class="nav-item {% if request.endpoint == 'admin.moderator.dashboard' %}active{% endif %}">
@@ -861,6 +877,8 @@
     </a>
     {% endif %}
 
+    {% endif %}
+
     <div class="sidebar-footer">
       <div class="user-info">
         <div class="user-avatar">{{ current_user.username[0] if current_user else 'M' }}</div>
@@ -886,6 +904,7 @@
         <a href="/" class="topbar-icon-btn" data-tip="Home">
           <i class="fas fa-home"></i>
         </a>
+        {% if not is_transport_review_only %}
         <a href="{{ url_for('admin.moderator.flagged_content') }}" class="topbar-icon-btn" data-tip="Flags">
           <i class="fas fa-flag"></i>
           {% if moderation_stats is defined and moderation_stats.flags_total %}<span class="topbar-notif-dot"></span>{% endif %}
@@ -893,6 +912,7 @@
         <a href="{{ url_for('admin.moderator.audit_log') }}" class="topbar-icon-btn" data-tip="Audit Log">
           <i class="fas fa-scroll"></i>
         </a>
+        {% endif %}
         <form method="POST" action="{{ url_for('auth.logout') }}" style="display:inline;">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="topbar-icon-btn" data-tip="Logout" onclick="return confirm('Are you sure you want to logout?')">

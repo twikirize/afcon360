@@ -5,10 +5,28 @@
 {% block topbar_title %}Driver Details{% endblock %}
 
 {% block content %}
+{% set review_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
+{% set review_tier = driver.verification_tier.value if driver.verification_tier.value is defined else driver.verification_tier %}
+{% set review_rejection = review_metadata.rejection if review_metadata and review_metadata.rejection else none %}
+{% set review_suspension = review_metadata.suspension if review_metadata and review_metadata.suspension else none %}
+{% set open_clarification = review_metadata.clarification if review_metadata and review_metadata.clarification else none %}
+{% set is_transport_review_only = (
+  current_user.has_global_role('transport_admin')
+  and not (
+    current_user.has_global_role('owner')
+    or current_user.has_global_role('super_admin')
+    or current_user.has_global_role('admin')
+    or current_user.has_global_role('moderator')
+  )
+) %}
 <div class="breadcrumbs">
+  {% if is_transport_review_only %}
+  <a href="{{ url_for('admin.moderator.transport_drivers') }}">Driver Reviews</a>
+  {% else %}
   <a href="{{ url_for('admin.moderator.dashboard') }}">Dashboard</a>
   <span class="sep">/</span>
   <a href="{{ url_for('admin.moderator.transport_moderation') }}">Transport</a>
+  {% endif %}
   <span class="sep">/</span>
   <a href="{{ url_for('admin.moderator.transport_drivers') }}">Drivers</a>
   <span class="sep">/</span>
@@ -20,35 +38,111 @@
     <h1 class="page-heading">{{ driver.user.profile.full_name if driver.user.profile else driver.user.display_name }}</h1>
     <p class="page-subheading">Driver Code: {{ driver.driver_code }} | {{ driver.user.email }}</p>
   </div>
-  <div class="action-buttons">
-    {% if driver.verification_tier == 'pending' %}
-    <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}" style="display:inline;">
+  <div class="action-buttons" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+    {% if review_status in ['pending_review', 'under_review'] %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button type="submit" class="btn btn-success" onclick="return confirm('Approve this driver?')">
+      <button type="submit" class="btn btn-success" onclick="return confirm('Approve this driver application?')">
         <i class="fas fa-check"></i> Approve Driver
       </button>
     </form>
-    <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='reject') }}" style="display:inline;">
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='reject') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label class="form-label">Rejection Reason *</label><input type="text" name="reason" required placeholder="Rejection reason (required)" style="margin-right:6px;">
-      <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this driver?')">
+      <label class="form-label">Rejection Reason *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="Explain why the application is not approved"></textarea>
+      <button type="submit" class="btn btn-danger" onclick="return confirm('Reject this driver application?')">
         <i class="fas fa-times"></i> Reject Driver
       </button>
     </form>
-    {% endif %}
-    <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}" style="display:inline;">
+    {% if not open_clarification or not open_clarification.open %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='request_clarification') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="reason" value="Flagged for review">
-      <input type="hidden" name="priority" value="medium">
-      <button type="submit" class="btn btn-outline">
-        <i class="fas fa-flag"></i> Flag
+      <label class="form-label">Clarification Request *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="Tell the driver exactly what information or evidence is needed"></textarea>
+      <button type="submit" class="btn btn-warning">
+        <i class="fas fa-comment-dots"></i> Request Clarification
       </button>
     </form>
+    {% endif %}
+    {% elif review_status == 'approved' %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='suspend') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="form-label">Suspension Reason *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="State the safety, compliance or operational reason"></textarea>
+      <button type="submit" class="btn btn-danger" onclick="return confirm('Suspend this driver and take them offline?')">
+        <i class="fas fa-ban"></i> Suspend Driver
+      </button>
+    </form>
+    {% elif review_status == 'suspended' %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='reinstate') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="form-label">Reinstatement Reason *</label>
+      <textarea name="reason" required maxlength="2000" rows="2" placeholder="Record the basis for reinstatement"></textarea>
+      <button type="submit" class="btn btn-success" onclick="return confirm('Reinstate this driver? They will remain offline.')">
+        <i class="fas fa-undo"></i> Reinstate Driver
+      </button>
+    </form>
+    {% endif %}
+    <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='flag') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="form-label">Flag Reason *</label>
+      <input type="text" name="reason" required maxlength="2000" placeholder="Reason for follow-up">
+      <label class="form-label">Follow-up Priority</label>
+      <select name="priority" class="form-select">
+        <option value="low">Low</option>
+        <option value="normal">Normal</option>
+        <option value="medium" selected>Medium</option>
+        <option value="high">High</option>
+        <option value="critical">Critical</option>
+      </select>
+      <button type="submit" class="btn btn-outline">
+        <i class="fas fa-flag"></i> Flag for Follow-up
+      </button>
+    </form>
+    {% if current_user.has_global_role('owner', 'super_admin', 'admin', 'transport_admin') %}
+    <a href="{{ url_for('transport_admin.admin_driver_detail', driver_code=driver.driver_code) }}" class="btn btn-outline">
+      <i class="fas fa-sliders"></i> Operational Details
+    </a>
+    {% endif %}
     <a href="{{ url_for('admin.moderator.transport_drivers') }}" class="btn btn-outline">
-      <i class="fas fa-arrow-left"></i> Back to List
+      <i class="fas fa-arrow-left"></i> Back to Queue
     </a>
   </div>
 </div>
+
+{% if review_rejection and review_rejection.reason %}
+<div class="panel" style="margin-bottom:18px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-ban"></i> Rejection Record</div>
+  </div>
+  <div class="panel-body">
+    <p class="text-danger">{{ review_rejection.reason }}</p>
+    <small class="text-muted">Recorded {{ review_rejection.at }} by {{ review_rejection.reviewer_name }}</small>
+  </div>
+</div>
+{% endif %}
+{% if review_suspension and review_suspension.reason %}
+<div class="panel" style="margin-bottom:18px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-shield-alt"></i> Suspension Record</div>
+  </div>
+  <div class="panel-body">
+    <p>{{ review_suspension.reason }}</p>
+    <small class="text-muted">Recorded {{ review_suspension.at }} by {{ review_suspension.reviewer_name }}</small>
+  </div>
+</div>
+{% endif %}
+{% if open_clarification and open_clarification.open %}
+<div class="panel" style="margin-bottom:18px;">
+  <div class="panel-header">
+    <div class="panel-title"><i class="fas fa-comment-dots"></i> Open Clarification Request</div>
+  </div>
+  <div class="panel-body">
+    <p>{{ open_clarification.message }}</p>
+    <small class="text-muted">Requested {{ open_clarification.requested_at }} by {{ open_clarification.reviewer_name }}</small>
+  </div>
+</div>
+{% endif %}
 
 <!-- Quick Stats -->
 <div class="stats-bar">
@@ -149,12 +243,12 @@
           <div class="info-label">Verification Tier</div>
           <div class="info-value">
             <span class="badge badge-{{ 
-              'amber' if driver.verification_tier == 'pending' 
-              else 'blue' if driver.verification_tier == 'basic_verified'
-              else 'green' if driver.verification_tier == 'platform_verified'
-              else 'purple' if driver.verification_tier == 'event_certified'
+              'amber' if review_tier == 'pending'
+              else 'blue' if review_tier == 'basic_verified'
+              else 'green' if review_tier == 'platform_verified'
+              else 'purple' if review_tier == 'event_certified'
               else 'gray' }}">
-              {{ driver.verification_tier.replace('_', ' ').title() }}
+              {{ review_tier.replace('_', ' ').title() }}
             </span>
           </div>
         </div>
@@ -162,11 +256,11 @@
           <div class="info-label">Compliance Status</div>
           <div class="info-value">
             <span class="badge badge-{{ 
-              'green' if driver.compliance_status == 'approved'
-              else 'amber' if driver.compliance_status == 'pending_review'
-              else 'red' if driver.compliance_status == 'suspended'
+              'green' if review_status == 'approved'
+              else 'amber' if review_status in ['pending_review', 'under_review']
+              else 'red' if review_status in ['suspended', 'revoked', 'blacklisted']
               else 'gray' }}">
-              {{ driver.compliance_status.replace('_', ' ').title() }}
+              {{ review_status.replace('_', ' ').title() }}
             </span>
           </div>
         </div>
@@ -410,21 +504,10 @@
               </div>
               {% endif %}
             </div>
-            <div class="kyc-actions">
-              {% if kyc.status == 'pending' %}
-              <form method="POST" action="{{ url_for('admin.moderator.kyc_review', kyc_id=kyc.id, action='approve') }}" style="display:inline;">
-                <button type="submit" class="btn btn-xs btn-success" onclick="return confirm('Approve this KYC?')">
-                  <i class="fas fa-check"></i> Approve
-                </button>
-              </form>
-              <form method="POST" action="{{ url_for('admin.moderator.kyc_review', kyc_id=kyc.id, action='reject') }}" style="display:inline;">
-                <input type="text" name="reason" placeholder="Rejection reason" required style="margin-right:6px;">
-                <button type="submit" class="btn btn-xs btn-danger" onclick="return confirm('Reject this KYC?')">
-                  <i class="fas fa-times"></i> Reject
-                </button>
-              </form>
-              {% endif %}
-            </div>
+            <p class="text-muted small">
+              KYC evidence and decisions are displayed here for context. Any KYC decision
+              must be made through the dedicated KYC review workflow.
+            </p>
           </div>
           {% endfor %}
         </div>
@@ -557,32 +640,6 @@
     </div>
   </div>
   
-  <div class="panel">
-    <div class="panel-header">
-      <div class="panel-title">
-        <i class="fas fa-clipboard-list" style="background:var(--purple-lt);color:var(--purple);"></i>
-        Moderation Log ({{ moderation_logs|length }})
-      </div>
-    </div>
-    <div class="panel-body">
-      {% if moderation_logs %}
-        <div class="log-list">
-          {% for log in moderation_logs %}
-          <div class="log-item">
-            <div class="log-action">{{ log.action|upper }}</div>
-            <div class="log-details">{{ log.notes or '—' }}</div>
-            <div class="log-meta">
-              <small>{{ log.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
-              <small>by {{ log.moderator.username if log.moderator else 'system' }}</small>
-            </div>
-          </div>
-          {% endfor %}
-        </div>
-      {% else %}
-        <div class="empty-state">No moderation logs</div>
-      {% endif %}
-    </div>
-  </div>
 </div>
 
 <!-- History & Audit Tab -->
@@ -603,7 +660,7 @@
             <div class="audit-details">{{ entry.details|tojson }}</div>
             <div class="audit-meta">
               <small>{{ entry.timestamp }}</small>
-              <small>by {{ entry.user_id or 'system' }}</small>
+              <small>by {{ entry.actor_label }}</small>
             </div>
           </div>
           {% endfor %}

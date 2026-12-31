@@ -296,8 +296,10 @@ class MediaService:
             raise ValueError(error)
 
         file.seek(0)
-        actual_mime_type = sniff_type(file.read(32)) or (file.content_type or 'application/octet-stream').split(';')[0]
+        actual_mime_type = sniff_type(file.read(32))
         file.seek(0)
+        if not actual_mime_type:
+            raise ValueError("The uploaded file content type could not be verified.")
         media_type = 'document' if actual_mime_type == 'application/pdf' else 'photo'
         safe_filename = cls.validate_storage_filename(
             getattr(file, 'filename', '') or ''
@@ -320,10 +322,18 @@ class MediaService:
         if not is_clean:
             raise ValueError(f"File rejected: security scan detected {threat}")
 
-        # 4. Content moderation
-        is_safe, reason = ContentModerator.moderate(file)
-        if not is_safe:
-            raise ValueError(f"File rejected: {reason}")
+        # 4. Apply the same byte/format/structure gate used by direct-upload
+        # confirmation before any object is written or promoted.
+        from app.media.content_validation import inspect_media_payload
+
+        content_metadata = inspect_media_payload(
+            file,
+            module_config,
+            expected_mime_type=actual_mime_type,
+            max_bytes=int(module_config.get("max_size", file_size)),
+        )
+        width = content_metadata["width"]
+        height = content_metadata["height"]
 
         # 5. Compute hashes
         sha256 = ImageProcessor.compute_hash(file)
@@ -381,17 +391,6 @@ class MediaService:
 
         # 8. Check if animated
         is_animated = ImageProcessor.is_animated(file)
-
-        # 9. Get image dimensions
-        width, height = None, None
-        try:
-            file.seek(0)
-            from PIL import Image as PILImage
-            img = PILImage.open(file)
-            width, height = img.size
-            file.seek(0)
-        except Exception:
-            pass
 
         # Allocate the permanent media identity before writing its object.
         # New raw keys include this ID so a retained, soft-deleted object's

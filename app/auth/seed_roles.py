@@ -154,6 +154,11 @@ GLOBAL_PERMISSION_DEFS: List[PermDef] = [
             ["owner", "super_admin", "admin", "transport_admin"]),
     PermDef("transport.manage", "Manage drivers, vehicles, routes",
             ["owner", "super_admin", "admin", "transport_admin"]),
+    PermDef(
+        "transport.driver_review",
+        "Review driver onboarding applications and lifecycle decisions",
+        ["owner", "super_admin", "admin", "transport_admin", "moderator"],
+    ),
     PermDef("transport.settings", "Configure transport module settings",
             ["owner", "super_admin", "admin", "transport_admin", "moderator"]),
 

@@ -1,7 +1,13 @@
 # app/media/processors/image.py
 
 from PIL import Image, ImageSequence
+from pillow_heif import register_heif_opener
 import io, hashlib
+
+# The upload allowlists accept HEIC/HEIF from mobile cameras. Register the
+# decoder in both web and Celery processes so those uploads can be verified,
+# moderated and converted to the normal WebP derivatives.
+register_heif_opener()
 
 
 class ImageProcessor:

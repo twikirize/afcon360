@@ -16,6 +16,7 @@ provider.py's update_vehicle_status permission gate is NOT touched in this
 node; vehicle does not delegate to it.
 """
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,7 +80,7 @@ def _vehicle(db_session, status="pending"):
     return v
 
 
-def _driver(db_session):
+def _driver(db_session, *, status="pending_review", online=False, available=False):
     from app.identity.models.user import User
     from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
 
@@ -96,9 +97,15 @@ def _driver(db_session):
     profile = DriverProfile(
         user_id=user.id,
         driver_code=f"MD-{uid[:6].upper()}",
-        verification_tier=VerificationTier.PENDING,
-        compliance_status=ComplianceStatus.PENDING_REVIEW,
+        verification_tier=(
+            VerificationTier.PLATFORM_VERIFIED
+            if status in {"approved", "suspended"}
+            else VerificationTier.PENDING
+        ),
+        compliance_status=ComplianceStatus(status),
         is_active=True,
+        is_online=online,
+        is_available=available,
         vehicle_classes=["comfort"],
     )
     db_session.add(profile)
@@ -170,9 +177,14 @@ def test_moderate_vehicle_writes_status_directly(app, client, db_session):
 
 
 def test_moderate_driver_approve_delegates_to_service(
-    app, client, db_session
+    app, client, db_session, monkeypatch
 ):
+    import app.transport.services.go_live_service as go_live
     from app.transport.models import ComplianceStatus, DriverProfile
+    monkeypatch.setattr(
+        go_live, "can_go_live",
+        lambda driver: SimpleNamespace(ready=True, checks=[]),
+    )
 
     profile = _driver(db_session)
     pid = profile.id
@@ -250,9 +262,7 @@ def test_bl19_vehicle_reject_requires_reason(app, client, db_session):
 
 
 def test_bl19_driver_reject_requires_reason(app, client, db_session):
-    from unittest.mock import patch
-
-    import app.admin.moderator.routes as twin_mod
+    from app.audit.comprehensive_audit import DataChangeLog
     from app.transport.models import ComplianceStatus, DriverProfile
 
     pid = _driver(db_session).id
@@ -270,28 +280,29 @@ def test_bl19_driver_reject_requires_reason(app, client, db_session):
         == ComplianceStatus.PENDING_REVIEW
     )
 
-    with patch.object(
-        twin_mod, "_audit_moderation_reason", autospec=True
-    ) as mock_audit:
-        resp = _authed.post(
-            f"/transport/moderate/driver/{pid}/reject",
-            data={"reason": "expired licence"},
-            follow_redirects=False,
-        )
+    resp = _authed.post(
+        f"/transport/moderate/driver/{pid}/reject",
+        data={"reason": "expired licence"},
+        follow_redirects=False,
+    )
     assert resp.status_code == 302
     db_session.expire_all()
-    assert (
-        db_session.get(DriverProfile, pid).compliance_status
-        == ComplianceStatus.REVOKED
-    )
-    mock_audit.assert_called_once_with("driver", pid, "expired licence")
+    reviewed = db_session.get(DriverProfile, pid)
+    assert reviewed.compliance_status == ComplianceStatus.REVOKED
+    audit = DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(pid),
+        operation="driver_review_reject",
+    ).one()
+    assert audit.new_value["reason"] == "expired licence"
 
 
 def test_bl19_reject_forms_require_reason_field(app, client, db_session):
     # BL-17/18: transport.moderate* detail pages are retired onto the
     # canonical admin views. Legacy URLs stay guarded and redirect.
     vid = _vehicle(db_session, status="pending").id
-    pid = _driver(db_session).id
+    driver = _driver(db_session)
+    pid = driver.id
     _authed = _mod_client(client, _moderator_public_id(app, db_session))
 
     resp = _authed.get(f"/transport/moderate/vehicle/{vid}")
@@ -303,7 +314,7 @@ def test_bl19_reject_forms_require_reason_field(app, client, db_session):
     resp = _authed.get(f"/transport/moderate/driver/{pid}")
     assert resp.status_code == 302
     assert resp.headers.get("Location", "").endswith(
-        f"/admin/moderator/transport/driver/{pid}"
+        f"/admin/moderator/transport/driver/{driver.driver_code}"
     )
 
     resp = _authed.get("/transport/moderate")
@@ -419,9 +430,14 @@ def test_twin_vehicle_approve(app, client, db_session):
     assert db_session.get(Vehicle, vid).status == "active"
 
 
-def test_twin_driver_approve_merged(app, client, db_session):
-    from app.transport.models import ComplianceStatus, DriverProfile
+def test_twin_driver_approve_merged(app, client, db_session, monkeypatch):
+    import app.transport.services.go_live_service as go_live
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
 
+    monkeypatch.setattr(
+        go_live, "can_go_live",
+        lambda driver: SimpleNamespace(ready=True, checks=[]),
+    )
     pid = _driver(db_session).id
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
@@ -430,13 +446,14 @@ def test_twin_driver_approve_merged(app, client, db_session):
     db_session.expire_all()
     approved = db_session.get(DriverProfile, pid)
     assert approved.compliance_status == ComplianceStatus.APPROVED
-    assert approved.verification_tier == "platform_verified"
+    assert approved.verification_tier == VerificationTier.PLATFORM_VERIFIED
 
 
 def test_twin_reject_requires_reason_and_audits(app, client, db_session):
     from unittest.mock import patch
 
     import app.admin.moderator.routes as twin_mod
+    from app.audit.comprehensive_audit import DataChangeLog
     from app.transport.models import DriverProfile, Vehicle
 
     vid = _vehicle(db_session, status="pending").id
@@ -467,18 +484,26 @@ def test_twin_reject_requires_reason_and_audits(app, client, db_session):
         )
     db_session.expire_all()
     assert db_session.get(Vehicle, vid).status == "rejected"
-    assert mock_audit.call_count == 2
+    assert mock_audit.call_count == 1
     assert mock_audit.call_args_list[0].args[2] == "stolen plates"
+    driver_audit = DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(pid),
+        operation="driver_review_reject",
+    ).one()
+    assert driver_audit.new_value["reason"] == "fake licence"
 
 
 def test_twin_suspend_persists_real_state(app, client, db_session):
     from unittest.mock import patch
 
     import app.admin.moderator.routes as twin_mod
-    from app.transport.models import DriverProfile, Vehicle
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.transport.models import ComplianceStatus, DriverProfile, Vehicle
 
     vid = _vehicle(db_session, status="active").id
-    pid = _driver(db_session).id
+    profile = _driver(db_session, status="approved", online=True, available=True)
+    pid = profile.id
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
     with patch.object(
@@ -499,16 +524,25 @@ def test_twin_suspend_persists_real_state(app, client, db_session):
             == 302
         )
     db_session.expire_all()
+    suspended = db_session.get(DriverProfile, pid)
     assert db_session.get(Vehicle, vid).is_available is False
-    assert db_session.get(DriverProfile, pid).is_available is False
-    assert mock_audit.call_count == 2
+    assert suspended.compliance_status == ComplianceStatus.SUSPENDED
+    assert suspended.is_online is False
+    assert suspended.is_available is False
+    assert mock_audit.call_count == 1
+    driver_audit = DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(pid),
+        operation="driver_review_suspend",
+    ).one()
+    assert driver_audit.new_value["reason"] == "reckless"
 
 
 def test_twin_driver_view_renders(app, client, db_session):
-    pid = _driver(db_session).id
+    driver = _driver(db_session)
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
-    resp = authed.get(f"/admin/moderator/transport/driver/{pid}")
+    resp = authed.get(f"/admin/moderator/transport/driver/{driver.driver_code}")
     assert resp.status_code == 200
 
 
@@ -522,14 +556,14 @@ def test_twin_driver_search(app, client, db_session):
 
 def test_twin_reject_forms_have_reason(app, client, db_session):
     vid = _vehicle(db_session, status="pending").id
-    pid = _driver(db_session).id
+    driver = _driver(db_session)
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
     resp = authed.get(f"/admin/moderator/transport/vehicle/{vid}")
     assert resp.status_code == 200
     assert b"Rejection Reason" in resp.data
 
-    resp = authed.get(f"/admin/moderator/transport/driver/{pid}")
+    resp = authed.get(f"/admin/moderator/transport/driver/{driver.driver_code}")
     assert resp.status_code == 200
     assert b"Rejection Reason" in resp.data
 

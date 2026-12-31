@@ -69,8 +69,8 @@ class ContentModerator:
 
             return True, ""
         except Exception as e:
-            logger.warning(f"Brightness check failed: {e}")
-            return True, ""  # Fail open
+            logger.warning("Brightness check failed; rejecting uninspectable image: %s", e)
+            return False, "Image could not be inspected safely."
 
     @classmethod
     def check_color_variance(cls, file_obj) -> tuple:
@@ -89,8 +89,8 @@ class ContentModerator:
 
             return True, ""
         except Exception as e:
-            logger.warning(f"Color variance check failed: {e}")
-            return True, ""  # Fail open
+            logger.warning("Color variance check failed; rejecting uninspectable image: %s", e)
+            return False, "Image could not be inspected safely."
 
     @classmethod
     def moderate(cls, file_obj, width: int = None, height: int = None) -> tuple:

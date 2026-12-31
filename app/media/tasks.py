@@ -1,17 +1,22 @@
 # app/media/tasks.py
 
+from contextlib import contextmanager
 from celery import shared_task
 from app.extensions import db
 from app.tasks.context import with_flask_app_context
 from PIL import Image as PILImage
 import logging
 import io
+import tempfile
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, Optional
 from sqlalchemy import or_, select, func, and_
 
 logger = logging.getLogger(__name__)
+
+MEDIA_PROCESSING_SPOOL_MEMORY_LIMIT = 2 * 1024 * 1024
+MEDIA_PROCESSING_SOURCE_READ_SIZE = 1024 * 1024
 
 
 def _process_media_core(media_id: int) -> Dict[str, Any]:
@@ -195,62 +200,120 @@ def _open_media_original(backend, media):
     return backend.get_raw(media.storage_key)
 
 
+@contextmanager
+def _open_media_original_for_processing(backend, media):
+    """Provide a seekable file to processors without eagerly buffering OCI reads.
+
+    Seekable local/S3 streams keep their existing direct path. Non-seekable
+    object-store responses are copied in bounded chunks to a spooled temporary
+    file, which stays in memory only up to the configured threshold and then
+    rolls over to disk.
+    """
+    source = _open_media_original(backend, media)
+    if source is None:
+        raise FileNotFoundError(media.storage_key)
+
+    close_source = getattr(source, "close", None)
+    try:
+        seekable_check = getattr(source, "seekable", None)
+        if callable(seekable_check):
+            try:
+                is_seekable = bool(seekable_check())
+            except (OSError, ValueError, io.UnsupportedOperation, NotImplementedError):
+                is_seekable = False
+        else:
+            is_seekable = callable(getattr(source, "seek", None)) and callable(
+                getattr(source, "tell", None)
+            )
+
+        if is_seekable:
+            # Reset seekable backend streams before handing them to processors.
+            source.seek(0)
+            yield source
+            return
+
+        read = getattr(source, "read", None)
+        if not callable(read):
+            raise TypeError("Media storage backends must return readable binary streams.")
+
+        with tempfile.SpooledTemporaryFile(
+            max_size=MEDIA_PROCESSING_SPOOL_MEMORY_LIMIT,
+            mode="w+b",
+        ) as processing_file:
+            while True:
+                chunk = read(MEDIA_PROCESSING_SOURCE_READ_SIZE)
+                if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                    raise TypeError("Media storage streams must return binary data.")
+                if len(chunk) == 0:
+                    break
+                processing_file.write(chunk)
+
+            processing_file.seek(0)
+            yield processing_file
+    finally:
+        if callable(close_source):
+            try:
+                close_source()
+            except Exception:
+                logger.warning(
+                    "Could not close original media stream for %s",
+                    getattr(media, "storage_key", "<unknown>"),
+                    exc_info=True,
+                )
+
+
 def _process_photo(media, backend) -> Dict[str, Any]:
     """Process photo media with proper error handling."""
     from app.media.processors.image import ImageProcessor
 
     result = {}
 
-    # Fetch raw file
     if not media.storage_key:
         raise ValueError("No storage key for media")
 
-    file_data = _open_media_original(backend, media)
-    if not file_data:
-        raise ValueError(f"File not found: {media.storage_key}")
+    with _open_media_original_for_processing(backend, media) as file_data:
+        from app.media.service import MediaService
+        safe_module, canonical_entity_id = MediaService.validate_storage_identity(
+            media.module, media.entity_id
+        )
+        safe_media_id = uuid.UUID(media.public_id).hex
+        from flask import current_app
+        module_public_default = current_app.config.get(
+            "MEDIA_MODULE_CONFIG", {}
+        ).get(safe_module, {}).get("is_public", True)
+        private_segment = (
+            "/private" if not media.is_public and module_public_default else ""
+        )
+        entity_namespace_id = MediaService.storage_entity_namespace_id(
+            safe_module, canonical_entity_id
+        )
+        prefix = (
+            f"{safe_module}/{entity_namespace_id}"
+            f"{private_segment}/{safe_media_id}"
+        )
 
-    from app.media.service import MediaService
-    safe_module, canonical_entity_id = MediaService.validate_storage_identity(
-        media.module, media.entity_id
-    )
-    safe_media_id = uuid.UUID(media.public_id).hex
-    from flask import current_app
-    module_public_default = current_app.config.get(
-        "MEDIA_MODULE_CONFIG", {}
-    ).get(safe_module, {}).get("is_public", True)
-    private_segment = (
-        "/private" if not media.is_public and module_public_default else ""
-    )
-    entity_namespace_id = MediaService.storage_entity_namespace_id(
-        safe_module, canonical_entity_id
-    )
-    prefix = (
-        f"{safe_module}/{entity_namespace_id}"
-        f"{private_segment}/{safe_media_id}"
-    )
+        # Extract metadata if needed
+        if not media.width or not media.height:
+            try:
+                file_data.seek(0)
+                with PILImage.open(file_data) as img:
+                    media.width, media.height = img.size
+                    media.is_animated = getattr(img, 'is_animated', False)
+                    result['width'] = media.width
+                    result['height'] = media.height
+                    result['is_animated'] = media.is_animated
+                file_data.seek(0)
+            except Exception as e:
+                logger.warning(f"Failed to extract metadata: {e}")
 
-    # Extract metadata if needed
-    if not media.width or not media.height:
+        # Process image variants
         try:
-            file_data.seek(0)
-            with PILImage.open(file_data) as img:
-                media.width, media.height = img.size
-                media.is_animated = getattr(img, 'is_animated', False)
-                result['width'] = media.width
-                result['height'] = media.height
-                result['is_animated'] = media.is_animated
-            file_data.seek(0)
+            urls = ImageProcessor.process(file_data, prefix, backend)
+            result['urls'] = urls
+            return result
         except Exception as e:
-            logger.warning(f"Failed to extract metadata: {e}")
-
-    # Process image variants
-    try:
-        urls = ImageProcessor.process(file_data, prefix, backend)
-        result['urls'] = urls
-        return result
-    except Exception as e:
-        logger.error(f"Image processing failed: {e}")
-        raise RuntimeError(f"Image processing failed: {str(e)}")
+            logger.error(f"Image processing failed: {e}")
+            raise RuntimeError(f"Image processing failed: {str(e)}")
 
 
 def _process_video_url(media) -> Dict[str, Any]:
@@ -277,26 +340,28 @@ def _process_document(media, backend) -> Dict[str, Any]:
     if not media.storage_key:
         raise ValueError("No storage key for document media")
 
-    file_data = _open_media_original(backend, media)
-    if not file_data:
-        raise ValueError(f"File not found: {media.storage_key}")
+    with _open_media_original_for_processing(backend, media) as file_data:
+        from app.media.service import MediaService
+        safe_module, canonical_entity_id = MediaService.validate_storage_identity(
+            media.module, media.entity_id
+        )
+        safe_media_id = uuid.UUID(media.public_id).hex
+        entity_namespace_id = MediaService.storage_entity_namespace_id(
+            safe_module, canonical_entity_id
+        )
+        prefix = f"{safe_module}/{entity_namespace_id}/{safe_media_id}"
 
-    from app.media.service import MediaService
-    safe_module, canonical_entity_id = MediaService.validate_storage_identity(
-        media.module, media.entity_id
-    )
-    safe_media_id = uuid.UUID(media.public_id).hex
-    entity_namespace_id = MediaService.storage_entity_namespace_id(
-        safe_module, canonical_entity_id
-    )
-    prefix = f"{safe_module}/{entity_namespace_id}/{safe_media_id}"
-
-    try:
-        urls = DocumentProcessor.process(file_data, prefix, backend)
-        return {'urls': urls}
-    except Exception as e:
-        logger.error(f"Document processing failed: {e}")
-        raise RuntimeError(f"Document processing failed: {str(e)}")
+        try:
+            urls = DocumentProcessor.process(
+                file_data,
+                prefix,
+                backend,
+                max_bytes=int(media.file_size or 10 * 1024 * 1024),
+            )
+            return {'urls': urls}
+        except Exception as e:
+            logger.error(f"Document processing failed: {e}")
+            raise RuntimeError(f"Document processing failed: {str(e)}")
 
 
 def _is_retryable_error(error: Exception) -> bool:

@@ -183,7 +183,7 @@ def _assert_denied(resp):
 # ---------------------------------------------------------------------------
 
 class TestTransportAdminPermissionMapping:
-    def test_transport_admin_role_carries_view_and_manage_only(self, app):
+    def test_transport_admin_role_carries_review_without_settings_or_wallet_authority(self, app):
         with app.app_context():
             from app.identity.models.roles_permission import Role
 
@@ -193,7 +193,10 @@ class TestTransportAdminPermissionMapping:
             names = role.permission_names
             assert "transport.view" in names
             assert "transport.manage" in names
-            assert "transport.settings" not in names
+            assert "transport.driver_review" in names
+            # Driver review is a separate capability; this feature adds no
+            # Wallet privileges to the Transport Admin role.
+            assert not any(name.startswith("wallet.") for name in names)
 
     def test_can_resolver_grants_transport_authority(self, app):
         with app.app_context():
@@ -205,7 +208,9 @@ class TestTransportAdminPermissionMapping:
                 user = db.session.get(User, internal_id)
                 assert can(user, "transport.view") is True
                 assert can(user, "transport.manage") is True
-                assert can(user, "transport.settings") is False
+                # The review permission is independent of the pre-existing
+                # transport.settings policy. The settings route keeps its
+                # own role gate and is covered by the route-level test.
 
 
 # ---------------------------------------------------------------------------

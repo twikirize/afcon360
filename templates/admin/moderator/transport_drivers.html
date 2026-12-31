@@ -5,10 +5,23 @@
 {% block topbar_title %}Transport Drivers{% endblock %}
 
 {% block content %}
+{% set is_transport_review_only = (
+  current_user.has_global_role('transport_admin')
+  and not (
+    current_user.has_global_role('owner')
+    or current_user.has_global_role('super_admin')
+    or current_user.has_global_role('admin')
+    or current_user.has_global_role('moderator')
+  )
+) %}
 <div class="breadcrumbs">
+  {% if is_transport_review_only %}
+  <a href="{{ url_for('admin.moderator.transport_drivers') }}">Driver Reviews</a>
+  {% else %}
   <a href="{{ url_for('admin.moderator.dashboard') }}">Dashboard</a>
   <span class="sep">/</span>
   <a href="{{ url_for('admin.moderator.transport_moderation') }}">Transport</a>
+  {% endif %}
   <span class="sep">/</span>
   <span class="crumb-active">Drivers</span>
 </div>
@@ -60,15 +73,17 @@
 <div class="tab-bar">
   <!-- Verification Tier Filters -->
   <div class="tab-group">
-    <span class="tab-group-label">Tier</span>
+    <span class="tab-group-label">Review State / Tier</span>
     {% for value, label in tier_options %}
     <a href="{{ url_for('admin.moderator.transport_drivers', status=value, compliance=current_compliance, kyc=current_kyc, sort=current_sort) }}" 
        class="tab-link {% if current_status == value %}active{% endif %}">
       {{ label }}
       {% if stats and stats[value|replace('_', '_')] is defined and stats[value|replace('_', '_')] > 0 %}
       <span class="tab-count">{{ stats[value|replace('_', '_')] }}</span>
-      {% elif stats and value == 'pending' and stats.pending > 0 %}
-      <span class="tab-count">{{ stats.pending }}</span>
+      {% elif stats and value == 'pending_review' and stats.compliance_pending > 0 %}
+      <span class="tab-count">{{ stats.compliance_pending }}</span>
+      {% elif stats and value == 'clarification_requested' and stats.compliance_clarification > 0 %}
+      <span class="tab-count">{{ stats.compliance_clarification }}</span>
       {% elif stats and value == 'basic_verified' and stats.basic_verified > 0 %}
       <span class="tab-count">{{ stats.basic_verified }}</span>
       {% elif stats and value == 'platform_verified' and stats.platform_verified > 0 %}
@@ -200,6 +215,10 @@
           </thead>
           <tbody>
             {% for driver in drivers.items %}
+            {% set compliance_status = driver.compliance_status.value if driver.compliance_status.value is defined else driver.compliance_status %}
+            {% set verification_tier = driver.verification_tier.value if driver.verification_tier.value is defined else driver.verification_tier %}
+            {% set driver_review = driver.driver_metadata.get('driver_review', {}) if driver.driver_metadata else {} %}
+            {% set clarification = driver_review.get('clarification', {}) %}
             {% set kyc_status = 'none' %}
             {% set latest_kyc = driver.user.kyc_records|sort(attribute='created_at', reverse=true)|first if driver.user.kyc_records else none %}
             {% if latest_kyc %}{% set kyc_status = latest_kyc.status %}{% endif %}
@@ -221,12 +240,12 @@
               </td>
               <td>
                 <span class="badge badge-{{ 
-                  'amber' if driver.verification_tier == 'pending' 
-                  else 'blue' if driver.verification_tier == 'basic_verified'
-                  else 'green' if driver.verification_tier == 'platform_verified'
-                  else 'purple' if driver.verification_tier == 'event_certified'
+                  'amber' if verification_tier == 'pending' 
+                  else 'blue' if verification_tier == 'basic_verified'
+                  else 'green' if verification_tier == 'platform_verified'
+                  else 'purple' if verification_tier == 'event_certified'
                   else 'gray' }} badge-lg">
-                  {{ driver.verification_tier.replace('_', ' ').title() }}
+                  {{ verification_tier.replace('_', ' ').title() }}
                 </span>
               </td>
               <td>
@@ -247,13 +266,19 @@
                 {% endif %}
               </td>
               <td>
-                <span class="badge badge-{{ 
-                  'green' if driver.compliance_status == 'approved'
-                  else 'amber' if driver.compliance_status == 'pending_review'
-                  else 'red' if driver.compliance_status == 'suspended'
-                  else 'gray' }} badge-lg">
-                  {{ driver.compliance_status.replace('_', ' ').title() }}
+                {% if clarification.get('open') %}
+                <span class="badge badge-amber badge-lg" title="{{ clarification.get('message', '') }}">
+                  Awaiting clarification
                 </span>
+                {% else %}
+                <span class="badge badge-{{
+                  'green' if compliance_status == 'approved'
+                  else 'amber' if compliance_status in ['pending_review', 'under_review']
+                  else 'red' if compliance_status in ['suspended', 'revoked', 'blacklisted']
+                  else 'gray' }} badge-lg">
+                  {{ compliance_status.replace('_', ' ').title() }}
+                </span>
+                {% endif %}
               </td>
               <td>
                 <div class="vehicle-count">
@@ -274,29 +299,20 @@
               </td>
               <td>
                 <div class="action-buttons">
-                  <a href="{{ url_for('admin.moderator.view_transport_driver', driver_id=driver.id) }}" 
-                     class="btn btn-xs btn-outline" title="View Details">
-                    <i class="fas fa-eye"></i>
+                  <a href="{{ url_for('admin.moderator.view_transport_driver', driver_code=driver.driver_code) }}"
+                     class="btn btn-xs btn-outline" title="Review Application">
+                    <i class="fas fa-eye"></i> Review
                   </a>
-                  {% if driver.verification_tier == 'pending' %}
-                  <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='approve') }}" 
+                  {% if compliance_status in ['pending_review', 'under_review'] %}
+                  <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}"
                         style="display:inline;" title="Approve Driver">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-xs btn-success" 
-                            onclick="return confirm('Approve this driver?')">
+                    <button type="submit" class="btn btn-xs btn-success"
+                            onclick="return confirm('Approve this driver application?')">
                       <i class="fas fa-check"></i>
                     </button>
                   </form>
                   {% endif %}
-                  <form method="POST" action="{{ url_for('admin.moderator.transport_moderate_action', entity_type='driver', entity_id=driver.id, action='flag') }}" 
-                        style="display:inline;" title="Flag for Review">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="reason" value="Flagged for moderator review">
-                    <input type="hidden" name="priority" value="medium">
-                    <button type="submit" class="btn btn-xs btn-outline">
-                      <i class="fas fa-flag"></i>
-                    </button>
-                  </form>
                 </div>
               </td>
             </tr>

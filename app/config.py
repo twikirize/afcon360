@@ -563,9 +563,14 @@ class Config:
         "BACKUP_OFFSITE_ENVIRONMENT", os.getenv("FLASK_ENV", "production")
     )
 
-    # Upload limits
+    # Upload limits. Keep the app ceiling aligned with Nginx client_max_body_size.
+    MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", str(50 * 1024 * 1024)))
+    MAX_SELFIE_DATA_URL_BYTES = int(
+        os.getenv("MAX_SELFIE_DATA_URL_BYTES", str(6 * 1024 * 1024))
+    )
     MEDIA_MAX_PHOTO_SIZE = int(os.getenv('MEDIA_MAX_PHOTO_SIZE', str(20 * 1024 * 1024)))  # 20MB
     MEDIA_MAX_DOCUMENT_SIZE = int(os.getenv('MEDIA_MAX_DOCUMENT_SIZE', str(10 * 1024 * 1024)))  # 10MB
+    MEDIA_MAX_PDF_PAGES = int(os.getenv("MEDIA_MAX_PDF_PAGES", "100"))
     MEDIA_UPLOAD_RATE_LIMIT = os.getenv('MEDIA_UPLOAD_RATE_LIMIT', '50 per minute')
     MEDIA_CHUNK_UPLOAD_RATE_LIMIT = os.getenv('MEDIA_CHUNK_UPLOAD_RATE_LIMIT', '100 per minute')
 
@@ -599,7 +604,7 @@ class Config:
         },
         'accommodation_documents': {
             'max_size': 10 * 1024 * 1024,
-            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png', 'image/heic', 'image/heif'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'accommodation_admin'],
             'allow_host': True,
             'is_public': False,
@@ -607,14 +612,14 @@ class Config:
         },
         'user': {
             'max_size': 5 * 1024 * 1024,
-            'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
+            'allowed_types': ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'],
             'allowed_roles': [],  # Any authenticated user can upload their own avatar
             'allow_self': True,
             'is_public': True,
         },
         'kyc': {
             'max_size': 10 * 1024 * 1024,
-            'allowed_types': ['image/jpeg', 'image/png', 'application/pdf'],
+            'allowed_types': ['image/jpeg', 'image/png', 'image/heic', 'image/heif', 'application/pdf'],
             'allowed_roles': [],  # User uploads their own KYC docs
             'allow_self': True,
             'is_public': False,   # Private — signed URLs only
@@ -622,14 +627,14 @@ class Config:
         },
         'transport': {
             'max_size': 20 * 1024 * 1024,
-            'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
+            'allowed_types': ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin'],
             'allow_driver': True,
             'is_public': True,
         },
         'transport_documents': {
             'max_size': 10 * 1024 * 1024,
-            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png', 'image/heic', 'image/heif'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin', 'compliance_officer'],
             'allow_driver': True,
             'is_public': False,
@@ -637,7 +642,7 @@ class Config:
         },
         'transport_vehicle_documents': {
             'max_size': 10 * 1024 * 1024,
-            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png', 'image/heic', 'image/heif'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin'],
             'allow_driver': True,
             'allow_org': True,
@@ -646,14 +651,14 @@ class Config:
         },
         'events': {
             'max_size': 20 * 1024 * 1024,
-            'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
+            'allowed_types': ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'event_manager'],
             'allow_org': True,    # Org admins can upload for their own events
             'is_public': True,
         },
         'tourism': {
             'max_size': 20 * 1024 * 1024,
-            'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
+            'allowed_types': ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'],
             'allowed_roles': ['owner', 'super_admin', 'admin', 'tourism_admin'],
             # Tourism media authorization/visibility is intentionally deferred.
             # Do not mark uploads public until the canonical Tourism resource

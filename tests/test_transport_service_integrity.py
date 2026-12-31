@@ -126,6 +126,7 @@ def vehicle(driver_profile):
         passenger_capacity=4,
         status='active',
         is_available=True,
+        insurance_verified=True,
     )
     db.session.add(v)
     db.session.commit()
@@ -290,28 +291,23 @@ class TestDriverEarnings:
 # ---------------------------------------------------------------------------
 
 class TestUpdateDriverStatusString:
-    """T15-04, T15-05, T15-15: update_driver_status contract."""
+    """T15-04, T15-05, T15-15: review lifecycle writes have one authority."""
 
-    def test_string_approved(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, "approved"
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'approved'
+    @pytest.mark.parametrize("status", ["approved", "rejected", "revoked", "suspended"])
+    def test_string_compliance_decisions_are_rejected(
+        self, provider_service, driver_profile, admin, req_ctx, db_session, status
+    ):
+        from app.utils.exceptions import ValidationError
+        from app.transport.models import ComplianceStatus
 
-    def test_string_rejected(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, "rejected"
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'revoked'
+        driver_profile_id = driver_profile.id
+        with pytest.raises(ValidationError):
+            provider_service.update_driver_status(driver_profile_id, status)
 
-    def test_string_suspended(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, "suspended"
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'suspended'
+        persisted_profile = db_session.get(DriverProfile, driver_profile_id)
+        assert persisted_profile is not None
+        db_session.refresh(persisted_profile)
+        assert persisted_profile.compliance_status == ComplianceStatus.APPROVED
 
     def test_invalid_string_raises(self, provider_service, driver_profile, admin, req_ctx):
         from app.utils.exceptions import ValidationError
@@ -320,12 +316,22 @@ class TestUpdateDriverStatusString:
                 driver_profile.id, "invalid_action"
             )
 
-    def test_dict_compliance_status(self, provider_service, driver_profile, admin, req_ctx):
-        result = provider_service.update_driver_status(
-            driver_profile.id, {'compliance_status': 'pending_review'}
-        )
-        assert result['success'] is True
-        assert result['data']['updates']['compliance_status'] == 'pending_review'
+    def test_dict_compliance_status_is_rejected(
+        self, provider_service, driver_profile, admin, req_ctx, db_session
+    ):
+        from app.utils.exceptions import ValidationError
+        from app.transport.models import ComplianceStatus
+
+        driver_profile_id = driver_profile.id
+        with pytest.raises(ValidationError):
+            provider_service.update_driver_status(
+                driver_profile_id, {"compliance_status": "pending_review"}
+            )
+
+        persisted_profile = db_session.get(DriverProfile, driver_profile_id)
+        assert persisted_profile is not None
+        db_session.refresh(persisted_profile)
+        assert persisted_profile.compliance_status == ComplianceStatus.APPROVED
 
 
 class TestUpdateDriverStatusErrorPaths:
@@ -382,7 +388,21 @@ class TestUpdateVehicleStatus:
     """T15-09: update_vehicle_status works."""
 
     def test_approve_vehicle(self, provider_service, vehicle, admin, req_ctx):
-        result = provider_service.update_vehicle_status(vehicle.id, 'approved')
+        from datetime import datetime, timedelta, timezone
+
+        vehicle_id = vehicle.id
+        approved_vehicle = db.session.get(Vehicle, vehicle_id)
+        assert approved_vehicle is not None
+        approved_vehicle.insurance_verified = True
+        approved_vehicle.insurance_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=365)
+        )
+        approved_vehicle.roadworthiness_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=365)
+        )
+        db.session.commit()
+
+        result = provider_service.update_vehicle_status(vehicle_id, 'approved')
         assert result['success'] is True
         assert result['data']['status'] == 'active'
 
