@@ -158,7 +158,108 @@ def test_approve_persists_approval_audit_and_driver_notification(
         user_id=owner.id, type="driver_approved", module="transport"
     ).one()
     assert notice.channel == "in_app"
+    assert notice.status == "delivered"
+    assert notice.context["_driver_review_delivery_channels"] == ["in_app"]
     assert notice.link == "/transport/driver/dashboard"
+
+
+def test_driver_review_notification_honours_current_external_opt_ins(
+    app, db_session, monkeypatch
+):
+    from app.notifications.delivery import deliver_driver_review_notification
+    from app.notifications.models import (
+        Notification,
+        UserNotificationPreference,
+    )
+    from app.notifications.services import NotificationService
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    recipient = _create_user(db_session, "notification_opt_in")
+    db_session.add_all([
+        UserNotificationPreference(
+            user_id=recipient.id,
+            notification_type="driver_approved",
+            channel="in_app",
+            enabled=False,
+        ),
+        UserNotificationPreference(
+            user_id=recipient.id,
+            notification_type="driver_approved",
+            channel="email",
+            enabled=True,
+        ),
+        UserNotificationPreference(
+            user_id=recipient.id,
+            notification_type="driver_approved",
+            channel="push",
+            enabled=False,
+        ),
+    ])
+    db_session.flush()
+
+    notice = DriverReviewService._add_in_app_notification(
+        user_id=recipient.id,
+        notification_type="driver_approved",
+        title="Driver application approved",
+        message="Your driver application was approved.",
+        link="/transport/driver/dashboard",
+        idempotency_key=f"driver-review-test:{recipient.id}:approved",
+        data={"driver_code": "DRV-REVIEW-OPT-IN"},
+    )
+    db_session.commit()
+
+    captured = {}
+
+    def record_send(**kwargs):
+        captured.update(kwargs)
+        return Notification.query.filter_by(id=notice.id).one()
+
+    monkeypatch.setattr(NotificationService, "send", record_send)
+    deliver_driver_review_notification(notice.id)
+
+    assert captured["channels"] == ["in_app", "email"]
+    assert notice.context["_driver_review_delivery_channels"] == [
+        "in_app", "email",
+    ]
+
+
+def test_in_app_driver_review_notification_survives_in_app_preference_opt_out(
+    app, db_session, monkeypatch
+):
+    from app.notifications.delivery import deliver_driver_review_notification
+    from app.notifications.models import Notification, NotificationStatus, UserNotificationPreference
+    from app.notifications.services import NotificationService
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    recipient = _create_user(db_session, "mandatory_in_app")
+    db_session.add(UserNotificationPreference(
+        user_id=recipient.id,
+        notification_type="driver_rejected",
+        channel="in_app",
+        enabled=False,
+    ))
+    db_session.flush()
+    notice = DriverReviewService._add_in_app_notification(
+        user_id=recipient.id,
+        notification_type="driver_rejected",
+        title="Driver application decision",
+        message="Your application requires attention.",
+        link="/transport/driver/dashboard",
+        idempotency_key=f"driver-review-test:{recipient.id}:rejected",
+        data={"driver_code": "DRV-REVIEW-IN-APP"},
+    )
+    db_session.commit()
+
+    def unexpected_send(**kwargs):
+        raise AssertionError("in-app-only review notice must not use preference-gated delivery")
+
+    monkeypatch.setattr(NotificationService, "send", unexpected_send)
+    delivered = deliver_driver_review_notification(notice.id)
+
+    db_session.refresh(notice)
+    assert delivered.id == notice.id
+    assert notice.status == NotificationStatus.DELIVERED
+    assert notice.is_read is False
 
 
 def test_reject_requires_reason_and_persists_revocation(
