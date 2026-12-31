@@ -197,6 +197,14 @@ def make_celery(app=None):
             "schedule": 86400.0,
         },
 
+        # Time-bounded admin driver overrides: expire and remind every minute.
+        # The service-level rollout flag is OFF until the legacy transition is
+        # separately approved; the task then becomes the one-minute enforcer.
+        "transport-admin-online-override-expiry-sweep": {
+            "task": "transport.admin_online_override_expiry_sweep",
+            "schedule": 60.0,
+        },
+
         # --- Account closure finalization (hourly) ---
         "account-finalize-due-closures": {
             "task": "account.finalize_due_closures",
