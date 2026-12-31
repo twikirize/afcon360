@@ -4175,19 +4175,35 @@ def admin_driver_detail(driver_code):
     can_operate_transport = has_global_role(
         current_user, "owner", "super_admin", "admin", "transport_admin"
     )
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideAuthorizationError,
+    )
+    try:
+        AdminOnlineOverrideService.authorize_actor(current_user)
+        can_manage_override = True
+    except OverrideAuthorizationError:
+        can_manage_override = False
     # Wallet Admin may inspect Transport's driver payout policy, but policy
     # ownership remains with the platform's top-level authorities.
     can_view_payout_policy = has_global_role(current_user, "wallet_admin")
     can_manage_payout_policy = has_global_role(
         current_user, "super_admin", "owner"
     )
-    if not (can_operate_transport or can_view_payout_policy):
+    if not (can_operate_transport or can_view_payout_policy or can_manage_override):
         abort(403)
 
     driver = DriverProfile.query.filter_by(
         driver_code=driver_code,
         is_deleted=False,
     ).first_or_404()
+    if can_manage_override:
+        try:
+            AdminOnlineOverrideService._enforce_active_organisation(
+                driver, current_user
+            )
+        except OverrideAuthorizationError:
+            abort(403)
 
     meta = (
         driver.driver_metadata
@@ -4195,7 +4211,79 @@ def admin_driver_detail(driver_code):
         else {}
     )
     override = meta.get("admin_online_override")
-    override_active = bool(isinstance(override, dict) and override.get("enabled"))
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    override_active = AdminOnlineOverrideService.is_active(driver)
+    override_ttl_enabled = AdminOnlineOverrideService.ttl_enabled()
+    override_expires_at = (
+        override.get("expires_at") if isinstance(override, dict) else None
+    )
+    override_grantor_name = None
+    if isinstance(override, dict) and override.get("by"):
+        from app.identity.models.user import User
+        try:
+            grantor = db.session.get(User, int(override["by"]))
+        except (TypeError, ValueError):
+            grantor = None
+        if grantor is not None:
+            override_grantor_name = (
+                getattr(grantor, "display_name", None)
+                or getattr(grantor, "full_name", None)
+                or "Authorized administrator"
+            )
+    override_remaining_seconds = None
+    override_remaining_label = None
+    if override_expires_at:
+        try:
+            remaining_expiry = datetime.fromisoformat(
+                str(override_expires_at).replace("Z", "+00:00")
+            )
+            if remaining_expiry.tzinfo is not None and remaining_expiry.utcoffset() is not None:
+                override_remaining_seconds = max(
+                    0,
+                    int((remaining_expiry.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()),
+                )
+                remaining_minutes = override_remaining_seconds // 60
+                remaining_days, remainder = divmod(remaining_minutes, 24 * 60)
+                remaining_hours, remaining_mins = divmod(remainder, 60)
+                override_remaining_label = (
+                    f"{remaining_days}d {remaining_hours}h {remaining_mins}m"
+                )
+        except (TypeError, ValueError):
+            override_remaining_seconds = None
+            override_remaining_label = "Invalid expiry"
+    override_expiry_passed = False
+    if isinstance(override, dict) and override.get("expires_at"):
+        try:
+            raw_expiry = datetime.fromisoformat(
+                str(override["expires_at"]).replace("Z", "+00:00")
+            )
+            if raw_expiry.tzinfo is not None and raw_expiry.utcoffset() is not None:
+                override_expiry_passed = datetime.now(timezone.utc) >= raw_expiry.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            override_expiry_passed = True
+    override_status = (
+        "transition" if (
+            isinstance(override, dict)
+            and override.get("enabled")
+            and override.get("legacy_transition")
+            and not override_ttl_enabled
+        ) else
+        "legacy" if (
+            isinstance(override, dict)
+            and override.get("enabled")
+            and not override_ttl_enabled
+        ) else
+        "active" if override_active else
+        "revoked" if isinstance(override, dict) and override.get("revoked_at") else
+        "expired" if (
+            isinstance(override, dict)
+            and (override.get("expired_at") or override_expiry_passed)
+        ) else
+        "legacy" if isinstance(override, dict) and override.get("enabled") else
+        "off"
+    )
 
     payout_schedule = str(meta.get("payout_schedule") or "weekly").strip().lower()
     if payout_schedule not in {"instant", "daily", "weekly", "biweekly", "deferred"}:
@@ -4213,6 +4301,13 @@ def admin_driver_detail(driver_code):
         driver=driver,
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
+        override_ttl_enabled=override_ttl_enabled,
+        override_status=override_status,
+        override_expires_at=override_expires_at,
+        override_grantor_name=override_grantor_name,
+        override_remaining_seconds=override_remaining_seconds,
+        override_remaining_label=override_remaining_label,
+        can_manage_override=can_manage_override,
         payout_policy=payout_policy,
         can_operate_transport=can_operate_transport,
         can_manage_payout_policy=can_manage_payout_policy,
