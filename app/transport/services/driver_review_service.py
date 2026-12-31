@@ -346,7 +346,11 @@ class DriverReviewService:
                 # requirements; deleted/blocked safeguards remain absolute.
                 # Review approval itself always leaves supply offline.
                 driver.compliance_status = ComplianceStatus.APPROVED
-                driver.verification_tier = VerificationTier.PLATFORM_VERIFIED
+                # An admin override may authorize an operational exception, but
+                # it is not Pamoja platform verification. Only promote the tier
+                # after the ordinary, independent eligibility checks pass.
+                if not override_was_enabled:
+                    driver.verification_tier = VerificationTier.PLATFORM_VERIFIED
                 cls._assert_go_live_eligible(driver)
                 driver.is_online = False
                 driver.is_available = False
