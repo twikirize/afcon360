@@ -160,7 +160,7 @@ def test_approve_persists_approval_audit_and_driver_notification(
     assert notice.channel == "in_app"
     assert notice.status == "delivered"
     assert notice.context["_driver_review_delivery_channels"] == ["in_app"]
-    assert notice.link == "/transport/driver/dashboard"
+    assert notice.link == "/transport/driver-dashboard"
 
 
 def test_driver_review_notification_honours_current_external_opt_ins(
@@ -202,7 +202,7 @@ def test_driver_review_notification_honours_current_external_opt_ins(
         notification_type="driver_approved",
         title="Driver application approved",
         message="Your driver application was approved.",
-        link="/transport/driver/dashboard",
+        link="/transport/driver-dashboard",
         idempotency_key=f"driver-review-test:{recipient.id}:approved",
         data={"driver_code": "DRV-REVIEW-OPT-IN"},
     )
@@ -244,7 +244,7 @@ def test_in_app_driver_review_notification_survives_in_app_preference_opt_out(
         notification_type="driver_rejected",
         title="Driver application decision",
         message="Your application requires attention.",
-        link="/transport/driver/dashboard",
+        link="/transport/driver-dashboard",
         idempotency_key=f"driver-review-test:{recipient.id}:rejected",
         data={"driver_code": "DRV-REVIEW-IN-APP"},
     )
