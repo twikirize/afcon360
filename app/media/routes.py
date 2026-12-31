@@ -127,8 +127,15 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
             )
         )
 
-    # Tourism has no shipped domain resource with canonical ownership yet.
-    # A capability/role or arbitrary UUID is not ownership evidence.
+    # TODO(Tourism media integration): connect the approved Tourism owner
+    # resolver at THIS decision point once Tourism ships its canonical media-
+    # owning resource and permission service. Resolve a persisted resource by
+    # public_id, then prove its current individual/organisation owner through
+    # Tourism's provider-participation, active membership and scoped-permission
+    # rules. Enforce MODULE_FLAGS["tourism"], soft-delete and resource scope.
+    # Never grant access from a tourism_admin role, arbitrary UUID, or client-
+    # supplied organisation ID. Keep this fail-closed until PostgreSQL tests
+    # prove cross-operator denial and authorised owner writes.
     return False
 
 
@@ -393,8 +400,11 @@ def _media_record_is_public(media) -> bool:
         # specific public Vehicle identity.
         return False
 
-    # KYC is private by configuration. Tourism has no shipped resource/visibility
-    # model yet; unknown modules must never inherit public access.
+    # KYC is private by configuration. Tourism must remain non-public until
+    # its canonical listing/publication and safety-readiness resolver is shipped.
+    # When Tourism is integrated, connect that resolver here as well as in
+    # _can_manage_entity_media(); a Media.is_public flag alone is never enough.
+    # Unknown modules must never inherit public access.
     return False
 
 
