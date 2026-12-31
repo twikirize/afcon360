@@ -422,9 +422,9 @@ def limits():
 @login_required
 @require_fresh_user
 def verify_address():
-    """Address verification page."""
+    """Submit proof of address through the private, portable KYC media pipeline."""
     if request.method == 'POST':
-        document_url = request.form.get('document_url')
+        document_file = request.files.get('address_proof_file')
         address_line1 = request.form.get('address_line1')
         address_line2 = request.form.get('address_line2')
         city = request.form.get('city')
@@ -432,12 +432,25 @@ def verify_address():
         postal_code = request.form.get('postal_code')
         country = request.form.get('country')
 
-        if not all([document_url, address_line1, city, country]):
-            flash_form_error('Document URL and address details are required')
+        if (
+            document_file is None
+            or not (getattr(document_file, 'filename', '') or '').strip()
+            or not all([address_line1, city, country])
+        ):
+            flash_form_error('Upload a proof-of-address document and complete the required address details.')
+            return redirect(url_for('kyc.verify_address'))
+
+        document_url = _save_uploaded_file(
+            document_file,
+            'address_proof',
+            process_async=False,
+        )
+        if not document_url:
+            flash_form_error('The proof-of-address document could not be stored securely. Please try again.')
             return redirect(url_for('kyc.verify_address'))
 
         try:
-            record = KycService.submit_kyc(
+            KycService.submit_kyc(
                 user_id=current_user.id,
                 id_type='address_proof',
                 id_number=f'ADDR_{current_user.id}_{datetime.now(timezone.utc).timestamp()}',
@@ -447,13 +460,14 @@ def verify_address():
                 city=city,
                 state=state,
                 postal_code=postal_code,
-                country=country,
+                country=_normalize_country_iso2(country),
                 record_type='address_verification'
             )
             flash('Address verification submitted successfully!', 'success')
             return redirect(url_for('kyc.index'))
-        except Exception as e:
-            flash_form_error(f'Error submitting address verification: {str(e)}')
+        except Exception:
+            current_app.logger.exception("Address verification submission failed")
+            flash_form_error('Could not submit address verification. Please try again.')
             return redirect(url_for('kyc.verify_address'))
 
     return render_template('kyc/verify_address.html')
@@ -1199,8 +1213,8 @@ def _save_selfie_data_url(data_url, doc_key="selfie"):
         return None
 
 
-def _save_uploaded_file(file_storage, doc_key):
-    """Use the canonical media pipeline; never treat a filename as a saved file."""
+def _save_uploaded_file(file_storage, doc_key, *, process_async: bool = True):
+    """Use the canonical private media pipeline; never treat a filename as a saved file."""
     if not file_storage:
         return None
     filename = (getattr(file_storage, 'filename', '') or '').strip()
@@ -1214,7 +1228,8 @@ def _save_uploaded_file(file_storage, doc_key):
             entity_id=current_user.public_id,
             uploader_user_id=current_user.id,
             category='other',
-            process_async=True,
+            process_async=process_async,
+            is_public=False,
         )
 
         # Normal uploads return the original URL. Deduplicated uploads return
