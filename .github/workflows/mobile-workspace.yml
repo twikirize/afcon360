@@ -302,6 +302,8 @@ jobs:
         run: |
           python -m py_compile scripts/verify-user-authenticated-journey.py
           python scripts/test-user-authenticated-journey.py
+          python -m py_compile scripts/verify-user-hermes-gwp-asan-preflight.py
+          python scripts/test-user-hermes-gwp-asan-preflight.py
 
       - name: Parse Windows User App development helpers
         shell: pwsh
@@ -1440,7 +1442,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           disable-animations: true
           emulator-boot-timeout: 600
-          script: python mobile/scripts/verify-user-authenticated-journey.py
+          script: |
+            python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py \
+              --iterations 20 \
+              --apk "$AFCON360_USER_E2E_APK" \
+              --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
+            python mobile/scripts/verify-user-authenticated-journey.py
       - name: Verify server-side logout and protected API evidence
         if: ${{ steps.android_journey.outcome == 'success' }}
         run: python mobile/scripts/mobile-user-e2e-backend.py assert
@@ -1818,7 +1825,16 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           disable-animations: true
           emulator-boot-timeout: 900
-          script: python mobile/scripts/verify-user-authenticated-journey.py
+          script: |
+            case "${{ matrix.expected-api }}" in
+              34|35|36|37)
+                python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py \
+                  --iterations 20 \
+                  --apk "$AFCON360_USER_E2E_APK" \
+                  --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
+                ;;
+            esac
+            python mobile/scripts/verify-user-authenticated-journey.py
 
       - name: Verify protected APIs and server-side logout for this Android version
         if: ${{ steps.android_journey.outcome == 'success' }}
