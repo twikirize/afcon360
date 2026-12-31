@@ -430,7 +430,17 @@ class AdminOnlineOverrideService:
         if not active_admin_ids:
             undeliverable.append("no_active_authorized_admin_recipient")
 
-        grant_id = str(grant.get("grant_id") or "legacy")
+        grant_id = str(
+            grant.get("grant_id")
+            or (
+                "legacy-"
+                + str(driver.driver_code)
+                + "-"
+                + hashlib.sha256(
+                    str(grant.get("at") or grant.get("granted_at") or "unknown").encode("utf-8")
+                ).hexdigest()[:16]
+            )
+        )
         expires_at = str(grant.get("expires_at") or "unknown / invalid")
         duration = grant.get("duration_hours")
         labels = {
@@ -956,6 +966,22 @@ class AdminOnlineOverrideService:
                 original_grantor_id = None
             original_at = _parse_utc(override.get("at") or override.get("granted_at"))
             original_reason = str(override.get("reason") or "").strip()
+            first_use_audit = (
+                DataChangeLog.query.filter_by(
+                    entity_type="transport_driver",
+                    entity_id=str(driver.id),
+                    operation="driver_admin_online_override_first_online",
+                )
+                .order_by(DataChangeLog.id.asc())
+                .first()
+            )
+            first_used_at = (
+                override.get("first_used_at")
+                or (
+                    (first_use_audit.new_value or {}).get("first_used_at")
+                    if first_use_audit is not None else None
+                )
+            )
             if (
                 original_grantor_id is None
                 or original_at is None
@@ -981,21 +1007,7 @@ class AdminOnlineOverrideService:
                 "granted_at": current_time.isoformat(),
                 "duration_hours": duration,
                 "expires_at": expires_at.isoformat(),
-                "first_used_at": (
-                    override.get("first_used_at")
-                    or (
-                        (
-                            DataChangeLog.query.filter_by(
-                                entity_type="transport_driver",
-                                entity_id=str(driver.id),
-                                operation="driver_admin_online_override_first_online",
-                            )
-                            .order_by(DataChangeLog.id.asc())
-                            .first()
-                            or type("NoFirstUseAudit", (), {"new_value": {}})()
-                        ).new_value or {}
-                    ).get("first_used_at")
-                ),
+                "first_used_at": first_used_at,
                 "previous_grant_id": override.get("grant_id"),
                 "legacy_transition": True,
                 "legacy_original_at": original_at.isoformat(),
