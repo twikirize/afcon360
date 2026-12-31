@@ -64,9 +64,9 @@ on:
 
 concurrency:
   group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}
-  # Let an in-flight native build finish and save its fingerprint-keyed APK.
-  # New pushes queue and can reuse that binary if their native fingerprint is unchanged.
-  cancel-in-progress: false
+  # A newer commit on this PR supersedes any older qualification run. Each PR
+  # has its own E2E OTA channel and branch, so superseded runs are safe to cancel.
+  cancel-in-progress: true
 
 permissions:
   contents: read

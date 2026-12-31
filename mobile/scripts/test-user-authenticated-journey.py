@@ -162,7 +162,7 @@ class AndroidUiHierarchyDumpTests(unittest.TestCase):
             if args == ("shell", "uiautomator", "dump", journey.UI_XML):
                 raise dump_error
             if args == ("shell", "cat", journey.UI_XML):
-                return "<hierarchy><node"
+                return '<?xml version="1.0" encoding="UTF-8"?>\n<hierarchy><node'
             raise AssertionError(f"Unexpected ADB command: {args!r}")
 
         with (

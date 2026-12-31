@@ -307,6 +307,18 @@ const checks = [
       !workflow.includes("login_navigation_journey") &&
       !workflow.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY=1");
   })()],
+  ["Newer commits supersede stale same-PR runs while E2E OTA channels remain PR-isolated", (() => {
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    const concurrencyStart = workflow.indexOf("concurrency:");
+    const permissionsStart = workflow.indexOf("\npermissions:", concurrencyStart);
+    const workflowConcurrency = concurrencyStart >= 0
+      ? workflow.slice(concurrencyStart, permissionsStart < 0 ? workflow.length : permissionsStart)
+      : "";
+    return workflowConcurrency.includes("cancel-in-progress: true") &&
+      workflow.includes('LANE="pr-$PR_NUMBER"') &&
+      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      workflow.includes('BRANCH="$CHANNEL"');
+  })()],
   ["Android E2E selects Explore through the FAB accessibility label, not the obsolete five-equal-tab coordinate fallback", read("scripts/verify-user-authenticated-journey.py").includes('tap_text("Explore Pamoja", last=True, allow_tab_bar=True)') && /accessibilityLabel="Explore Pamoja"/.test(read("apps/user/src/components/home/PamojaTabBar.tsx"))],
   ["Android-version matrix runs only after the primary journey succeeds", /needs\.user-authenticated-journey\.result == 'success'[\s\S]*?needs\.user-authenticated-journey\.outputs\.apk_rebuilt == 'true'/.test(read("../.github/workflows/mobile-workspace.yml"))],
   ["Failure diagnostics capture the app process log independently", /failure-app-logcat\.txt/.test(read("scripts/verify-user-authenticated-journey.py")) && /failure-activity-top\.txt/.test(read("scripts/verify-user-authenticated-journey.py"))],
