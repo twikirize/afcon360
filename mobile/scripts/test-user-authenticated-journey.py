@@ -287,6 +287,64 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
         self.assertIn(launcher, resumed)
         self.assertIn(launcher, focused)
 
+    def test_launcher_readiness_restarts_only_the_resolved_home_package(self) -> None:
+        launcher = "com.android.launcher3"
+        initial = (
+            False,
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}",
+            "mCurrentFocus=Window{abc u0 android/android.app.Dialog}",
+        )
+        recovered = (
+            True,
+            "topResumedActivity=ActivityRecord{def u0 "
+            "com.android.launcher3/.Launcher t7}",
+            "mCurrentFocus=Window{def u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}",
+        )
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", ""),
+            patch.object(journey, "resolve_android_home_package", return_value=launcher),
+            patch.object(
+                journey, "wait_for_android_home_stability",
+                side_effect=[initial, recovered],
+            ) as stable,
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            result = journey.wait_for_android_launcher_ready(
+                initial_timeout=1,
+                recovery_timeout=2,
+                stable_checks=2,
+            )
+
+        self.assertEqual(result, launcher)
+        self.assertEqual(
+            stable.call_args_list,
+            [
+                unittest.mock.call(launcher, timeout=1, stable_checks=2),
+                unittest.mock.call(launcher, timeout=2, stable_checks=2),
+            ],
+        )
+        self.assertEqual(
+            adb.call_args_list,
+            [
+                unittest.mock.call(
+                    "shell", "am", "force-stop", launcher,
+                    check=False,
+                    timeout=20,
+                ),
+                unittest.mock.call(
+                    "shell", "am", "start", "-W",
+                    "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.HOME",
+                    check=False,
+                    timeout=45,
+                ),
+            ],
+        )
+        self.assertEqual(journey.HOME_LAUNCHER_PACKAGE, launcher)
+
     def test_home_readiness_rejects_resumed_launcher_without_focused_window(self) -> None:
         launcher = "com.android.launcher3"
         activity = (
