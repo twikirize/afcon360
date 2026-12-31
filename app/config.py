@@ -570,6 +570,7 @@ class Config:
     )
     MEDIA_MAX_PHOTO_SIZE = int(os.getenv('MEDIA_MAX_PHOTO_SIZE', str(20 * 1024 * 1024)))  # 20MB
     MEDIA_MAX_DOCUMENT_SIZE = int(os.getenv('MEDIA_MAX_DOCUMENT_SIZE', str(10 * 1024 * 1024)))  # 10MB
+    MEDIA_MAX_PDF_PAGES = int(os.getenv("MEDIA_MAX_PDF_PAGES", "100"))
     MEDIA_UPLOAD_RATE_LIMIT = os.getenv('MEDIA_UPLOAD_RATE_LIMIT', '50 per minute')
     MEDIA_CHUNK_UPLOAD_RATE_LIMIT = os.getenv('MEDIA_CHUNK_UPLOAD_RATE_LIMIT', '100 per minute')
 
