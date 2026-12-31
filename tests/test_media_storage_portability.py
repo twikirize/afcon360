@@ -589,57 +589,64 @@ def test_legacy_accommodation_upload_adapter_uses_private_media_id_route(
     from app.accommodation.services.identity_service import AccommodationIdentityService
     from app.media.service import MediaService, upload_file
 
-    owner = test_user
-    property_row = SimpleNamespace(
-        id=901,
-        public_id="44444444-4444-4444-8444-444444444444",
-        owner_user_id=owner.id,
-        owner_org_id=None,
-        is_deleted=False,
-    )
-
-    class Query:
-        def filter(self, *_args, **_kwargs):
-            return self
-
-        def first(self):
-            return property_row
-
-    monkeypatch.setattr(db.session, "query", lambda _model: Query())
-    monkeypatch.setattr(
-        AccommodationIdentityService,
-        "can_manage_property",
-        staticmethod(lambda user, owner_user_id, _owner_org_id: user.id == owner_user_id),
-    )
     captured = {}
 
-    def fake_upload_photo(**kwargs):
-        captured.update(kwargs)
-        return {
-            "media_id": "55555555-5555-4555-8555-555555555555",
-            "raw_url": "/api/media/55555555-5555-4555-8555-555555555555/original",
-        }
-
-    monkeypatch.setattr(MediaService, "upload_photo", fake_upload_photo)
-    file_storage = FileStorage(
-        stream=BytesIO(b"%PDF-1.4 property deed"),
-        filename="property-deed.pdf",
-        content_type="application/pdf",
-    )
-
-    with app.test_request_context("/"):
-        login_user(owner)
-        result = upload_file(
-            file_storage,
-            module="accommodation",
-            entity_id=property_row.id,
+    with app.app_context():
+        # test_user may be detached/expired by the fixture teardown boundary.
+        # Reattach it before reading attributes or passing it to login_user.
+        owner = db.session.merge(test_user)
+        property_row = SimpleNamespace(
+            id=901,
+            public_id="44444444-4444-4444-8444-444444444444",
+            owner_user_id=owner.id,
+            owner_org_id=None,
+            is_deleted=False,
         )
+
+        class Query:
+            def filter(self, *_args, **_kwargs):
+                return self
+
+            def first(self):
+                return property_row
+
+        monkeypatch.setattr(db.session, "query", lambda _model: Query())
+        monkeypatch.setattr(
+            AccommodationIdentityService,
+            "can_manage_property",
+            staticmethod(lambda user, owner_user_id, _owner_org_id: user.id == owner_user_id),
+        )
+
+        def fake_upload_photo(**kwargs):
+            captured.update(kwargs)
+            return {
+                "media_id": "55555555-5555-4555-8555-555555555555",
+                "raw_url": "/api/media/55555555-5555-4555-8555-555555555555/original",
+            }
+
+        monkeypatch.setattr(MediaService, "upload_photo", fake_upload_photo)
+        file_storage = FileStorage(
+            stream=BytesIO(b"%PDF-1.4 property deed"),
+            filename="property-deed.pdf",
+            content_type="application/pdf",
+        )
+
+        with app.test_request_context("/"):
+            login_user(owner)
+            result = upload_file(
+                file_storage,
+                module="accommodation",
+                entity_id=property_row.id,
+            )
+
+        owner_id = owner.id
+        property_public_id = property_row.public_id
 
     assert result == (
         "/api/media/55555555-5555-4555-8555-555555555555/original"
     )
     assert captured["module"] == "accommodation_documents"
-    assert captured["entity_id"] == property_row.public_id
-    assert captured["uploader_user_id"] == owner.id
+    assert captured["entity_id"] == property_public_id
+    assert captured["uploader_user_id"] == owner_id
     assert captured["process_async"] is False
     assert captured["is_public"] is False
