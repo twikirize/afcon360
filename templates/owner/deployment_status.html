@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+
+{% block title %}Deployment & Git Version - Owner Panel{% endblock %}
+
+{% block styles %}
+<style nonce="{{ csp_nonce }}">
+  .deployment-page { max-width: 1180px; margin: 0 auto; padding: 2rem 1rem 3rem; }
+  .deployment-hero { display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; margin-bottom:1.5rem; }
+  .deployment-hero h1 { margin:0; font-size:1.8rem; font-weight:750; color:#172033; }
+  .deployment-hero p { margin:.45rem 0 0; color:#64748b; max-width:760px; }
+  .deployment-panel { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:1.4rem; margin:1rem 0; box-shadow:0 3px 14px rgba(15,23,42,.04); }
+  .deployment-panel h2 { margin:0 0 .35rem; font-size:1.12rem; font-weight:700; color:#172033; }
+  .deployment-muted { color:#64748b; font-size:.9rem; }
+  .deployment-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:1rem; margin-top:1rem; }
+  .deployment-field label { display:block; margin-bottom:.35rem; font-size:.85rem; font-weight:650; color:#334155; }
+  .deployment-field input, .deployment-field select, .deployment-field textarea { width:100%; border:1px solid #cbd5e1; border-radius:8px; padding:.62rem .72rem; color:#0f172a; background:#fff; }
+  .deployment-field textarea { min-height:90px; resize:vertical; }
+  .deployment-help { display:block; margin-top:.3rem; font-size:.78rem; color:#64748b; }
+  .deployment-actions { display:flex; flex-wrap:wrap; gap:.65rem; align-items:center; margin-top:1.1rem; }
+  .deployment-status { border-radius:10px; padding:1rem; margin-top:1rem; background:#f8fafc; border:1px solid #e2e8f0; }
+  .deployment-status.aligned { background:#f0fdf4; border-color:#bbf7d0; }
+  .deployment-status.behind, .deployment-status.diverged { background:#fff7ed; border-color:#fed7aa; }
+  .deployment-status.ahead { background:#eff6ff; border-color:#bfdbfe; }
+  .deployment-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:.75rem; margin-top:1rem; }
+  .deployment-metric { padding:.8rem; border:1px solid #e2e8f0; border-radius:9px; background:#fff; }
+  .deployment-metric strong { display:block; margin-top:.2rem; font-size:1.25rem; color:#172033; }
+  .deployment-code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; font-size:.82rem; color:#0f172a; }
+  .deployment-command { display:block; padding:.65rem .8rem; border-radius:8px; background:#0f172a; color:#e2e8f0; font: .82rem/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; margin:.45rem 0; }
+  @media (max-width:640px) { .deployment-page { padding:1rem .75rem 2rem; } .deployment-panel { padding:1rem; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="deployment-page">
+  <div class="deployment-hero">
+    <div>
+      <h1><i class="bi bi-git"></i> Deployment & Git Version</h1>
+      <p>Record exactly what is running on the server and compare that commit with the current GitHub branch. This is a release register and comparison tool; it does not pull code, restart services or deploy changes.</p>
+    </div>
+    <a href="{{ url_for('admin.owner.settings') }}" class="btn btn-outline-secondary">
+      <i class="bi bi-arrow-left"></i> Owner Settings
+    </a>
+  </div>
+
+  <section class="deployment-panel">
+    <h2>How to read the server's deployed version</h2>
+    <p class="deployment-muted">After an approved deployment, run these read-only commands in the server's application checkout and copy the results into the record below.</p>
+    <span class="deployment-command">git branch --show-current</span>
+    <span class="deployment-command">git rev-parse HEAD</span>
+    <span class="deployment-command">git show -s --format=%cs HEAD</span>
+    <p class="deployment-muted" style="margin:.5rem 0 0;">The branch and full SHA identify the checkout. The commit date is when that commit was created; the deployment date is when that version was put on the server. Keep those two dates separate.</p>
+  </section>
+
+  <section class="deployment-panel">
+    <h2>Last recorded server deployment</h2>
+    <p class="deployment-muted">Repository: <strong>{{ repository }}</strong>. Enter the version verified on the server—not simply the newest commit visible on GitHub.</p>
+    <form method="POST" action="{{ url_for('admin.owner.deployment_status.save_record') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="deployment-grid">
+        <div class="deployment-field">
+          <label for="environment">Environment</label>
+          <select id="environment" name="environment" required>
+            {% for value, label in [('production','Production'),('staging','Staging'),('development','Development'),('other','Other')] %}
+            <option value="{{ value }}" {% if deployment.environment == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="deployment-field">
+          <label for="release_label">Release label / tag (optional)</label>
+          <input id="release_label" name="release_label" maxlength="100" value="{{ deployment.release_label }}" placeholder="e.g. production-2026-12-31 or v1.2.0">
+        </div>
+        <div class="deployment-field">
+          <label for="branch">Deployed Git branch</label>
+          <input id="branch" name="branch" maxlength="120" required value="{{ deployment.branch }}" placeholder="e.g. main or release/production">
+        </div>
+        <div class="deployment-field">
+          <label for="commit_sha">Deployed full commit SHA</label>
+          <input id="commit_sha" name="commit_sha" minlength="40" maxlength="40" pattern="[0-9a-fA-F]{40}" required value="{{ deployment.commit_sha }}" placeholder="40-character SHA from git rev-parse HEAD">
+          <span class="deployment-help">Use the full 40-character SHA, not the short seven-character form.</span>
+        </div>
+        <div class="deployment-field">
+          <label for="commit_date">Git commit date</label>
+          <input id="commit_date" name="commit_date" type="date" required value="{{ deployment.commit_date }}">
+        </div>
+        <div class="deployment-field">
+          <label for="deployed_date">Date deployed to this server</label>
+          <input id="deployed_date" name="deployed_date" type="date" required value="{{ deployment.deployed_date }}">
+        </div>
+        <div class="deployment-field">
+          <label for="compare_branch">Compare against GitHub branch</label>
+          <input id="compare_branch" name="compare_branch" maxlength="120" required value="{{ deployment.compare_branch or 'main' }}" placeholder="main">
+          <span class="deployment-help">Usually main. You can also compare against a release or integration branch.</span>
+        </div>
+        <div class="deployment-field" style="grid-column:1/-1;">
+          <label for="notes">Deployment notes (optional)</label>
+          <textarea id="notes" name="notes" maxlength="1500" placeholder="PRs included, server-side acceptance checks, deployment notes...">{{ deployment.notes }}</textarea>
+        </div>
+      </div>
+      <div class="deployment-actions">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save"></i> Save deployment record</button>
+      </div>
+    </form>
+    {% if deployment.commit_sha %}
+    <div class="deployment-status" style="margin-top:1.2rem;">
+      <div><strong>{{ deployment.environment|title }} deployment record</strong>{% if deployment.release_label %} · {{ deployment.release_label }}{% endif %}</div>
+      <div class="deployment-code" style="margin-top:.4rem;">{{ deployment.branch }} · {{ deployment.commit_sha }}</div>
+      <div class="deployment-muted" style="margin-top:.35rem;">Commit date: {{ deployment.commit_date }} · Deployed date: {{ deployment.deployed_date }}</div>
+      <div style="margin-top:.4rem;"><a href="https://github.com/{{ repository }}/commit/{{ deployment.commit_sha }}" target="_blank" rel="noopener noreferrer">Open recorded commit on GitHub <i class="bi bi-box-arrow-up-right"></i></a></div>
+    </div>
+    {% else %}
+    <div class="deployment-status"><strong>No deployment has been recorded yet.</strong><div class="deployment-muted">Enter the current server checkout above to establish the baseline.</div></div>
+    {% endif %}
+  </section>
+
+  <section class="deployment-panel">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+      <div>
+        <h2>Distance from GitHub</h2>
+        <p class="deployment-muted">A comparison is only refreshed when you press the button. It checks the saved deployed SHA against the latest commit on the selected reference branch.</p>
+      </div>
+      <form method="POST" action="{{ url_for('admin.owner.deployment_status.refresh_comparison') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-outline-primary" {% if not deployment.commit_sha %}disabled{% endif %}>
+          <i class="bi bi-arrow-repeat"></i> Refresh GitHub comparison
+        </button>
+      </form>
+    </div>
+
+    {% if deployment.comparison and deployment.comparison.checked_at %}
+      <div class="deployment-status {{ deployment.comparison.status }}">
+        <strong>{{ deployment.comparison.summary }}</strong>
+        <div class="deployment-muted" style="margin-top:.35rem;">
+          Checked {{ deployment.comparison.checked_at }} · Reference: {{ deployment.comparison.reference_branch }}
+        </div>
+        <div class="deployment-metrics">
+          <div class="deployment-metric">
+            <span class="deployment-muted">Commits reference branch is ahead</span>
+            <strong>{{ deployment.comparison.reference_ahead_by }}</strong>
+          </div>
+          <div class="deployment-metric">
+            <span class="deployment-muted">Commits deployed version is ahead</span>
+            <strong>{{ deployment.comparison.deployed_ahead_by }}</strong>
+          </div>
+        </div>
+        <div class="deployment-muted" style="margin-top:.85rem;">Latest {{ deployment.comparison.reference_branch }}: <span class="deployment-code">{{ deployment.comparison.reference_sha }}</span></div>
+        {% if deployment.comparison.reference_commit_date %}
+        <div class="deployment-muted">Latest reference commit date: {{ deployment.comparison.reference_commit_date }}</div>
+        {% endif %}
+        {% if deployment.comparison.reference_commit_message %}
+        <div class="deployment-muted" style="margin-top:.25rem;">{{ deployment.comparison.reference_commit_message }}</div>
+        {% endif %}
+        <div style="margin-top:.65rem;"><a href="{{ deployment.comparison.compare_url }}" target="_blank" rel="noopener noreferrer">Open GitHub commit comparison <i class="bi bi-box-arrow-up-right"></i></a></div>
+      </div>
+    {% else %}
+      <div class="deployment-status">
+        <strong>No GitHub comparison has been recorded.</strong>
+        <div class="deployment-muted">Save a deployment SHA and refresh the comparison to see how many commits the reference branch is ahead or behind.</div>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="deployment-panel">
+    <h2>Important distinction</h2>
+    <p class="deployment-muted" style="margin-bottom:0;">The saved deployment record is maintained by the owner after checking the server. The comparison then checks that recorded SHA against GitHub. This page does not independently inspect the running container's filesystem, so it must be updated after each deployment. It never changes the server's Git checkout or deployment state.</p>
+  </section>
+</div>
+{% endblock %}
