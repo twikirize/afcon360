@@ -109,7 +109,7 @@ Every grant and renewal requires:
 
 - A valid driver resolved by the server.
 - One allowed duration: exactly 24, 72 or 168 hours (or the equivalent explicit enumerated API value).
-- A non-empty, meaningful reason, trimmed and validated server-side; maximum 500 characters.
+- A meaningful reason of **10–500 characters** after trimming, validated server-side. Empty, whitespace-only or shorter reasons fail; longer reasons fail. The same rule applies to manual revocation and renewal.
 - An authenticated authorized actor.
 
 Every manual revocation requires an authenticated authorized actor and a non-empty reason, trimmed and validated server-side. Missing, whitespace-only, unsupported, malformed or out-of-range values fail closed. Client-side validation is supplementary, never authoritative.
@@ -139,6 +139,8 @@ The JSONB object is the current-state projection, not an unbounded history ledge
 
 A successful grant records the driver public code, authenticated grantor, reason, selected duration, exact expiry and whether/when the driver actually went online under that specific grant.
 
+Granting or renewing an override must not automatically bring the driver online or set `is_online=True`. Grant and renewal are administrative eligibility exceptions, not go-live commands. Any later online transition must pass through the ordinary operational status path and be audited as first use where applicable.
+
 A grant becomes active only when its metadata, required audit record and mandatory in-app notifications have been durably persisted as one successful business operation. A failed required audit or notification persistence must roll back the grant and must not return success.
 
 ### 4.2 Active predicate — one authority
@@ -167,6 +169,7 @@ Renewal is a fresh grant decision. It must:
 - Link the new grant to the prior grant in audit metadata.
 - Notify the driver and the new grantor of the new expiry.
 - Avoid overlapping, duplicate active grants; the renewal operation must atomically supersede the prior grant and activate the new one.
+- A renewal performed before expiry takes effect as one atomic replacement at commit. A renewal requested after expiry is treated as a new grant, never as resurrection or backdating of the expired grant.
 
 A renewal cannot be scheduled automatically, inferred from continued driver activity, triggered by a notification click, or performed by a retry worker.
 
@@ -180,6 +183,7 @@ If the driver now qualifies through the ordinary go-live checks, revocation must
 
 At the expiry instant:
 
+- The current grant is marked inactive (`enabled=false`) and records `expired_at` once; its original grant metadata remains available for audit/history.
 - The override is no longer an eligibility exception.
 - The driver is set to `is_online=false` and `is_available=false`.
 - The driver is excluded from every available-supply and matchable-candidate result.
@@ -277,7 +281,7 @@ Override notifications must use the same durable, preference-aware Transport not
 
 For a 24-hour grant there is no meaningful 24-hour advance-warning window; the grant notification itself must show its expiry. A 24-hour warning is therefore required for 72-hour and seven-day grants, not immediately on creation of a 24-hour grant. If a delayed reminder worker reaches a still-active grant with less than 24 hours remaining, it may send the single overdue warning; if the grant has expired, it skips the reminder and sends the expiry event instead.
 
-Recipients are the driver's account (`DriverProfile.user_id`) and the recorded grantor/acting administrator. Do not broadcast these messages to unrelated organisations or all platform administrators. If an account is unavailable, record the undeliverable recipient/event visibly; do not silently discard it.
+Recipients are the driver's account (`DriverProfile.user_id`) and the recorded original grantor. For a renewal or revocation, also notify the acting administrator when distinct from the original grantor. If the original grantor identity is missing or no longer deliverable, notify the designated authorized Transport administrator responsible for the event and record the reason the original grantor could not be notified. Deduplicate recipients when one account holds multiple roles in the same event. Do not broadcast these messages to unrelated organisations or all platform administrators. If an account is unavailable, record the undeliverable recipient/event visibly; do not silently discard it.
 
 ### 7.2 Persistence and delivery guarantees
 
@@ -310,7 +314,8 @@ The admin UI must:
 - Show current status, reason, grantor, grant time, exact expiry and remaining time.
 - Clearly distinguish active, expired and manually revoked states.
 - Offer renewal only as a new explicit grant and manual revocation with a required reason.
-- Show whether the driver actually went online using the current grant.
+- Show whether the driver actually went online using the current grant, including its first-use timestamp where available.
+- Show renewal, revocation and expiry history from the durable audit history.
 - Preserve CSRF protection and POST-only mutation semantics.
 - Never imply a successful grant, renewal or revocation until the server confirms the persisted result.
 
@@ -329,6 +334,8 @@ Before enabling strict expiry enforcement in a live environment:
 5. Notify each affected driver and original grantor of the transition and exact expiry. Give administrators a way to review and revoke a legacy grant before that date.
 6. Make conversion idempotent: rerunning the inventory or transition job must never reset an existing grace `expires_at` or grant an additional seven days. Malformed, deleted or blocked records must be reported for explicit disposition and fail closed under the active-override evaluator.
 7. At the grace expiry, apply the same offline/unavailable, audit, notification and fail-closed behavior as a newly granted override.
+
+The inventory and transition process must support a dry-run mode. Replaying the inventory or transition operation must never reset an existing grace `expires_at` or grant an additional seven days. Malformed, deleted or blocked legacy records must be reported for explicit disposition and must fail closed under the new evaluator.
 
 If there are no enabled legacy records, record that result and proceed without a conversion. If an original grantor or reason is missing, do not invent it; require explicit review and a documented decision. No production inventory, conversion, mass update or deployment is authorized by this contract-only PR.
 
@@ -439,6 +446,9 @@ The override node is PASS only when all applicable items below are evidenced:
 14. Legacy inventory and any one-time grace conversion follow §9 with explicit human authorization; no unreviewed bulk change occurs.
 15. Focused tests, full required Transport CI, non-production browser walkthrough and evidence record pass. No unrelated scope is introduced.
 16. **Rollback safety:** tests and the release/rollback runbook prove an older application version cannot treat an expired time-bound grant as an indefinite active override.
+17. Reasons for grant, renewal and revocation enforce the 10–500 character server-side limit; grant leaves the driver offline.
+18. Grantor/acting-administrator recipient resolution and fallback for an unavailable legacy grantor are tested without broad notification fan-out.
+19. Renewal before expiry and renewal after expiry are tested as distinct, atomic outcomes.
 
 ## 14. Human approval record
 
