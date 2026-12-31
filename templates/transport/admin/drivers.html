@@ -53,9 +53,13 @@
             </span>
           </td>
           <td>
+            <a href="{{ url_for('admin.moderator.view_transport_driver', driver_code=d.driver_code) }}"
+               class="btn btn-primary btn-sm">
+              <i class="fa-solid fa-clipboard-check"></i> Review
+            </a>
             <a href="{{ url_for('transport_admin.admin_driver_detail', driver_code=d.driver_code) }}"
                class="btn btn-secondary btn-sm">
-              <i class="fa-solid fa-sliders"></i> Manage
+              <i class="fa-solid fa-sliders"></i> Operations
             </a>
           </td>
         </tr>
