@@ -293,6 +293,23 @@ class AdminOnlineOverrideService:
         return fresh
 
     @classmethod
+    def _enforce_active_organisation(cls, driver, actor) -> None:
+        """Apply the canonical Driver Review organisation boundary to override reads.
+
+        Resolve the actor and their active global role again at the service
+        boundary. The organisation is obtained only from trusted server-side
+        context; request parameters cannot widen this driver lookup.
+        """
+        fresh_actor, review_service = cls._authorized_actor(actor)
+        from app.transport.services.driver_review_service import (
+            DriverReviewAuthorizationError,
+        )
+        try:
+            review_service._enforce_active_organisation(driver, fresh_actor)
+        except DriverReviewAuthorizationError as exc:
+            raise OverrideAuthorizationError(str(exc)) from exc
+
+    @classmethod
     def _assert_module_enabled(cls) -> None:
         try:
             from flask import current_app, has_app_context
