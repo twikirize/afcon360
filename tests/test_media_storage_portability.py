@@ -569,6 +569,8 @@ def test_media_access_urls_rewrite_original_and_responsive_variants(app):
             "url": "https://old-provider.example/bucket/alias.jpg",
             "thumbnail": "https://old-provider.example/bucket/thumbnail.jpg",
             "thumbnail_url": "https://old-provider.example/bucket/thumbnail-url.jpg",
+            "download": "https://old-provider.example/bucket/download.pdf",
+            "unknown_alias": "https://old-provider.example/bucket/other.jpg",
             "tiny": "https://old-provider.example/bucket/tiny.webp",
             "small": "https://old-provider.example/bucket/small.webp",
             "medium": "https://old-provider.example/bucket/medium.webp",
@@ -585,6 +587,8 @@ def test_media_access_urls_rewrite_original_and_responsive_variants(app):
     assert urls["thumbnail_url"] == (
         "/api/media/stable-responsive-media-id/variants/small"
     )
+    assert urls["download"] == "/api/media/stable-responsive-media-id/download"
+    assert "unknown_alias" not in urls
     for variant in ("tiny", "small", "medium", "large"):
         assert urls[variant] == (
             f"/api/media/stable-responsive-media-id/variants/{variant}"
