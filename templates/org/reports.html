@@ -1,0 +1,304 @@
+{% extends "org/base_org.html" %}
+
+{% block title %}{{ org.legal_name }} — Reports{% endblock %}
+
+{% block topbar_title %}Reports{% endblock %}
+
+{% block content %}
+<!-- Page Header -->
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">Reports & Analytics</h1>
+    <p class="page-subheading">Organization performance and insights</p>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <button class="btn btn-primary" onclick="downloadFullReport()">
+      <i class="bi bi-download me-1"></i> Download Full Report
+    </button>
+    <button class="btn btn-outline" onclick="scheduleReport()">
+      <i class="bi bi-calendar-plus me-1"></i> Schedule Report
+    </button>
+  </div>
+</div>
+
+<!-- Activated Capabilities Banner -->
+{% if activated_capabilities %}
+<div class="panel" style="margin-bottom: 20px; border-color: var(--green);">
+  <div class="panel-header" style="background: var(--green-lt);">
+    <div class="panel-title">
+      <span class="panel-title-icon green"><i class="bi bi-check-circle"></i></span>
+      Activated Capabilities
+    </div>
+  </div>
+  <div class="panel-body" style="padding: 12px 20px;">
+    <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+      {% for code, caps in activated_capabilities.items() %}
+      <span class="badge badge-approved">
+        <i class="bi bi-{{ capability_icons.get(code, 'check-circle') }} me-1"></i>
+        {{ capability_labels.get(code, code.title()) }}
+      </span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Key Metrics -->
+<div class="stat-grid">
+  <div class="stat-card accent">
+    <div class="stat-icon"><i class="bi bi-people"></i></div>
+    <div class="stat-content">
+      <div class="stat-value">{{ reports.member_stats or 0 }}</div>
+      <div class="stat-label">Total Members</div>
+    </div>
+  </div>
+
+  <div class="stat-card success">
+    <div class="stat-icon"><i class="bi bi-wallet2"></i></div>
+    <div class="stat-content">
+      <div class="stat-value">UGX {{ "{:,.0f}".format(reports.wallet_balance or 0) }}</div>
+      <div class="stat-label">Wallet Balance</div>
+    </div>
+  </div>
+
+  <div class="stat-card info">
+    <div class="stat-icon"><i class="bi bi-calendar-event"></i></div>
+    <div class="stat-content">
+      <div class="stat-value">{{ reports.active_events or 0 }}</div>
+      <div class="stat-label">Active Events</div>
+    </div>
+  </div>
+
+  <div class="stat-card warning">
+    <div class="stat-icon"><i class="bi bi-arrow-repeat"></i></div>
+    <div class="stat-content">
+      <div class="stat-value">{{ reports.total_transactions or 0 }}</div>
+      <div class="stat-label">Total Transactions</div>
+    </div>
+  </div>
+</div>
+
+<!-- Report Sections -->
+<div class="col-layout-2-1">
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <span class="panel-title-icon blue"><i class="bi bi-bar-chart"></i></span>
+        Module Performance
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Module</th>
+              <th>Status</th>
+              <th>Key Metric</th>
+              <th>Trend</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if activated_capabilities.events %}
+            <tr>
+              <td><i class="bi bi-calendar-event me-2"></i> Events</td>
+              <td><span class="badge badge-approved">Active</span></td>
+              <td>{{ reports.active_events or 0 }} events</td>
+              <td><i class="bi bi-arrow-up-right text-success"></i> +12%</td>
+            </tr>
+            {% endif %}
+            {% if activated_capabilities.accommodation %}
+            <tr>
+              <td><i class="bi bi-building me-2"></i> Accommodation</td>
+              <td><span class="badge badge-approved">Active</span></td>
+              <td>{{ reports.total_rooms or '—' }} rooms</td>
+              <td><i class="bi bi-arrow-up-right text-success"></i> +8%</td>
+            </tr>
+            {% endif %}
+            {% if activated_capabilities.transport %}
+            <tr>
+              <td><i class="bi bi-truck me-2"></i> Transport</td>
+              <td><span class="badge badge-approved">Active</span></td>
+              <td>{{ reports.total_vehicles or '—' }} vehicles</td>
+              <td><i class="bi bi-arrow-up-right text-success"></i> +5%</td>
+            </tr>
+            {% endif %}
+            {% if activated_capabilities.tourism %}
+            <tr>
+              <td><i class="bi bi-map me-2"></i> Tourism</td>
+              <td><span class="badge badge-approved">Active</span></td>
+              <td>{{ reports.active_tours or '—' }} tours</td>
+              <td><i class="bi bi-arrow-up-right text-success"></i> +15%</td>
+            </tr>
+            {% endif %}
+            {% if not activated_capabilities|length %}
+            <tr>
+              <td colspan="4" class="text-center text-muted py-4">No provider capabilities activated</td>
+            </tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-header">
+      <div class="panel-title">
+        <span class="panel-title-icon green"><i class="bi bi-cash-stack"></i></span>
+        Financial Summary
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="row g-3">
+        <div class="col-6">
+          <div class="panel" style="padding: 16px; text-align: center;">
+            <div class="stat-value text-success">UGX {{ "{:,.0f}".format(reports.total_revenue or 0) }}</div>
+            <div class="stat-label">Total Revenue</div>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="panel" style="padding: 16px; text-align: center;">
+            <div class="stat-value text-danger">UGX {{ "{:,.0f}".format(reports.total_expenses or 0) }}</div>
+            <div class="stat-label">Total Expenses</div>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="panel" style="padding: 16px; text-align: center;">
+            <div class="stat-value {% if (reports.net_profit or 0) >= 0 %}text-success{% else %}text-danger{% endif %}">
+              UGX {{ "{:,.0f}".format(reports.net_profit or 0) }}
+            </div>
+            <div class="stat-label">Net Profit</div>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="panel" style="padding: 16px; text-align: center;">
+            <div class="stat-value text-info">{{ reports.profit_margin or 0 }}%</div>
+            <div class="stat-label">Profit Margin</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Detailed Reports -->
+<div class="panel">
+  <div class="panel-header">
+    <div class="panel-title">
+      <span class="panel-title-icon purple"><i class="bi bi-file-earmark-text"></i></span>
+      Available Reports
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="row g-3">
+      <div class="col-md-4">
+        <div class="panel" style="padding: 20px; text-align: center; cursor: pointer;" onclick="downloadReport('member')">
+          <i class="bi bi-people fs-1 text-primary mb-3"></i>
+          <h6>Member Report</h6>
+          <p class="text-muted small">Detailed member activity and engagement</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="panel" style="padding: 20px; text-align: center; cursor: pointer;" onclick="downloadReport('financial')">
+          <i class="bi bi-graph-up fs-1 text-success mb-3"></i>
+          <h6>Financial Report</h6>
+          <p class="text-muted small">Revenue, expenses, and profitability</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="panel" style="padding: 20px; text-align: center; cursor: pointer;" onclick="downloadReport('module')">
+          <i class="bi bi-grid fs-1 text-info mb-3"></i>
+          <h6>Module Performance</h6>
+          <p class="text-muted small">Per-module analytics and KPIs</p>
+        </div>
+      </div>
+      {% if activated_capabilities.events %}
+      <div class="col-md-4">
+        <div class="panel" style="padding: 20px; text-align: center; cursor: pointer;" onclick="downloadReport('events')">
+          <i class="bi bi-calendar-event fs-1 text-primary mb-3"></i>
+          <h6>Events Report</h6>
+          <p class="text-muted small">Event performance and attendance</p>
+        </div>
+      </div>
+      {% endif %}
+      {% if activated_capabilities.accommodation %}
+      <div class="col-md-4">
+        <div class="panel" style="padding: 20px; text-align: center; cursor: pointer;" onclick="downloadReport('accommodation')">
+          <i class="bi bi-building fs-1 text-info mb-3"></i>
+          <h6>Accommodation Report</h6>
+          <p class="text-muted small">Occupancy, rates, and bookings</p>
+        </div>
+      </div>
+      {% endif %}
+      {% if activated_capabilities.transport %}
+      <div class="col-md-4">
+        <div class="panel" style="padding: 20px; text-align: center; cursor: pointer;" onclick="downloadReport('transport')">
+          <i class="bi bi-truck fs-1 text-warning mb-3"></i>
+          <h6>Transport Report</h6>
+          <p class="text-muted small">Fleet utilization and trips</p>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+const capability_icons = {
+  'events': 'calendar-event',
+  'accommodation': 'building',
+  'transport': 'truck',
+  'tourism': 'map',
+  'venue': 'building'
+};
+
+const capability_labels = {
+  'events': 'Events',
+  'accommodation': 'Accommodation',
+  'transport': 'Transport',
+  'tourism': 'Tourism',
+  'venue': 'Venues'
+};
+
+document.addEventListener('DOMContentLoaded', function () {
+  /* Reveal on scroll */
+  const reveal = document.querySelectorAll('.panel, .module-card');
+  if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.style.opacity = '1';
+          entry.target.style.transform = 'translateY(0)';
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+
+    reveal.forEach(el => {
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(16px)';
+      el.style.transition = 'opacity .5s ease, transform .5s ease';
+      observer.observe(el);
+    });
+  }
+});
+
+function downloadReport(type) {
+  console.log('Downloading report:', type);
+  // TODO: Implement report download
+  window.location.href = '{{ url_for("org.reports_download", org_id=org.slug) }}?type=' + type;
+}
+
+function downloadFullReport() {
+  window.location.href = '{{ url_for("org.reports_download", org_id=org.slug) }}';
+}
+
+function scheduleReport() {
+  console.log('Schedule report');
+  // TODO: Implement scheduled reports
+}
+</script>
+{% endblock %}

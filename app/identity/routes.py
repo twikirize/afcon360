@@ -314,13 +314,30 @@ def org_dashboard(org_id):
         )
     }
 
+    # Compute activated capabilities for dashboard context
+    activated_capabilities = {
+        code: caps for code, caps in provider_capabilities.items()
+        if caps.get('status') == 'activated'
+    }
+
+    # Get org type enum value for context
+    org_type_enum = org.get_effective_org_type()
+    org_type_value = org_type_enum.value if hasattr(org_type_enum, 'value') else str(org_type_enum)
+
+    # Get dual capabilities for type-aware UI
+    from app.identity.models.organization_types import get_dual_organization_capabilities
+    dual_caps = get_dual_organization_capabilities(org.get_effective_org_type())
+
     return render_template('org/dashboard.html',
                          org=org, member=member, stats=stats,
                          user_permissions=user_permissions,
                          accessible_modules=accessible_modules,
                          organisation_role_label=organisation_role_label,
                          provider_capabilities=provider_capabilities,
-                         org_type=org.get_effective_org_type())
+                         activated_capabilities=activated_capabilities,
+                         org_type=org_type_enum,
+                         org_type_value=org_type_value,
+                         dual_caps=dual_caps)
 
 
 def _can_view_all_org_kyb() -> bool:
