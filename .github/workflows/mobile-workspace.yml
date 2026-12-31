@@ -2430,7 +2430,7 @@ jobs:
          github.event_name == 'workflow_dispatch') &&
         (github.ref_name == 'feat/user-offline-first-foundation-20261117' ||
          github.ref_name == 'reconcile/user-local-files-20261121') &&
-(
+        (
           needs.mobile-typecheck.result == 'success' ||
           (needs.mobile-typecheck.result == 'skipped' && needs.classify-user-changes.outputs.static_qualification_reuse == 'true')
         ) &&
