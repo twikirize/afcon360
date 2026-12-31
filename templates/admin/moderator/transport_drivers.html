@@ -281,6 +281,7 @@
                   {% if driver.compliance_status in ['pending_review', 'under_review'] %}
                   <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='approve') }}"
                         style="display:inline;" title="Approve Driver">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-xs btn-success"
                             onclick="return confirm('Approve this driver application?')">
                       <i class="fas fa-check"></i>
@@ -289,6 +290,7 @@
                   {% endif %}
                   <form method="POST" action="{{ url_for('admin.moderator.transport_driver_review_action', driver_code=driver.driver_code, action='flag') }}"
                         style="display:inline;" title="Flag for Review">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="reason" value="Flagged for moderator review">
                     <input type="hidden" name="priority" value="medium">
                     <button type="submit" class="btn btn-xs btn-outline">
