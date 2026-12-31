@@ -22,7 +22,6 @@ def test_kyb_storage_reference_checksum_uses_sha256():
 
     assert checksum == hashlib.sha256(reference.encode("utf-8")).hexdigest()
     assert len(checksum) == 64
-    assert checksum != hashlib.md5(reference.encode("utf-8")).hexdigest()
 
     with pytest.raises(ValueError):
         kyb_storage_reference_checksum("")
