@@ -415,7 +415,7 @@ class DriverProfile(TransportBase, AuditMixin):
     def is_fully_verified(self):
         """Check if driver is fully verified"""
         return (
-                self.verification_tier == VerificationTier.EVENT_CERTIFIED and
+                self.verification_tier == VerificationTier.PLATFORM_VERIFIED and
                 self.compliance_status == ComplianceStatus.APPROVED and
                 self.license_verified and
                 self.police_clearance_verified
@@ -424,7 +424,7 @@ class DriverProfile(TransportBase, AuditMixin):
     @is_fully_verified.expression
     def is_fully_verified(cls):
         return expression.and_(
-            cls.verification_tier == VerificationTier.EVENT_CERTIFIED,
+            cls.verification_tier == VerificationTier.PLATFORM_VERIFIED,
             cls.compliance_status == ComplianceStatus.APPROVED,
             cls.license_verified == True,
             cls.police_clearance_verified == True
