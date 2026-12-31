@@ -4,10 +4,28 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from flask import Flask, get_flashed_messages
 
 from app.kyc import routes as kyc_routes
 from app.kyc.routes import kyc_bp, verify_upload
+
+
+def test_kyb_storage_reference_checksum_uses_sha256():
+    """KYB reference fingerprints must use full-strength SHA-256."""
+    import hashlib
+    from app.identity.models.kyb import kyb_storage_reference_checksum
+
+    reference = "/api/media/files/kyc/organisation/registration-certificate.pdf"
+    checksum = kyb_storage_reference_checksum(reference)
+
+    assert checksum == hashlib.sha256(reference.encode("utf-8")).hexdigest()
+    assert len(checksum) == 64
+    assert checksum != hashlib.md5(reference.encode("utf-8")).hexdigest()
+
+    with pytest.raises(ValueError):
+        kyb_storage_reference_checksum("")
 
 
 def test_disallowed_document_type_redirects_with_validation_message(monkeypatch):
