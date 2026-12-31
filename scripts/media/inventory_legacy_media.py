@@ -92,7 +92,7 @@ def _looks_like_pointer(value: str) -> bool:
     text = value.strip()
     kind, _media_id = _pointer_kind(text)
     return kind != "opaque_reference" or bool(
-        re.search(r"\\.(?:jpe?g|png|webp|gif|pdf|heic|docx?|xlsx?)$", text, re.IGNORECASE)
+        re.search(r"\.(?:jpe?g|png|webp|gif|pdf|heic|docx?|xlsx?)$", text, re.IGNORECASE)
     )
 
 
