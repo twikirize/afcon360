@@ -3,11 +3,11 @@
 Storage backend abstraction for media files.
 Supports local filesystem (dev) and OCI Object Storage (production).
 
-Access classifications:
-- PUBLIC: CDN/public endpoint, anonymous access allowed
-- OWNER_PRIVATE: Signed URLs, owner-only access
-- RESTRICTED: Signed URLs, compliance/finance authorized access only
-- SYSTEM_INTERNAL: Backend service access only, no external URLs
+Storage-key classifications are not authorization decisions:
+- PUBLIC: eligible for public delivery only after the application checks publication state
+- OWNER_PRIVATE: the application media route checks current ownership
+- RESTRICTED: the owning module applies role, permission and case scope
+- SYSTEM_INTERNAL: staging/chunk data is never exposed through media URLs
 """
 
 from typing import Literal, TypeAlias
@@ -22,7 +22,7 @@ class StorageBackend:
     """Abstract base — all backends implement this interface."""
 
     def save(self, file_obj, storage_key: str, content_type: str) -> str:
-        """Save file. Returns public URL or storage path."""
+        """Save bytes and return a storage reference, never an authorization grant."""
         raise NotImplementedError
 
     def delete(self, storage_key: str, version_id: str | None = None) -> bool:
@@ -34,7 +34,7 @@ class StorageBackend:
         expires_in: int = None,
         version_id: str | None = None,
     ) -> str:
-        """Get a backend URL, optionally bound to one immutable object version."""
+        """Return an application-owned media URL, never a raw provider object URL."""
         raise NotImplementedError
 
     def exists(self, storage_key: str, version_id: str | None = None) -> bool:
