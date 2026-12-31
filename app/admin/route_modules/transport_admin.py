@@ -410,9 +410,9 @@ def transport_admin_verify_driver(driver_id):
         DriverReviewService,
     )
 
-    driver = DriverProfile.query.filter_by(
-        id=driver_id, is_deleted=False
-    ).first_or_404()
+    driver = DriverReviewService.scope_driver_query(
+        DriverProfile.query.filter_by(is_deleted=False), current_user
+    ).filter(DriverProfile.id == driver_id).first_or_404()
     try:
         result = DriverReviewService.act(
             driver_code=driver.driver_code,
@@ -457,9 +457,9 @@ def transport_admin_reject_driver(driver_id):
         DriverReviewService,
     )
 
-    driver = DriverProfile.query.filter_by(
-        id=driver_id, is_deleted=False
-    ).first_or_404()
+    driver = DriverReviewService.scope_driver_query(
+        DriverProfile.query.filter_by(is_deleted=False), current_user
+    ).filter(DriverProfile.id == driver_id).first_or_404()
     try:
         result = DriverReviewService.act(
             driver_code=driver.driver_code,
