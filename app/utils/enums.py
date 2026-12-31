@@ -186,6 +186,9 @@ class VerificationTier(str, Enum):
     PENDING = 'pending'
     BASIC_VERIFIED = 'basic_verified'
     PLATFORM_VERIFIED = 'platform_verified'
+    # Legacy global value retained for persisted enum compatibility only.
+    # Event-organiser certification must be stored against a specific event;
+    # this value must never substitute for platform verification.
     EVENT_CERTIFIED = 'event_certified'
 
     @classmethod
