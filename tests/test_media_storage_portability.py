@@ -566,6 +566,9 @@ def test_media_access_urls_rewrite_original_and_responsive_variants(app):
         is_public=False,
         urls={
             "original": "https://old-provider.example/bucket/original.jpg",
+            "url": "https://old-provider.example/bucket/alias.jpg",
+            "thumbnail": "https://old-provider.example/bucket/thumbnail.jpg",
+            "thumbnail_url": "https://old-provider.example/bucket/thumbnail-url.jpg",
             "tiny": "https://old-provider.example/bucket/tiny.webp",
             "small": "https://old-provider.example/bucket/small.webp",
             "medium": "https://old-provider.example/bucket/medium.webp",
@@ -575,6 +578,13 @@ def test_media_access_urls_rewrite_original_and_responsive_variants(app):
 
     urls = MediaService.get_access_urls(media)
     assert urls["original"] == "/api/media/stable-responsive-media-id/original"
+    assert urls["url"] == "/api/media/stable-responsive-media-id/original"
+    assert urls["thumbnail"] == (
+        "/api/media/stable-responsive-media-id/variants/small"
+    )
+    assert urls["thumbnail_url"] == (
+        "/api/media/stable-responsive-media-id/variants/small"
+    )
     for variant in ("tiny", "small", "medium", "large"):
         assert urls[variant] == (
             f"/api/media/stable-responsive-media-id/variants/{variant}"
