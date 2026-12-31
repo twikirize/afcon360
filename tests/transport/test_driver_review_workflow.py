@@ -754,7 +754,7 @@ def test_review_approval_does_not_use_admin_online_override_to_bypass_kyc(
         "enabled": True,
         "reason": "Legacy operational override",
     }
-    driver.driver_metadata = metadata
+    driver._record.driver_metadata = metadata
     db_session.flush()
 
     import app.transport.services.go_live_service as go_live
@@ -893,9 +893,12 @@ def test_non_review_roles_cannot_read_driver_queue_or_detail(
         data={"reason": "This user must not flag drivers."},
     )
 
-    assert queue_response.status_code == 403
-    assert detail_response.status_code == 403
-    assert action_response.status_code == 403
+    # The nested admin blueprint deliberately turns authorization
+    # aborts into a redirect to the public landing page for non-admin roles.
+    # Never treat a redirect to login or another protected admin page as denial.
+    for response in (queue_response, detail_response, action_response):
+        assert response.status_code == 302
+        assert response.headers["Location"].endswith("/")
 
 
 def test_unauthenticated_user_cannot_read_or_mutate_driver_review(
@@ -943,8 +946,12 @@ def test_active_organisation_scope_blocks_cross_organisation_detail_and_action(
         driver_code=driver._review_driver_code
     ).one()
 
-    assert detail_response.status_code == 404
-    assert action_response.status_code == 403
+    # Scoped detail is concealed as not-found; admin blueprint normalizes
+    # both 403 and 404 responses to the public landing page.
+    assert detail_response.status_code == 302
+    assert detail_response.headers["Location"].endswith("/")
+    assert action_response.status_code == 302
+    assert action_response.headers["Location"].endswith("/")
     assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
 
 
@@ -1005,7 +1012,8 @@ def test_transport_admin_can_use_legacy_driver_actions_without_vehicle_moderatio
         "/admin/moderator/transport/action/vehicle/1/approve",
         follow_redirects=False,
     )
-    assert denied_vehicle_action.status_code == 403
+    assert denied_vehicle_action.status_code == 302
+    assert denied_vehicle_action.headers["Location"].endswith("/")
 
 
 def test_driver_review_history_shows_actor_name_not_internal_ids(
