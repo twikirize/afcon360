@@ -16,6 +16,7 @@ provider.py's update_vehicle_status permission gate is NOT touched in this
 node; vehicle does not delegate to it.
 """
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,7 +80,7 @@ def _vehicle(db_session, status="pending"):
     return v
 
 
-def _driver(db_session):
+def _driver(db_session, *, status="pending_review", online=False, available=False):
     from app.identity.models.user import User
     from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
 
@@ -96,9 +97,15 @@ def _driver(db_session):
     profile = DriverProfile(
         user_id=user.id,
         driver_code=f"MD-{uid[:6].upper()}",
-        verification_tier=VerificationTier.PENDING,
-        compliance_status=ComplianceStatus.PENDING_REVIEW,
+        verification_tier=(
+            VerificationTier.PLATFORM_VERIFIED
+            if status in {"approved", "suspended"}
+            else VerificationTier.PENDING
+        ),
+        compliance_status=ComplianceStatus(status),
         is_active=True,
+        is_online=online,
+        is_available=available,
         vehicle_classes=["comfort"],
     )
     db_session.add(profile)
@@ -170,9 +177,14 @@ def test_moderate_vehicle_writes_status_directly(app, client, db_session):
 
 
 def test_moderate_driver_approve_delegates_to_service(
-    app, client, db_session
+    app, client, db_session, monkeypatch
 ):
+    import app.transport.services.go_live_service as go_live
     from app.transport.models import ComplianceStatus, DriverProfile
+    monkeypatch.setattr(
+        go_live, "can_go_live",
+        lambda driver: SimpleNamespace(ready=True, checks=[]),
+    )
 
     profile = _driver(db_session)
     pid = profile.id
@@ -419,9 +431,14 @@ def test_twin_vehicle_approve(app, client, db_session):
     assert db_session.get(Vehicle, vid).status == "active"
 
 
-def test_twin_driver_approve_merged(app, client, db_session):
-    from app.transport.models import ComplianceStatus, DriverProfile
+def test_twin_driver_approve_merged(app, client, db_session, monkeypatch):
+    import app.transport.services.go_live_service as go_live
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
 
+    monkeypatch.setattr(
+        go_live, "can_go_live",
+        lambda driver: SimpleNamespace(ready=True, checks=[]),
+    )
     pid = _driver(db_session).id
     authed = _mod_client(client, _moderator_public_id(app, db_session))
 
@@ -430,7 +447,7 @@ def test_twin_driver_approve_merged(app, client, db_session):
     db_session.expire_all()
     approved = db_session.get(DriverProfile, pid)
     assert approved.compliance_status == ComplianceStatus.APPROVED
-    assert approved.verification_tier == "platform_verified"
+    assert approved.verification_tier == VerificationTier.PLATFORM_VERIFIED
 
 
 def test_twin_reject_requires_reason_and_audits(app, client, db_session):
