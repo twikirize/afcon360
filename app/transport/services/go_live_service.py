@@ -345,7 +345,7 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
             ok=tier_ok,
             required=True,
             hint=(
-                "Your driver profile must be certified by support (Platform Verified or Event Certified)."
+                "Pamoja must complete your platform verification before normal go-live."
                 if not tier_ok
                 else ""
             ),
