@@ -265,6 +265,19 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             "com.android.launcher3",
         )
 
+    def test_focused_input_window_parser_supports_component_only_name(self) -> None:
+        dump = (
+            "FocusedWindows:\n"
+            "  displayId=0, name='com.android.launcher3/"
+            "com.android.launcher3.Launcher'\n"
+        )
+        line = journey.focused_input_window_line(dump)
+        self.assertIn("name=", line)
+        self.assertEqual(
+            journey._focused_package_from_line(line),
+            "com.android.launcher3",
+        )
+
     def test_focused_window_parser_extracts_system_dialog_package(self) -> None:
         dump = "  mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
         self.assertEqual(journey.focused_window_package_from_dump(dump), "android")
