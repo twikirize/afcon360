@@ -915,9 +915,15 @@ class WorkspaceSafeAreaProviderTests(unittest.TestCase):
         self.assertLess(root_layout.index("<SafeAreaProvider"), root_layout.index("<Stack"))
         self.assertLess(root_layout.index("<Stack"), root_layout.index("</SafeAreaProvider>"))
         self.assertIn("const insets = useSafeAreaInsets();", workspace_shell)
-        self.assertIn("topInset={insets.top}", workspace_shell)
+        self.assertIn("getEffectiveTopInset(insets.top)", workspace_shell)
+        self.assertIn("topInset={topInset}", workspace_shell)
         self.assertIn("const insets = useSafeAreaInsets();", workspace_home)
-        self.assertIn("{ paddingTop: insets.top + 10 }", workspace_home)
+        self.assertIn("getEffectiveTopInset(insets.top)", workspace_home)
+        self.assertIn("{ paddingTop: topInset + 10 }", workspace_home)
+        mobile_ui = (mobile_root / "packages/ui/src/index.tsx").read_text(encoding="utf-8")
+        self.assertIn("StatusBar.currentHeight", mobile_ui)
+        self.assertIn("Math.max(0, safeAreaTop, statusBarHeight)", mobile_ui)
+        self.assertIn("export function SafeAreaFrame", mobile_ui)
         menu_start = workspace_home.index('accessibilityLabel="Open workspace navigation"')
         menu_pressable = workspace_home[menu_start:menu_start + 240]
         self.assertIn("hitSlop={10}", menu_pressable)
@@ -959,7 +965,7 @@ class WorkspaceNavigationRetryTests(unittest.TestCase):
                 unittest.mock.call("Open workspace navigation", timeout=4),
             ],
         )
-        self.assertEqual(observe.call_args_list, [unittest.mock.call(4), unittest.mock.call(4)])
+        self.assertEqual(observe.call_args_list, [unittest.mock.call(10), unittest.mock.call(10)])
         self.assertTrue(
             all(call.args[0] == "Open workspace navigation" for call in tap.call_args_list),
             "A retry must invoke the actual menu control, not a guessed coordinate.",
@@ -1019,6 +1025,27 @@ class WorkspaceNavigationRetryTests(unittest.TestCase):
         self.assertIn("Close navigation", state)
         self.assertIs(tree, self.drawer_open)
         self.assertEqual(dump.call_count, 2)
+
+    def test_drawer_observer_recovers_from_transient_uiautomator_snapshot_failures(self) -> None:
+        with (
+            patch.object(
+                journey,
+                "dump_tree",
+                side_effect=[
+                    RuntimeError("uiautomator dump timed out while attaching"),
+                    RuntimeError("uiautomator accessibility service restarted"),
+                    self.drawer_open,
+                ],
+            ) as dump,
+            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            state, tree = journey.wait_for_workspace_drawer_state(timeout=10)
+
+        self.assertIn("Close navigation", state)
+        self.assertIs(tree, self.drawer_open)
+        self.assertEqual(dump.call_count, 3)
+        self.assertEqual(dump.call_args_list[0].kwargs["command_timeout"], 8)
 
 
 class RestoredDashboardAccountHeaderTests(unittest.TestCase):
