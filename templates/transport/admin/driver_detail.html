@@ -128,10 +128,13 @@
           <b>Audit and notifications:</b> grants, renewals, first use, revocation and expiry are recorded and generate recipient-scoped notifications.
         </p>
 
-        {% if not override_ttl_enabled %}
+        {% if not override_ttl_enabled or override_status == 'legacy' %}
         <div class="alert alert-warning" role="status" style="margin:12px 0 0;">
-          <strong>Time-bound override controls are not yet enabled.</strong>
-          The legacy override inventory and separately approved transition must be completed before new grants or renewals are allowed. Do not treat a legacy enabled flag as a time-limited grant.
+          <strong>
+            {% if override_status == 'legacy' %}Legacy override requires explicit transition review.
+            {% else %}Time-bound override controls are not yet enabled.{% endif %}
+          </strong>
+          The legacy override inventory and separately approved transition must be completed before new grants or renewals are allowed. Do not treat a legacy enabled flag without a verified expiry as a time-limited grant.
         </div>
         {% else %}
         <div style="display:flex; flex-direction:column; gap:10px;">
