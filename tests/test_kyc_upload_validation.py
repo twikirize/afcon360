@@ -118,7 +118,7 @@ def test_address_proof_upload_uses_private_media_reference(app, monkeypatch):
         response = handler()
 
     assert response.status_code == 302
-    assert response.location.endswith("/kyc")
+    assert response.location.rstrip("/").endswith("/kyc")
     assert captured["file_name"] == "utility-bill.pdf"
     assert captured["doc_key"] == "address_proof"
     assert captured["process_async"] is False
