@@ -1272,7 +1272,12 @@ def _validate_organisation_kyb_media_reference(reference, user):
     if not raw:
         raise ValueError("An organisation document reference is required.")
 
-    path = urlsplit(raw).path or raw
+    parsed_reference = urlsplit(raw)
+    if parsed_reference.scheme or parsed_reference.netloc:
+        raise ValueError(
+            "Organisation KYB documents must use an application-owned Media reference; external URLs are not accepted."
+        )
+    path = parsed_reference.path or raw
     parts = path.strip("/").split("/")
     media_public_id = None
     storage_key = None
