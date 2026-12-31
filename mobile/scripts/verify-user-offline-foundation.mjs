@@ -60,15 +60,18 @@ const checks = [
 ],
   ["Expo Updates native module remains installed", read("apps/user/package.json").includes('"expo-updates"')],
   ["Expo Updates native config plugin remains enabled", /"expo-updates"/.test(read("apps/user/app.config.ts"))],
-  ["Production release OTA compatibility uses native fingerprint; internal builds use app version",
+  ["Production uses native fingerprint; internal builds and Metro preflight use app version",
   (() => {
     const config = read("apps/user/app.config.ts");
     const eas = JSON.parse(read("apps/user/eas.json"));
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
     const production = eas.build?.production;
 
     return (
       /const isReleaseBuild = process\.env\.AFCON360_RELEASE_BUILD === "true"/.test(config) &&
       /runtimeVersion:\s*isReleaseBuild\s*\?\s*\{\s*policy:\s*"fingerprint"\s*\}\s*:\s*\{\s*policy:\s*"appVersion"\s*\}/.test(config) &&
+      workflow.includes('appVersionRuntime: c.runtimeVersion?.policy === "appVersion"') &&
+      !workflow.includes('fingerprintRuntime: c.runtimeVersion?.policy === "fingerprint"') &&
       production?.environment === "production" &&
       production?.channel === "production" &&
       production?.env?.AFCON360_RELEASE_BUILD === "true" &&
