@@ -239,6 +239,18 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             journey.PACKAGE,
         )
 
+    def test_focused_window_parser_supports_modern_android_ime_input_target(self) -> None:
+        dump = (
+            "  imeInputTarget in display# 0 Window{98fc2fd u0 "
+            "com.google.android.apps.nexuslauncher/"
+            "com.google.android.apps.nexuslauncher.NexusLauncherActivity}\n"
+        )
+        self.assertIn("imeInputTarget", journey.focused_window_line(dump))
+        self.assertEqual(
+            journey.focused_window_package_from_dump(dump),
+            "com.google.android.apps.nexuslauncher",
+        )
+
     def test_focused_window_parser_extracts_system_dialog_package(self) -> None:
         dump = "  mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
         self.assertEqual(journey.focused_window_package_from_dump(dump), "android")
@@ -317,6 +329,8 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
                 recovery_timeout=2,
                 stable_checks=2,
             )
+            # Assert before patch.object restores the original module global.
+            self.assertEqual(journey.HOME_LAUNCHER_PACKAGE, launcher)
 
         self.assertEqual(result, launcher)
         self.assertEqual(
