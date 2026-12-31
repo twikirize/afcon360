@@ -330,7 +330,11 @@ class MediaService:
 
             try:
                 max_pdf_pages = int(current_app.config.get("MEDIA_MAX_PDF_PAGES", 100))
-                DocumentProcessor.validate_pdf(file, max_pages=max_pdf_pages)
+                DocumentProcessor.validate_pdf(
+                    file,
+                    max_pages=max_pdf_pages,
+                    max_bytes=int(module_config.get("max_size", file_size)),
+                )
             except ValueError:
                 raise
             except Exception as exc:
