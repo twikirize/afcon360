@@ -520,3 +520,51 @@ class MediaService:
         media.soft_delete()  # BaseModel method
         db.session.commit()
         return True
+
+def upload_file(file, module: str, entity_id: int | str) -> str:
+    """Compatibility adapter for the active Accommodation document upload route.
+
+    That route supplies an internal Property.id. Resolve it to the Property's
+    public UUID, enforce the existing host/property permission service, and
+    store verification evidence in its private media namespace.
+    """
+    if module != "accommodation":
+        raise ValueError("The legacy upload adapter only supports Accommodation documents.")
+
+    from flask_login import current_user
+    from app.accommodation.models.property import Property
+    from app.accommodation.services.identity_service import AccommodationIdentityService
+
+    try:
+        property_id = int(entity_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("A valid Accommodation property ID is required.") from exc
+
+    prop = db.session.query(Property).filter(
+        Property.id == property_id,
+        Property.is_deleted == False,
+    ).first()
+    if prop is None:
+        raise ValueError("Accommodation property was not found.")
+    if not AccommodationIdentityService.can_manage_property(
+        current_user, prop.owner_user_id, prop.owner_org_id
+    ):
+        raise PermissionError("You are not allowed to upload documents for this property.")
+
+    result = MediaService.upload_photo(
+        file=file,
+        module="accommodation_documents",
+        entity_id=str(prop.public_id),
+        uploader_user_id=current_user.id,
+        category="other",
+        process_async=False,
+        is_public=False,
+    )
+    raw_url = result.get("raw_url")
+    if (
+        not result.get("media_id")
+        or not isinstance(raw_url, str)
+        or not raw_url.startswith("/api/media/")
+    ):
+        raise RuntimeError("The media service did not return a permanent media reference.")
+    return raw_url

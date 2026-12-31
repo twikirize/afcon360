@@ -595,6 +595,14 @@ class Config:
             'allow_host': True,   # Hosts (org members) can upload their own property photos
             'is_public': True,
         },
+        'accommodation_documents': {
+            'max_size': 10 * 1024 * 1024,
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_roles': ['owner', 'super_admin', 'admin', 'accommodation_admin'],
+            'allow_host': True,
+            'is_public': False,
+            'audit_required': True,
+        },
         'user': {
             'max_size': 5 * 1024 * 1024,
             'allowed_types': ['image/jpeg', 'image/png', 'image/webp'],
@@ -616,6 +624,14 @@ class Config:
             'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin'],
             'allow_driver': True,
             'is_public': True,
+        },
+        'transport_documents': {
+            'max_size': 10 * 1024 * 1024,
+            'allowed_types': ['application/pdf', 'image/jpeg', 'image/png'],
+            'allowed_roles': ['owner', 'super_admin', 'admin', 'transport_admin', 'compliance_officer'],
+            'allow_driver': True,
+            'is_public': False,
+            'audit_required': True,
         },
         'events': {
             'max_size': 20 * 1024 * 1024,

@@ -2119,3 +2119,93 @@ def test_organisation_kyb_media_download_requires_uploader_org_membership(app, m
         assert not compliance_routes._kyb_media_belongs_to_organisation(
             mismatched_media, organisation
         )
+
+def test_private_transport_documents_are_driver_and_transport_admin_scoped(
+    app, test_user, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.auth import helpers
+    from app.media.routes import _can_manage_entity_media, _media_record_is_public
+    from app.transport.models import DriverProfile
+
+    class DriverQuery:
+        def filter_by(self, **_kwargs):
+            return self
+
+        def first(self):
+            return SimpleNamespace(id=901)
+
+    monkeypatch.setattr(DriverProfile, "query", DriverQuery())
+    monkeypatch.setattr(helpers, "has_global_role", lambda *_args: False)
+
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        owner_public_id = str(owner.public_id)
+        assert _can_manage_entity_media(
+            "transport_documents", owner_public_id, owner
+        )
+
+        stranger = SimpleNamespace(
+            is_authenticated=True,
+            id=owner.id + 100000,
+            public_id="22222222-2222-4222-8222-222222222222",
+        )
+        assert not _can_manage_entity_media(
+            "transport_documents", owner_public_id, stranger
+        )
+
+        media = SimpleNamespace(
+            module="transport_documents",
+            entity_id=owner_public_id,
+            is_public=False,
+            media_type="document",
+        )
+        assert not _media_record_is_public(media)
+        db.session.rollback()
+
+
+def test_private_accommodation_documents_use_property_owner_permission(
+    app, test_user, monkeypatch
+):
+    from types import SimpleNamespace
+    from app.accommodation.models.property import Property
+    from app.accommodation.services.identity_service import AccommodationIdentityService
+    from app.media.routes import _can_manage_entity_media, _media_record_is_public
+
+    with app.app_context():
+        owner = db.session.merge(test_user)
+        property_row = SimpleNamespace(
+            public_id="33333333-3333-4333-8333-333333333333",
+            owner_user_id=owner.id,
+            owner_org_id=None,
+            is_deleted=False,
+        )
+
+        class Query:
+            def filter(self, *_args, **_kwargs):
+                return self
+
+            def first(self):
+                return property_row
+
+        monkeypatch.setattr(db.session, "query", lambda _model: Query())
+        monkeypatch.setattr(
+            AccommodationIdentityService,
+            "can_manage_property",
+            staticmethod(lambda user, owner_user_id, _owner_org_id: user.id == owner_user_id),
+        )
+
+        assert _can_manage_entity_media(
+            "accommodation_documents", property_row.public_id, owner
+        )
+        stranger = SimpleNamespace(is_authenticated=True, id=owner.id + 100000)
+        assert not _can_manage_entity_media(
+            "accommodation_documents", property_row.public_id, stranger
+        )
+        media = SimpleNamespace(
+            module="accommodation_documents",
+            entity_id=property_row.public_id,
+            is_public=False,
+            media_type="document",
+        )
+        assert not _media_record_is_public(media)

@@ -29,7 +29,7 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
     if module in {"user", "kyc"}:
         return _is_media_entity_owner(entity_id, user)
 
-    if module == "accommodation":
+    if module in {"accommodation", "accommodation_documents"}:
         from app.accommodation.models.property import Property
         from app.accommodation.services.identity_service import AccommodationIdentityService
 
@@ -40,6 +40,36 @@ def _can_manage_entity_media(module: str, entity_id: str, user) -> bool:
         return bool(
             prop and AccommodationIdentityService.can_manage_property(
                 user, prop.owner_user_id, prop.owner_org_id
+            )
+        )
+
+    if module == "transport_documents":
+        from app.identity.models.user import User
+        from app.transport.models import DriverProfile
+        from app.auth.helpers import has_global_role
+
+        document_owner = User.query.filter_by(
+            public_id=entity_id,
+            is_deleted=False,
+            is_active=True,
+        ).first()
+        if document_owner is None:
+            return False
+        driver_profile = DriverProfile.query.filter_by(
+            user_id=document_owner.id,
+            is_deleted=False,
+        ).first()
+        if driver_profile is None:
+            return False
+        return bool(
+            document_owner.id == user.id
+            or has_global_role(
+                user,
+                "owner",
+                "super_admin",
+                "admin",
+                "transport_admin",
+                "compliance_officer",
             )
         )
 
@@ -575,10 +605,11 @@ def get_entity_media(module: str, entity_id: str):
     if not module_config:
         abort(404)
 
-    is_owner = _is_media_entity_owner(entity_id, current_user)
-    if not module_config.get('is_public', True) and not is_owner:
-        # Private entities (notably KYC) are not discoverable through the
-        # generic gallery API. Case reviewers use the case-scoped evidence route.
+    if not module_config.get('is_public', True) and not _can_manage_entity_media(
+        module, entity_id, current_user
+    ):
+        # Private namespaces (KYC, Accommodation verification and Transport
+        # documents) use their owning module's real resource-level ACL.
         abort(404)
 
     items = MediaService.get_for_entity(module, entity_id)
