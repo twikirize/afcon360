@@ -92,23 +92,26 @@ class DriverReviewService:
         return {int(row[0]) for row in rows if row[0] is not None}
 
     @classmethod
-    def _enforce_active_organisation(cls, driver) -> None:
-        """A reviewer operating inside an organisation may only review its fleet."""
-        try:
-            from flask import has_request_context
-            from app.auth.helpers import get_current_context
-
-            if not has_request_context():
-                return
-            context_type, active_org_id = get_current_context()
-        except Exception:
+    def _enforce_active_organisation(cls, driver, actor) -> None:
+        """Resolve the selected organisation from the validated server session."""
+        from flask import has_request_context
+        if not has_request_context():
             return
 
-        if context_type != "organization" or not active_org_id:
+        from app.auth.context import ContextType, get_active_context
+
+        active_context = get_active_context(actor)
+        if active_context.type is not ContextType.ORGANISATION:
             return
 
-        organisation_ids = cls._driver_organisation_ids(driver)
-        if int(active_org_id) not in organisation_ids:
+        active_org_id = active_context.permission_lookup_metadata.get(
+            "organisation_id"
+        )
+        if not active_org_id:
+            raise DriverReviewAuthorizationError(
+                "The active organisation could not be resolved."
+            )
+        if int(active_org_id) not in cls._driver_organisation_ids(driver):
             raise DriverReviewAuthorizationError(
                 "This driver does not belong to the active organisation."
             )
@@ -118,8 +121,8 @@ class DriverReviewService:
         cls, *, user_id: int, notification_type: str, title: str,
         message: str, link: str, idempotency_key: str,
         data: Optional[dict] = None, priority: str = "normal",
-    ) -> bool:
-        """Add a durable in-app inbox row without committing the caller's transaction."""
+    ) -> Optional[object]:
+        """Add a durable pending notification row without committing the caller's transaction."""
         from app.notifications.models import (
             Notification, NotificationChannel, NotificationModule,
             NotificationStatus,
@@ -132,25 +135,29 @@ class DriverReviewService:
         if existing:
             return False
 
-        now = datetime.now(timezone.utc)
-        db.session.add(Notification(
+        notification_context = dict(data or {})
+        notification_context["_driver_review_delivery_channels"] = [
+            NotificationChannel.IN_APP.value,
+            NotificationChannel.EMAIL.value,
+            NotificationChannel.PUSH.value,
+        ]
+        notification = Notification(
             user_id=int(user_id),
             type=str(notification_type),
             module=NotificationModule.TRANSPORT.value,
             channel=NotificationChannel.IN_APP.value,
-            context=data or {},
+            context=notification_context,
             subject=title[:255],
             body=message,
             priority=priority,
-            status=NotificationStatus.DELIVERED.value,
-            sent_at=now,
-            delivered_at=now,
+            status=NotificationStatus.PENDING.value,
             idempotency_key=digest,
             is_read=False,
             is_important=priority in {"high", "critical"},
             link=link[:512],
-        ))
-        return True
+        )
+        db.session.add(notification)
+        return notification
 
     @classmethod
     def _add_review_audit(
@@ -183,10 +190,21 @@ class DriverReviewService:
 
     @classmethod
     def _assert_go_live_eligible(cls, driver) -> None:
-        """Use the existing authoritative KYC/licence/go-live evaluator."""
+        """Use existing KYC/licence/go-live gates without the operational override."""
         from app.transport.services.go_live_service import can_go_live
 
-        checklist = can_go_live(driver)
+        original_metadata = (
+            dict(driver.driver_metadata)
+            if isinstance(driver.driver_metadata, dict) else {}
+        )
+        projected_metadata = dict(original_metadata)
+        # An operational online override must never bypass onboarding review.
+        projected_metadata.pop("admin_online_override", None)
+        driver.driver_metadata = projected_metadata
+        try:
+            checklist = can_go_live(driver)
+        finally:
+            driver.driver_metadata = original_metadata
         # Driver onboarding approval and reinstatement do not substitute for
         # vehicle onboarding. A driver may be approved while a vehicle is
         # still awaiting assignment/verification; the normal go-live endpoint
@@ -253,7 +271,7 @@ class DriverReviewService:
                     resource_type="driver",
                     resource_id=driver_code,
                 )
-            cls._enforce_active_organisation(driver)
+            cls._enforce_active_organisation(driver, actor)
 
             current_status = cls._value(driver.compliance_status)
             current_tier = cls._value(driver.verification_tier)
@@ -283,6 +301,8 @@ class DriverReviewService:
                 driver.compliance_status = ComplianceStatus.APPROVED
                 driver.verification_tier = VerificationTier.PLATFORM_VERIFIED
                 cls._assert_go_live_eligible(driver)
+                driver.is_online = False
+                driver.is_available = False
                 review_meta["last_decision"] = {
                     "action": action, "reason": None, "at": now.isoformat(),
                     "by": int(actor.id),
@@ -298,6 +318,8 @@ class DriverReviewService:
                     )
                 driver.compliance_status = ComplianceStatus.REVOKED
                 driver.verification_tier = VerificationTier.PENDING
+                driver.is_online = False
+                driver.is_available = False
                 review_meta["rejection"] = {
                     "reason": reason, "at": now.isoformat(), "by": int(actor.id),
                 }
@@ -312,6 +334,8 @@ class DriverReviewService:
                         "There is already an open clarification request for this driver."
                     )
                 driver.compliance_status = ComplianceStatus.PENDING_REVIEW
+                driver.is_online = False
+                driver.is_available = False
                 clarification = {
                     "message": reason,
                     "requested_at": now.isoformat(),
@@ -391,6 +415,8 @@ class DriverReviewService:
             )
 
             notification_type = DRIVER_NOTIFICATION_TYPES.get(action)
+            decision_notification = None
+            decision_notification_key = None
             if notification_type:
                 titles = {
                     "approve": "Driver application approved",
@@ -406,16 +432,17 @@ class DriverReviewService:
                     "suspend": f"Your Pamoja driver account has been suspended. Reason: {reason}",
                     "reinstate": f"Your Pamoja driver account has been reinstated. Reason: {reason}. You remain offline until you use the normal availability process.",
                 }
-                cls._add_in_app_notification(
+                decision_notification_key = (
+                    f"driver-review:{driver.driver_code}:{action}:"
+                    f"{now.isoformat()}"
+                )
+                decision_notification = cls._add_in_app_notification(
                     user_id=driver.user_id,
                     notification_type=notification_type,
                     title=titles[action],
                     message=messages[action],
                     link="/user/dashboard",
-                    idempotency_key=(
-                        f"driver-review:{driver.driver_code}:{action}:"
-                        f"{now.isoformat()}"
-                    ),
+                    idempotency_key=decision_notification_key,
                     data={
                         "driver_code": driver.driver_code,
                         "action": action,
@@ -425,6 +452,8 @@ class DriverReviewService:
                 )
 
             db.session.commit()
+            if decision_notification is not None:
+                cls.dispatch_notifications([decision_notification])
             return {
                 "success": True,
                 "action": action,
@@ -437,7 +466,7 @@ class DriverReviewService:
             raise
 
     @classmethod
-    def add_submission_reviewer_notifications(cls, driver) -> int:
+    def add_submission_reviewer_notifications(cls, driver) -> list:
         """Queue in-app alerts for active holders of transport.driver_review.
 
         Call inside the driver-registration transaction, before its commit. When
@@ -452,7 +481,7 @@ class DriverReviewService:
         from app.transport.models import organisation_drivers
 
         if cls._value(driver.compliance_status) not in PENDING_REVIEW_STATES:
-            return 0
+            return []
 
         from app.transport.models import OrganisationTransportProfile
 
@@ -501,9 +530,9 @@ class DriverReviewService:
 
         recipients = query.all()
         link = f"/admin/moderator/transport/driver/{driver.driver_code}"
-        count = 0
+        pending_notifications = []
         for recipient in recipients:
-            created = cls._add_in_app_notification(
+            notification = cls._add_in_app_notification(
                 user_id=recipient.id,
                 notification_type="admin_notification",
                 title="Driver application awaiting review",
@@ -519,8 +548,32 @@ class DriverReviewService:
                 },
                 priority="high",
             )
-            count += int(created)
-        return count
+            if notification is not None:
+                pending_notifications.append(notification)
+        return pending_notifications
+
+    @classmethod
+    def dispatch_notifications(cls, notifications) -> None:
+        """Dispatch committed notifications through the existing durable path."""
+        from app.notifications.dispatch import dispatch_notification
+        from app.notifications.delivery import deliver_driver_review_notification
+        from app.notifications.tasks import send_notification_task
+
+        for notification in notifications or []:
+            notification_id = getattr(notification, "id", notification)
+            if not notification_id:
+                continue
+            try:
+                dispatch_notification(
+                    deliver_driver_review_notification,
+                    celery_task=send_notification_task,
+                    notification_id=int(notification_id),
+                )
+            except Exception:
+                logger.exception(
+                    "Driver review notification dispatch failed (notification_id=%s)",
+                    notification_id,
+                )
 
     @classmethod
     def history(cls, driver_id: int, limit: int = 100):
