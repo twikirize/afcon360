@@ -114,3 +114,61 @@ def test_selfie_data_url_rejects_non_base64_and_non_image_content():
             pass
         else:
             raise AssertionError("invalid data URL must be rejected")
+
+
+def _valid_pdf_bytes(page_count=1):
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(page_count):
+        writer.add_blank_page(width=612, height=792)
+    output = io.BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_pdf_upload_requires_a_structurally_valid_pdf():
+    from app.media.processors.document import DocumentProcessor
+
+    valid = io.BytesIO(_valid_pdf_bytes())
+    assert DocumentProcessor.validate_pdf(valid) == 1
+    assert valid.tell() == 0
+
+    invalid = io.BytesIO(b"%PDF-1.7\\nnot-a-valid-pdf")
+    try:
+        DocumentProcessor.validate_pdf(invalid)
+    except ValueError as exc:
+        assert "malformed" in str(exc).lower() or "safely inspected" in str(exc).lower()
+    else:
+        raise AssertionError("malformed PDF should be rejected")
+    assert invalid.tell() == 0
+
+
+def test_pdf_upload_rejects_encrypted_documents():
+    from pypdf import PdfWriter
+    from app.media.processors.document import DocumentProcessor
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.encrypt("secret")
+    output = io.BytesIO()
+    writer.write(output)
+    try:
+        DocumentProcessor.validate_pdf(io.BytesIO(output.getvalue()))
+    except ValueError as exc:
+        assert "password-protected" in str(exc).lower()
+    else:
+        raise AssertionError("encrypted PDF should be rejected")
+
+
+def test_pdf_upload_enforces_page_limit():
+    from app.media.processors.document import DocumentProcessor
+
+    payload = _valid_pdf_bytes(page_count=2)
+    assert DocumentProcessor.validate_pdf(io.BytesIO(payload), max_pages=2) == 2
+    try:
+        DocumentProcessor.validate_pdf(io.BytesIO(payload), max_pages=1)
+    except ValueError as exc:
+        assert "page limit" in str(exc).lower()
+    else:
+        raise AssertionError("PDF over the page limit should be rejected")
