@@ -5,7 +5,7 @@ from __future__ import annotations
 import warnings
 from typing import Any
 
-from app.media.validators import sniff_type
+from app.media import validators
 
 
 def inspect_media_payload(
@@ -26,7 +26,7 @@ def inspect_media_payload(
     try:
         file_obj.seek(0)
         header = file_obj.read(32)
-        actual_mime_type = sniff_type(header)
+        actual_mime_type = validators.sniff_type(header)
         if not actual_mime_type:
             raise ValueError("The uploaded file content type could not be verified.")
 
