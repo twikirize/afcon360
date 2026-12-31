@@ -131,10 +131,12 @@ function patchHermesGradleScript(contents) {
   if (!updated.includes('tasks.matching { it.name.startsWith("configureCMake") }')) {
     const dependencies = [
       "afterEvaluate {",
-      '  tasks.getByName("configureBuildForHermes").dependsOn(applyHermesX8664FramePointerPatch)',
-      '  tasks.getByName("configureBuildForHermesWithDebugger").dependsOn(applyHermesX8664FramePointerPatch)',
-      '  tasks.matching { it.name.startsWith("configureCMake") }.configureEach {',
-      "    dependsOn(applyHermesX8664FramePointerPatch)",
+      "  if (!overrideHermesDir) {",
+      '    tasks.getByName("configureBuildForHermes").dependsOn(applyHermesX8664FramePointerPatch)',
+      '    tasks.getByName("configureBuildForHermesWithDebugger").dependsOn(applyHermesX8664FramePointerPatch)',
+      '    tasks.matching { it.name.startsWith("configureCMake") }.configureEach {',
+      "      dependsOn(applyHermesX8664FramePointerPatch)",
+      "    }",
       "  }"
     ].join("\n") + "\n";
     updated = updated.replace(afterEvaluateAnchor, dependencies);
