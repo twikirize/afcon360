@@ -498,6 +498,7 @@ jobs:
                 -f tests/test_virus_scanner.py &&
                 -f tests/test_media_storage_portability.py &&
                 -f tests/test_oci_media_storage_contract.py &&
+                -f tests/test_oci_native_media_storage.py &&
                 -f tests/test_kyc_upload_validation.py &&
                 -f tests/test_media_storage_mapping_inventory.py ]]; then
             python -m pytest -q --continue-on-collection-errors \
@@ -507,6 +508,7 @@ jobs:
               tests/test_virus_scanner.py \
               tests/test_media_storage_portability.py \
               tests/test_oci_media_storage_contract.py \
+              tests/test_oci_native_media_storage.py \
               tests/test_kyc_upload_validation.py \
               tests/test_media_storage_mapping_inventory.py
           else

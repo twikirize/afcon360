@@ -2,7 +2,20 @@
 """
 Storage backend abstraction for media files.
 Supports local filesystem (dev) and OCI Object Storage (production).
+
+Access classifications:
+- PUBLIC: CDN/public endpoint, anonymous access allowed
+- OWNER_PRIVATE: Signed URLs, owner-only access
+- RESTRICTED: Signed URLs, compliance/finance authorized access only
+- SYSTEM_INTERNAL: Backend service access only, no external URLs
 """
+
+from typing import Literal, TypeAlias
+
+
+MediaVisibility: TypeAlias = Literal[
+    "public", "owner_private", "restricted", "system_internal"
+]
 
 
 class StorageBackend:

@@ -526,6 +526,8 @@ class Config:
     MEDIA_STORAGE_CREDENTIAL_PROFILE = os.getenv(
         "MEDIA_STORAGE_CREDENTIAL_PROFILE", "default"
     )
+    # Set MEDIA_STORAGE_CREDENTIAL_PROFILE=instance-principal to use the native
+    # OCI SDK with Instance Principals instead of S3-compatible access keys.
 
     # Local storage (dev)
     MEDIA_LOCAL_PATH = os.getenv('MEDIA_LOCAL_PATH', '/tmp/afcon360_media')
@@ -543,6 +545,8 @@ class Config:
         f"{os.getenv('OCI_REGION', 'eu-frankfurt-1')}.oraclecloud.com"
     )
     CDN_BASE_URL = os.getenv('CDN_BASE_URL', '')         # Empty = serve from storage directly
+    # Delivery endpoint for PUBLIC media when the bucket itself stays private.
+    MEDIA_PUBLIC_ENDPOINT = os.getenv('MEDIA_PUBLIC_ENDPOINT', '')
 
     # Optional private off-site backup target. Uses a dedicated OCI IAM
     # Customer Secret Key, separate from the media-storage credentials.
