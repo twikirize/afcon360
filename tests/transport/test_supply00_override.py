@@ -658,6 +658,57 @@ def test_T12_override_on_suspended_driver_refused(app, admin_client):
     )
 
 
+
+@pytest.mark.parametrize(
+    ("blocked_status", "is_deleted"),
+    [
+        (ComplianceStatus.SUSPENDED, False),
+        (ComplianceStatus.REVOKED, False),
+        (ComplianceStatus.BLACKLISTED, False),
+        (ComplianceStatus.PENDING_REVIEW, True),
+    ],
+)
+def test_active_override_never_bypasses_deleted_or_blocked_driver(
+    app, blocked_status, is_deleted
+):
+    from app.transport.services.go_live_service import can_go_live
+
+    user_id, drv_id, veh_id, hist_id = _make_matchable_driver(
+        app, "drv_override_hard_gate"
+    )
+    with app.app_context():
+        driver = db.session.get(DriverProfile, drv_id)
+        driver.compliance_status = blocked_status
+        driver.is_deleted = is_deleted
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": 1,
+            "at": datetime.now(timezone.utc).isoformat(),
+            "reason": "Existing authorized override",
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        checklist = can_go_live(driver)
+        assert checklist.ready is False
+        required_failures = {
+            item.key for item in checklist.checks if item.required and not item.ok
+        }
+        if is_deleted:
+            assert "profile" in required_failures
+        else:
+            assert "blocked" in required_failures
+
+    _delete(
+        app,
+        (DriverVehicleHistory, hist_id),
+        (DriverProfile, drv_id),
+        (Vehicle, veh_id),
+        (User, user_id),
+    )
+
+
 # ============================================================================
 # T13: override audit persists in DB
 # ============================================================================
