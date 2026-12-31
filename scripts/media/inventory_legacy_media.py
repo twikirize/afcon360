@@ -106,7 +106,9 @@ def _string_leaves(value, prefix: str = ""):
             yield from _string_leaves(child, f"{prefix}[{index}]")
     elif isinstance(value, dict):
         pointer_key = re.compile(
-            r"(?:url|uri|path|file|image|photo|document|storage|media|src)",
+            r"(?:^(?:url|uri|path|file|image|photo|document|src|storage_key|"
+            r"media_id|media_ref|media_reference)$|"
+            r"_(?:url|uri|path|file|storage_key|media_id|media_ref|media_reference)$)",
             re.IGNORECASE,
         )
         for key, child in value.items():
