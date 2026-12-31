@@ -887,7 +887,7 @@ def test_mobile_driver_notification_read_cannot_read_another_users_notification(
 def test_mobile_driver_incident_report_derives_identity_and_ignores_client_identity(
     app, client, monkeypatch
 ):
-    from app.extensions import db
+    from sqlalchemy.orm import Session
     from app.transport.models import TransportIncident
 
     profile = SimpleNamespace(
@@ -897,8 +897,18 @@ def test_mobile_driver_incident_report_derives_identity_and_ignores_client_ident
     )
     _authenticated_driver(monkeypatch, profile)
     captured = {}
-    monkeypatch.setattr(db.session, "add", lambda incident: captured.update(incident=incident))
-    monkeypatch.setattr(db.session, "commit", lambda: None)
+    original_add = Session.add
+
+    def _capture_transport_incident(session, instance, _warn=True):
+        if isinstance(instance, TransportIncident):
+            captured["incident"] = instance
+            return None
+        return original_add(session, instance, _warn=_warn)
+
+    # Patch the Session class rather than Flask-SQLAlchemy's scoped_session
+    # proxy. Background startup code uses a different scoped Session and must
+    # not overwrite this test's captured domain object.
+    monkeypatch.setattr(Session, "add", _capture_transport_incident)
 
     response = client.post(
         "/api/mobile/v1/driver/incidents",
