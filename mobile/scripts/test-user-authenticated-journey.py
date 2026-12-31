@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import itertools
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 # The production script intentionally uses hyphens in its filename; load that
@@ -49,6 +51,191 @@ def make_ui_tree(
         + '</node></node></hierarchy>'
     )
     return ET.fromstring(xml)
+
+
+class AndroidUiHierarchyDumpTests(unittest.TestCase):
+    FRESH_XML = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<hierarchy><node class="android.widget.Button" '
+        'text="fresh tappable result" clickable="true" /></hierarchy>'
+    )
+
+    def test_reads_fresh_xml_when_ui_automator_finishes_before_adb_timeout(self) -> None:
+        dump_error = RuntimeError(
+            f"adb shell uiautomator dump {journey.UI_XML} timed out after 4s: "
+            f"UI hierchary dumped to: {journey.UI_XML}"
+        )
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append((args, kwargs))
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                self.assertTrue(kwargs.get("timeout"))
+                self.assertNotIn("check", kwargs)
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            if args == ("shell", "cat", journey.UI_XML):
+                self.assertNotIn("check", kwargs)
+                return self.FRESH_XML
+            raise AssertionError(f"Unexpected ADB command: {args!r}")
+
+        with patch.object(journey, "run_adb", side_effect=fake_adb):
+            root = journey.dump_tree(retries=1, command_timeout=4)
+
+        self.assertIn("fresh tappable result", journey.tree_text(root))
+        self.assertEqual(
+            [entry[0] for entry in calls],
+            [
+                ("shell", "rm", "-f", journey.UI_XML),
+                ("shell", "uiautomator", "dump", journey.UI_XML),
+                ("shell", "cat", journey.UI_XML),
+            ],
+        )
+
+    def test_timeout_without_exact_fresh_destination_marker_fails_closed(self) -> None:
+        dump_error = RuntimeError(
+            f"adb shell uiautomator dump {journey.UI_XML} timed out after 4s: "
+            "UIAutomator did not confirm the destination"
+        )
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            raise AssertionError(f"Unexpected ADB command after unverified timeout: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "ANDROID_TEST_INFRA_FAILURE",
+            ):
+                journey.dump_tree(retries=1, command_timeout=4)
+
+        self.assertEqual(
+            calls,
+            [
+                ("shell", "rm", "-f", journey.UI_XML),
+                ("shell", "uiautomator", "dump", journey.UI_XML),
+            ],
+        )
+
+    def test_timeout_marker_for_different_path_is_not_accepted(self) -> None:
+        dump_error = RuntimeError(
+            "adb shell uiautomator dump "
+            f"{journey.UI_XML} timed out after 4s: "
+            "UI hierchary dumped to: /sdcard/another-ui.xml"
+        )
+
+        def fake_adb(*args, **kwargs):
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            raise AssertionError(f"Unexpected ADB command after wrong-path marker: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "ANDROID_TEST_INFRA_FAILURE",
+            ):
+                journey.dump_tree(retries=1, command_timeout=4)
+
+    def test_marker_does_not_bypass_xml_parse_validation(self) -> None:
+        dump_error = RuntimeError(
+            f"adb shell uiautomator dump {journey.UI_XML} timed out after 4s: "
+            f"UI hierchary dumped to: {journey.UI_XML}"
+        )
+
+        def fake_adb(*args, **kwargs):
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise dump_error
+            if args == ("shell", "cat", journey.UI_XML):
+                return '<?xml version="1.0" encoding="UTF-8"?>\n<hierarchy><node'
+            raise AssertionError(f"Unexpected ADB command: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "not valid XML",
+            ):
+                journey.dump_tree(retries=1, command_timeout=4)
+
+
+class AndroidScreenCaptureTests(unittest.TestCase):
+    def test_save_screen_bounds_screencap_and_writes_all_evidence_formats(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            evidence = Path(temp_dir)
+            root = ET.fromstring(
+                '<hierarchy><node text="rider request form" /></hierarchy>'
+            )
+            command = ["adb", "exec-out", "screencap", "-p"]
+            result = subprocess.CompletedProcess(
+                args=command,
+                returncode=0,
+                stdout=b"synthetic-png-bytes",
+                stderr=b"",
+            )
+            with (
+                patch.object(journey, "EVIDENCE", evidence),
+                patch.object(
+                    journey.subprocess, "run", return_value=result
+                ) as capture,
+                patch.object(journey, "dump_tree", return_value=root),
+            ):
+                journey.save_screen("07-ride")
+
+            capture.assert_called_once_with(
+                command,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=journey.ANDROID_SCREENSHOT_TIMEOUT_SECONDS,
+            )
+            self.assertEqual(
+                (evidence / "07-ride.png").read_bytes(),
+                b"synthetic-png-bytes",
+            )
+            self.assertIn("rider request form", (evidence / "07-ride.txt").read_text())
+            self.assertIn("hierarchy", (evidence / "07-ride.xml").read_text())
+
+    def test_save_screen_fails_as_infrastructure_when_screencap_hangs(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            evidence = Path(temp_dir)
+            command = ["adb", "exec-out", "screencap", "-p"]
+            timeout = journey.ANDROID_SCREENSHOT_TIMEOUT_SECONDS
+            with (
+                patch.object(journey, "EVIDENCE", evidence),
+                patch.object(
+                    journey.subprocess,
+                    "run",
+                    side_effect=subprocess.TimeoutExpired(command, timeout),
+                ) as capture,
+                patch.object(journey, "dump_tree") as dump,
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    rf"ANDROID_TEST_INFRA_FAILURE.*07-ride.*{timeout}s",
+                ):
+                    journey.save_screen("07-ride")
+
+            capture.assert_called_once()
+            dump.assert_not_called()
+            self.assertFalse((evidence / "07-ride.png").exists())
 
 
 class AndroidOtaDnsReadinessTests(unittest.TestCase):
@@ -142,7 +329,7 @@ class DashboardBundleGateTests(unittest.TestCase):
         with (
             patch.object(journey, "run_adb", return_value="Physical size: 1080x2400") as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 2.0]),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -235,7 +422,7 @@ class RiderBottomActionTests(unittest.TestCase):
                 ),
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text("See Ride Options", allow_bottom_action=True)
@@ -259,7 +446,7 @@ class RiderBottomActionTests(unittest.TestCase):
                 return_value="Physical size: 1080x2400",
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 13.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 13.0]),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -470,6 +657,163 @@ class RiderInputScrollTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+class AndroidUiHierarchyReliabilityTests(unittest.TestCase):
+    def test_dump_tree_retries_transient_uiautomator_timeout_and_returns_fresh_xml(self) -> None:
+        calls = {"uiautomator": 0}
+        xml = '<?xml version="1.0"?><hierarchy><node text="Events" /></hierarchy>'
+
+        def fake_adb(*args, **kwargs):
+            if args[:3] == ("shell", "uiautomator", "dump"):
+                calls["uiautomator"] += 1
+                if calls["uiautomator"] == 1:
+                    raise RuntimeError("adb uiautomator dump timed out after 1s")
+                return "UI hierarchy dumped to: /sdcard/afcon360-user-e2e-ui.xml"
+            if args[:3] == ("shell", "cat", journey.UI_XML):
+                return xml
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            root = journey.dump_tree(retries=2, command_timeout=4)
+
+        self.assertEqual(journey.tree_text(root), "Events")
+        self.assertEqual(calls["uiautomator"], 2)
+
+    def test_dump_tree_reports_infrastructure_when_every_fresh_snapshot_fails(self) -> None:
+        def fake_adb(*args, **kwargs):
+            if args[:3] == ("shell", "uiautomator", "dump"):
+                raise RuntimeError("adb uiautomator dump timed out")
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "ANDROID_TEST_INFRA_FAILURE.*fresh UI hierarchy",
+            ):
+                journey.dump_tree(retries=2, command_timeout=1)
+
+    def test_tap_text_retries_transient_snapshot_failure_with_minimum_command_budget(self) -> None:
+        failure = journey.AndroidUiHierarchyUnavailable(
+            "ANDROID_TEST_INFRA_FAILURE: transient UIAutomator timeout"
+        )
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.ViewGroup" bounds="[0,0][748,2400]">'
+            '<node class="android.widget.Button" content-desc="Close navigation" '
+            'clickable="true" enabled="true" bounds="[615,191][710,286]" />'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[37,370][725,2185]">'
+            '<node class="android.widget.Button" text="Events" content-desc="Events" '
+            'clickable="true" enabled="true" bounds="[37,491][725,607]" />'
+            '</node></node></hierarchy>'
+        )
+        with (
+            patch.object(
+                journey, "run_adb",
+                side_effect=lambda *args: (
+                    "Physical size: 1080x2400"
+                    if args == ("shell", "wm", "size") else ""
+                ),
+            ) as adb,
+            patch.object(journey, "dump_tree", side_effect=[failure, root]) as dump,
+            # The first observation begins with only 0.5s left; the ADB probe
+            # must still receive the 4s minimum rather than a 1s timeout.
+            patch.object(
+                journey.time, "monotonic",
+                side_effect=[0.0, 7.5, 7.5, 7.6, 7.6, 7.6],
+            ),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Events", timeout=8, allow_drawer_navigation=True)
+
+        self.assertEqual(dump.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["command_timeout"] for call in dump.call_args_list],
+            [4, 4],
+            "A low remaining tap budget must not shrink UIAutomator to a one-second probe.",
+        )
+        self.assertEqual(
+            adb.call_args_list[-1].args,
+            ("shell", "input", "tap", "381", "549"),
+        )
+
+    def test_tap_text_reports_infrastructure_if_all_snapshots_fail(self) -> None:
+        failure = journey.AndroidUiHierarchyUnavailable(
+            "ANDROID_TEST_INFRA_FAILURE: UIAutomator snapshot timed out"
+        )
+        with (
+            patch.object(journey, "run_adb",
+                         return_value="Physical size: 1080x2400") as adb,
+            patch.object(journey, "dump_tree", side_effect=failure),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 2.0, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "UIAutomator snapshot timed out",
+            ):
+                journey.tap_text("Events", timeout=1, allow_drawer_navigation=True)
+
+        self.assertFalse(
+            any(call.args[1:3] == ("input", "tap") for call in adb.call_args_list),
+            "No tap is permitted when no fresh hierarchy proves a safe target.",
+        )
+
+    def test_scrolling_tapper_never_swipes_after_snapshot_infrastructure_failure(self) -> None:
+        failure = journey.AndroidUiHierarchyUnavailable(
+            "ANDROID_TEST_INFRA_FAILURE: UIAutomator snapshot timed out"
+        )
+        with (
+            patch.object(journey, "tap_text", side_effect=failure),
+            patch.object(journey, "swipe_drawer_navigation") as drawer_swipe,
+            patch.object(journey, "swipe_page_body") as page_swipe,
+        ):
+            with self.assertRaises(journey.AndroidUiHierarchyUnavailable):
+                journey.tap_text_scrolling(
+                    "Events", allow_drawer_navigation=True, max_swipes=4
+                )
+
+        drawer_swipe.assert_not_called()
+        page_swipe.assert_not_called()
+
+    def test_scrolling_tapper_still_scrolls_after_fresh_hierarchy_proves_target_missing(self) -> None:
+        with (
+            patch.object(
+                journey, "tap_text",
+                side_effect=[AssertionError("fresh hierarchy did not contain Events"), None],
+            ) as tap,
+            patch.object(journey, "swipe_drawer_navigation") as drawer_swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling(
+                "Events", allow_drawer_navigation=True, max_swipes=4
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        drawer_swipe.assert_called_once_with("down", anchor_label="Events")
+
+    def test_wait_for_text_reports_infrastructure_when_no_snapshot_was_obtained(self) -> None:
+        failure = journey.AndroidUiHierarchyUnavailable(
+            "ANDROID_TEST_INFRA_FAILURE: UIAutomator snapshot timed out"
+        )
+        with (
+            patch.object(journey, "dump_tree", side_effect=failure),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.5, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(
+                journey.AndroidUiHierarchyUnavailable,
+                "ANDROID_TEST_INFRA_FAILURE.*Could not inspect",
+            ):
+                journey.wait_for_text("Events", timeout=1, label="Events drawer item")
+
+
 class DrawerNavigationScrollTests(unittest.TestCase):
     def test_drawer_scroll_stays_inside_scrollable_drawer(self) -> None:
         root = ET.fromstring(
@@ -519,6 +863,44 @@ class DrawerNavigationScrollTests(unittest.TestCase):
         adb.assert_called_once_with("shell", "wm", "size")
 
 
+    def test_drawer_navigation_chooses_visible_events_row_inside_drawer_not_background_duplicate(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.ViewGroup" bounds="[0,0][748,2400]">'
+            '<node class="android.widget.Button" content-desc="Close navigation" '
+            'clickable="true" enabled="true" bounds="[615,191][710,286]" />'
+            '<node class="android.widget.ScrollView" scrollable="true" '
+            'bounds="[37,370][725,2185]">'
+            '<node class="android.widget.Button" text="Events" content-desc="Events" '
+            'clickable="true" enabled="true" bounds="[37,491][725,607]" />'
+            '</node></node>'
+            '<node class="android.view.View" content-desc="Events" '
+            'clickable="true" enabled="true" bounds="[750,2180][900,2295]" />'
+            '</hierarchy>'
+        )
+        with (
+            patch.object(
+                journey, "run_adb",
+                side_effect=lambda *args: (
+                    "Physical size: 1080x2400"
+                    if args == ("shell", "wm", "size") else ""
+                ),
+            ) as adb,
+            patch.object(journey, "dump_tree", return_value=root),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
+        ):
+            journey.tap_text("Events", last=True, allow_drawer_navigation=True)
+
+        self.assertEqual(
+            adb.call_args_list[-1].args,
+            ("shell", "input", "tap", "381", "549"),
+        )
+        self.assertNotEqual(
+            adb.call_args_list[-1].args,
+            ("shell", "input", "tap", "825", "2237"),
+            "The duplicate page control outside the drawer must never be selected.",
+        )
+
     def test_drawer_navigation_chooses_drawer_wallet_not_primary_tab_wallet(self) -> None:
         # The workspace drawer and the persistent bottom bar intentionally
         # share visible labels. Drawer navigation must never tap the lower
@@ -545,7 +927,7 @@ class DrawerNavigationScrollTests(unittest.TestCase):
                 return_value="Physical size: 1080x2400",
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text(

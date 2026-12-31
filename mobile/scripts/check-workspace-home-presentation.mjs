@@ -148,13 +148,30 @@ const checks = [
       const matrixJob = matrixStart >= 0 && matrixEnd > matrixStart
         ? workflow.slice(matrixStart, matrixEnd)
         : "";
-      const usesCanonicalBackend = (job) =>
-        job.includes("ref: main") &&
-        job.includes("path: backend-under-test") &&
-        !job.includes("ref: ${{ github.sha }}");
-      return usesCanonicalBackend(primaryJob) && usesCanonicalBackend(matrixJob);
+      const prebuildStart = workflow.indexOf("  user-prebuild-tests:");
+      const prebuildEnd = workflow.indexOf("  record-user-qualification-caches:", prebuildStart);
+      const prebuildJob = prebuildStart >= 0 && prebuildEnd > prebuildStart
+        ? workflow.slice(prebuildStart, prebuildEnd)
+        : "";
+      const usesCapturedBackendSnapshot = (job, snapshotPath) =>
+        job.includes("uses: actions/download-artifact@v8") &&
+        job.includes("name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}") &&
+        job.includes("path: " + snapshotPath) &&
+        job.includes("EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
+        job.includes('ACTUAL_BACKEND_SHA="$(cat canonical-backend-sha.txt)"') &&
+        job.includes('[[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]');
+      const capturesBackendSnapshot =
+        workflow.includes('git archive --format=tar "$BACKEND_MAIN_SHA"') &&
+        workflow.includes("uses: actions/upload-artifact@v7") &&
+        workflow.includes("name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}");
+      return workflow.includes('BACKEND_MAIN_SHA="$(git rev-parse origin/main)"') &&
+        workflow.includes("backend_main_sha: ${{ steps.qualification-keys.outputs.backend_main_sha }}") &&
+        capturesBackendSnapshot &&
+        usesCapturedBackendSnapshot(prebuildJob, "backend-main") &&
+        usesCapturedBackendSnapshot(primaryJob, "backend-under-test") &&
+        usesCapturedBackendSnapshot(matrixJob, "backend-under-test");
     })(),
-    "The primary and Android compatibility journeys both check out canonical backend main rather than the older Native User PR merge snapshot."
+    "Pre-build, primary and Android compatibility jobs download and verify the immutable backend-main snapshot created once from the captured SHA; no computed untrusted ref reaches actions/checkout."
   ],
   [
     backendFixture.includes("Native E2E Transport update") &&
@@ -169,8 +186,9 @@ const checks = [
   ],
   [
     (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
-      journey.includes('def open_workspace_navigation(') &&
-      journey.includes('wait_for_text(\n        "Close navigation"') &&
+      journey.includes("def open_workspace_navigation(timeout: int = 25) -> str:") &&
+      journey.includes('if "Close navigation" in current:') &&
+      journey.includes("wait_for_text_scrolling_to_top(") &&
       journey.includes("anchor_label=value") &&
       journey.includes("clickable_descendants >= 2"),
     "Dashboard checks assert the top scene and lower Activity section across their real scroll positions; drawer navigation waits for the open state and scrolls only a verified menu container."

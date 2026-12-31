@@ -114,13 +114,13 @@ const checks = [
   ["Reconciliation branch runs pre-build checks before the Metro APK", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
     const prebuildStart = workflow.indexOf("  user-prebuild-tests:");
-    const prebuildEnd = workflow.indexOf("  user-authenticated-journey:", prebuildStart);
+    const prebuildEnd = workflow.indexOf("  record-user-qualification-caches:", prebuildStart);
     const metroStart = workflow.indexOf("  build-user-dev-apk:");
     const throwawayStart = workflow.indexOf("  user-authenticated-journey:");
     const previewStart = workflow.indexOf("  publish-preview-ota:");
     const previewEnd = workflow.indexOf("  user-prebuild-tests:", previewStart);
     const previewJob = previewStart >= 0 && previewEnd > previewStart ? workflow.slice(previewStart, previewEnd) : "";
-    const throwawayEnd = workflow.indexOf("  user-android-version-compatibility:", throwawayStart);
+    const throwawayEnd = workflow.indexOf("  user-android-matrix-cache-check:", throwawayStart);
     const prebuildJob = prebuildStart >= 0 && prebuildEnd > prebuildStart
       ? workflow.slice(prebuildStart, prebuildEnd) : "";
     const metroJob = metroStart >= 0 ? workflow.slice(metroStart) : "";
@@ -223,8 +223,8 @@ const checks = [
       /const updateChannel = isE2EBuild\s*\?\s*e2eUpdateChannel/.test(appConfig) &&
       channelSetup.includes('LANE="pr-$PR_NUMBER"') &&
       channelSetup.includes('LANE="ref-$REF_HASH"') &&
-      channelSetup.includes('CHANNEL="afcon360-user-e2e"') &&
-      channelSetup.includes('BRANCH="afcon360-user-e2e-$LANE"') &&
+      channelSetup.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      channelSetup.includes('BRANCH="$CHANNEL"') &&
       channelSetup.includes('echo "AFCON360_USER_E2E_UPDATE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"') &&
       publish.includes('channel:edit "$CHANNEL" --branch "$BRANCH" --non-interactive') &&
       publish.includes('npx --yes eas-cli@latest update') &&
@@ -232,8 +232,9 @@ const checks = [
       publish.includes('AFCON360_E2E_BUILD: "true"') &&
       publish.includes('AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}') &&
       !publish.includes('AFCON360_UPDATE_CHANNEL: "preview"') &&
-      journey.includes("group: afcon360-user-e2e-shared-channel") &&
-      journey.includes("cancel-in-progress: false")
+      workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
+      workflow.includes("cancel-in-progress: true") &&
+      !workflow.includes("group: afcon360-user-e2e-shared-channel")
     );
   })()],
   ["E2E startup waits briefly for the isolated OTA bundle", /fallbackToCacheTimeout: isE2EBuild \? 30_000 : 0/.test(read("apps/user/app.config.ts"))],
@@ -305,6 +306,18 @@ const checks = [
       workflow.includes("script: python mobile/scripts/verify-user-authenticated-journey.py") &&
       !workflow.includes("login_navigation_journey") &&
       !workflow.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY=1");
+  })()],
+  ["Newer commits supersede stale same-PR runs while E2E OTA channels remain PR-isolated", (() => {
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    const concurrencyStart = workflow.indexOf("concurrency:");
+    const permissionsStart = workflow.indexOf("\npermissions:", concurrencyStart);
+    const workflowConcurrency = concurrencyStart >= 0
+      ? workflow.slice(concurrencyStart, permissionsStart < 0 ? workflow.length : permissionsStart)
+      : "";
+    return workflowConcurrency.includes("cancel-in-progress: true") &&
+      workflow.includes('LANE="pr-$PR_NUMBER"') &&
+      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      workflow.includes('BRANCH="$CHANNEL"');
   })()],
   ["Android E2E selects Explore through the FAB accessibility label, not the obsolete five-equal-tab coordinate fallback", read("scripts/verify-user-authenticated-journey.py").includes('tap_text("Explore Pamoja", last=True, allow_tab_bar=True)') && /accessibilityLabel="Explore Pamoja"/.test(read("apps/user/src/components/home/PamojaTabBar.tsx"))],
   ["Android-version matrix runs only after the primary journey succeeds", /needs\.user-authenticated-journey\.result == 'success'[\s\S]*?needs\.user-authenticated-journey\.outputs\.apk_rebuilt == 'true'/.test(read("../.github/workflows/mobile-workspace.yml"))],

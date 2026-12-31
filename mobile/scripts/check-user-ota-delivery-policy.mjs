@@ -98,7 +98,7 @@ const checks = [
       workflow.includes("channel-" + "$" + "{AFCON360_USER_E2E_UPDATE_CHANNEL}-native-$FINGERPRINT") &&
       !workflow.includes("JS_FINGERPRINT") &&
       !workflow.includes("js_bundle_fingerprint="),
-    "The APK cache key must use the stable E2E channel, native fingerprint and recipe only; JS bundle changes must not force a native APK rebuild."
+    "The APK cache key must use the PR-scoped E2E channel, native fingerprint and recipe only; JS bundle changes must not force a native APK rebuild."
   ],
   [
     workflow.includes("e2e_update_channel=$USER_E2E_UPDATE_CHANNEL"),
@@ -106,10 +106,13 @@ const checks = [
   ],
   [
     workflow.includes('LANE="pr-$PR_NUMBER"') &&
-      workflow.includes('CHANNEL="afcon360-user-e2e"') &&
-      workflow.includes('BRANCH="afcon360-user-e2e-$LANE"') &&
-      workflow.includes("group: afcon360-user-e2e-shared-channel"),
-    "Each PR must use an isolated EAS branch behind one serialized, stable APK channel."
+      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      workflow.includes('BRANCH="$CHANNEL"') &&
+      workflow.includes('[[ ! "$CHANNEL" =~ ^afcon360-user-e2e-(pr-[0-9]+|ref-[0-9a-f]{10})$ ]]') &&
+      workflow.includes('[[ "$BRANCH" != "$CHANNEL" ]]') &&
+      workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
+      !workflow.includes("group: afcon360-user-e2e-shared-channel"),
+    "Each PR owns an isolated EAS E2E channel; same-PR runs remain serialized."
   ],
   [
     workflow.includes('--branch "$BRANCH"') &&
@@ -120,19 +123,20 @@ const checks = [
   [
     appConfig.includes("process.env.AFCON360_USER_E2E_UPDATE_CHANNEL?.trim()") &&
       appConfig.includes("? e2eUpdateChannel"),
-    "The E2E APK must embed the stable shared EAS channel used by all reusable test binaries."
+    "The E2E APK must embed the PR-scoped EAS channel supplied by the workflow."
   ],
   [
     stepContains("Generate a fresh User APK pointing only to the disposable local API", channelEnvLine) &&
       stepContains("Build isolated User release APK", channelEnvLine),
-    "Both Expo prebuild and Gradle bundling must embed the same stable E2E update channel."
+    "Both Expo prebuild and Gradle bundling must embed the same PR-scoped E2E update channel."
   ],
   [
     workflow.includes("android-label: android-10") &&
       workflow.includes("android-label: android-15") &&
       workflow.includes("needs.classify-user-changes.outputs.ota == 'true'") &&
+      workflow.includes("needs.classify-user-changes.outputs.e2e_harness == 'true'") &&
       workflow.includes("needs.user-authenticated-journey.outputs.apk_rebuilt == 'true'"),
-    "OTA-only updates must still run the Android 10 and Android 15 compatibility journeys."
+    "OTA-compatible and verifier/harness changes trigger the compatibility matrix."
   ],
   [
     workflow.includes("if: steps.validate-user-apk.outputs.reusable != 'true'") &&
@@ -140,9 +144,12 @@ const checks = [
     "The disposable APK build must be conditional on the compatible APK cache being unavailable."
   ],
   [
-    workflow.includes("group: afcon360-user-e2e-shared-channel") &&
-      workflow.includes("cancel-in-progress: false"),
-    "The stable E2E channel must be serialized while a PR branch is mapped and tested."
+    workflow.includes("group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}") &&
+      workflow.includes("cancel-in-progress: true") &&
+      workflow.includes('LANE="pr-$PR_NUMBER"') &&
+      workflow.includes('CHANNEL="afcon360-user-e2e-$LANE"') &&
+      workflow.includes('BRANCH="$CHANNEL"'),
+    "Newer same-PR commits supersede old runs; different PRs retain independent EAS channels."
   ],
   [
     journeySource.includes('wait_for_android_hostname_resolution("u.expo.dev")') &&
@@ -160,6 +167,58 @@ const checks = [
       journeyTests.includes("test_transient_dns_failure_retries_until_hostname_resolves") &&
       journeyTests.includes("test_dns_never_ready_fails_as_infrastructure_not_app_success"),
     "The OTA DNS readiness helper must have success, retry and bounded-failure unit tests."
+  ],
+  [
+    workflow.includes("afcon360-user-static-qualification-v1-") &&
+      workflow.includes("afcon360-user-prebuild-qualification-v1-") &&
+      workflow.includes("static_qualification_reuse") &&
+      workflow.includes("prebuild_qualification_reuse") &&
+      workflow.includes("backend_main_sha"),
+    "Static and backend pre-build test results are reusable only through exact validated manifests and pinned backend revision."
+  ],
+  [
+    workflow.includes("afcon360-user-android-matrix-qualification-v1-") &&
+      workflow.includes("user-android-matrix-cache-check") &&
+      workflow.includes("all_lanes_passed") &&
+      workflow.includes("protected_api_checks_verified") &&
+      workflow.includes("server_side_logout_verified"),
+    "The complete matrix is reusable only when every lane, protected API check and logout assertion previously passed."
+  ],
+  [
+    workflow.includes("afcon360-user-android-lane-qualification-v1-") &&
+      workflow.includes("steps.lane-qualification-reuse.outputs.reuse") &&
+      workflow.includes("afcon360-user-emulator-v2-") &&
+      workflow.includes("matrix.system-image-api-level"),
+    "Individual Android lanes and system images are cached by exact lane inputs."
+  ],
+  [
+    workflow.includes("outputs.runner_image") &&
+      workflow.includes("ImageVersion") &&
+      workflow.includes("Verify static runner matches qualification fingerprint") &&
+      workflow.includes("Verify pre-build runner matches qualification fingerprint") &&
+      workflow.includes("Android lane runner image differs from the qualification fingerprint."),
+    "Static, backend and Android test-result caches are bound to the exact runner image that executed the tests."
+  ],
+  [
+    workflow.includes("outputs.runner_image") &&
+      workflow.includes("ImageVersion") &&
+      workflow.includes("Verify static runner matches qualification fingerprint") &&
+      workflow.includes("Verify pre-build runner matches qualification fingerprint"),
+    "Static and backend result reuse is tied to the exact hosted-runner image on which the suites execute."
+  ],
+  [
+    (() => {
+      const a=workflow.indexOf("\n  user-authenticated-journey:\n");
+      const b=workflow.indexOf("\n  user-android-matrix-cache-check:\n",a+1);
+      const c=workflow.indexOf("\n  user-android-version-compatibility:\n",b+1);
+      const d=workflow.indexOf("\n  record-user-android-matrix-qualification:\n",c+1);
+      const primary=a>=0&&b>a?workflow.slice(a,b):"";
+      const matrix=c>=0&&d>c?workflow.slice(c,d):"";
+      return primary.includes("api-level: 36") &&
+        !matrix.includes("android-label: android-16") &&
+        !matrix.includes("api-level: '36'");
+    })(),
+    "The primary API36 journey remains mandatory and the matrix no longer repeats API36."
   ],
 ];
 

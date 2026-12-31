@@ -7,6 +7,7 @@ services. No production account, payment, booking, or financial write is used.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -23,9 +24,16 @@ EMAIL = os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test")
 PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
 EVIDENCE = Path(os.environ.get("AFCON360_E2E_EVIDENCE_DIR", "mobile-e2e-evidence"))
 UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
+ANDROID_SCREENSHOT_TIMEOUT_SECONDS = 30
+ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MIN_SECONDS = 4
+ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MAX_SECONDS = 10
 
 PROGRESS = EVIDENCE / "journey-progress.json"
 LAUNCHER_ANR_MAX_RECOVERIES = 4
+
+
+class AndroidUiHierarchyUnavailable(RuntimeError):
+    """A fresh Android accessibility hierarchy could not be obtained."""
 
 
 def mark_stage(stage: str) -> None:
@@ -126,33 +134,73 @@ def run_adb(
 def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
     """Read a fresh UI hierarchy, retrying transient Android UIAutomator bridge failures.
 
-    Older emulator images can briefly return "null root node" even while the
-    app's Activity is visible and rendering. Retry those snapshot failures, but
-    still fail the test if no valid hierarchy can be obtained after the bounded
-    retry window. Never reuse an old UI tree.
+    A failed hierarchy snapshot is infrastructure state, not evidence that a
+    requested control is missing. Never return a stale hierarchy and never let
+    callers turn repeated snapshot timeouts into blind scroll gestures.
     """
     last_error = "Android did not return a UI hierarchy."
+    last_exception: Exception | None = None
     for attempt in range(1, retries + 1):
-        run_adb("shell", "rm", "-f", UI_XML, check=False)
-        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=command_timeout)
-        if "dumped to:" not in result.lower():
-            last_error = (
-                "Android did not create a fresh UI hierarchy: "
-                + result[-1000:]
-            )
-        else:
-            raw = run_adb("shell", "cat", UI_XML, check=False, timeout=command_timeout)
-            start = raw.find("<?xml")
-            if start < 0:
-                last_error = (
-                    "Fresh Android UI hierarchy was not readable: "
-                    + raw[-1000:]
+        try:
+            # Removing the destination successfully before invoking UIAutomator
+            # is essential: a later read must never accidentally accept a stale
+            # hierarchy from an earlier observation.
+            run_adb("shell", "rm", "-f", UI_XML, timeout=command_timeout)
+
+            dump_completed_marker = f"dumped to: {UI_XML}".casefold()
+            try:
+                result = run_adb(
+                    "shell", "uiautomator", "dump", UI_XML,
+                    check=False, timeout=command_timeout,
                 )
+            except RuntimeError as error:
+                # On loaded hosted emulators, UIAutomator can write the complete
+                # XML and print its destination, but the adb subprocess can
+                # exceed its host-side deadline while waiting for shell exit.
+                # Accept only that narrow case, then independently read and
+                # parse the just-created file. A timeout without the exact path
+                # marker remains an infrastructure failure.
+                message = str(error)
+                if (
+                    "adb shell uiautomator dump" not in message.casefold()
+                    or dump_completed_marker not in message.casefold()
+                ):
+                    raise
+                result = message
+                print(
+                    "ANDROID_UI_TREE_DUMP_COMPLETED_AFTER_ADB_TIMEOUT: "
+                    f"UIAutomator reported the fresh hierarchy at {UI_XML}; "
+                    "verifying it by reading and parsing the remote file.",
+                    flush=True,
+                )
+
+            if dump_completed_marker not in result.casefold():
+                last_error = (
+                    "Android did not create the expected fresh UI hierarchy "
+                    f"at {UI_XML}: " + result[-1000:]
+                )
+                last_exception = None
             else:
-                try:
-                    return ET.fromstring(raw[start:])
-                except ET.ParseError as error:
-                    last_error = f"Fresh Android UI hierarchy was not valid XML: {error}"
+                raw = run_adb(
+                    "shell", "cat", UI_XML,
+                    timeout=command_timeout,
+                )
+                start = raw.find("<?xml")
+                if start < 0:
+                    last_error = (
+                        "Fresh Android UI hierarchy was not readable: "
+                        + raw[-1000:]
+                    )
+                    last_exception = None
+                else:
+                    try:
+                        return ET.fromstring(raw[start:])
+                    except ET.ParseError as error:
+                        last_error = f"Fresh Android UI hierarchy was not valid XML: {error}"
+                        last_exception = error
+        except Exception as error:
+            last_exception = error
+            last_error = f"{type(error).__name__}: {error}"
 
         if attempt < retries:
             print(
@@ -163,10 +211,13 @@ def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
             )
             time.sleep(min(0.5 * attempt, 1.5))
 
-    raise RuntimeError(
-        f"Android could not produce a fresh UI hierarchy after {retries} attempts: "
-        + last_error[-1000:]
+    message = (
+        f"ANDROID_TEST_INFRA_FAILURE: Android could not produce a fresh UI hierarchy "
+        f"after {retries} attempts: {last_error[-1000:]}"
     )
+    if last_exception is not None:
+        raise AndroidUiHierarchyUnavailable(message) from last_exception
+    raise AndroidUiHierarchyUnavailable(message)
 
 
 def node_value(node: ET.Element) -> str:
@@ -236,19 +287,21 @@ def wait_for_text(
     label: str = "screen",
     resolve_location_prompt: bool = False,
 ) -> str:
-    """Wait for app text, optionally answering a blocking system location sheet.
-
-    UIAutomator reports the focused window only, so an OS permission sheet does
-    not merely hide the expected text: it replaces it. A wait left unattended
-    therefore times out naming dialog buttons instead of the screen it was
-    checking. Where a screen is known to raise one, answer it and re-measure.
-    """
+    """Wait for app text, optionally answering a blocking system location sheet."""
     deadline = time.monotonic() + timeout
     last = ""
+    fresh_hierarchy_seen = False
+    last_snapshot_error: AndroidUiHierarchyUnavailable | None = None
     launcher_anr_wait_recoveries = 0
     while time.monotonic() < deadline:
         try:
             root = dump_tree()
+            fresh_hierarchy_seen = True
+            last_snapshot_error = None
+        except AndroidUiHierarchyUnavailable as error:
+            last_snapshot_error = error
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+            continue
         except Exception:
             time.sleep(1)
             continue
@@ -268,11 +321,6 @@ def wait_for_text(
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
 
-        # A Pixel Launcher ANR dialog can cover a still-running Pamoja Activity
-        # on overloaded Google APIs emulators. Dismiss only that exact system
-        # dialog, only while Pamoja is the top-resumed Activity, and only a
-        # bounded number of times. The requested app text assertion remains
-        # mandatory after recovery; "Wait" never counts as a screen pass.
         if "pixel launcher isn't responding" in last.casefold():
             if launcher_anr_wait_recoveries >= LAUNCHER_ANR_MAX_RECOVERIES:
                 app_pid, resumed = require_user_app_foreground()
@@ -302,12 +350,15 @@ def wait_for_text(
             continue
 
         if resolve_location_prompt and resolve_android_location_prompt(root):
-            # The sheet owned the window, so this hierarchy proved nothing about
-            # the app screen. Take a fresh one immediately.
             continue
         time.sleep(1)
+    if not fresh_hierarchy_seen and last_snapshot_error is not None:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not inspect {label!r}; "
+            f"no fresh Android UI hierarchy was obtained. {last_snapshot_error}"
+        ) from last_snapshot_error
     raise AssertionError(
-        f"Timed out waiting for {label}: {needles}. Last visible hierarchy:\n{last[:6000]}"
+        f"Timed out waiting for {label}: {needles}. Last visible hierarchy:\\n{last[:6000]}"
     )
 
 
@@ -802,15 +853,29 @@ def tap_text(
 
     deadline = time.monotonic() + timeout
     last_diagnostics = []
+    fresh_hierarchy_seen = False
+    last_snapshot_error: AndroidUiHierarchyUnavailable | None = None
     while time.monotonic() < deadline:
         try:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            root = dump_tree(
-                retries=1,
-                command_timeout=min(4, max(1, int(remaining))),
+            # Keep the ADB hierarchy command independently useful even when
+            # the outer tap deadline is nearly exhausted. A one-second tail
+            # budget is too short for Android Settings/UIAutomator on loaded
+            # hosted emulators and can turn a transient delay into a false
+            # infrastructure failure. The tap deadline still bounds retries;
+            # each individual ADB operation remains capped.
+            command_timeout = min(
+                ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MAX_SECONDS,
+                max(
+                    ANDROID_UI_HIERARCHY_COMMAND_TIMEOUT_MIN_SECONDS,
+                    math.ceil(remaining),
+                ),
             )
+            root = dump_tree(retries=1, command_timeout=command_timeout)
+            fresh_hierarchy_seen = True
+            last_snapshot_error = None
             parents = {
                 child: parent
                 for parent in root.iter("node")
@@ -991,9 +1056,26 @@ def tap_text(
                 last_diagnostics = [
                     f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
                 ]
+        except AndroidUiHierarchyUnavailable as error:
+            # Retry observation inside the bounded tap timeout. A failed snapshot
+            # is not proof that the requested text is absent or off-screen.
+            last_snapshot_error = error
+            last_diagnostics = [f"{type(error).__name__}: {error}"]
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+            continue
         except Exception as error:
             last_diagnostics = [f"{type(error).__name__}: {error}"]
         time.sleep(0.5)
+    if last_snapshot_error is not None:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not resolve tappable UI text {value!r}; "
+            f"the final hierarchy observation failed. {last_snapshot_error}"
+        ) from last_snapshot_error
+    if not fresh_hierarchy_seen:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not resolve tappable UI text {value!r}; "
+            "no fresh Android UI hierarchy was obtained."
+        )
     raise AssertionError(
         f"Could not find tappable Android UI text: {value!r}. "
         + "; ".join(last_diagnostics)
@@ -1006,21 +1088,18 @@ def wait_for_text_scrolling(
     label: str = "screen section",
     max_swipes: int = 8,
 ) -> str:
-    """Wait for content inside a scroll view, swiping until it becomes visible.
-
-    UIAutomator reports only the current viewport. Long Home screens therefore
-    need a deliberate scroll before lower sections can be asserted. Each swipe is
-    taken inside the measured page band so a tall system inset cannot put the
-    gesture below the scrollable body.
-    """
+    """Wait for content in a scroll view; swipe only after a fresh hierarchy."""
     deadline = time.monotonic() + timeout
     last = ""
+    fresh_hierarchy_seen = False
+    last_snapshot_error: AndroidUiHierarchyUnavailable | None = None
     swipes = 0
-
     while time.monotonic() < deadline:
         root: ET.Element | None = None
         try:
             root = dump_tree()
+            fresh_hierarchy_seen = True
+            last_snapshot_error = None
             last = tree_text(root)
             if all(needle in last for needle in needles):
                 print(
@@ -1028,24 +1107,30 @@ def wait_for_text_scrolling(
                     flush=True,
                 )
                 return last
+        except AndroidUiHierarchyUnavailable as error:
+            last_snapshot_error = error
+            last = f"{type(error).__name__}: {error}"
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+            continue
         except Exception as error:
             last = f"{type(error).__name__}: {error}"
-
         if swipes >= max_swipes:
             break
-
         try:
             swipe_page_body("down", root=root)
         except Exception as error:
             last = f"ANDROID_PAGE_SWIPE_FAILED: {type(error).__name__}: {error}"
         swipes += 1
         time.sleep(0.6)
-
+    if not fresh_hierarchy_seen and last_snapshot_error is not None:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not inspect {label!r}; "
+            f"no fresh Android UI hierarchy was obtained. {last_snapshot_error}"
+        ) from last_snapshot_error
     raise AssertionError(
         f"Timed out waiting for {label} after {swipes} scroll(s): {needles}. "
         f"Last visible hierarchy:\\n{last[:6000]}"
     )
-
 
 
 def wait_for_text_scrolling_to_top(
@@ -1054,22 +1139,18 @@ def wait_for_text_scrolling_to_top(
     label: str = "screen heading",
     max_swipes: int = 8,
 ) -> str:
-    """Scroll a long native screen back to its top before asserting its heading.
-
-    UIAutomator exposes only the current viewport. A previous action may have
-    scrolled More down to Version and updates; after returning from Android
-    Settings, restore the viewport before asserting the Account heading. The
-    reverse gesture stays inside the measured page band for the same reason the
-    downward swipe does.
-    """
+    """Restore the page viewport to its top, using only fresh measured trees."""
     deadline = time.monotonic() + timeout
     last = ""
+    fresh_hierarchy_seen = False
+    last_snapshot_error: AndroidUiHierarchyUnavailable | None = None
     swipes = 0
-
     while time.monotonic() < deadline:
         root: ET.Element | None = None
         try:
             root = dump_tree()
+            fresh_hierarchy_seen = True
+            last_snapshot_error = None
             last = tree_text(root)
             if all(needle in last for needle in needles):
                 print(
@@ -1078,24 +1159,29 @@ def wait_for_text_scrolling_to_top(
                     flush=True,
                 )
                 return last
+        except AndroidUiHierarchyUnavailable as error:
+            last_snapshot_error = error
+            last = f"{type(error).__name__}: {error}"
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+            continue
         except Exception as error:
             last = f"{type(error).__name__}: {error}"
-
         if swipes >= max_swipes:
             break
-
-        # Swipe downward through the content to move the viewport back up.
-        # The measured band already excludes the tab bar and Android navigation.
         try:
             swipe_page_body("up", root=root)
         except Exception as error:
             last = f"ANDROID_PAGE_SWIPE_FAILED: {type(error).__name__}: {error}"
         swipes += 1
         time.sleep(0.6)
-
+    if not fresh_hierarchy_seen and last_snapshot_error is not None:
+        raise AndroidUiHierarchyUnavailable(
+            f"ANDROID_TEST_INFRA_FAILURE: Could not restore {label!r}; "
+            f"no fresh Android UI hierarchy was obtained. {last_snapshot_error}"
+        ) from last_snapshot_error
     raise AssertionError(
         f"Timed out restoring {label} after {swipes} upward scroll(s): {needles}. "
-        f"Last visible hierarchy:\n{last[:6000]}"
+        f"Last visible hierarchy:\\n{last[:6000]}"
     )
 
 
@@ -1118,13 +1204,15 @@ def tap_text_scrolling(
         try:
             tap_text(
                 value,
-                timeout=2,
+                timeout=8,
                 allow_bottom_action=allow_bottom_action,
                 allow_drawer_navigation=allow_drawer_navigation,
                 last=last,
             )
             print(f"PASS: tapped after {attempt} scroll(s): {value}", flush=True)
             return
+        except AndroidUiHierarchyUnavailable:
+            raise
         except AssertionError as error:
             last_error = error
         if attempt < max_swipes:
@@ -1147,12 +1235,14 @@ def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | Non
     """
     deadline = time.monotonic() + timeout
     last_root: ET.Element | None = None
+    last_snapshot_error: AndroidUiHierarchyUnavailable | None = None
     while time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
-        command_timeout = min(4, max(1, int(remaining)))
+        command_timeout = min(4, max(1, math.ceil(remaining)))
         try:
             root = dump_tree(retries=1, command_timeout=command_timeout)
-        except Exception:
+        except AndroidUiHierarchyUnavailable as error:
+            last_snapshot_error = error
             # The absence of a fresh tree is never treated as an opened drawer
             # or as permission to repeat a tap. Continue only within this
             # bounded observation window.
@@ -1167,6 +1257,11 @@ def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | Non
         if remaining > 0:
             time.sleep(min(0.25, remaining))
 
+    if last_root is None and last_snapshot_error is not None:
+        raise AndroidUiHierarchyUnavailable(
+            "ANDROID_TEST_INFRA_FAILURE: Could not observe workspace drawer state; "
+            f"no fresh Android UI hierarchy was obtained. {last_snapshot_error}"
+        ) from last_snapshot_error
     return "", last_root
 
 
@@ -1775,10 +1870,25 @@ def resolve_android_location_prompt(root: ET.Element, dismiss_timeout: int = 12)
 
 def save_screen(name: str) -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
-    data = subprocess.run(
-        ["adb", "exec-out", "screencap", "-p"],
-        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ).stdout
+    try:
+        data = subprocess.run(
+            ["adb", "exec-out", "screencap", "-p"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=ANDROID_SCREENSHOT_TIMEOUT_SECONDS,
+        ).stdout
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: Android screenshot capture "
+            f"{name!r} did not complete within "
+            f"{ANDROID_SCREENSHOT_TIMEOUT_SECONDS}s."
+        ) from error
+    if not data:
+        raise RuntimeError(
+            f"ANDROID_TEST_INFRA_FAILURE: Android screenshot capture {name!r} "
+            "returned no image data."
+        )
     # Preserve the visual checkpoint even if Android's accessibility bridge
     # transiently fails to provide a hierarchy snapshot.
     (EVIDENCE / f"{name}.png").write_bytes(data)
