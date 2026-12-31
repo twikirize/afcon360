@@ -65,6 +65,9 @@ def send_notification_task(self, notification_id: int) -> dict:
             delivery_channels = notification_context.get(
                 "_driver_review_delivery_channels"
             )
+            driver_review_key = notification_context.get(
+                "_driver_review_idempotency_key"
+            )
             result = NotificationService.send(
                 user_id=notification.user_id,
                 notification_type=notification.type,
@@ -79,7 +82,8 @@ def send_notification_task(self, notification_id: int) -> dict:
                 link=notification.link,
                 priority=notification.priority,
                 module=notification.module,
-                existing_notification=notification,
+                existing_notification=None if driver_review_key else notification,
+                idempotency_key=driver_review_key,
             )
 
             if result is None:
