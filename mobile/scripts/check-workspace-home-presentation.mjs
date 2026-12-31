@@ -158,7 +158,7 @@ const checks = [
         job.includes("name: afcon360-user-backend-main-${{ github.run_id }}-${{ github.run_attempt }}") &&
         job.includes("path: " + snapshotPath) &&
         job.includes("EXPECTED_BACKEND_MAIN_SHA: ${{ needs.classify-user-changes.outputs.backend_main_sha }}") &&
-        job.includes('ACTUAL_BACKEND_SHA="$(cat .canonical-backend-sha)"') &&
+        job.includes('ACTUAL_BACKEND_SHA="$(cat canonical-backend-sha.txt)"') &&
         job.includes('[[ "$ACTUAL_BACKEND_SHA" == "$EXPECTED_BACKEND_MAIN_SHA" ]]');
       const capturesBackendSnapshot =
         workflow.includes('git archive --format=tar "$BACKEND_MAIN_SHA"') &&
