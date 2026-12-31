@@ -1,0 +1,371 @@
+"""Behavioral tests for DRIVER-REVIEW-WORKFLOW-01."""
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from app.extensions import db
+
+
+def _create_user(db_session, tag, role_names=()):
+    from app.identity.models.roles_permission import Role
+    from app.identity.models.user import User, UserRole
+
+    token = uuid.uuid4().hex[:10]
+    user = User(
+        public_id=str(uuid.uuid4()),
+        username=f"driver_review_{tag}_{token}",
+        email=f"driver_review_{tag}_{token}@example.com",
+        is_verified=True,
+        is_active=True,
+        email_verified=True,
+    )
+    user.set_password("DriverReviewTest123!")
+    db_session.add(user)
+    db_session.flush()
+
+    for role_name in role_names:
+        role = Role.query.filter_by(name=role_name, scope="global").first()
+        assert role is not None, f"seeded global role {role_name!r} is required"
+        db_session.add(UserRole(user_id=user.id, role_id=role.id))
+    db_session.flush()
+    return user
+
+
+def _create_driver(db_session, *, status="pending_review", online=False, available=False):
+    from app.transport.models import (
+        ComplianceStatus,
+        DriverProfile,
+        VerificationTier,
+    )
+
+    owner = _create_user(db_session, "driver")
+    token = uuid.uuid4().hex[:8].upper()
+    driver = DriverProfile(
+        user_id=owner.id,
+        driver_code=f"DRV-REV-{token}",
+        verification_tier=(
+            VerificationTier.PLATFORM_VERIFIED
+            if status in {"approved", "suspended"}
+            else VerificationTier.PENDING
+        ),
+        compliance_status=ComplianceStatus(status),
+        is_online=online,
+        is_available=available,
+        vehicle_classes=["comfort"],
+        driver_metadata={},
+        max_passenger_capacity=4,
+    )
+    db_session.add(driver)
+    db_session.flush()
+    return driver, owner
+
+
+def _allow_go_live(monkeypatch):
+    import app.transport.services.go_live_service as go_live
+
+    monkeypatch.setattr(
+        go_live,
+        "can_go_live",
+        lambda driver: SimpleNamespace(ready=True, checks=[]),
+    )
+
+
+def _login(client, public_id):
+    with client.session_transaction() as session:
+        session["_user_id"] = public_id
+        session["_fresh"] = True
+
+
+def test_permission_assigned_to_exact_review_roles(app):
+    from app.identity.models.roles_permission import Role
+
+    expected = {
+        "owner", "super_admin", "admin", "transport_admin", "moderator",
+    }
+    with app.app_context():
+        permission_roles = {
+            role.name
+            for role in Role.query.filter_by(scope="global").all()
+            if "transport.driver_review" in role.permission_names
+        }
+        assert permission_roles == expected
+        wallet_admin = Role.query.filter_by(
+            name="wallet_admin", scope="global"
+        ).first()
+        if wallet_admin is not None:
+            assert "transport.driver_review" not in wallet_admin.permission_names
+
+
+def test_transport_admin_can_open_review_queue_but_wallet_admin_cannot(
+    app, client, db_session
+):
+    transport_admin = _create_user(db_session, "transport_admin", ["transport_admin"])
+    wallet_admin = _create_user(db_session, "wallet_admin", ["wallet_admin"])
+    _login(client, transport_admin.public_id)
+    allowed = client.get("/admin/moderator/transport/drivers")
+    assert allowed.status_code not in (401, 403)
+
+    _login(client, wallet_admin.public_id)
+    denied = client.get("/admin/moderator/transport/drivers")
+    assert denied.status_code == 403 or (
+        denied.status_code == 302
+        and denied.headers.get("Location", "").rstrip("/") in ("", "http:", "https:")
+    )
+
+
+def test_approve_persists_approval_audit_and_driver_notification(
+    app, db_session, monkeypatch
+):
+    from app.notifications.models import Notification
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
+    from app.transport.services.driver_review_service import DriverReviewService
+    from app.audit.comprehensive_audit import DataChangeLog
+
+    _allow_go_live(monkeypatch)
+    reviewer = _create_user(db_session, "reviewer", ["transport_admin"])
+    driver, owner = _create_driver(db_session)
+
+    result = DriverReviewService.act(
+        driver_code=driver.driver_code,
+        action="approve",
+        actor=reviewer,
+    )
+
+    db_session.expire_all()
+    reviewed = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert result["success"] is True
+    assert reviewed.compliance_status == ComplianceStatus.APPROVED
+    assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
+    assert reviewed.is_online is False
+    assert reviewed.is_available is False
+    assert DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(reviewed.id),
+        operation="driver_review_approve",
+    ).count() == 1
+    notice = Notification.query.filter_by(
+        user_id=owner.id, type="driver_approved", module="transport"
+    ).one()
+    assert notice.channel == "in_app"
+    assert notice.link.endswith(reviewed.driver_code)
+
+
+def test_reject_requires_reason_and_persists_revocation(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "reviewer", ["moderator"])
+    driver, _ = _create_driver(db_session)
+
+    with pytest.raises(Exception, match="reason|Reason"):
+        DriverReviewService.act(
+            driver_code=driver.driver_code,
+            action="reject",
+            actor=reviewer,
+        )
+
+    db_session.expire_all()
+    assert DriverProfile.query.filter_by(
+        driver_code=driver.driver_code
+    ).one().compliance_status == ComplianceStatus.PENDING_REVIEW
+
+    DriverReviewService.act(
+        driver_code=driver.driver_code,
+        action="reject",
+        actor=reviewer,
+        reason="The submitted licence evidence is invalid.",
+    )
+    db_session.expire_all()
+    rejected = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert rejected.compliance_status == ComplianceStatus.REVOKED
+    assert rejected.driver_metadata["driver_review"]["rejection"]["reason"].startswith(
+        "The submitted licence"
+    )
+
+
+def test_clarification_keeps_application_pending_and_notifies_driver(
+    app, db_session
+):
+    from app.notifications.models import Notification
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "reviewer", ["moderator"])
+    driver, owner = _create_driver(db_session)
+
+    DriverReviewService.act(
+        driver_code=driver.driver_code,
+        action="request_clarification",
+        actor=reviewer,
+        reason="Upload a clearer front image of the driving permit.",
+    )
+
+    db_session.expire_all()
+    reviewed = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    request_data = reviewed.driver_metadata["driver_review"]["clarification"]
+    assert reviewed.compliance_status == ComplianceStatus.PENDING_REVIEW
+    assert request_data["open"] is True
+    assert "clearer front image" in request_data["message"]
+    assert Notification.query.filter_by(
+        user_id=owner.id,
+        type="driver_clarification_requested",
+        module="transport",
+    ).count() == 1
+
+
+def test_suspend_takes_driver_offline_and_reinstate_keeps_driver_offline(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "reviewer", ["admin"])
+    driver, _ = _create_driver(
+        db_session, status="approved", online=True, available=True
+    )
+
+    DriverReviewService.act(
+        driver_code=driver.driver_code,
+        action="suspend",
+        actor=reviewer,
+        reason="A safety incident requires temporary suspension.",
+    )
+    db_session.expire_all()
+    suspended = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert suspended.compliance_status == ComplianceStatus.SUSPENDED
+    assert suspended.is_online is False
+    assert suspended.is_available is False
+
+    _allow_go_live(monkeypatch)
+    DriverReviewService.act(
+        driver_code=driver.driver_code,
+        action="reinstate",
+        actor=reviewer,
+        reason="The investigation is complete and the account is cleared.",
+    )
+    db_session.expire_all()
+    reinstated = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert reinstated.compliance_status == ComplianceStatus.APPROVED
+    assert reinstated.is_online is False
+    assert reinstated.is_available is False
+
+
+def test_reinstatement_fails_closed_when_go_live_checks_fail(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+    from app.utils.exceptions import ValidationError
+
+    reviewer = _create_user(db_session, "reviewer", ["admin"])
+    driver, _ = _create_driver(db_session, status="suspended")
+
+    import app.transport.services.go_live_service as go_live
+    monkeypatch.setattr(
+        go_live,
+        "can_go_live",
+        lambda profile: SimpleNamespace(
+            ready=False,
+            checks=[SimpleNamespace(required=True, ok=False, hint="Licence verification is incomplete.")],
+        ),
+    )
+
+    with pytest.raises(ValidationError):
+        DriverReviewService.act(
+            driver_code=driver.driver_code,
+            action="reinstate",
+            actor=reviewer,
+            reason="Investigation completed.",
+        )
+
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert unchanged.compliance_status == ComplianceStatus.SUSPENDED
+    assert unchanged.is_online is False
+
+
+def test_flag_creates_content_flag_without_changing_driver_status(
+    app, db_session
+):
+    from app.admin.models.moderation import ContentFlag
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(db_session, "reviewer", ["moderator"])
+    driver, _ = _create_driver(db_session)
+
+    result = DriverReviewService.act(
+        driver_code=driver.driver_code,
+        action="flag",
+        actor=reviewer,
+        reason="Possible duplicate identity evidence.",
+        priority="high",
+    )
+
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    flag = ContentFlag.query.filter_by(
+        entity_type="transport_driver", entity_id=driver.id
+    ).one()
+    assert result["flag_id"] == flag.id
+    assert flag.reason == "Possible duplicate identity evidence."
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+
+
+def test_decision_rolls_back_when_required_notification_persistence_fails(
+    app, db_session, monkeypatch
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    _allow_go_live(monkeypatch)
+    reviewer = _create_user(db_session, "reviewer", ["transport_admin"])
+    driver, _ = _create_driver(db_session)
+
+    def fail_notification(**kwargs):
+        raise RuntimeError("in-app inbox unavailable")
+
+    monkeypatch.setattr(
+        DriverReviewService, "_add_in_app_notification", fail_notification
+    )
+    with pytest.raises(RuntimeError, match="in-app inbox unavailable"):
+        DriverReviewService.act(
+            driver_code=driver.driver_code,
+            action="approve",
+            actor=reviewer,
+        )
+
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(driver_code=driver.driver_code).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+
+
+def test_registration_reviewer_alerts_target_permission_holders_only(
+    app, db_session
+):
+    from app.notifications.models import Notification
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer_a = _create_user(db_session, "reviewer_a", ["transport_admin"])
+    reviewer_b = _create_user(db_session, "reviewer_b", ["moderator"])
+    wallet_user = _create_user(db_session, "wallet_reviewer", ["wallet_admin"])
+    driver, _ = _create_driver(db_session)
+
+    count = DriverReviewService.add_submission_reviewer_notifications(driver)
+    db_session.flush()
+
+    rows = Notification.query.filter(
+        Notification.type == "admin_notification",
+        Notification.module == "transport",
+    ).all()
+    notified_ids = {row.user_id for row in rows}
+    assert count >= 2
+    assert reviewer_a.id in notified_ids
+    assert reviewer_b.id in notified_ids
+    assert wallet_user.id not in notified_ids
+    assert all(row.link.endswith(driver.driver_code) for row in rows)
