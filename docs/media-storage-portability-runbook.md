@@ -168,15 +168,22 @@ rewritten.
   namespace. Existing JSON values are preserved when unchanged; the location
   backfill does not traverse or rewrite these JSON arrays/objects. Inventory
   by `Vehicle.id`, `owner_type`, `owner_id`, field and individual URL.
-- **Organisation registration KYB:** the current registration-certificate
-  flow stores the submitted file through the unified `Media` service and
-  records its Media-ID reference in `OrganisationKYBDocument.storage_key`.
-  The compliance download route resolves that reference to a `Media` row,
-  checks the organisation/uploader membership and streams from the recorded
-  location. The `kyb_storage_reference_checksum` column is a SHA-256
-  fingerprint of the reference string; it is **not** the digest of the file
-  bytes. The actual file-content SHA-256 is stored on the unified `Media`
-  record.
+- **KYC and organisation KYB evidence:** new individual web uploads,
+  proof-of-address uploads, replacement documents, organisation registration
+  certificates, and native submissions use the private `Media` service.
+  The form flow posts the file to the KYC handler so it can persist the returned
+  Media-ID reference on the owning `KycRecord` or
+  `OrganisationKYBDocument`. The KYC form no longer offers direct external
+  URL fields or the old presigned shortcut that confirmed an object and
+  redirected without creating its compliance record. Companion-phone selfies
+  are also explicitly stored as private Media. Compliance resolves evidence
+  through record-scoped protected routes and streams the exact recorded
+  storage location/version. New organisation KYB submissions reject
+  application-external URLs; historical URL-only KYC/KYB records are not
+  rewritten and still need the separate inventory described below.
+  The `kyb_storage_reference_checksum` column is a SHA-256 fingerprint of
+  the reference string; it is **not** the digest of the file bytes. The actual
+  file-content SHA-256 is stored on the unified `Media` record.
 
 ### Legacy fields requiring a separate inventory
 
@@ -186,7 +193,7 @@ empty.
 
 | Model / field | Current code-path finding | Inventory key |
 |---|---|---|
-| `KycRecord.document_url`, `selfie_url`, `front_image_url`, `back_image_url` (`kyc_records`) | New individual web uploads and native submissions store private KYC Media references; companion-phone selfies also use Media. Compliance resolves a referenced Media row through the record-scoped `kyc_media_original` route, not the generic user-only media route. `front_image_url`/`back_image_url` remain supported in legacy record references but no current writer was found. Address-proof submissions now upload through private Media; historical URL-only address records remain unmapped. | `KycRecord.id`, `user_id`, each populated document URL field |
+| `KycRecord.document_url`, `selfie_url`, `front_image_url`, `back_image_url` (`kyc_records`) | New KYC web/native uploads, address proof, replacement files and companion selfies persist private Media references; the browser form no longer accepts document/selfie URLs or uses the unlinked presigned shortcut. Compliance resolves referenced Media through the record-scoped `kyc_media_original` route. `front_image_url`/`back_image_url` remain supported for historic records but no current writer was found. Historical URL-only records remain unmapped and must be inventoried. | `KycRecord.id`, `user_id`, each populated document URL field |
 | `IndividualKYCDocument.file_path` (`individual_documents`) | The legacy admin review template links directly to this field. No active writer/constructor was found in the current code search. Existing rows may still contain local paths or old URLs. | `IndividualKYCDocument.id`, `user_id`, `file_path` |
 | `UserProfile.id_document_url` (`user_profiles`) | The field remains in the profile model and UI state, but no current upload writer was found in the code search. | `UserProfile.id`, `user_id`, `id_document_url` |
 | `GuestRegistration.id_document_url` (`accommodation_guest_registrations`) | The model contains the field, but no current guest-ID upload writer or reader was found. Do not assume the guest ID upload flow is implemented. | `GuestRegistration.id`, `booking_id`, `id_document_url` |
