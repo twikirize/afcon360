@@ -1510,3 +1510,71 @@ def test_T24_expired_override_is_rejected_by_event_assignment_contract(app):
         (User, user_id),
     )
 
+
+def test_T25_24_hour_warning_is_once_only_for_72_hour_grant(app):
+    from app.notifications.models import Notification
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT25")
+    grantor_id = _make_role_user(app, "ttlReminderGrantor", "super_admin")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=49)
+    expires_at = granted_at + timedelta(hours=72)
+    grant_id = f"test-reminder-{uuid.uuid4().hex}"
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": grant_id,
+            "by": grantor_id,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Test-only 72-hour grant approaching expiry",
+            "duration_hours": 72,
+            "expires_at": expires_at.isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        first = AdminOnlineOverrideService.run_expiry_sweep(now=now)
+        assert first["reminders"] >= 1, first
+        driver = db.session.get(DriverProfile, driver_id)
+        sent_at = driver.driver_metadata["admin_online_override"].get(
+            "reminder_24h_sent_at"
+        )
+        assert sent_at
+
+        second = AdminOnlineOverrideService.run_expiry_sweep(
+            now=now + timedelta(minutes=2)
+        )
+        assert second["reminders"] == 0, second
+
+        notices = Notification.query.filter(
+            Notification.user_id.in_([user_id, grantor_id])
+        ).all()
+        reminder_notices = [
+            row for row in notices
+            if isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_reminder_24h"
+            and row.context.get("grant_id") == grant_id
+        ]
+        assert {row.user_id for row in reminder_notices} == {user_id, grantor_id}
+        assert len(reminder_notices) == 2
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, grantor_id),
+    )
+
