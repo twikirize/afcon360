@@ -289,6 +289,7 @@ def last_anr_belongs_to_home_package() -> bool:
     )
     return bool(last_anr_packages and last_anr_packages[0] == HOME_LAUNCHER_PACKAGE)
 
+
 def resolve_android_home_package() -> str:
     """Resolve the configured HOME app without assuming a Pixel or AOSP package name."""
     result = run_adb(
