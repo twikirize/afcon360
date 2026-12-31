@@ -134,7 +134,7 @@ const checks = [
       prebuildJob.includes("needs: [classify-user-changes, mobile-typecheck]") &&
       prebuildJob.includes("mobile-user-e2e-backend.py prebuild") &&
       !/sdkmanager|gradlew|assembleRelease|android-emulator-runner|expo prebuild/i.test(prebuildJob) &&
-      metroJob.includes("needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests, user-authenticated-journey]") &&
+      metroJob.includes("needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]") &&
       metroJob.includes("needs.user-prebuild-tests.result == 'success'") &&
       metroJob.includes("outputs.e2e_harness == 'true'") &&
       metroJob.includes("steps.validate-dev-apk.outputs.reusable != 'true'") &&

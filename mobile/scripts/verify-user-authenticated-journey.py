@@ -312,19 +312,22 @@ def home_package_from_activity_dump(activity_dump: str) -> str:
     package, activity = component.groups()
     resumed_component = f"{package}/{activity}"
 
-    # Android 7/8 expose the HOME task, its HOME intent and its resumed
-    # ActivityRecord in dumpsys activity activities. Require all three to
-    # belong to the same task; never guess a launcher from an arbitrary
-    # foreground application.
-    task_records = re.split(r"(?m)^\s*\*?\s*TaskRecord\{", activity_dump)
+    # Android 7/8 report TaskRecord; newer ActivityManager versions report Task.
+    # Require the resumed component, HOME intent category and explicit HOME task
+    # type to occur in the same task block. Never infer HOME from an app task.
+    task_records = re.split(r"(?m)^\s*\*?\s*Task(?:Record)?\{", activity_dump)
     for task in task_records:
         if resumed_component not in task:
             continue
         if "android.intent.category.HOME" not in task:
             continue
-        if "HOME_ACTIVITY_TYPE" not in task:
-            continue
-        return package
+        home_activity_type = (
+            "HOME_ACTIVITY_TYPE" in task
+            or re.search(r"\bmActivityType\s*=\s*home\b", task, re.IGNORECASE)
+            or re.search(r"\btype=home\b", task, re.IGNORECASE)
+        )
+        if home_activity_type:
+            return package
     return ""
 
 

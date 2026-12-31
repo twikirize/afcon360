@@ -311,6 +311,61 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             ("shell", "dumpsys", "activity", "activities"),
         )
 
+    def test_resolves_modern_android_home_from_the_resumed_home_task(self) -> None:
+        launcher = "com.google.android.apps.nexuslauncher"
+        package_manager_help = "Package Manager shell help\nOptions:\n"
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "Display #0 (activities from top to bottom):\n"
+            "  * Task{ab4f15b #9 type=home A=10153:com.google.android.apps.nexuslauncher U=0 visible=true}\n"
+            "    topResumedActivity=ActivityRecord{2d9d2d1 u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t9}\n"
+            "    * Hist #0: ActivityRecord{2d9d2d1 u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t9}\n"
+            "      Intent { act=android.intent.action.MAIN "
+            "cat=[android.intent.category.HOME] "
+            "cmp=com.google.android.apps.nexuslauncher/.NexusLauncherActivity }\n"
+            "      mActivityType=home\n"
+            "  mResumedActivity: ActivityRecord{2d9d2d1 u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t9}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ) as adb:
+            package = journey.resolve_android_home_package()
+
+        self.assertEqual(package, launcher)
+        self.assertEqual(adb.call_count, 2)
+
+    def test_does_not_resolve_a_modern_standard_task_as_android_home(self) -> None:
+        package_manager_help = "Package Manager shell help\nOptions:\n"
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "  * Task{ab4f15b #9 type=standard A=10174:space.pamoja.afcon360.user.preview U=0 visible=true}\n"
+            "    topResumedActivity=ActivityRecord{2d9d2d1 u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t9}\n"
+            "    * Hist #0: ActivityRecord{2d9d2d1 u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t9}\n"
+            "      Intent { act=android.intent.action.MAIN "
+            "cat=[android.intent.category.LAUNCHER] "
+            "cmp=space.pamoja.afcon360.user.preview/.MainActivity }\n"
+            "      mActivityType=standard\n"
+            "  mResumedActivity: ActivityRecord{2d9d2d1 u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t9}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "no resumed task explicitly identified as HOME",
+            ):
+                journey.resolve_android_home_package()
+
     def test_does_not_resolve_an_arbitrary_resumed_app_as_android_home(self) -> None:
         package_manager_help = "Package Manager shell help\nOptions:\n"
         activity_dump = (
@@ -504,8 +559,10 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             'class="android.widget.TextView" '
             'text="Power Your Payments with Our Wallet" /></hierarchy>'
         )
+        # Match the API 33 failure evidence: Window Manager exposed this
+        # through imeInputTarget rather than mCurrentFocus/mFocusedWindow.
         focused_pamoja = (
-            "mCurrentFocus=Window{cd9c157 u0 "
+            "imeInputTarget in display# 0 Window{cd9c157 u0 "
             "space.pamoja.afcon360.user.preview/"
             "space.pamoja.afcon360.user.preview.MainActivity}\n"
         )

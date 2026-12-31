@@ -1460,12 +1460,7 @@ jobs:
         needs.user-authenticated-journey.outputs.apk_ready == 'true' &&
         (
           needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' ||
-          needs.classify-user-changes.outputs.ota == 'true' ||
-          (
-            github.event_name == 'pull_request' &&
-            github.event.pull_request.number == 329 &&
-            needs.classify-user-changes.outputs.e2e_harness == 'true'
-          )
+          needs.classify-user-changes.outputs.ota == 'true'
         ) &&
         github.ref_name != 'fix/user-release-engineering-20261115' &&
         github.ref_name != 'reconcile/user-local-files-20261121'
@@ -1840,7 +1835,7 @@ jobs:
 
   build-user-dev-apk:
     name: Build or reuse local-first Metro User development-client APK
-    needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests, user-authenticated-journey]
+    needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
     outputs:
       apk_sha256: ${{ steps.verify-dev-apk.outputs.apk_sha256 }}
       dev_update_group: ${{ steps.dev-update-list.outputs.group }}
@@ -1848,22 +1843,10 @@ jobs:
       dev_update_marker: ${{ steps.dev-update-list.outputs.marker }}
     if: >-
       ${{
-        always() &&
-        (
-          (
-            (github.event_name == 'push' ||
-             github.event_name == 'workflow_dispatch') &&
-            (github.ref_name == 'feat/user-offline-first-foundation-20261117' ||
-             github.ref_name == 'reconcile/user-local-files-20261121')
-          ) ||
-          (
-            github.event_name == 'pull_request' &&
-            github.event.pull_request.number == 329 &&
-            github.event.pull_request.head.ref == 'fix/native-user-workspace-drawer-contract-20261230' &&
-            needs.classify-user-changes.outputs.e2e_harness == 'true' &&
-            needs.user-authenticated-journey.result == 'success'
-          )
-        ) &&
+        (github.event_name == 'push' ||
+         github.event_name == 'workflow_dispatch') &&
+        (github.ref_name == 'feat/user-offline-first-foundation-20261117' ||
+         github.ref_name == 'reconcile/user-local-files-20261121') &&
         needs.mobile-typecheck.result == 'success' &&
         needs.user-prebuild-tests.result == 'success' &&
         (
