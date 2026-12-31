@@ -234,10 +234,10 @@ class AdminOnlineOverrideService:
             raise OverrideAuthorizationError("Authenticated actor is invalid.")
 
         from app.identity.models.user import User
-        from app.auth.helpers import has_global_role
 
         # Refresh the persisted role relationships; a stale browser/session role
-        # must not preserve override authority after a role is removed.
+        # must not preserve authority after a role is removed. Role names alone
+        # are insufficient: this control is restricted to global roles.
         fresh = (
             db.session.query(User)
             .options(joinedload(User.roles))
@@ -249,9 +249,30 @@ class AdminOnlineOverrideService:
             raise OverrideAuthorizationError("The authenticated actor is inactive.")
         if getattr(fresh, "is_deleted", False):
             raise OverrideAuthorizationError("The authenticated actor is unavailable.")
-        if not has_global_role(fresh, *OVERRIDE_ROLES):
+
+        global_roles = {
+            str(getattr(getattr(user_role, "role", None), "name", "") or "").strip().lower()
+            for user_role in (fresh.roles or [])
+            if str(getattr(getattr(user_role, "role", None), "scope", "") or "").strip().lower() == "global"
+        }
+        active_role = None
+        try:
+            from flask import has_request_context, session
+            if has_request_context():
+                active_role = str(session.get("active_global_role") or "").strip().lower()
+        except RuntimeError:
+            active_role = None
+
+        if active_role:
+            # A currently selected but unauthorized role must not silently
+            # elevate a different dormant global role.
+            authorized_roles = {active_role} if active_role in global_roles else set()
+        else:
+            authorized_roles = global_roles
+
+        if not (authorized_roles & OVERRIDE_ROLES):
             raise OverrideAuthorizationError(
-                "Only owner, super_admin, admin, transport_admin, or moderator "
+                "Only global owner, super_admin, admin, transport_admin, or moderator "
                 "may manage a Transport online override."
             )
 
@@ -260,6 +281,12 @@ class AdminOnlineOverrideService:
         # must not silently disable the organisation boundary.
         from app.transport.services.driver_review_service import DriverReviewService
         return fresh, DriverReviewService
+
+    @classmethod
+    def authorize_actor(cls, actor):
+        """Public read-control check using the same service-level global-role gate."""
+        fresh, _review_service = cls._authorized_actor(actor)
+        return fresh
 
     @classmethod
     def _assert_module_enabled(cls) -> None:
