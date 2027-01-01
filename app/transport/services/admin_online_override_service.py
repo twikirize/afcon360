@@ -800,12 +800,12 @@ class AdminOnlineOverrideService:
             clean_purpose = cls._purpose(purpose)
 
         current_time = _utc_now(now)
-        driver = (
-            DriverProfile.query
-            .filter_by(driver_code=str(driver_code).strip(), is_deleted=False)
-            .with_for_update()
-            .first()
+        driver_query = DriverProfile.query.filter_by(
+            driver_code=str(driver_code).strip(),
         )
+        if action != "revoke":
+            driver_query = driver_query.filter(DriverProfile.is_deleted.is_(False))
+        driver = driver_query.with_for_update().first()
         if driver is None:
             raise NotFoundError(
                 message="Driver not found.",
@@ -856,6 +856,12 @@ class AdminOnlineOverrideService:
         if action == "renew" and not old_active:
             # No existing active grant means the requested renewal is a new grant.
             action = "grant"
+
+        if action == "grant" and old and cls.requires_normal_reactivation(driver, now=current_time):
+            raise OverrideConflictError(
+                "The previous override is expired, revoked or malformed; the driver must "
+                "complete normal go-live reactivation before a new exception can be granted."
+            )
 
         if action == "revoke":
             # Revocation is the safe terminal action: permit it for any

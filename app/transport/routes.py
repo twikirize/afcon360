@@ -4214,7 +4214,27 @@ def admin_driver_detail(driver_code):
         if isinstance(driver.driver_metadata, dict)
         else {}
     )
-    override = meta.get("admin_online_override")
+    raw_override_present = "admin_online_override" in meta
+    raw_override = meta.get("admin_online_override")
+    override_malformed = raw_override_present and (
+        not isinstance(raw_override, dict)
+        or "enabled" not in raw_override
+        or not (
+            raw_override.get("enabled") is True
+            or raw_override.get("enabled") is False
+        )
+    )
+    override = (
+        dict(raw_override)
+        if isinstance(raw_override, dict)
+        else (
+            {
+                "enabled": "invalid",
+                "reason": "Stored override metadata is malformed; revoke it before go-live.",
+            }
+            if raw_override_present else None
+        )
+    )
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
     )
@@ -4223,6 +4243,7 @@ def admin_driver_detail(driver_code):
     # effective strict-enforcement state, which can remain locked after flag-off.
     override_ttl_enabled = AdminOnlineOverrideService.ttl_mutations_enabled()
     override_ttl_enforcement_active = AdminOnlineOverrideService.ttl_enabled()
+    override_ttl_policy_sealed = AdminOnlineOverrideService.ttl_enforcement_locked()
     override_expires_at = (
         override.get("expires_at") if isinstance(override, dict) else None
     )
@@ -4288,6 +4309,7 @@ def admin_driver_detail(driver_code):
             override_expiry_passed = True
     override_status = (
         "revoked" if isinstance(override, dict) and override.get("revoked_at") else
+        "invalid" if override_malformed else
         "expired" if (
             isinstance(override, dict)
             and (override.get("expired_at") or override_expiry_passed)
@@ -4295,16 +4317,16 @@ def admin_driver_detail(driver_code):
         "active" if override_active else
         "transition" if (
             isinstance(override, dict)
-            and override.get("enabled")
-            and override.get("legacy_transition")
+            and override.get("enabled") is True
+            and override.get("legacy_transition") is True
             and not override_ttl_enforcement_active
         ) else
         "legacy" if (
             isinstance(override, dict)
-            and override.get("enabled")
+            and override.get("enabled") is True
             and not override_ttl_enforcement_active
         ) else
-        "legacy" if isinstance(override, dict) and override.get("enabled") else
+        "legacy" if isinstance(override, dict) and override.get("enabled") is True else
         "off"
     )
 
@@ -4326,6 +4348,7 @@ def admin_driver_detail(driver_code):
         override_active=override_active,
         override_ttl_enabled=override_ttl_enabled,
         override_ttl_enforcement_active=override_ttl_enforcement_active,
+        override_ttl_policy_sealed=override_ttl_policy_sealed,
         override_status=override_status,
         override_expires_at=override_expires_at,
         override_expiry_eat_label=override_expiry_eat_label,

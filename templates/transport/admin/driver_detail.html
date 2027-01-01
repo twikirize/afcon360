@@ -74,6 +74,8 @@
         <span class="badge badge-gray">REVOKED</span>
         {% elif override_status == 'transition' %}
         <span class="badge badge-amber">ONE-TIME TRANSITION GRACE</span>
+        {% elif override_status == 'invalid' %}
+        <span class="badge badge-amber">MALFORMED — MANUAL REVIEW</span>
         {% elif override_status == 'legacy' %}
         <span class="badge badge-amber">LEGACY / TRANSITION PENDING</span>
         {% else %}
@@ -89,6 +91,7 @@
             {% elif override_status == 'expired' %}Previous override has expired
             {% elif override_status == 'revoked' %}Previous override was revoked
             {% elif override_status == 'transition' %}Legacy override is in its one-time transition grace period
+            {% elif override_status == 'invalid' %}Override metadata is malformed; this record cannot authorize go-live
             {% elif override_status == 'legacy' %}Legacy override retained pending transition
             {% else %}No active temporary override{% endif %}
           </div>
@@ -139,33 +142,37 @@
           <b>Audit and notifications:</b> grants, renewals, first use, revocation and expiry are recorded and generate recipient-scoped notifications.
         </p>
 
-        {% if not override_ttl_enabled or override_status == 'legacy' %}
+        {% if not override_ttl_enabled or override_status in ['legacy', 'invalid'] %}
         <div class="alert alert-warning" role="status" style="margin:12px 0 0;">
           <strong>
             {% if override_status == 'transition' %}A one-time transition grace period is in force.
             {% elif override_status == 'legacy' %}Legacy override requires explicit transition review.
-            {% elif override_ttl_enforcement_active %}Strict expiry enforcement remains permanently locked.
+            {% elif override_status == 'invalid' %}Malformed override must be revoked or manually resolved.
+            {% elif override_ttl_policy_sealed %}Strict expiry enforcement remains permanently locked.
             {% else %}Time-bound override controls are not yet enabled.{% endif %}
           </strong>
-          {% if override_ttl_enforcement_active %}
+          {% if override_ttl_policy_sealed %}
             Expiry checks remain active even with grant creation disabled. New grants and renewals require the separate environment flag to be enabled by an authorized rollout decision.
+          {% elif override_status == 'invalid' %}
+            New grants and renewals are unavailable until this malformed override is safely revoked or manually reconciled.
           {% else %}
             New grants and renewals remain disabled until the read-only legacy inventory and separately approved transition are complete.
           {% endif %}
           {% if override_status == 'legacy' %}Do not treat an indefinite legacy enabled flag as a time-limited grant.
+          {% elif override_status == 'invalid' %}Malformed data is never an authorization to go online; resolve it before allowing dispatch.
           {% elif override_status == 'transition' %}The displayed expiry is the final grace deadline; no automatic extension is permitted.{% endif %}
         </div>
-        {% if override_status in ['legacy', 'transition', 'active'] and override and override.enabled %}
+        {% if override_status in ['legacy', 'transition', 'active', 'invalid'] and override %}
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
           <label style="font-size:0.82rem; font-weight:600;" for="ovReason">
-            {% if override_status == 'active' %}Reason for revoking this active temporary override{% else %}Reason for ending this legacy override{% endif %} (10–500 characters)
+            {% if override_status == 'active' %}Reason for revoking this active temporary override{% elif override_status == 'invalid' %}Reason for revoking this malformed override record{% else %}Reason for ending this legacy override{% endif %} (10–500 characters)
             <input type="text" id="ovReason" class="form-control" minlength="10" maxlength="500"
                    placeholder="Explain why this override is being revoked"
                    value="" style="margin-top:4px;">
           </label>
           <button type="button" class="btn btn-danger" data-override-action="revoke"
                   data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
-            <i class="fa-solid fa-ban"></i> {% if override_status == 'active' %}Revoke active override{% else %}Revoke legacy override{% endif %}
+            <i class="fa-solid fa-ban"></i> {% if override_status == 'active' %}Revoke active override{% elif override_status == 'invalid' %}Revoke malformed override{% else %}Revoke legacy override{% endif %}
           </button>
         </div>
         {% endif %}

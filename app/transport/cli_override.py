@@ -34,7 +34,7 @@ def _actor_or_fail(actor_user_id: int):
     help="Authenticated global administrator performing the read-only inventory.",
 )
 def inventory(actor_user_id: int):
-    """Produce a read-only inventory of every enabled legacy override."""
+    """Produce a read-only inventory of legacy, malformed and finite overrides."""
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
         OverrideAuthorizationError,
@@ -212,13 +212,12 @@ def seal(actor_user_id: int, approval_reference: str, lock_reason: str, apply: b
 
     click.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
     if result.get("dry_run"):
-        click.echo("DRY RUN ONLY: no setting or audit record was written.")
+        click.echo("DRY RUN ONLY: no policy row, driver metadata or audit record was changed.")
     elif result.get("locked"):
         click.echo(
-            "STRICT EXPIRY PERMANENTLY SEALED. Recommended rollback floor: PR #352 or newer. "
-            "Never roll back to a pre-TTL build. If an emergency recovery requires PR #348, "
-            "keep TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED=true to preserve finite expiry; "
-            "PR #348 predates the purpose-scoping correction and is not policy-equivalent "
-            "to PR #352. Restoring a database backup from before this lock or the legacy "
-            "transition requires a separate safety review."
+            "STRICT EXPIRY PERMANENTLY SEALED IN THE DATABASE. Use a policy-aware "
+            "release based on PR #355 or newer. PostgreSQL now rejects driver_profiles "
+            "writes from builds without the v2 connection marker. Do not downgrade this "
+            "migration or restore a pre-seal database backup without separately approved "
+            "disaster recovery. Database superusers and table owners remain the trust boundary."
         )
