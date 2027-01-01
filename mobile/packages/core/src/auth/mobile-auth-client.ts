@@ -86,6 +86,10 @@ export class MobileAuthClient {
   }
 
   private async envelopeError(error: unknown): Promise<MobileAuthError> {
+    // Preserve validation and policy errors created by this client. Wrapping
+    // them again would discard their specific code/status and force callers
+    // to infer the failure from a generic message.
+    if (error instanceof MobileAuthError) return error;
     if (error instanceof ApiError) {
       const body = error.payload as { code?: string; message?: string } | null;
       return new MobileAuthError(
