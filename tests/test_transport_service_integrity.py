@@ -380,7 +380,8 @@ class TestUpdateDriverStatusErrorPaths:
         monkeypatch.setattr(db.session, "commit", _boom)
         with pytest.raises(ServiceUnavailableError):
             provider_service.update_driver_status(
-                driver_profile.id, {'is_online': True}
+                driver_profile.id,
+                {'is_online': False, 'is_available': False},
             )
 
 
