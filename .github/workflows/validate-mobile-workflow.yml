@@ -6,7 +6,6 @@ on:
       - reconcile/user-local-files-20261121
     paths:
       - ".github/workflows/mobile-workspace.yml"
-      - ".github/workflows/user-preview-ota-update.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/workflows/user-local-apk-fallback.yml"
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
@@ -16,9 +15,9 @@ on:
   pull_request:
     branches:
       - feat/native-user-app-integration-20261108
+      - test/native-user-fast-test-foundation-20270101
     paths:
       - ".github/workflows/mobile-workspace.yml"
-      - ".github/workflows/user-preview-ota-update.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
       - ".github/workflows/user-local-apk-fallback.yml"
       - ".github/workflows/user-packageinstaller-ui-matrix.yml"
@@ -50,7 +49,6 @@ jobs:
           go run github.com/rhysd/actionlint/cmd/actionlint@latest \
             -color \
             .github/workflows/mobile-workspace.yml \
-            .github/workflows/user-preview-ota-update.yml \
             .github/workflows/shared-user-preview-ota.yml \
             .github/workflows/user-local-apk-fallback.yml \
             .github/workflows/user-packageinstaller-ui-matrix.yml \

@@ -256,7 +256,7 @@ jobs:
           PY
 
   validate-release-gates:
-    name: Run the shared Preview release gates
+    name: Verify Preview identity for the already-qualified revision
     needs: [check-eligibility]
     if: ${{ needs.check-eligibility.outputs.ota_compatible == 'true' }}
     runs-on: ubuntu-latest
@@ -306,7 +306,7 @@ jobs:
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
       - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -316,29 +316,9 @@ jobs:
           key: afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-${{ hashFiles('mobile/package.json', 'mobile/apps/user/package.json', 'mobile/pnpm-workspace.yaml', 'mobile/pnpm-lock.yaml', 'mobile/.npmrc', 'mobile/packages/**/package.json') }}
         
 
-      - name: Report Expo SDK package compatibility
-        shell: bash
-        run: |
-          set -uo pipefail
-          if pnpm --filter @afcon360/user-app exec expo install --check; then
-            echo "Expo SDK package compatibility check passed."
-          else
-            echo "::warning::Expo reports newer recommended patch versions for some SDK packages. The committed lockfile remains pinned, so this bundle is still built against the Expo version the installed Preview binary carries. Continuing to the TypeScript and Android/iOS export gates rather than forcing a dependency update and native rebuild."
-            {
-              echo "## Expo SDK dependency advisory"
-              echo
-              echo "Expo reports newer recommended patch versions. Advisory only: the committed lockfile pins every SDK package, so the exported bundle and the installed Preview binary stay on the same Expo version. A manifest or lockfile change inside the published range still requires a compatible APK first and blocks this OTA."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Type-check User app
-        run: pnpm user:typecheck
-
-      - name: Export User app for Android and iOS
-        run: |
-          pnpm --filter @afcon360/user-app exec expo export --platform android --output-dir "$RUNNER_TEMP/afcon360-user-preview-android"
-          pnpm --filter @afcon360/user-app exec expo export --platform ios --output-dir "$RUNNER_TEMP/afcon360-user-preview-ios"
-
+      # Jest, TypeScript, Android/iOS bundle exports, backend tests, APK and device
+      # qualification were completed by Mobile workspace CI for this exact SHA.
+      # Keep only Preview-release-specific resolved identity/runtime verification here.
       - name: Verify the resolved Preview identity, API and installed runtime
         run: |
           pnpm --filter @afcon360/user-app exec expo config --json > "$RUNNER_TEMP/afcon360-user-preview-config.json"
@@ -427,7 +407,7 @@ jobs:
       
       - name: Install workspace dependencies
         working-directory: mobile
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
