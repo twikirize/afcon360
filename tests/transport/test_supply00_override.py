@@ -995,6 +995,7 @@ def test_override_notifications_link_to_public_driver_detail_route(
             actor=actor,
             reason="Controlled verification exception",
             duration_hours=24,
+            purpose="system_verification_failure",
         )
 
         notices = Notification.query.filter(
