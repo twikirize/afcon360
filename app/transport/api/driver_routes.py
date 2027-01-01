@@ -358,14 +358,26 @@ class DriverDetailResource(Resource):
             if requested_available is not None else bool(driver.is_available)
         )
         if projected_online and not projected_available and requested_available is not None:
-            # Enforce the online => available invariant before the broader
-            # go-live checklist so callers receive the precise state error.
-            # Roll back profile edits made above and leave the persisted state
-            # untouched.
+            # Enforce the operational invariant before the broader go-live
+            # checklist so explicit invalid writes return the precise error.
             db.session.rollback()
             return {
                 "success": False,
                 "error": "Driver cannot be online without being available",
+            }, 422
+
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if (
+            requested_available is True
+            and not projected_online
+            and AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        ):
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "Normal go-live reactivation is required before restoring availability.",
             }, 422
 
         if projected_online:
@@ -379,10 +391,16 @@ class DriverDetailResource(Resource):
                     "go_live": checklist.to_dict(),
                 }, 422
             if not projected_available:
-                # Normal eligibility passed. This safely restores qualification
-                # after expiry/revocation forced both flags off when the client
-                # did not explicitly request unavailable state.
-                projected_available = True
+                if requested_available is None:
+                    # Normal eligibility passed. This safely restores
+                    # qualification after expiry/revocation forced both flags off.
+                    projected_available = True
+                else:
+                    db.session.rollback()
+                    return {
+                        "success": False,
+                        "error": "Driver cannot be online without being available",
+                    }, 422
 
         was_online = bool(driver.is_online)
         if requested_online is not None:
@@ -2033,6 +2051,7 @@ class DriverStatusResource(Resource):
         # suspended / unapproved / otherwise ineligible driver must receive
         # the authoritative 403 checklist regardless of the requested
         # availability combination.
+        checklist = None
         if is_online:
             checklist = can_go_live(driver)
             if not checklist.ready:
@@ -2045,9 +2064,20 @@ class DriverStatusResource(Resource):
         # SUPPLY-00b: corrected invariant -- is_online => is_available.
         # Project the end state so partial payloads are validated against the
         # resulting state, not only against fields present in the request.
-        checklist = None
         projected_online = is_online if is_online is not None else driver.is_online
         projected_available = is_available if is_available is not None else driver.is_available
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if (
+            is_available is True
+            and not projected_online
+            and AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        ):
+            return {
+                "success": False,
+                "error": "Normal go-live reactivation is required before restoring availability.",
+            }, 422
         if projected_online and not projected_available:
             # The go-live checklist above is authoritative. When the driver
             # explicitly requests online and does not override availability in
@@ -2123,13 +2153,16 @@ class DriverStatusResource(Resource):
         )
         override = AdminOnlineOverrideService.override_snapshot(driver)
         override_active = AdminOnlineOverrideService.is_active(driver)
+        reactivation_required = (
+            AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        )
 
         return {
             "success": True,
             "data": {
                 "driver_id": driver_id,
-                "is_online": driver.is_online,
-                "is_available": driver.is_available,
+                "is_online": False if reactivation_required else driver.is_online,
+                "is_available": False if reactivation_required else driver.is_available,
                 "go_live": checklist.to_dict(),
                 "admin_override": {
                     "active": True,
