@@ -1677,7 +1677,7 @@ def test_T26_legacy_inventory_is_read_only_and_transition_is_idempotent(app):
     cutover_at = datetime.now(timezone.utc)
 
     with app.app_context():
-        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = ttl_flag
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
         driver = db.session.get(DriverProfile, driver_id)
         driver.is_online = True
         driver.is_available = True
@@ -1795,11 +1795,6 @@ def test_T27_legacy_override_can_be_revoked_before_ttl_cutover(app):
 
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
-        # Mimic the generic super-admin settings endpoint editing the stored
-        # setting value: changing a value cannot release a presence-based latch.
-        lock_setting = SystemConfig.query.filter_by(key=lock_key).one()
-        lock_setting.value = "false"
-        db.session.commit()
         driver = db.session.get(DriverProfile, driver_id)
         metadata = dict(driver.driver_metadata or {})
         metadata["admin_online_override"] = {
@@ -1875,7 +1870,7 @@ def test_T29_finite_grant_expiry_is_enforced_during_flag_rollback(app, ttl_flag)
     granted_at = now - timedelta(hours=25)
 
     with app.app_context():
-        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = ttl_flag
         driver = db.session.get(DriverProfile, driver_id)
         driver.is_online = True
         driver.is_available = True
@@ -2252,6 +2247,10 @@ def test_T31_ttl_enforcement_lock_requires_clean_inventory_and_is_one_way(app):
     # A new app context proves the latch is persisted, not only request-local.
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        # The marker is keyed by presence, not its mutable setting value.
+        lock_setting = SystemConfig.query.filter_by(key=lock_key).one()
+        lock_setting.value = "false"
+        db.session.commit()
         driver = db.session.get(DriverProfile, driver_id)
         driver.is_online = True
         driver.is_available = True
