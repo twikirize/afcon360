@@ -4251,8 +4251,9 @@ def admin_driver_detail(driver_code):
                 expiry_kampala = expiry_utc.astimezone(ZoneInfo("Africa/Kampala"))
                 # Keep UTC as the audit/source-of-truth value while showing
                 # the same instant in the administrator's operational timezone.
-                override_expiry_eat_label = expiry_kampala.strftime(
-                    "%-d %B %Y, %H:%M EAT"
+                override_expiry_eat_label = (
+                    f"{expiry_kampala.day} "
+                    f"{expiry_kampala.strftime('%B %Y, %H:%M')} EAT"
                 )
                 override_expiry_utc_label = expiry_utc.strftime(
                     "%Y-%m-%d %H:%M:%S UTC"
