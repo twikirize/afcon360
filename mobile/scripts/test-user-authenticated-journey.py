@@ -380,8 +380,8 @@ class RiderSearchSuggestionTests(unittest.TestCase):
         self.assertEqual(tap.call_count, 2)
         self.assertEqual(tap.call_args_list[0].args, (label,))
         self.assertEqual(tap.call_args_list[1].args, (label,))
-        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 2})
-        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 2})
+        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": journey.ANDROID_UI_TAP_TIMEOUT})
+        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": journey.ANDROID_UI_TAP_TIMEOUT})
         # [100,300][980,780] is the smallest ScrollView containing Pickup.
         # Do not use a full-screen swipe or coordinates from clipped bounds.
         adb.assert_called_once_with(
@@ -409,8 +409,48 @@ class RiderSearchSuggestionTests(unittest.TestCase):
             ):
                 journey.tap_search_result(label, max_swipes=2)
 
-        tap.assert_called_once_with(label, timeout=2)
+        tap.assert_called_once_with(label, timeout=journey.ANDROID_UI_TAP_TIMEOUT)
         adb.assert_not_called()
+
+
+class RiderSuggestionTapTimeoutTests(unittest.TestCase):
+    def test_saved_destination_chip_uses_the_shared_tap_timeout(self) -> None:
+        label = "Kampala"
+        with patch.object(journey, "tap_text") as tap:
+            journey.tap_suggestion_chip(label)
+
+        tap.assert_called_once_with(label, timeout=journey.ANDROID_UI_TAP_TIMEOUT)
+
+    def test_geo_suggestion_uses_the_shared_tap_timeout(self) -> None:
+        label = "AFCON360 E2E Pickup, Kampala, Uganda"
+        with patch.object(journey, "tap_text") as tap:
+            journey.tap_search_result(label)
+
+        tap.assert_called_once_with(label, timeout=journey.ANDROID_UI_TAP_TIMEOUT)
+
+
+class TapTextSnapshotTimeoutTests(unittest.TestCase):
+    def test_two_second_action_budget_is_not_truncated_to_one_second_dump(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" text="Events" '
+            'clickable="true" enabled="true" bounds="[100,500][500,600]" />'
+            '</hierarchy>'
+        )
+
+        def fake_adb(*args, **kwargs):
+            if args == ("shell", "wm", "size"):
+                return "Physical size: 1080x2400"
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey, "dump_tree", return_value=root) as dump_tree,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 3.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Events", timeout=2)
+
+        dump_tree.assert_called_once_with(retries=1, command_timeout=2)
 
 
 class RiderInputScrollTests(unittest.TestCase):
@@ -1164,6 +1204,46 @@ class RiderLocationPromptTests(unittest.TestCase):
                 journey.wait_for_text("Pickup", timeout=20, label="rider screen")
 
         adb.assert_not_called()
+
+
+class WorkspaceDrawerNavigationTapTests(unittest.TestCase):
+    def test_scrolling_drawer_tap_uses_a_multi_second_snapshot_window(self) -> None:
+        with patch.object(journey, "tap_text") as tap:
+            journey.tap_text_scrolling(
+                "Events",
+                allow_drawer_navigation=True,
+                max_swipes=4,
+            )
+
+        tap.assert_called_once()
+        self.assertEqual(tap.call_args.args, ("Events",))
+        self.assertEqual(tap.call_args.kwargs["timeout"], 8)
+        self.assertTrue(tap.call_args.kwargs["allow_drawer_navigation"])
+
+    def test_tap_allocates_a_multi_second_android_ui_dump_timeout(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" text="Events" '
+            'clickable="true" enabled="true" bounds="[100,500][500,600]" />'
+            '</hierarchy>'
+        )
+
+        def fake_run_adb(*args, **kwargs):
+            if args == ("shell", "wm", "size"):
+                return "Physical size: 1080x2400"
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_run_adb),
+            patch.object(journey, "dump_tree", return_value=root) as dump_tree,
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(4)),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Events", timeout=8)
+
+        self.assertEqual(
+            dump_tree.call_args.kwargs,
+            {"retries": 1, "command_timeout": 4},
+        )
 
 
 if __name__ == "__main__":
