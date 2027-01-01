@@ -748,7 +748,7 @@ def test_lifecycle_review_preserves_separate_operational_online_override(
 
 
 def test_review_approval_honors_active_admin_online_override_for_requirements(
-    app, client, db_session
+    app, client, db_session, monkeypatch
 ):
     from app.transport.models import (
         ComplianceStatus,
@@ -756,6 +756,8 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         VerificationTier,
     )
 
+    # This test exercises the gated TTL grant path; production default remains disabled.
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
     _login(client, reviewer._review_public_id)
@@ -766,6 +768,7 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
         json={
             "enabled": True,
+            "duration_hours": 24,
             "reason": "Product-owner-authorized eligibility exception",
         },
     )
@@ -1519,7 +1522,7 @@ def test_driver_review_notification_retries_failed_channel_without_resending_suc
     from app.notifications.services import NotificationService
     from app.transport.services.driver_review_service import DriverReviewService
 
-    recipient = _create_user(db_session, "notification_partial_retry", ["driver"])
+    recipient = _create_user(db_session, "notification_partial_retry", ["independent_driver"])
     with app.app_context():
         notification = DriverReviewService._add_in_app_notification(
             user_id=recipient.id,
