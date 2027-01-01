@@ -52,9 +52,9 @@ check("shared classifier narrowly exempts only the reviewed PR-scoped E2E app.co
 check("shared classifier exempts metadata/scripts-only package.json edits but not dependency fields", includes(shared, "metadata_only_keys") && includes(shared, "manifest_change_is_metadata_only") && includes(shared, "changed_keys.issubset(metadata_only_keys)") && !includes(shared, '"dependencies"'));
 check("Mobile workspace CI owns typecheck and Android/iOS bundle exports", includes(orchestrator, "pnpm user:typecheck") && includes(orchestrator, "--platform android") && includes(orchestrator, "--platform ios"));
 const dependencyInstallCommands = [
-  ...orchestrator.matchAll(/pnpm install[^\\r\\n]*/g),
-  ...shared.matchAll(/pnpm install[^\\r\\n]*/g)
-].map(match => match[0]);
+  ...orchestrator.split(String.fromCharCode(10)),
+  ...shared.split(String.fromCharCode(10))
+].filter(line => line.includes("pnpm install"));
 check(
   "all Native User CI dependency installs use a frozen lockfile and prefer the restored package cache",
   dependencyInstallCommands.length === 6 &&
