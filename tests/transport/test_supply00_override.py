@@ -549,10 +549,18 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
 # ============================================================================
 # T10: override lets driver go online
 # ============================================================================
+@pytest.mark.parametrize(
+    "initial_tier_value",
+    [
+        pytest.param("pending", id="pending-platform-verification"),
+        pytest.param("platform_verified", id="already-platform-verified"),
+    ],
+)
 def test_T10_override_bypasses_only_platform_verification_system_failure(
-    app, admin_client, monkeypatch
+    app, admin_client, monkeypatch, initial_tier_value
 ):
     from app.transport.models import VerificationTier
+    initial_tier = VerificationTier(initial_tier_value)
     import app.auth.kyc_compliance as kyc_compliance
 
     monkeypatch.setattr(
@@ -576,7 +584,7 @@ def test_T10_override_bypasses_only_platform_verification_system_failure(
         drv.is_online = False
         drv.is_available = False
         drv.compliance_status = ComplianceStatus.APPROVED
-        drv.verification_tier = VerificationTier.PENDING
+        drv.verification_tier = initial_tier
         drv.license_number = "TEST-LICENCE-001"
         drv.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
         drv.license_verified = True
@@ -612,7 +620,7 @@ def test_T10_override_bypasses_only_platform_verification_system_failure(
         drv = db.session.get(DriverProfile, drv_id)
         assert drv.is_online is True
         assert drv.is_available is True
-        assert drv.verification_tier == VerificationTier.PENDING
+        assert drv.verification_tier == initial_tier
 
     _delete(
         app,
