@@ -1754,7 +1754,7 @@ def create_app(config_object=None) -> Flask:
                 except Exception as exc:
                     logger.warning(f"Deferred organisation catalogue seed failed: {exc}")
 
-            threading.Thread(target=_auto_seed_organisation_catalogues, daemon=True).start()
+            # Start both data-seed workers together below, outside test mode.
 
             # Deferred post-install seed — runs all idempotent seeds on first
             # worker startup as safety net. Explicit post-install should use:
@@ -1765,10 +1765,23 @@ def create_app(config_object=None) -> Flask:
                         from app.auth.post_install_seed import seed_post_install
                         seed_post_install(verbose=False)
                         logger.info("✅ Post-install seed complete (deferred)")
-                except Exception as exc:
-                    logger.warning(f"Deferred post-install seed failed: {exc}")
+                except Exception:
+                    logger.exception("Deferred post-install seed failed")
 
-            threading.Thread(target=_auto_seed_post_install, daemon=True).start()
+            # Background data seeding is deliberately disabled in tests.
+            # The workers share the test database with request fixtures and can
+            # race their inserts; tests needing seed rows call the seeders directly.
+            if app.config.get("TESTING") or app.config.get("APP_ENV") == "testing":
+                logger.debug(
+                    "Deferred organisation/post-install seed workers skipped in test mode"
+                )
+            else:
+                threading.Thread(
+                    target=_auto_seed_organisation_catalogues, daemon=True
+                ).start()
+                threading.Thread(
+                    target=_auto_seed_post_install, daemon=True
+                ).start()
 
     # ------------------------------------------------------------------
     # Lazy Imports - Blueprints & Models
