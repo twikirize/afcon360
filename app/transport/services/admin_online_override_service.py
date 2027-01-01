@@ -138,11 +138,6 @@ class AdminOnlineOverrideService:
             from flask import current_app, has_app_context
             if not has_app_context():
                 return False
-            token = str(
-                current_app.config.get("TRANSPORT_OVERRIDE_POLICY_TOKEN") or ""
-            ).strip()
-            if len(token.encode("utf-8")) < 32:
-                return False
             from app.transport.models import TransportAdminOverridePolicy
             policy = (
                 TransportAdminOverridePolicy.query
@@ -151,8 +146,16 @@ class AdminOnlineOverrideService:
             )
             if policy is None:
                 return False
+            # The high-entropy secret is required only after the database
+            # policy is sealed. Before that, the normal rollout flag governs
+            # grant creation exactly as before.
             if policy.sealed is not True:
                 return True
+            token = str(
+                current_app.config.get("TRANSPORT_OVERRIDE_POLICY_TOKEN") or ""
+            ).strip()
+            if len(token.encode("utf-8")) < 32:
+                return False
             marker = db.session.execute(
                 text(
                     "SELECT current_setting("
@@ -246,7 +249,6 @@ class AdminOnlineOverrideService:
                 ]),
             )
             .order_by(DataChangeLog.id.desc())
-            .limit(20)
             .all()
         )
         return any(
@@ -1033,9 +1035,15 @@ class AdminOnlineOverrideService:
         from app.audit.comprehensive_audit import DataChangeLog
         from app.transport.models import DriverProfile, DriverVehicleHistory
 
-        # Scan all profiles rather than casting a JSON value to boolean. A
-        # truthy malformed string such as "false" must be visible to operators.
-        rows = DriverProfile.query.order_by(DriverProfile.driver_code.asc()).all()
+        # Use the JSONB key-existence operator, not a boolean cast. It
+        # catches malformed values while avoiding a full scan of profiles
+        # that have never carried an override projection.
+        rows = (
+            DriverProfile.query
+            .filter(DriverProfile.driver_metadata.has_key("admin_online_override"))
+            .order_by(DriverProfile.driver_code.asc())
+            .all()
+        )
         counts = {
             "enabled_total": 0,
             "legacy_indefinite": 0,
@@ -1248,6 +1256,21 @@ class AdminOnlineOverrideService:
                     "already_locked": True,
                     "message": "Strict Transport override expiry is already permanently sealed.",
                 }
+
+            connection_token = db.session.execute(
+                text(
+                    "SELECT current_setting("
+                    "'afcon360.transport_override_policy_token', true)"
+                )
+            ).scalar()
+            if not connection_token or not hmac.compare_digest(
+                str(connection_token), policy_token
+            ):
+                raise OverrideConflictError(
+                    "The current PostgreSQL connection does not carry the configured "
+                    "Transport policy token. Recycle the application DB pool after setting "
+                    "TRANSPORT_OVERRIDE_POLICY_TOKEN before sealing."
+                )
 
             inventory = cls.inventory_legacy_overrides(actor=fresh_actor)
             counts = inventory.get("counts") or {}
