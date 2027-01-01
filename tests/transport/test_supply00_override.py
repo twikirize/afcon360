@@ -2630,3 +2630,28 @@ def test_T34_seal_requires_owner_role_and_high_entropy_policy_token(app, monkeyp
         (User, admin_id),
         (User, owner_id),
     )
+
+
+def test_T35_unreadable_override_history_fails_closed_for_supply(app, monkeypatch):
+    from types import SimpleNamespace
+    from app.transport.services import admin_online_override_service as override_module
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    # Simulate the immutable event ledger being unavailable while the driver
+    # projection has been stripped. An unknown history state must not be
+    # mistaken for a clean driver with no prior override.
+    driver = SimpleNamespace(
+        id=987654321,
+        is_deleted=False,
+        compliance_status=ComplianceStatus.APPROVED,
+        driver_metadata={},
+    )
+    monkeypatch.setattr(
+        AdminOnlineOverrideService,
+        "_latest_override_event",
+        staticmethod(lambda driver_id: override_module._OVERRIDE_HISTORY_UNAVAILABLE),
+    )
+
+    assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is True
