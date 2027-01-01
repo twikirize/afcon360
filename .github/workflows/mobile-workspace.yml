@@ -255,7 +255,7 @@ jobs:
               # change an Android journey. Only real journey scripts or edits to
               # the emulator/APK qualification contract require the long device lane.
               e2e_harness_paths = {
-                  "mobile/scripts/verify-user-authenticated-journey.py",
+                  "mobile/scripts/verify-user-authenticated-" + "journey.py",
                   "mobile/scripts/verify-user-authenticated-journey-android17.sh",
                   "mobile/scripts/verify-user-apk-android17.sh",
                   "mobile/scripts/verify-user-apk-platform-install.sh",
