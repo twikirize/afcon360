@@ -1,32 +1,78 @@
-{% extends "base.html" %}
+{% extends "org/base_org.html" %}
 
 {% block title %}{{ org.legal_name }} — Bookings{% endblock %}
 
+{% block topbar_title %}Bookings{% endblock %}
+
 {% block content %}
-<main class="container py-4">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-        <div>
-            <p class="text-muted mb-1">{{ org.legal_name }}</p>
-            <h1 class="h3 mb-0">Property bookings</h1>
-        </div>
-        <a class="btn btn-outline-primary" href="{{ url_for('org.accommodation', org_id=org.slug) }}">Back to properties</a>
+<!-- Page Header -->
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">Bookings</h1>
+    <p class="page-subheading">Manage property bookings</p>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <a class="btn btn-outline" href="{{ url_for('org.accommodation', org_id=org.slug) }}">
+      <i class="bi bi-arrow-left me-1"></i> Properties
+    </a>
+  </div>
+</div>
+
+<!-- Bookings Table -->
+<div class="panel">
+  <div class="panel-header">
+    <div class="panel-title">
+      <span class="panel-title-icon green"><i class="bi bi-calendar-check"></i></span>
+      Property Bookings
     </div>
+  </div>
+  <div class="panel-body">
     {% if bookings %}
     <div class="table-responsive">
-        <table class="table align-middle">
-            <thead><tr><th>Reference</th><th>Property</th><th>Dates</th><th>Status</th></tr></thead>
-            <tbody>
-            {% for booking in bookings %}
-            <tr>
-                <td>{{ booking.booking_reference }}</td>
-                <td>{{ booking.accommodation_property.title }}</td>
-                <td>{{ booking.check_in }} — {{ booking.check_out }}</td>
-                <td>{{ booking.status }}</td>
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Reference</th>
+            <th>Property</th>
+            <th>Dates</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for booking in bookings %}
+          <tr>
+            <td><strong>{{ booking.booking_reference }}</strong></td>
+            <td>{{ booking.accommodation_property.title }}</td>
+            <td>{{ booking.check_in }} — {{ booking.check_out }}</td>
+            <td><span class="badge badge-pending">{{ booking.status }}</span></td>
+            <td>
+              <div class="action-group">
+                <button class="btn btn-sm btn-outline" onclick="viewBooking('{{ booking.id }}')">
+                  <i class="bi bi-eye"></i> View
+                </button>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-    {% else %}<p class="text-muted">No bookings are available for this organisation's properties.</p>{% endif %}
-</main>
+    {% else %}
+    <div class="empty-state">
+      <i class="bi bi-calendar-check empty-icon"></i>
+      <h6>No bookings yet</h6>
+      <p>Bookings for your organisation's properties will appear here.</p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_script %}
+<script>
+function viewBooking(id) {
+  window.location.href = '{{ url_for("org.booking_detail", org_id=org.slug, booking_id=id) }}'.replace('id=', 'id=' + id);
+}
+</script>
 {% endblock %}
