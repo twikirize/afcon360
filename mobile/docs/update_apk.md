@@ -276,23 +276,12 @@ A PR may publish an isolated E2E update for its emulator test, but it never publ
 1. A qualifying app change is pushed to `feat/native-user-app-integration-20261108`.
 2. **Mobile workspace CI** runs the fast Jest/typecheck/bundle checks, backend pre-build integration, fingerprint-based APK reuse/build, and authenticated Android emulator journey.
 3. If a new APK was built, the wider Android compatibility matrix must also pass. If a matching APK was reused, the extra matrix is skipped because the primary emulator journey still exercised the new JavaScript bundle.
-4. The Preview readiness gate checks the results and the verified APK artifact.
+4. The Preview readiness gate checks the results and the checksum-verified APK artifact.
 5. The same workflow invokes the shared publisher for the exact pushed commit and uses the push's `before` SHA as the classification base.
 6. The shared procedure blocks native-incompatible revisions, verifies the installed Preview identity/runtime/API, checks EAS history for duplicates, and publishes only if eligible.
 7. The installed Preview app downloads the compatible update online and applies it on the following launch.
 
 A failed or skipped required qualification gate prevents stable Preview publication. A test-only or native-only change does not become an OTA release candidate.
-
-
-
-1. A PR is merged or a qualifying change is pushed to `feat/native-user-app-integration-20261108`.
-2. The **Mobile workspace CI** workflow completes its gates and invokes the shared Preview publisher.
-3. It calls the shared procedure with the exact pushed commit and the push's `before` SHA.
-4. The shared procedure rejects native-incompatible changes, checks the app/runtime/API identity, runs TypeScript and Expo dependency checks, and exports Android and iOS.
-5. If eligible and not already published, it runs `eas update --channel preview --environment preview --platform all`.
-6. The installed Preview app downloads the compatible update online and applies it on the following launch.
-
-A merge to the canonical branch is therefore the normal automatic trigger. Do not manually publish again just because the automatic run has completed; the SHA check will normally skip that duplicate.
 
 ### 4.5 Manual publishing when a deliberate release is needed
 

@@ -407,7 +407,7 @@ jobs:
       
       - name: Install workspace dependencies
         working-directory: mobile
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5

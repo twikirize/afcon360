@@ -15,6 +15,7 @@ on:
   pull_request:
     branches:
       - feat/native-user-app-integration-20261108
+      - test/native-user-fast-test-foundation-20270101
     paths:
       - ".github/workflows/mobile-workspace.yml"
       - ".github/workflows/shared-user-preview-ota.yml"
