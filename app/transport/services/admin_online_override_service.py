@@ -1155,9 +1155,13 @@ class AdminOnlineOverrideService:
             "approval_reference": approval,
             "counts": counts,
             "rollback_requirement": (
-                "Keep TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED=true in the deployment "
-                "environment for rollback to PR #348 or any earlier TTL-aware build. "
-                "Do not roll back below the first finite-expiry implementation."
+                "Recommended rollback floor: PR #352 or newer, preserving purpose-scoped "
+                "eligibility and flag-independent finite expiry. Never roll back to a "
+                "pre-TTL build. If an emergency recovery requires PR #348, keep "
+                "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED=true to preserve finite expiry; "
+                "PR #348 predates the narrower purpose-scoping correction and is not "
+                "policy-equivalent to PR #352. Restoring a database backup from before "
+                "this lock or the legacy transition requires a separate safety review."
             ),
         }
 
