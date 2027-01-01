@@ -3538,13 +3538,45 @@ class TransportAdminOverridePolicy(db.Model):
         db.CheckConstraint(
             "("
             "sealed = false AND sealed_at IS NULL AND sealed_by IS NULL "
-            "AND approval_reference IS NULL AND lock_reason IS NULL"
+            "AND approval_reference IS NULL AND lock_reason IS NULL "
+            "AND app_token_hash IS NULL"
             ") OR ("
             "sealed = true AND sealed_at IS NOT NULL AND sealed_by IS NOT NULL "
             "AND approval_reference IS NOT NULL "
             "AND length(trim(approval_reference)) BETWEEN 1 AND 200 "
             "AND lock_reason IS NOT NULL "
-            "AND length(trim(lock_reason)) BETWEEN 10 AND 500"
+            "AND length(trim(lock_reason)) BETWEEN 10 AND 500 "
+            "AND app_token_hash ~ '^[0-9a-f]{64}    )
+
+    singleton_id = db.Column(db.SmallInteger, primary_key=True)
+    sealed = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=sa.false(),
+    )
+    sealed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    sealed_by = db.Column(
+        db.BigInteger,
+        db.ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    approval_reference = db.Column(db.String(200), nullable=True)
+    lock_reason = db.Column(db.String(500), nullable=True)
+    app_token_hash = db.Column(db.String(64), nullable=True)
+    inventory_snapshot = db.Column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=sa.text("'{}'::jsonb"),
+    )
+
+    def __repr__(self):
+        return (
+            "<TransportAdminOverridePolicy "
+            f"singleton_id={self.singleton_id} sealed={self.sealed}>"
+        )
+"
             ")",
             name="ck_transport_admin_override_policy_seal_fields",
         ),

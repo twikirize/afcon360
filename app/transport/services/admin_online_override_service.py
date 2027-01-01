@@ -1153,6 +1153,21 @@ class AdminOnlineOverrideService:
                 "Enable TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED only after the reviewed "
                 "legacy transition, then seal strict expiry."
             )
+        try:
+            from flask import current_app
+            policy_token = str(
+                current_app.config.get("TRANSPORT_OVERRIDE_POLICY_TOKEN") or ""
+            ).strip()
+        except RuntimeError:
+            policy_token = ""
+        if len(policy_token.encode("utf-8")) < 32:
+            raise OverrideConflictError(
+                "A deployment-managed TRANSPORT_OVERRIDE_POLICY_TOKEN of at least "
+                "32 bytes is required before strict expiry can be sealed."
+            )
+        policy_token_hash = hashlib.sha256(
+            policy_token.encode("utf-8")
+        ).hexdigest()
         if db.engine.dialect.name != "postgresql":
             raise OverrideConflictError(
                 "The permanent Transport override seal requires PostgreSQL row-lock and trigger enforcement."
@@ -1220,6 +1235,7 @@ class AdminOnlineOverrideService:
             policy.sealed_by = int(fresh_actor.id)
             policy.approval_reference = approval
             policy.lock_reason = clean_reason
+            policy.app_token_hash = policy_token_hash
             policy.inventory_snapshot = counts
 
             from app.audit.comprehensive_audit import DataChangeLog
@@ -1235,7 +1251,7 @@ class AdminOnlineOverrideService:
                     "approval_reference": approval,
                     "reason": clean_reason,
                     "inventory_snapshot": counts,
-                    "database_write_fence": "driver_profiles_v2",
+                    "database_write_fence": "driver_profiles_sha256_token",
                 },
                 changed_by=int(fresh_actor.id),
                 extra_data={"node": OVERRIDE_NODE, "one_way": True},
