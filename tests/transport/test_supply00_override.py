@@ -1653,6 +1653,16 @@ def test_T25_24_hour_warning_is_once_only_for_72_hour_grant(app):
         assert {row.user_id for row in reminder_notices} == {user_id, grantor_id}
         assert len(reminder_notices) == 2
 
+        # Reminder lifecycle events belong in the immutable ledger as well as
+        # the generic notification/audit mirror.
+        from app.transport.models import TransportAdminOverrideEvent
+        reminder_events = TransportAdminOverrideEvent.query.filter_by(
+            driver_id=driver_id,
+            event_type="reminder_24h",
+            grant_id=grant_id,
+        ).count()
+        assert reminder_events == 1
+
     _delete(
         app,
         (DriverVehicleHistory, history_id),
@@ -2490,6 +2500,31 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
         )
         assert ledger_event is not None
 
+        # The append-only ledger must reject direct application INSERTs too.
+        # Otherwise a caller could forge normal_reactivation and clear the
+        # reactivation gate without passing the go-live authority.
+        with pytest.raises(
+            DBAPIError,
+            match="may only be appended by the driver metadata capture trigger",
+        ):
+            db.session.execute(
+                text("""
+                    INSERT INTO transport_admin_override_events (
+                        event_uuid, driver_id, event_type, event_at, payload
+                    ) VALUES (
+                        :event_uuid, :driver_id, 'normal_reactivation',
+                        :event_at, '{}'::jsonb
+                    )
+                """),
+                {
+                    "event_uuid": str(uuid.uuid4()),
+                    "driver_id": driver_id,
+                    "event_at": now,
+                },
+            )
+            db.session.commit()
+        db.session.rollback()
+
         # Prove the generic audit table is not the source of truth: deleting
         # its mirrored row must not erase the immutable Transport event.
         DataChangeLog.query.filter_by(
@@ -2630,6 +2665,70 @@ def test_T34_seal_requires_owner_role_and_high_entropy_policy_token(app, monkeyp
         (User, admin_id),
         (User, owner_id),
     )
+
+def test_T36_inventory_finds_immutable_history_when_entire_projection_is_missing(app):
+    from app.transport.models import TransportAdminOverrideEvent
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    actor_id = _make_role_user(app, "missingProjectionAuditor", "super_admin")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT36")
+    now = datetime.now(timezone.utc)
+
+    with app.app_context():
+        actor = db.session.get(User, actor_id)
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.driver_metadata = {
+            **(driver.driver_metadata or {}),
+            "admin_online_override": {
+                "enabled": True,
+                "grant_id": f"missing-projection-{uuid.uuid4().hex}",
+                "by": actor_id,
+                "at": now.isoformat(),
+                "granted_at": now.isoformat(),
+                "duration_hours": 24,
+                "expires_at": (now + timedelta(hours=24)).isoformat(),
+                "purpose": "system_verification_failure",
+                "reason": "Historical grant used to prove the inventory path",
+            },
+        }
+        db.session.commit()
+        assert TransportAdminOverrideEvent.query.filter_by(
+            driver_id=driver_id, event_type="grant"
+        ).first() is not None
+
+        # Remove the complete JSON projection, not merely its finite fields.
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.driver_metadata = {
+            key: value
+            for key, value in (driver.driver_metadata or {}).items()
+            if key != "admin_online_override"
+        }
+        db.session.commit()
+
+        inventory = AdminOnlineOverrideService.inventory_legacy_overrides(actor=actor)
+        item = next(
+            row for row in inventory["items"]
+            if row["driver_code"] == driver.driver_code
+        )
+        assert item["category"] == "malformed_override_metadata"
+        assert item["metadata_error"] == (
+            "override_projection_missing_with_immutable_history"
+        )
+        assert inventory["counts"]["history_without_projection"] >= 1
+        assert inventory["counts"]["audit_projection_mismatch"] >= 1
+        assert inventory["counts"]["malformed_override_metadata"] >= 1
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, actor_id),
+    )
+
 
 
 def test_T35_unreadable_override_history_fails_closed_for_supply(app, monkeypatch):
