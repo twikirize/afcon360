@@ -62,9 +62,10 @@ on:
 
 concurrency:
   group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}
-  # This PR is deliberately fast-lane-only. Superseded snapshots should not
-  # queue behind an obsolete long qualification run.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/native-user-fast-test-foundation-20270101' }}
+  # A newer PR head supersedes every older qualification snapshot. Cancel
+  # obsolete jobs so the latest code is tested instead of queued behind stale
+  # emulator matrices. Canonical branch/release pushes are not cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
