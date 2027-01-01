@@ -756,7 +756,8 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         VerificationTier,
     )
 
-    # This test exercises the gated TTL grant path; production default remains disabled.
+    # This test exercises the explicitly gated TTL grant path; the
+    # production default must remain disabled until legacy transition approval.
     monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
