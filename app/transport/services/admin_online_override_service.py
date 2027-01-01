@@ -1,10 +1,12 @@
 """Time-bounded Transport administrative online overrides.
 
 This service is the only authority for grant, renewal, revocation, expiry,
-first-use recording and active-override evaluation. The rollout flag remains
-OFF by default until the separately approved legacy inventory/transition is
-complete; with the flag OFF, pre-existing legacy overrides retain their
-pre-TTL behavior and new TTL mutations are refused.
+first-use recording and active-override evaluation. The grant-creation flag
+remains OFF by default until the separately approved legacy inventory and
+transition are complete. Before the permanent seal, flag-off preserves the
+explicit legacy compatibility window and refuses new TTL mutations. After the
+one-way DB seal, strict expiry remains mandatory even if the flag is switched
+off; the flag then controls only whether new grants or renewals may be created.
 """
 from __future__ import annotations
 
