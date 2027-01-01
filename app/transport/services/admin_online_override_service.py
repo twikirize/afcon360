@@ -77,40 +77,36 @@ def _value(value: Any) -> str:
 class AdminOnlineOverrideService:
     """Authoritative, transaction-aware administrative override lifecycle."""
 
-    TTL_ENFORCEMENT_LOCK_KEY = "TRANSPORT_ADMIN_OVERRIDE_TTL_ENFORCEMENT_LOCKED"
+    TTL_POLICY_SINGLETON_ID = 1
 
     @classmethod
     def ttl_enforcement_locked(cls) -> bool:
-        """Read the permanent, DB-backed strict-TTL latch.
+        """Read the dedicated, database-owned strict-TTL policy row.
 
-        The key's presence is the lock; its value is intentionally not a
-        boolean toggle. Once sealed, removing the environment feature flag
-        cannot restore pre-TTL legacy compatibility in this application.
-        Cache only for the current Flask app/request context so candidate
-        selection does not add one DB query per driver.
+        Missing policy state, a missing Flask app context, or an unreadable
+        policy row all fail closed. This is separate from mutable SystemConfig.
         """
         try:
             from flask import g, has_app_context
             if not has_app_context():
-                return False
+                return True
             cache_key = "_transport_admin_override_ttl_enforcement_locked"
             cached = getattr(g, cache_key, None)
             if cached is not None:
                 return bool(cached)
-            from app.models.system_config import SystemConfig
-            locked = (
-                SystemConfig.query
-                .filter_by(key=cls.TTL_ENFORCEMENT_LOCK_KEY)
+            from app.transport.models import TransportAdminOverridePolicy
+            policy = (
+                TransportAdminOverridePolicy.query
+                .filter_by(singleton_id=cls.TTL_POLICY_SINGLETON_ID)
                 .first()
-                is not None
             )
+            locked = policy is None or bool(policy.sealed)
             setattr(g, cache_key, locked)
             return locked
-        except RuntimeError:
-            return False
         except Exception:
-            # An unreadable safety latch must never restore legacy bypass.
-            logger.exception("Could not read the Transport override TTL safety lock; failing closed")
+            logger.exception(
+                "Could not read the Transport override policy singleton; failing closed"
+            )
             return True
 
     @classmethod
@@ -171,10 +167,41 @@ class AdminOnlineOverrideService:
 
     @staticmethod
     def _has_finite_grant_fields(override: dict) -> bool:
-        """Distinguish pre-TTL indefinite records from finite grants."""
+        """Treat even empty finite-grant markers as evidence of a TTL record."""
         return any(
-            override.get(key) not in (None, "")
-            for key in ("grant_id", "granted_at", "expires_at", "duration_hours")
+            key in override
+            for key in (
+                "grant_id", "granted_at", "expires_at", "duration_hours",
+                "purpose", "legacy_transition",
+            )
+        )
+
+    @staticmethod
+    def _finite_grant_audit_exists(driver_id: int) -> bool:
+        """Detect a finite grant whose current JSON projection was stripped."""
+        from app.audit.comprehensive_audit import DataChangeLog
+
+        rows = (
+            DataChangeLog.query.filter(
+                DataChangeLog.entity_type == "transport_driver",
+                DataChangeLog.entity_id == str(int(driver_id)),
+                DataChangeLog.operation.in_([
+                    "driver_admin_online_override_grant",
+                    "driver_admin_online_override_renew",
+                    "driver_admin_online_override_legacy_transition",
+                ]),
+            )
+            .order_by(DataChangeLog.id.desc())
+            .limit(20)
+            .all()
+        )
+        return any(
+            isinstance(row.new_value, dict)
+            and any(
+                key in row.new_value and row.new_value.get(key) not in (None, "")
+                for key in ("grant_id", "expires_at", "duration_hours", "purpose")
+            )
+            for row in rows
         )
 
     @staticmethod
@@ -203,30 +230,60 @@ class AdminOnlineOverrideService:
     @classmethod
     def _grant_metadata_error(cls, override: dict) -> Optional[str]:
         """Return a stable failure reason for malformed finite-grant metadata."""
-        grant_id = str(override.get("grant_id") or "").strip()
-        reason = str(override.get("reason") or "").strip()
-        purpose = str(override.get("purpose") or "").strip().lower()
-        try:
-            grantor_id = int(override.get("by"))
-            duration = int(override.get("duration_hours"))
-        except (TypeError, ValueError):
-            return "missing_or_invalid_grantor_or_duration"
-        granted_at = _parse_utc(
-            override.get("granted_at") or override.get("at")
-        )
-        expires_at = _parse_utc(override.get("expires_at"))
-        if not grant_id:
+        if not isinstance(override, dict):
+            return "override_metadata_is_not_an_object"
+        if override.get("enabled") is not True:
+            return "enabled_flag_is_not_boolean_true"
+
+        raw_grant_id = override.get("grant_id")
+        if not isinstance(raw_grant_id, str):
             return "missing_grant_id"
-        if grantor_id <= 0:
-            return "invalid_grantor"
+        grant_id = raw_grant_id.strip()
+        if not grant_id or len(grant_id) > 128:
+            return "missing_or_invalid_grant_id"
+
+        raw_reason = override.get("reason")
+        if not isinstance(raw_reason, str):
+            return "invalid_reason"
+        reason = raw_reason.strip()
         if not 10 <= len(reason) <= 500:
             return "invalid_reason"
+
+        raw_purpose = override.get("purpose")
+        if not isinstance(raw_purpose, str):
+            return "missing_or_invalid_purpose"
+        purpose = raw_purpose.strip().lower()
         if purpose not in OVERRIDE_PURPOSES:
             return "missing_or_invalid_purpose"
         if purpose == "controlled_testing" and not cls._testing_mode():
             return "controlled_testing_grant_outside_test_mode"
+
+        raw_grantor = override.get("by")
+        if isinstance(raw_grantor, bool):
+            return "invalid_grantor"
+        if isinstance(raw_grantor, int):
+            grantor_id = raw_grantor
+        elif isinstance(raw_grantor, str) and raw_grantor.strip().isdigit():
+            grantor_id = int(raw_grantor.strip())
+        else:
+            return "missing_or_invalid_grantor"
+        if grantor_id <= 0:
+            return "invalid_grantor"
+
+        raw_duration = override.get("duration_hours")
+        if isinstance(raw_duration, bool):
+            return "invalid_duration"
+        if isinstance(raw_duration, int):
+            duration = raw_duration
+        elif isinstance(raw_duration, str) and raw_duration.strip() in {"24", "72", "168"}:
+            duration = int(raw_duration.strip())
+        else:
+            return "invalid_duration"
         if duration not in OVERRIDE_DURATIONS_HOURS:
             return "invalid_duration"
+
+        granted_at = _parse_utc(override.get("granted_at") or override.get("at"))
+        expires_at = _parse_utc(override.get("expires_at"))
         if granted_at is None:
             return "missing_or_invalid_grant_timestamp"
         if expires_at is None:
@@ -244,7 +301,7 @@ class AdminOnlineOverrideService:
         compatibility while the separately approved inventory/transition runs.
         """
         override = cls.override_snapshot(driver)
-        if not override.get("enabled") or cls._blocked(driver):
+        if override.get("enabled") is not True or cls._blocked(driver):
             return False
 
         if not cls._has_finite_grant_fields(override):
@@ -271,14 +328,21 @@ class AdminOnlineOverrideService:
         if cls.is_active(driver, now=now):
             return False
 
-        override = cls.override_snapshot(driver)
-        if not override:
+        raw_metadata = getattr(driver, "driver_metadata", None)
+        if not isinstance(raw_metadata, dict) or "admin_online_override" not in raw_metadata:
             return False
+        raw_override = raw_metadata.get("admin_online_override")
+        if not isinstance(raw_override, dict):
+            # Malformed override objects must never leave a driver matchable.
+            return True
+        override = dict(raw_override)
         has_override_history = bool(
-            override.get("grant_id")
-            or override.get("enabled")
-            or override.get("expired_at")
-            or override.get("revoked_at")
+            any(key in override for key in (
+                "grant_id", "granted_at", "expires_at", "duration_hours",
+                "purpose", "legacy_transition", "expired_at", "revoked_at",
+                "at", "by", "reason",
+            ))
+            or ("enabled" in override and override.get("enabled") is not False)
         )
         if not has_override_history:
             return False
@@ -912,42 +976,72 @@ class AdminOnlineOverrideService:
 
     @classmethod
     def inventory_legacy_overrides(cls, *, actor) -> dict:
-        """Read-only inventory of enabled legacy/malformed override records."""
+        """Read-only, fail-closed inventory of every active-looking override."""
         cls._assert_module_enabled()
-        _fresh_actor, review_service = cls._authorized_actor(actor)
+        fresh_actor, review_service = cls._authorized_actor(actor)
 
         from app.audit.comprehensive_audit import DataChangeLog
         from app.transport.models import DriverProfile, DriverVehicleHistory
 
-        query = DriverProfile.query.filter(
-            DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
-        ).order_by(DriverProfile.driver_code.asc())
-        rows = query.all()
+        # Scan all profiles rather than casting a JSON value to boolean. A
+        # truthy malformed string such as "false" must be visible to operators.
+        rows = DriverProfile.query.order_by(DriverProfile.driver_code.asc()).all()
         counts = {
-            "enabled_total": len(rows),
+            "enabled_total": 0,
             "legacy_indefinite": 0,
             "malformed_timebound": 0,
+            "malformed_enabled_flag": 0,
+            "malformed_override_metadata": 0,
+            "audit_projection_mismatch": 0,
             "finite_active": 0,
             "finite_expired": 0,
             "blocked": 0,
         }
         items = []
         for driver in rows:
-            if review_service is not None:
-                review_service._enforce_active_organisation(driver, _fresh_actor)
-            override = cls.override_snapshot(driver)
+            driver_metadata = getattr(driver, "driver_metadata", None)
+            if not isinstance(driver_metadata, dict) or "admin_online_override" not in driver_metadata:
+                continue
+
+            raw_override = driver_metadata.get("admin_online_override")
+            override = dict(raw_override) if isinstance(raw_override, dict) else {}
+            if isinstance(raw_override, dict) and raw_override.get("enabled") is False:
+                continue
+
+            counts["enabled_total"] += 1
+            metadata_error = None
+            audit_projection_mismatch = False
             expires_at = _parse_utc(override.get("expires_at"))
-            metadata_error = cls._grant_metadata_error(override)
-            if metadata_error:
-                category = (
-                    "legacy_indefinite"
-                    if not override.get("expires_at")
-                    else "malformed_timebound"
-                )
-            elif expires_at and _utc_now() >= expires_at:
-                category = "finite_expired"
+
+            if not isinstance(raw_override, dict):
+                category = "malformed_override_metadata"
+                metadata_error = "override_metadata_is_not_an_object"
+            elif override.get("enabled") is not True:
+                category = "malformed_enabled_flag"
+                metadata_error = "enabled_flag_is_not_boolean_true"
             else:
-                category = "finite_active"
+                finite_markers = cls._has_finite_grant_fields(override)
+                finite_audit = cls._finite_grant_audit_exists(driver.id)
+                audit_projection_mismatch = finite_audit and not finite_markers
+                if audit_projection_mismatch:
+                    category = "malformed_timebound"
+                    metadata_error = "finite_grant_audit_without_finite_current_projection"
+                    counts["audit_projection_mismatch"] += 1
+                else:
+                    metadata_error = cls._grant_metadata_error(override)
+                    if metadata_error:
+                        category = (
+                            "legacy_indefinite"
+                            if not finite_markers and not finite_audit
+                            else "malformed_timebound"
+                        )
+                    elif expires_at is not None and _utc_now() >= expires_at:
+                        category = "finite_expired"
+                    else:
+                        category = "finite_active"
+
+            if review_service is not None:
+                review_service._enforce_active_organisation(driver, fresh_actor)
             blocked = cls._blocked(driver)
             if blocked:
                 counts["blocked"] += 1
@@ -1002,7 +1096,8 @@ class AdminOnlineOverrideService:
 
         return {
             "read_only": True,
-            "ttl_feature_enabled": cls.ttl_enabled(),
+            "ttl_feature_enabled": cls.ttl_mutations_enabled(),
+            "ttl_enforcement_active": cls.ttl_enabled(),
             "counts": counts,
             "items": items,
         }
@@ -1012,11 +1107,11 @@ class AdminOnlineOverrideService:
         cls, *, actor, approval_reference: Optional[str] = None,
         lock_reason: Optional[str] = None, apply: bool = False,
     ) -> dict:
-        """Permanently seal strict expiry after a clean, reviewed inventory.
+        """One-way seal expiry under a DB lock shared with every driver write.
 
-        This is an explicit post-transition action. It has no inverse operation:
-        the presence of the SystemConfig marker keeps legacy indefinite grants
-        invalid even if the environment feature flag is later disabled.
+        The policy singleton is locked FOR UPDATE before inventory. The
+        driver_profiles trigger takes FOR SHARE for all writes, so an update
+        cannot cross the inventory/seal boundary unnoticed.
         """
         cls._assert_module_enabled()
         fresh_actor, _review_service = cls._authorized_actor(actor)
@@ -1042,13 +1137,13 @@ class AdminOnlineOverrideService:
         except RuntimeError:
             pass
 
-        if cls.ttl_enforcement_locked():
-            return {
-                "locked": True,
-                "already_locked": True,
-                "read_only": not apply,
-                "message": "Strict Transport override expiry is already permanently sealed.",
-            }
+        approval = str(approval_reference or "").strip()
+        clean_reason = cls._reason(lock_reason) if apply else None
+        if apply and (not approval or len(approval) > 200):
+            raise ValidationError(
+                "An approval reference of 1–200 characters is required.",
+                field="approval_reference",
+            )
 
         try:
             from flask import current_app
@@ -1062,110 +1157,112 @@ class AdminOnlineOverrideService:
                 "Enable TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED only after the reviewed "
                 "legacy transition, then seal strict expiry."
             )
-
-        inventory = cls.inventory_legacy_overrides(actor=fresh_actor)
-        counts = inventory.get("counts") or {}
-        unresolved = {
-            key: int(counts.get(key, 0) or 0)
-            for key in ("legacy_indefinite", "malformed_timebound")
-            if int(counts.get(key, 0) or 0) > 0
-        }
-        if unresolved:
+        if db.engine.dialect.name != "postgresql":
             raise OverrideConflictError(
-                "Strict expiry cannot be permanently sealed while enabled legacy or "
-                f"malformed overrides remain: {unresolved}. Resolve them from the reviewed inventory first."
+                "The permanent Transport override seal requires PostgreSQL row-lock and trigger enforcement."
             )
 
-        if not apply:
-            return {
-                "read_only": True,
-                "dry_run": True,
-                "eligible": True,
-                "locked": False,
-                "counts": counts,
-                "message": (
-                    "Inventory is clean. An explicit approval reference and reason are "
-                    "still required to create the permanent TTL safety lock."
-                ),
+        from app.transport.models import TransportAdminOverridePolicy
+        try:
+            policy = (
+                TransportAdminOverridePolicy.query
+                .filter_by(singleton_id=cls.TTL_POLICY_SINGLETON_ID)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
+            if policy is None:
+                raise OverrideConflictError(
+                    "The Transport override policy singleton is missing; strict expiry cannot be sealed."
+                )
+            if policy.sealed is True:
+                cls._cache_ttl_enforcement_lock(True)
+                db.session.rollback()
+                return {
+                    "locked": True,
+                    "already_locked": True,
+                    "message": "Strict Transport override expiry is already permanently sealed.",
+                }
+
+            inventory = cls.inventory_legacy_overrides(actor=fresh_actor)
+            counts = inventory.get("counts") or {}
+            unresolved_keys = (
+                "legacy_indefinite",
+                "malformed_timebound",
+                "malformed_enabled_flag",
+                "malformed_override_metadata",
+                "audit_projection_mismatch",
+            )
+            unresolved = {
+                key: int(counts.get(key, 0) or 0)
+                for key in unresolved_keys
+                if int(counts.get(key, 0) or 0) > 0
             }
+            if unresolved:
+                raise OverrideConflictError(
+                    "Strict expiry cannot be sealed while enabled, malformed, or "
+                    f"unverifiable overrides remain: {unresolved}. Resolve each record from the reviewed inventory."
+                )
 
-        approval = str(approval_reference or "").strip()
-        if not approval or len(approval) > 200:
-            raise ValidationError(
-                "An approval reference of 1–200 characters is required.",
-                field="approval_reference",
-            )
-        clean_reason = cls._reason(lock_reason)
+            if not apply:
+                db.session.rollback()
+                return {
+                    "read_only": True,
+                    "dry_run": True,
+                    "eligible": True,
+                    "locked": False,
+                    "counts": counts,
+                    "message": (
+                        "Inventory is clean under the driver-write fence. An explicit "
+                        "approval reference and reason are still required to seal strict expiry."
+                    ),
+                }
 
-        from app.models.system_config import SystemConfig
-        # No row exists to lock on the first seal. Serialize PostgreSQL callers
-        # with a transaction-scoped advisory lock, then re-check the marker.
-        if db.engine.dialect.name == "postgresql":
-            db.session.execute(
-                text("SELECT pg_advisory_xact_lock(:lock_key)"),
-                {"lock_key": 4_706_066_343_280_751_692},
+            sealed_at = datetime.now(timezone.utc)
+            policy.sealed = True
+            policy.sealed_at = sealed_at
+            policy.sealed_by = int(fresh_actor.id)
+            policy.approval_reference = approval
+            policy.lock_reason = clean_reason
+            policy.inventory_snapshot = counts
+
+            from app.audit.comprehensive_audit import DataChangeLog
+            DataChangeLog.log_change(
+                entity_type="transport_admin_override_policy",
+                entity_id=str(cls.TTL_POLICY_SINGLETON_ID),
+                operation="transport_admin_override_ttl_enforcement_locked",
+                old_value={"sealed": False},
+                new_value={
+                    "sealed": True,
+                    "sealed_at": sealed_at.isoformat(),
+                    "sealed_by": int(fresh_actor.id),
+                    "approval_reference": approval,
+                    "reason": clean_reason,
+                    "inventory_snapshot": counts,
+                    "database_write_fence": "driver_profiles_v2",
+                },
+                changed_by=int(fresh_actor.id),
+                extra_data={"node": OVERRIDE_NODE, "one_way": True},
             )
-        setting = (
-            SystemConfig.query
-            .filter_by(key=cls.TTL_ENFORCEMENT_LOCK_KEY)
-            .with_for_update()
-            .first()
-        )
-        if setting is not None:
+            db.session.commit()
             cls._cache_ttl_enforcement_lock(True)
             return {
                 "locked": True,
-                "already_locked": True,
-                "counts": counts,
-            }
-
-        setting = SystemConfig(
-            key=cls.TTL_ENFORCEMENT_LOCK_KEY,
-            value="locked",
-            value_type="str",
-            category="transport_override_safety",
-            description=(
-                "Permanent one-way marker: time-bound Transport override expiry "
-                "has been sealed after reviewed legacy transition."
-            ),
-            is_public=False,
-            requires_restart=False,
-            updated_by=int(fresh_actor.id),
-        )
-        db.session.add(setting)
-
-        from app.audit.comprehensive_audit import DataChangeLog
-        DataChangeLog.log_change(
-            entity_type="system_config",
-            entity_id=cls.TTL_ENFORCEMENT_LOCK_KEY,
-            operation="transport_admin_override_ttl_enforcement_locked",
-            old_value={"lock_present": False},
-            new_value={
-                "lock_present": True,
+                "already_locked": False,
                 "approval_reference": approval,
-                "reason": clean_reason,
-                "enabled_override_counts": counts,
-            },
-            changed_by=int(fresh_actor.id),
-            extra_data={"node": OVERRIDE_NODE, "one_way": True},
-        )
-        db.session.commit()
-        cls._cache_ttl_enforcement_lock(True)
-        return {
-            "locked": True,
-            "already_locked": False,
-            "approval_reference": approval,
-            "counts": counts,
-            "rollback_requirement": (
-                "Recommended rollback floor: PR #352 or newer, preserving purpose-scoped "
-                "eligibility and flag-independent finite expiry. Never roll back to a "
-                "pre-TTL build. If an emergency recovery requires PR #348, keep "
-                "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED=true to preserve finite expiry; "
-                "PR #348 predates the narrower purpose-scoping correction and is not "
-                "policy-equivalent to PR #352. Restoring a database backup from before "
-                "this lock or the legacy transition requires a separate safety review."
-            ),
-        }
+                "counts": counts,
+                "rollback_requirement": (
+                    "Recommended rollback floor: a policy-aware release based on PR #355 "
+                    "or newer. After sealing, PostgreSQL rejects driver_profiles INSERT, "
+                    "UPDATE, DELETE and TRUNCATE from builds that do not establish the v2 "
+                    "connection marker. Do not downgrade this migration or restore a "
+                    "pre-seal database backup without a separately approved recovery "
+                    "procedure. Database superusers/table owners remain the ultimate trust boundary."
+                ),
+            }
+        except Exception:
+            db.session.rollback()
+            raise
 
     @classmethod
     def transition_legacy_overrides(
@@ -1243,9 +1340,9 @@ class AdminOnlineOverrideService:
             if _review_service is not None:
                 _review_service._enforce_active_organisation(driver, fresh_actor)
             override = cls.override_snapshot(driver)
-            if not override.get("enabled"):
+            if override.get("enabled") is not True:
                 raise OverrideConflictError(
-                    f"{driver.driver_code} no longer has an enabled override."
+                    f"{driver.driver_code} no longer has a strict boolean enabled override."
                 )
 
             if override.get("legacy_transition") is True:
@@ -1261,10 +1358,15 @@ class AdminOnlineOverrideService:
                 })
                 continue
 
-            existing_expiry = _parse_utc(override.get("expires_at"))
-            if existing_expiry is not None and cls._grant_metadata_error(override) is None:
+            # Any finite marker or historical finite-grant audit means this
+            # is not safely convertible as an indefinite legacy exception.
+            if (
+                cls._has_finite_grant_fields(override)
+                or cls._finite_grant_audit_exists(driver.id)
+            ):
                 raise OverrideConflictError(
-                    f"{driver.driver_code} already has a finite grant; it is not a legacy indefinite record."
+                    f"{driver.driver_code} has finite-grant evidence or a damaged "
+                    "finite projection; it requires manual disposition, not legacy conversion."
                 )
 
             try:
