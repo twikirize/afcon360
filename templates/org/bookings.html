@@ -72,7 +72,9 @@
 {% block extra_script %}
 <script>
 function viewBooking(id) {
-  window.location.href = '{{ url_for("accommodation.host_booking_detail", booking_id=id) }}';
+  // Use string replacement to avoid Jinja2 trying to render the JavaScript variable
+  var baseUrl = '{{ url_for("accommodation.host_booking_detail", booking_id=0) }}';
+  window.location.href = baseUrl.replace('booking_id=0', 'booking_id=' + id);
 }
 </script>
 {% endblock %}
