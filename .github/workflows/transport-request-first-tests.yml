@@ -409,7 +409,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          report="$(python scripts/sync_check_constraints.py --dry-run --environment ci --debug)"
+          report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
           printf '%s\\n' "$report"
           if ! grep -Fq "No CHECK constraint migration required." <<< "$report"; then
             echo "CHECK-constraint drift remains between PostgreSQL and SQLAlchemy metadata."
@@ -478,7 +478,7 @@ jobs:
 
             echo "Checking model-defined CHECK constraints on $database"
             local constraint_report
-            constraint_report="$(python scripts/sync_check_constraints.py --dry-run --environment ci --debug)"
+            constraint_report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
             printf '%s\\n' "$constraint_report"
             if ! grep -Fq "No CHECK constraint migration required." <<< "$constraint_report"; then
               echo "CHECK-constraint drift remains after upgrade of $database"
@@ -603,6 +603,8 @@ jobs:
               tests/auth/test_mobile_driver_core_parity_api.py
               tests/auth/test_mobile_wallet_api.py
               tests/transport/test_supply00_override.py
+              # Keep the model-vs-PostgreSQL CHECK normalizer regression suite in this DB-backed gate.
+              tests/test_sync_check_constraints.py
               # Raw SQL SystemConfig inserts must satisfy the migration-built NOT NULL schema.
               tests/test_post_install_system_config_seed.py
               tests/test_deferred_startup_seed_policy.py
