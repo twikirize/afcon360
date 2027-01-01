@@ -505,12 +505,21 @@ def org_kyb(org_id):
     status = OrganisationKYBService.compute_status(org)
     all_summaries = OrganisationKYBService.get_all_summaries() if can_all else None
 
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
     return render_template(
         'org/kyb.html',
         org=org,
         status=status,
         all_summaries=all_summaries,
         can_view_all=can_all,
+        stats=sidebar_ctx['stats'],
+        accessible_modules=sidebar_ctx['accessible_modules'],
+        provider_capabilities=sidebar_ctx['provider_capabilities'],
+        organisation_role_label=sidebar_ctx['organisation_role_label'],
+        org_type=sidebar_ctx['org_type'],
+        org_type_value=sidebar_ctx['org_type_value'],
+        dual_caps=sidebar_ctx['dual_caps'],
     )
 
 
