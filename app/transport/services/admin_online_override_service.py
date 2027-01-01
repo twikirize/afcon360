@@ -26,6 +26,10 @@ from app.utils.exceptions import NotFoundError, ValidationError
 
 logger = logging.getLogger(__name__)
 
+# Distinguish an empty event history from an unreadable history store.
+# Callers must fail closed when the immutable ledger cannot be consulted.
+_OVERRIDE_HISTORY_UNAVAILABLE = object()
+
 OVERRIDE_ROLES = frozenset({
     "owner", "super_admin", "admin", "transport_admin", "moderator",
 })
@@ -392,7 +396,7 @@ class AdminOnlineOverrideService:
                 "Could not read immutable Transport override history for driver %s",
                 driver_id,
             )
-            return None
+            return _OVERRIDE_HISTORY_UNAVAILABLE
 
     @classmethod
     def requires_normal_reactivation(
@@ -409,6 +413,10 @@ class AdminOnlineOverrideService:
         driver_id = getattr(driver, "id", None)
         if driver_id is not None:
             latest_event = cls._latest_override_event(driver_id)
+            if latest_event is _OVERRIDE_HISTORY_UNAVAILABLE:
+                # Missing evidence is not the same as no override history.
+                # A database read failure must never release a driver into supply.
+                return True
             if latest_event is not None:
                 # Only an explicit normal reactivation event clears the gate.
                 return latest_event.event_type != "normal_reactivation"
