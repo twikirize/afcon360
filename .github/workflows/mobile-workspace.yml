@@ -261,15 +261,17 @@ jobs:
                       "diff", "--unified=0", base + "...HEAD", "--",
                       ".github/workflows/mobile-workspace.yml"
                   )
+                  # Split marker literals so this classifier code cannot match
+                  # its own diff and force an emulator run.
                   e2e_workflow_markers = (
-                      "verify-user-authenticated-journey.py",
-                      "verify-user-hermes-gwp-asan-preflight.py",
-                      "AFCON360_E2E_WORKSPACE_VISUAL_AUDIT",
-                      "AFCON360_USER_E2E_APK",
-                      "emulator-runner",
-                      "user-authenticated-journey:",
-                      "user-android-version-compatibility:",
-                      "build-user-dev-apk:",
+                      "verify-user-authenticated-" + "journey.py",
+                      "verify-user-hermes-gwp-asan-" + "preflight.py",
+                      "AFCON360_E2E_" + "WORKSPACE_VISUAL_AUDIT",
+                      "AFCON360_USER_" + "E2E_APK",
+                      "emulator" + "-runner",
+                      "user-authenticated-" + "journey:",
+                      "user-android-version-" + "compatibility:",
+                      "build-user-dev-" + "apk:",
                   )
                   if any(marker in workflow_diff for marker in e2e_workflow_markers):
                       e2e_harness = True
