@@ -463,7 +463,7 @@ def normalize_sql(sql: Optional[str]) -> str:
         expr = match.group("expr")
         lower = match.group("lower")
         upper = match.group("upper")
-        return f"{expr} >= {lower} and {expr} <= {upper}"
+        return f"{expr}>={lower} and {expr}<={upper}"
 
     s = nested_text_length_between.sub(
         replace_nested_text_length_between,
