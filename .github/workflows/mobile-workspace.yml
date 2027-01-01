@@ -1260,7 +1260,19 @@ jobs:
           AFCON360_E2E_BUILD: "true"
           AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
           EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
-        run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
+        run: |
+          set -euo pipefail
+          # The RN/Hermes source build exhausted the generated 512 MiB Gradle
+          # Metaspace during Expo Updates KSP. Raise the daemon limits for this
+          # multi-ABI native qualification build before Gradle starts.
+          GRADLE_JVMARGS="-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          if grep -q '^org.gradle.jvmargs=' gradle.properties; then
+            sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=$GRADLE_JVMARGS|" gradle.properties
+          else
+            printf 'org.gradle.jvmargs=%s\n' "$GRADLE_JVMARGS" >> gradle.properties
+          fi
+          echo "Gradle JVM configuration: $(grep '^org.gradle.jvmargs=' gradle.properties)"
+          ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
       - name: Save User Gradle dependency and task cache
         if: steps.validate-user-apk.outputs.reusable != 'true' && success() && steps.user-e2e-gradle-cache.outputs.cache-hit != 'true'

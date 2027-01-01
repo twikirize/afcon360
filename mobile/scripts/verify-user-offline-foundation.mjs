@@ -317,6 +317,16 @@ const checks = [
       !workflow.includes("login_navigation_journey") &&
       !workflow.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY=1");
   })()],
+  ["Hermes source APK build allocates sufficient Gradle heap and Metaspace", (() => {
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    const buildStart = workflow.indexOf("      - name: Build isolated User release APK");
+    const cacheStart = workflow.indexOf("      - name: Save User Gradle dependency and task cache", buildStart);
+    const buildStep = buildStart >= 0 && cacheStart > buildStart
+      ? workflow.slice(buildStart, cacheStart) : "";
+    return buildStep.includes("-Xmx3g -XX:MaxMetaspaceSize=1536m") &&
+      buildStep.includes("Gradle JVM configuration:") &&
+      buildStep.includes("./gradlew --no-daemon --build-cache --stacktrace assembleRelease");
+  })()],
   ["Newer commits supersede stale same-PR runs while the shared EAS channel remains serialized", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
     const concurrencyStart = workflow.indexOf("concurrency:");
