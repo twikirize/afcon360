@@ -7,7 +7,7 @@ from flask_login import login_required, current_user
 from app.extensions import db
 from app.identity.models.organisation import Organisation
 from app.identity.models.organisation_member import OrganisationMember
-from app.identity.models.organization_types import OrganizationType
+from app.identity.models.organization_types import OrganizationType, OrganizationCapabilities
 from app.identity.services.organization_registration import OrganizationRegistrationService
 from app.identity.services.organization_permissions import OrganizationPermissionService
 from app.forms.organization_forms import (
@@ -139,6 +139,87 @@ def _require_org_permission(org, user, permission: str):
     if not member or not member.has_permission(permission):
         return None
     return member
+
+
+def _get_sidebar_context(org, user):
+    """Get common context variables for org sidebar navigation."""
+    member = _get_active_member(org, user)
+    if not member:
+        return {
+            'stats': {
+                'total_members': 0,
+                'active_modules': [],
+                'can_create_events': False,
+                'can_manage_accommodation': False,
+                'can_manage_transport': False,
+                'can_manage_tourism': False,
+                'can_process_payments': False,
+                'requires_license': False,
+                'requires_insurance': False,
+            },
+            'accessible_modules': [],
+            'provider_capabilities': {},
+            'organisation_role_label': 'Member',
+            'org_type': OrganizationType.CORPORATE,
+            'org_type_value': 'corporate',
+            'dual_caps': OrganizationCapabilities(),
+        }
+    
+    user_permissions = OrganizationPermissionService.get_user_permissions(user, org)
+    accessible_modules = OrganizationPermissionService.get_accessible_modules(user, org)
+    organisation_role = OrganizationPermissionService.get_user_role(user, org)
+    role_value = getattr(organisation_role, 'value', organisation_role) or 'member'
+    
+    from app.identity.services.provider_participation_service import (
+        list_organisation_intentions,
+        participation_to_dict,
+    )
+    provider_capabilities = {
+        item["capability_code"]: item
+        for item in (
+            participation_to_dict(row)
+            for row in list_organisation_intentions(org.id)
+        )
+    }
+    
+    business_category = org.get_effective_org_type().value
+    if role_value == 'org_manager' and str(business_category).lower() in {
+        'hotel', 'accommodation_provider', 'hostel', 'vacation_rental'
+    }:
+        organisation_role_label = 'Hotel Manager'
+    else:
+        organisation_role_label = str(role_value).replace('_', ' ').title()
+    
+    stats = {
+        'total_members': OrganisationMember.query.filter_by(
+            organisation_id=org.id,
+            is_deleted=False,
+            is_active=True
+        ).count(),
+        'active_modules': org.get_active_modules(),
+        'can_create_events': org.can_create_events(),
+        'can_manage_accommodation': org.can_manage_accommodation(),
+        'can_manage_transport': org.can_manage_transport(),
+        'can_manage_tourism': org.can_manage_tourism(),
+        'can_process_payments': org.can_process_payments(),
+        'requires_license': org.requires_license(),
+        'requires_insurance': org.requires_insurance(),
+    }
+    
+    from app.identity.models.organization_types import get_dual_organization_capabilities
+    org_type_enum = org.get_effective_org_type()
+    org_type_value = org_type_enum.value if hasattr(org_type_enum, 'value') else str(org_type_enum)
+    dual_caps = get_dual_organization_capabilities(org.get_effective_org_type())
+    
+    return {
+        'stats': stats,
+        'accessible_modules': accessible_modules,
+        'provider_capabilities': provider_capabilities,
+        'organisation_role_label': organisation_role_label,
+        'org_type': org.get_effective_org_type(),
+        'org_type_value': org_type_value,
+        'dual_caps': dual_caps,
+    }
 
 
 @org_bp.route('/')
@@ -520,6 +601,7 @@ def members(org_id):
             flash('An error occurred while adding the member.', 'danger')
 
     hierarchy = OrganizationPermissionService.get_organization_hierarchy(org)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
 
     return render_template(
         'org/members.html',
@@ -530,6 +612,13 @@ def members(org_id):
         can_manage_members=can_manage,
         can_manage_roles=can_manage_roles,
         assignable_roles=assignable,
+        stats=sidebar_ctx['stats'],
+        accessible_modules=sidebar_ctx['accessible_modules'],
+        provider_capabilities=sidebar_ctx['provider_capabilities'],
+        organisation_role_label=sidebar_ctx['organisation_role_label'],
+        org_type=sidebar_ctx['org_type'],
+        org_type_value=sidebar_ctx['org_type_value'],
+        dual_caps=sidebar_ctx['dual_caps'],
     )
 
 
@@ -746,22 +835,19 @@ def settings(org_id):
         label_for,
     )
     
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
     return render_template('org/settings.html', org=org, member=member, form=form,
                            classification_categories=category_groups(),
                            classification_label=label_for(org.organisation_type_code),
-                           stats={
-                               'total_members': OrganisationMember.query.filter_by(
-                                   organisation_id=org.id, is_deleted=False, is_active=True
-                               ).count(),
-                               'active_modules': org.get_active_modules(),
-                               'can_create_events': org.can_create_events(),
-                               'can_manage_accommodation': org.can_manage_accommodation(),
-                               'can_manage_transport': org.can_manage_transport(),
-                               'can_manage_tourism': org.can_manage_tourism(),
-                               'can_process_payments': org.can_process_payments(),
-                               'requires_license': org.requires_license(),
-                               'requires_insurance': org.requires_insurance(),
-                           })
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'],
+                           )
 
 
 @org_bp.route('/<org_id>/settings/kyc', methods=['POST'])
@@ -856,7 +942,16 @@ def wallet(org_id):
     form.require_approval_for_large_transactions.data = org.get_setting('require_approval_for_large_transactions', False)
     form.large_transaction_threshold.data = org.get_setting('large_transaction_threshold', '')
     
-    return render_template('org/wallet.html', org=org, wallet=wallet, balance=balance, form=form)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/wallet.html', org=org, wallet=wallet, balance=balance, form=form,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 @org_bp.route('/<org_id>/settings/payment-gateways', methods=['GET'])
@@ -1095,7 +1190,16 @@ def events(org_id):
         ),
     ).order_by(Event.start_date.desc()).all()
     
-    return render_template('org/events.html', org=org, events=events)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/events.html', org=org, events=events,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 @org_bp.route('/<org_id>/accommodation')
@@ -1116,7 +1220,16 @@ def accommodation(org_id):
     from app.accommodation.models import Property
     accommodations = Property.query.filter_by(owner_org_id=org.id, is_deleted=False).all()
     
-    return render_template('org/accommodation.html', org=org, accommodations=accommodations)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/accommodation.html', org=org, accommodations=accommodations,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 @org_bp.route('/<org_id>/bookings')
@@ -1144,7 +1257,16 @@ def bookings(org_id):
         .order_by(AccommodationBooking.created_at.desc())
         .all()
     )
-    return render_template('org/bookings.html', org=org, bookings=bookings)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/bookings.html', org=org, bookings=bookings,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 @org_bp.route('/<org_id>/transport')
@@ -1169,7 +1291,16 @@ def transport(org_id):
         Vehicle.is_deleted == False,  # noqa: E712
     ).all()
     
-    return render_template('org/transport.html', org=org, vehicles=vehicles)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/transport.html', org=org, vehicles=vehicles,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 @org_bp.route('/<org_id>/tourism')
@@ -1190,7 +1321,16 @@ def tourism(org_id):
     from app.tourism.models import TourismListing
     tourism_listings = TourismListing.query.filter_by(operator_id=org.id).all()
     
-    return render_template('org/tourism.html', org=org, tourism_listings=tourism_listings)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/tourism.html', org=org, tourism_listings=tourism_listings,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 @org_bp.route('/<org_id>/reports')
@@ -1219,7 +1359,16 @@ def reports(org_id):
         'total_transactions': 0  # TODO: Get actual transaction count
     }
     
-    return render_template('org/reports.html', org=org, reports=reports_data)
+    sidebar_ctx = _get_sidebar_context(org, current_user)
+
+    return render_template('org/reports.html', org=org, reports=reports_data,
+                           stats=sidebar_ctx['stats'],
+                           accessible_modules=sidebar_ctx['accessible_modules'],
+                           provider_capabilities=sidebar_ctx['provider_capabilities'],
+                           organisation_role_label=sidebar_ctx['organisation_role_label'],
+                           org_type=sidebar_ctx['org_type'],
+                           org_type_value=sidebar_ctx['org_type_value'],
+                           dual_caps=sidebar_ctx['dual_caps'])
 
 
 # API endpoints
