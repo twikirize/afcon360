@@ -238,27 +238,36 @@ class AdminOnlineOverrideService:
         """Detect a finite grant whose current JSON projection was stripped."""
         from app.audit.comprehensive_audit import DataChangeLog
 
-        rows = (
-            DataChangeLog.query.filter(
-                DataChangeLog.entity_type == "transport_driver",
-                DataChangeLog.entity_id == str(int(driver_id)),
-                DataChangeLog.operation.in_([
-                    "driver_admin_online_override_grant",
-                    "driver_admin_online_override_renew",
-                    "driver_admin_online_override_legacy_transition",
-                ]),
+        try:
+            rows = (
+                DataChangeLog.query.filter(
+                    DataChangeLog.entity_type == "transport_driver",
+                    DataChangeLog.entity_id == str(int(driver_id)),
+                    DataChangeLog.operation.in_([
+                        "driver_admin_online_override_grant",
+                        "driver_admin_online_override_renew",
+                        "driver_admin_online_override_legacy_transition",
+                    ]),
+                )
+                .order_by(DataChangeLog.id.desc())
+                .all()
             )
-            .order_by(DataChangeLog.id.desc())
-            .all()
-        )
-        return any(
-            isinstance(row.new_value, dict)
-            and any(
-                key in row.new_value and row.new_value.get(key) not in (None, "")
-                for key in ("grant_id", "expires_at", "duration_hours", "purpose")
+            return any(
+                isinstance(row.new_value, dict)
+                and any(
+                    key in row.new_value and row.new_value.get(key) not in (None, "")
+                    for key in ("grant_id", "expires_at", "duration_hours", "purpose")
+                )
+                for row in rows
             )
-            for row in rows
-        )
+        except Exception:
+            # If durable evidence cannot be read, do not grant legacy
+            # compatibility. A query/storage fault is a policy uncertainty.
+            logger.exception(
+                "Could not verify finite-grant audit evidence for driver %s; failing closed",
+                driver_id,
+            )
+            return True
 
     @staticmethod
     def _testing_mode() -> bool:
@@ -1346,11 +1355,13 @@ class AdminOnlineOverrideService:
                 "counts": counts,
                 "rollback_requirement": (
                     "Recommended rollback floor: a policy-aware release based on PR #355 "
-                    "or newer. After sealing, PostgreSQL rejects driver_profiles INSERT, "
-                    "UPDATE, DELETE and TRUNCATE from builds that do not establish the v2 "
-                    "connection marker. Do not downgrade this migration or restore a "
-                    "pre-seal database backup without a separately approved recovery "
-                    "procedure. Database superusers/table owners remain the ultimate trust boundary."
+                    "or newer with the same deployment-managed TRANSPORT_OVERRIDE_POLICY_TOKEN. "
+                    "After sealing, PostgreSQL verifies the token's SHA-256 hash before allowing "
+                    "driver_profiles INSERT, UPDATE, DELETE or TRUNCATE. Recycle every application "
+                    "DB pool after token provisioning or rotation. Token rotation requires an "
+                    "approved DBA procedure; no application unlock exists. Do not downgrade this "
+                    "migration or restore a pre-seal backup without approved disaster recovery. "
+                    "Database superusers and table owners remain the ultimate trust boundary."
                 ),
             }
         except Exception:

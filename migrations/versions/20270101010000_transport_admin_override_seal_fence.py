@@ -19,8 +19,8 @@ def upgrade():
     # Required for SHA-256 verification of the per-deployment policy token.
     # The extension is shared infrastructure and is intentionally not dropped.
     op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
-    # A prior deployment may already have pgcrypto in a non-public schema.
-    # Triggers use public.digest explicitly, so normalize the extension schema.
+    # Relocate a pre-existing pgcrypto installation if it lives elsewhere;
+    # the trigger functions reference public.digest explicitly.
     op.execute("""
         DO $extension$
         DECLARE
