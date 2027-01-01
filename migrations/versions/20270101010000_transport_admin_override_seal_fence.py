@@ -43,6 +43,12 @@ def upgrade():
         "LOCK TABLE public.driver_profiles IN SHARE ROW EXCLUSIVE MODE"
     )
 
+    # Prevent concurrent deletion/update of generic audit rows while they are
+    # copied into the append-only Transport ledger.
+    op.execute(
+        "LOCK TABLE public.data_change_logs IN SHARE MODE"
+    )
+
     # Append-only forensic event ledger; deliberately no cascading FK to users
     # or drivers so history survives deletion of either principal.
     op.create_table(
@@ -515,6 +521,85 @@ def upgrade():
         EXECUTE FUNCTION public.transport_admin_override_policy_truncate_guard();
     """)
 
+    # Even a stale application build cannot reactivate a driver after a
+    # terminal override event. The metadata capture trigger is alphabetically
+    # earlier, so a normal_reactivation marker is appended before this gate
+    # examines the latest event in the same UPDATE statement.
+    op.execute("""
+        CREATE FUNCTION public.transport_driver_profile_reactivation_gate()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = pg_catalog, public
+        AS $function$
+        DECLARE
+            latest_event_type text;
+            override_projection jsonb;
+            expiry_text text;
+        BEGIN
+            IF NEW.is_online IS NOT TRUE THEN
+                RETURN NEW;
+            END IF;
+
+            SELECT event_type
+              INTO latest_event_type
+              FROM public.transport_admin_override_events
+             WHERE driver_id = NEW.id
+             ORDER BY id DESC
+             LIMIT 1;
+
+            IF latest_event_type IS NULL
+               OR latest_event_type = 'normal_reactivation' THEN
+                RETURN NEW;
+            END IF;
+
+            IF latest_event_type IN ('revoke', 'expire') THEN
+                RAISE EXCEPTION
+                    'Driver must complete normal go-live reactivation after an administrative override'
+                    USING ERRCODE = '55000';
+            END IF;
+
+            override_projection := NEW.driver_metadata -> 'admin_online_override';
+            IF jsonb_typeof(override_projection) IS DISTINCT FROM 'object'
+               OR jsonb_typeof(override_projection -> 'enabled') IS DISTINCT FROM 'boolean'
+               OR override_projection ->> 'enabled' IS DISTINCT FROM 'true' THEN
+                RAISE EXCEPTION
+                    'Driver override history requires normal go-live reactivation before online activation'
+                    USING ERRCODE = '55000';
+            END IF;
+
+            IF NULLIF(override_projection ->> 'grant_id', '') IS NULL
+               OR NULLIF(override_projection ->> 'purpose', '') IS NULL
+               OR COALESCE(override_projection ->> 'duration_hours', '') NOT IN ('24', '72', '168') THEN
+                RAISE EXCEPTION
+                    'Driver finite override projection is incomplete; online activation is blocked'
+                    USING ERRCODE = '55000';
+            END IF;
+
+            expiry_text := override_projection ->> 'expires_at';
+            IF expiry_text IS NULL
+               OR expiry_text !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN
+                RAISE EXCEPTION
+                    'Driver override has no valid finite expiry; online activation is blocked'
+                    USING ERRCODE = '55000';
+            END IF;
+
+            IF expiry_text::timestamptz <= clock_timestamp() THEN
+                RAISE EXCEPTION
+                    'Driver administrative override has expired; normal go-live reactivation is required'
+                    USING ERRCODE = '55000';
+            END IF;
+
+            RETURN NEW;
+        END;
+        $function$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_transport_driver_profile_reactivation_gate
+        BEFORE INSERT OR UPDATE OF is_online ON public.driver_profiles
+        FOR EACH ROW
+        EXECUTE FUNCTION public.transport_driver_profile_reactivation_gate();
+    """)
+
     op.execute("""
         CREATE FUNCTION public.transport_driver_profile_policy_fence()
         RETURNS trigger
@@ -628,6 +713,13 @@ def downgrade():
             "separately approved database recovery procedure."
         )
 
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_transport_driver_profile_reactivation_gate "
+        "ON public.driver_profiles"
+    )
+    op.execute(
+        "DROP FUNCTION IF EXISTS public.transport_driver_profile_reactivation_gate()"
+    )
     op.execute(
         "DROP TRIGGER IF EXISTS trg_transport_driver_profile_truncate_fence "
         "ON public.driver_profiles"
