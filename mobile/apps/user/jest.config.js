@@ -1,5 +1,6 @@
 module.exports = {
   preset: "jest-expo",
+  setupFiles: ["<rootDir>/tests/setup/mock-expo-linking.js"],
   testMatch: ["<rootDir>/tests/**/*.test.[jt]s?(x)"],
   clearMocks: true,
   restoreMocks: true,

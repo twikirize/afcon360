@@ -8,8 +8,8 @@ import {
 } from "../../src/components/PamojaScreen";
 
 describe("Pamoja shared screen components", () => {
-  it("renders an accessible page heading and description", () => {
-    render(
+  it("renders an accessible page heading and description", async () => {
+    await render(
       <PamojaPageHeader
         eyebrow="Your account"
         title="Welcome to Pamoja"
@@ -21,27 +21,27 @@ describe("Pamoja shared screen components", () => {
     expect(screen.getByText("One place for the services you need.")).toBeTruthy();
   });
 
-  it("dispatches a button press exactly through its supplied handler", () => {
+  it("dispatches a button press exactly through its supplied handler", async () => {
     const onPress = jest.fn();
-    render(<PamojaActionButton label="Continue" onPress={onPress} />);
+    await render(<PamojaActionButton label="Continue" onPress={onPress} />);
 
-    fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
 
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps disabled actions inaccessible to press events", () => {
+  it("keeps disabled actions inaccessible to press events", async () => {
     const onPress = jest.fn();
-    render(<PamojaActionButton label="Pay now" onPress={onPress} disabled />);
+    await render(<PamojaActionButton label="Pay now" onPress={onPress} disabled />);
 
     const button = screen.getByRole("button", { name: "Pay now" });
     expect(button.props.accessibilityState).toEqual({ disabled: true });
-    fireEvent.press(button);
+    await fireEvent.press(button);
     expect(onPress).not.toHaveBeenCalled();
   });
 
-  it("renders status and empty states with their supplied copy", () => {
-    render(
+  it("renders status and empty states with their supplied copy", async () => {
+    await render(
       <>
         <PamojaStatusPill tone="gold">Payment pending</PamojaStatusPill>
         <PamojaEmptyState

@@ -332,7 +332,7 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile
       - name: Capture generated test dependency lockfile for bootstrap
-        if: github.ref == 'refs/heads/test/native-user-fast-test-foundation-20270101'
+        if: github.event_name == 'pull_request' && github.head_ref == 'test/native-user-fast-test-foundation-20270101'
         uses: actions/upload-artifact@v4
         with:
           name: user-test-foundation-lockfile-bootstrap
