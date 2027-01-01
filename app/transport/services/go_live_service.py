@@ -135,45 +135,6 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     compliance_raw = compliance_raw or getattr(driver, "compliance_status", None)
     blocked_ok = str(compliance_raw or "").lower() not in _BLOCKED_DRIVER_STATES
 
-    # An active, audited admin override bypasses normal eligibility checks.
-    # The driver's profile must still exist and be active, and blocked states
-    # remain absolute (suspended, revoked or blacklisted drivers cannot go live).
-    if override_active:
-        checks = [
-            GoLiveCheckItem(
-                key="profile",
-                label="Active driver profile",
-                ok=profile_ok,
-                required=True,
-                hint="Register as a driver to continue." if not profile_ok else "",
-            ),
-            GoLiveCheckItem(
-                key="blocked",
-                label="Not suspended or blocked",
-                ok=blocked_ok,
-                required=True,
-                hint="Contact support - your driver account is blocked."
-                if not blocked_ok else "",
-            ),
-            GoLiveCheckItem(
-                key="admin_override",
-                label="Admin online override active",
-                ok=True,
-                required=False,
-                hint=(
-                    "Granted by platform admin"
-                    + (
-                        ": " + str(_ov.get("reason"))
-                        if (isinstance(_ov, dict) and _ov.get("reason"))
-                        else ""
-                    )
-                    + " -- normal driver eligibility requirements bypassed."
-                ),
-            ),
-        ]
-        required_failures = [c for c in checks if c.required and not c.ok]
-        return GoLiveChecklist(ready=not required_failures, checks=checks)
-
     # --- 4. Independent Pamoja platform verification ------------------------
     tier_ok = _check_driver_certification(driver)
 
