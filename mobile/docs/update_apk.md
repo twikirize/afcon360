@@ -16,10 +16,9 @@ A plain-English guide for developing, testing, and updating the Pamoja User app 
 > coding loop; it is not part of this Preview release procedure. CI may run disposable APK-based tests,
 > but those APKs do not change the phone's delivery method.
 >
-> **Both Preview OTA publishers are intentional.** A qualifying push to the canonical Native User branch
-> can publish automatically. An authorised operator can also dispatch the manual publisher for a deliberate
-> release. Both use the same shared validation and publishing procedure; see section 4.3. They are not
-> competing implementations.
+> **One workflow owns the Preview release.** The canonical Native User branch push and the authorised
+> manual dispatch both enter the same Mobile workspace CI pipeline. Stable Preview publication is allowed
+> only after its fast tests, backend integration, APK/emulator qualification and readiness gate pass.
 >
 > **This guide is the procedure, not the gate.** Before a commit, and again before a build or publish,
 > run `docs/engineering/PRE_PR_CHECKS.md` (Part A for a commit, Part B for shipping). Commands run from
@@ -244,42 +243,50 @@ It is persistent: once the update is downloaded and applied, it works offline.
 
 Adding or editing an npm `scripts` entry in `package.json` is metadata-only, so it remains EAS-update compatible. A dependency, `engines`, `packageManager` or workspace change still requires a new APK.
 
-### 4.3 How code reaches EAS — two harmonised publishers
+### 4.3 How code reaches EAS — one controlled release orchestrator
 
-EAS does not watch GitHub or your laptop. A workflow must validate and upload the selected JavaScript
-bundle. **Both approved publishing routes are retained**, for different operating needs:
+EAS does not watch GitHub or your laptop. The single orchestrator is
+`.github/workflows/mobile-workspace.yml`. It handles both operating modes:
 
-| Route | Trigger | Workflow | Use |
-|---|---|---|---|
-| **Automatic** | Qualifying push/merge to `feat/native-user-app-integration-20261108` | `.github/workflows/user-preview-ota-update.yml` | Normal delivery after reviewed changes reach the canonical branch |
-| **Manual** | `workflow_dispatch` with `publish_preview_ota=true` | `.github/workflows/mobile-workspace.yml` | Deliberate or immediate publication of a selected, validated canonical-branch revision |
+| Route | Trigger | Qualification path |
+|---|---|---|
+| **Automatic** | Push to `feat/native-user-app-integration-20261108` | Full Mobile workspace CI, then the shared publisher job when the change is OTA-eligible |
+| **Manual** | `workflow_dispatch` on that same branch with `publish_preview_ota=true` | The same full Mobile workspace CI gates, then the same shared publisher job |
 
-Both wrappers call the single shared procedure:
-`.github/workflows/shared-user-preview-ota.yml`.
+There is no separate push-triggered OTA workflow that can publish independently of mobile qualification.
 
-That shared procedure is the release source of truth. Both routes use the same:
+The required sequence for an OTA-eligible User app change is:
 
-- EAS project: `AFCON360_USER_EAS_PROJECT_ID` repository variable.
-- Publisher credential: `EXPO_TOKEN` repository secret.
-- Preview identity and runtime: package `space.pamoja.afcon360.user.preview`, runtime `1.0.3`.
-- API target: `https://www.pamoja.space`.
-- EAS target: channel `preview`, environment `preview`, platforms `all`.
-- Eligibility rules: JavaScript/assets may use OTA; native-incompatible changes are blocked.
-- Validation: Expo dependency check, User TypeScript check, Android and iOS exports, and resolved Preview identity/runtime verification.
-- Concurrency and duplicate protection: both publishers serialize on the same Preview release lane and check the EAS update history for the selected commit SHA.
+1. **Fast app gates:** Jest unit/component/Router suite, source contracts, TypeScript check, and Android/iOS bundle exports.
+2. **Backend integration:** disposable PostgreSQL/Redis services, synthetic User account, API/wallet-read/session-revocation tests.
+3. **APK qualification:** calculate the Expo native fingerprint; reuse only a checksum-verified APK with matching fingerprint and E2E channel, otherwise build a fresh disposable APK.
+4. **Device qualification:** publish the candidate bundle only to the isolated PR/ref E2E branch, then run the authenticated Android emulator journey and verify protected APIs and server-side logout.
+5. **Native compatibility:** run the wider Android OS matrix when a new APK was built. When the native fingerprint matches and the APK is reused, the primary authenticated Android journey still runs; the extra matrix is not repeated for a JavaScript-only change.
+6. **Readiness gate:** require successful fast, backend, APK/emulator and (when newly built) compatibility results, plus a staged APK with a verified checksum.
+7. **Stable Preview release:** only after the readiness gate, call `.github/workflows/shared-user-preview-ota.yml`. It verifies Preview identity/runtime and EAS update history before publishing.
 
-**Why keep both?** The automatic route handles ordinary release flow after a qualifying merge. The manual route is available when an operator has a reason to publish deliberately without waiting for a new merge event. One route does not replace the other.
+The shared procedure is the only place that runs the stable Preview `eas update` command. Both automatic and manual routes pass the same EAS project variable, publishing secret, Preview identity, runtime, API target, and duplicate-SHA protection.
 
-**Duplicate handling:** when automatic and manual publishing target the same SHA, the first successful publisher wins. The other sees that the SHA is already in Preview history and skips. This avoids accidental duplicate updates. The manual workflow has `force_preview_ota_republish`, default `false`, for an intentional republish only.
+The shared release procedure deliberately does not repeat the Jest suite, backend integration, APK build, Android journey or Android/iOS bundle exports: those already passed in the calling Mobile workspace CI run for the exact same commit. It retains the release-specific Preview identity/runtime and duplicate-history checks.
 
-**Base SHA handling:** the automatic route classifies the complete push range using GitHub's `before` SHA. For a manual dispatch, `ota_base_sha` may be supplied when the selected branch tip contains several commits that should be classified together, or when a newly built/installed native APK establishes a new compatibility baseline. If left empty, the shared procedure uses the selected commit's first parent. A base SHA must be an ancestor of the selected commit.
+A PR may publish an isolated E2E update for its emulator test, but it never publishes to stable `preview`. Test-only changes intentionally skip backend/device/OTA work because they do not change the application runtime.
 
-The manual workflow also runs the normal pre-build backend/session-security checks before the shared release procedure. Neither route publishes if the selected range contains native-incompatible changes. Such changes require a compatible native APK first; update the pinned Preview runtime only after that binary is built and installed.
+### 4.4 Automatic publishing after full qualification
 
-### 4.4 Automatic publishing after a qualifying merge
+1. A qualifying app change is pushed to `feat/native-user-app-integration-20261108`.
+2. **Mobile workspace CI** runs the fast Jest/typecheck/bundle checks, backend pre-build integration, fingerprint-based APK reuse/build, and authenticated Android emulator journey.
+3. If a new APK was built, the wider Android compatibility matrix must also pass. If a matching APK was reused, the extra matrix is skipped because the primary emulator journey still exercised the new JavaScript bundle.
+4. The Preview readiness gate checks the results and the verified APK artifact.
+5. The same workflow invokes the shared publisher for the exact pushed commit and uses the push's `before` SHA as the classification base.
+6. The shared procedure blocks native-incompatible revisions, verifies the installed Preview identity/runtime/API, checks EAS history for duplicates, and publishes only if eligible.
+7. The installed Preview app downloads the compatible update online and applies it on the following launch.
+
+A failed or skipped required qualification gate prevents stable Preview publication. A test-only or native-only change does not become an OTA release candidate.
+
+
 
 1. A PR is merged or a qualifying change is pushed to `feat/native-user-app-integration-20261108`.
-2. The **User preview OTA update** workflow starts automatically.
+2. The **Mobile workspace CI** workflow completes its gates and invokes the shared Preview publisher.
 3. It calls the shared procedure with the exact pushed commit and the push's `before` SHA.
 4. The shared procedure rejects native-incompatible changes, checks the app/runtime/API identity, runs TypeScript and Expo dependency checks, and exports Android and iOS.
 5. If eligible and not already published, it runs `eas update --channel preview --environment preview --platform all`.
@@ -289,7 +296,7 @@ A merge to the canonical branch is therefore the normal automatic trigger. Do no
 
 ### 4.5 Manual publishing when a deliberate release is needed
 
-Use this route when an operator intentionally wants to publish the current selected canonical-branch revision through the same gates.
+Use this route when an authorised operator intentionally wants to publish the selected canonical-branch revision. It runs the same fast, backend, APK/emulator and readiness gates as the automatic route.
 
 1. Open GitHub **Actions → Mobile workspace CI → Run workflow**.
 2. Select `feat/native-user-app-integration-20261108`.
@@ -553,6 +560,6 @@ Look for:
 
 - **Preview and development builds use the app version as the runtime** (`1.0.3`). This prevents a stale local `node_modules` from blocking an internal APK build. Production keeps the native fingerprint for safety.
 - **Bump the app version when native dependencies change**, then build a new APK and publish a new update. Otherwise the runtime stays the same and an old OTA could reach a binary it no longer matches.
-- **Preview OTA has two approved entry points:** automatic publishing after a qualifying canonical-branch push, and manual publishing through Mobile workspace CI. Both call the shared release procedure and use SHA deduplication.
+- **Preview OTA has one orchestrator:** Mobile workspace CI owns automatic pushes and manual dispatches, and invokes the shared release procedure only after backend, APK and emulator qualification plus the readiness gate.
 - **The Preview app intentionally has no Metro controls.** It is the standalone/testing app. The Developer app is the Metro app.
 - **The current Preview APK already contains the new home screen in its built-in bundle.** If offline shows the old design, check which app you opened.

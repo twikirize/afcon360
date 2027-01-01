@@ -668,23 +668,28 @@ jobs:
           echo "PASS: Android native config plugins executed and DevLauncher fallback patch was applied."
 
   publish-preview-ota:
-    name: Publish User OTA update to preview channel (manual)
-    needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]
+    name: Publish User Preview OTA (automatic or manual)
+    needs: [classify-user-changes, preview-ota-readiness]
     if: >-
       ${{
-        github.event_name == 'workflow_dispatch' &&
+        needs.preview-ota-readiness.result == 'success' &&
+        needs.classify-user-changes.outputs.ota == 'true' &&
         github.ref_name == 'feat/native-user-app-integration-20261108' &&
-        inputs.publish_preview_ota == true &&
-        needs.mobile-typecheck.result == 'success' &&
-        needs.user-prebuild-tests.result == 'success'
+        (
+          github.event_name == 'push' ||
+          (
+            github.event_name == 'workflow_dispatch' &&
+            inputs.publish_preview_ota == true
+          )
+        )
       }}
     uses: ./.github/workflows/shared-user-preview-ota.yml
     with:
       source_sha: ${{ github.sha }}
-      base_sha: ${{ inputs.ota_base_sha }}
-      message_suffix: "manual"
+      base_sha: ${{ github.event_name == 'push' && github.event.before || inputs.ota_base_sha }}
+      message_suffix: ${{ github.event_name == 'push' && 'automatic' || 'manual' }}
       eas_project_id: ${{ vars.AFCON360_USER_EAS_PROJECT_ID }}
-      force_republish: ${{ inputs.force_preview_ota_republish }}
+      force_republish: ${{ github.event_name == 'workflow_dispatch' && inputs.force_preview_ota_republish == true }}
     secrets:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
 
@@ -1569,10 +1574,7 @@ jobs:
       ${{
         needs.user-authenticated-journey.result == 'success' &&
         needs.user-authenticated-journey.outputs.apk_ready == 'true' &&
-        (
-          needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' ||
-          needs.classify-user-changes.outputs.ota == 'true'
-        ) &&
+        needs.user-authenticated-journey.outputs.apk_rebuilt == 'true' &&
         github.ref_name != 'fix/user-release-engineering-20261115' &&
         github.ref_name != 'reconcile/user-local-files-20261121'
       }}
@@ -1943,6 +1945,88 @@ jobs:
           retention-days: 30
 
   
+
+  preview-ota-readiness:
+    name: Require complete User qualification before Preview OTA
+    needs:
+      - classify-user-changes
+      - mobile-typecheck
+      - user-prebuild-tests
+      - user-authenticated-journey
+      - user-android-version-compatibility
+    if: >-
+      ${{
+        always() &&
+        github.ref_name == 'feat/native-user-app-integration-20261108' &&
+        (
+          (github.event_name == 'push' && needs.classify-user-changes.outputs.ota == 'true') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_preview_ota == true)
+        )
+      }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all release prerequisites and verified APK evidence
+        shell: bash
+        env:
+          OTA_SOURCE_CHANGED: ${{ needs.classify-user-changes.outputs.ota }}
+          MOBILE_TYPECHECK_RESULT: ${{ needs.mobile-typecheck.result }}
+          BACKEND_RESULT: ${{ needs.user-prebuild-tests.result }}
+          APK_JOURNEY_RESULT: ${{ needs.user-authenticated-journey.result }}
+          APK_READY: ${{ needs.user-authenticated-journey.outputs.apk_ready }}
+          APK_REBUILT: ${{ needs.user-authenticated-journey.outputs.apk_rebuilt }}
+          ANDROID_MATRIX_RESULT: ${{ needs.user-android-version-compatibility.result }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$OTA_SOURCE_CHANGED" != "true" ]]; then
+            echo "::error::The selected revision contains no OTA-compatible User application source change."
+            exit 1
+          fi
+
+          require_success() {
+            local label="$1"
+            local result="$2"
+            if [[ "$result" != "success" ]]; then
+              echo "::error::$label must succeed before Preview OTA; result=$result"
+              exit 1
+            fi
+            echo "PASS $label"
+          }
+
+          require_success "Fast Jest, typecheck and Android/iOS bundle gates" "$MOBILE_TYPECHECK_RESULT"
+          require_success "Backend pre-build integration and session-security tests" "$BACKEND_RESULT"
+          require_success "APK staging and authenticated Android emulator journey" "$APK_JOURNEY_RESULT"
+
+          if [[ "$APK_READY" != "true" ]]; then
+            echo "::error::The authenticated journey did not stage a checksum-verified APK."
+            exit 1
+          fi
+          echo "PASS checksum-verified APK is ready for the selected native fingerprint."
+
+          if [[ "$APK_REBUILT" == "true" ]]; then
+            require_success "Android compatibility matrix for the newly built APK" "$ANDROID_MATRIX_RESULT"
+          elif [[ "$ANDROID_MATRIX_RESULT" != "skipped" ]]; then
+            echo "::error::The Android compatibility matrix should be skipped when a fingerprint-matched APK is reused; result=$ANDROID_MATRIX_RESULT"
+            exit 1
+          else
+            echo "PASS native APK reused by fingerprint; primary authenticated Android journey passed, so the extra OS-version matrix is not repeated."
+          fi
+
+          {
+            echo "## Preview OTA readiness"
+            echo
+            echo "- Fast Jest/component/Router tests, typecheck and Android/iOS exports: passed."
+            echo "- Backend API and session-security integration: passed."
+            echo "- Fingerprint-verified APK: ready (rebuilt=$APK_REBUILT)."
+            echo "- Authenticated Android emulator journey: passed."
+            if [[ "$APK_REBUILT" == "true" ]]; then
+              echo "- Android OS compatibility matrix: passed for the new APK."
+            else
+              echo "- Android OS compatibility matrix: skipped because the matching native APK was reused."
+            fi
+            echo
+            echo "All required qualification gates passed; the shared Preview publisher may now perform release-specific identity and duplicate checks."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build-user-dev-apk:
     name: Build or reuse local-first Metro User development-client APK
