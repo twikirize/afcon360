@@ -1,1030 +1,903 @@
 {% extends "org/base_org.html" %}
 
-{% block title %}{{ org.legal_name }} — Organization Dashboard{% endblock %}
+{% block title %}Organization Dashboard — {{ org.legal_name }}{% endblock %}
 
 {% block topbar_title %}{{ org.legal_name }}{% endblock %}
 
 {% block content %}
-<!-- KYC Ribbon -->
-{% include 'components/kyc_ribbon.html' %}
+<!-- Critical Alert System -->
+{% if activated_capabilities and activated_capabilities.get('events') and stats.requires_license and stats.requires_license %}
+<div style="background:linear-gradient(135deg, var(--red), var(--red-dark));color:#fff;padding:16px 24px;border-radius:var(--radius);margin-bottom:24px;display:flex;align-items:center;gap:16px;box-shadow:0 4px 12px rgba(220, 38, 38, 0.3);">
+    <div style="font-size:24px;animation:pulse 2s infinite;">
+        <i class="fas fa-exclamation-triangle"></i>
+    </div>
+    <div style="flex:1;">
+        <strong style="font-size:16px;">LICENSE REQUIRED - COMPLIANCE ACTION REQUIRED</strong>
+        <div style="font-size:14px;opacity:0.9;margin-top:4px;">Business license required for this organization type</div>
+    </div>
+    <a href="{{ url_for('org.settings', org_id=org.slug) }}" style="background:#fff;color:var(--red);padding:8px 16px;border-radius:6px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:6px;">
+        <i class="fas fa-file-text"></i> Upload License →
+    </a>
+</div>
+{% endif %}
 
-<!-- Page Header with Mode Toggle -->
+<!-- SLA/Compliance Warning -->
+{% if stats.requires_insurance and not stats.requires_license %}
+<div style="background:linear-gradient(135deg, var(--orange), var(--orange-dark));color:#fff;padding:12px 20px;border-radius:var(--radius);margin-bottom:20px;display:flex;align-items:center;gap:12px;">
+    <i class="fas fa-shield-alt"></i>
+    <strong>INSURANCE REQUIRED</strong>
+    <div style="margin-left:auto;font-size:14px;">
+        Insurance certificate required for this organization type
+    </div>
+</div>
+{% endif %}
+
+<!-- Dashboard Overview -->
 <div class="heading-row">
-  <div>
-    <h1 class="page-heading">{{ org.legal_name }}</h1>
-    <p class="page-subheading">
-      {{ org.slug }}{% if org.contact_email %} • {{ org.contact_email }}{% endif %}
-      {% if org_type_value %}<span class="ms-2 badge badge-info">{{ org_type_value.replace('_', ' ').title() }}</span>{% endif %}
-    </p>
-  </div>
-  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-    <span class="badge badge-{{ 'approved' if org.verification_status == 'verified' else 'pending' }}">
-      <i class="bi bi-shield-check me-1"></i> {{ org.verification_status.title() }}
-    </span>
-    {% if org.is_operational %}
-    <span class="badge badge-active">
-      <i class="bi bi-lightning me-1"></i> Operational
-    </span>
-    {% endif %}
-    <div class="mode-toggle" style="display: flex; gap: 4px; background: var(--bg); padding: 4px; border-radius: var(--radius); border: 1px solid var(--border);">
-      <button type="button" class="mode-btn {% if not active_mode or active_mode == 'consumer' %}active{% endif %}" 
-              onclick="setMode('consumer')" data-mode="consumer" style="padding: 6px 12px; border: none; background: transparent; border-radius: var(--radius); font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; transition: all 0.2s;">
-        <i class="bi bi-shop me-1"></i> Consumer
-      </button>
-      <button type="button" class="mode-btn {% if active_mode == 'provider' %}active{% endif %}" 
-              onclick="setMode('provider')" data-mode="provider" style="padding: 6px 12px; border: none; background: transparent; border-radius: var(--radius); font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer; transition: all 0.2s;">
-        <i class="bi bi-hand-holding-heart me-1"></i> Provider
-      </button>
+    <div>
+        <h1 class="page-heading">{{ org.legal_name }}</h1>
+        <p class="page-subheading">{{ org.slug }}{% if org.contact_email %} • {{ org.contact_email }}{% endif %}</p>
     </div>
-  </div>
-</div>
-
-<!-- ============================================================
-     CONSUMER DASHBOARD (Default View)
-     What this organization CONSUMES - books accommodation, transport, events, tours
-     ============================================================ -->
-<div id="consumer-dashboard" class="mode-panel {% if not active_mode or active_mode == 'consumer' %}active{% endif %}">
-
-  <!-- Consumer Key Metrics -->
-  <div class="stat-grid" style="margin-bottom: 24px;">
-    <a href="{{ url_for('org.members', org_id=org.slug) }}" class="stat-card accent">
-      <div class="stat-icon"><i class="bi bi-people"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ stats.total_members }}</div>
-        <div class="stat-label">Team Members</div>
-      </div>
-    </a>
-
-    <a href="{{ url_for('org.wallet', org_id=org.slug) }}" class="stat-card info">
-      <div class="stat-icon"><i class="bi bi-wallet2"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">UGX {{ org.wallet_balance }}</div>
-        <div class="stat-label">Wallet Balance</div>
-      </div>
-    </a>
-
-    {# Consumer-specific metrics based on type-derived needs #}
-    {% if dual_caps %}
-      {% if dual_caps.consumer.needs_hotel_booking or dual_caps.consumer.needs_conference_booking %}
-      <div class="stat-card warning">
-        <div class="stat-icon"><i class="bi bi-bed"></i></div>
-        <div class="stat-content">
-          <div class="stat-value">{{ upcoming_stays or '—' }}</div>
-          <div class="stat-label">Upcoming Stays</div>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <div style="background:var(--green-lt);color:var(--green);padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;">
+            <i class="fas fa-circle" style="font-size:8px;margin-right:4px;"></i>
+            {{ org.verification_status.title() }}
         </div>
-      </div>
-      {% endif %}
-      {% if dual_caps.consumer.needs_transport_booking or dual_caps.consumer.needs_shuttle_service %}
-      <div class="stat-card success">
-        <div class="stat-icon"><i class="bi bi-bus-front"></i></div>
-        <div class="stat-content">
-          <div class="stat-value">{{ upcoming_trips or '—' }}</div>
-          <div class="stat-label">Upcoming Trips</div>
+        {% if org.is_operational %}
+        <div style="background:var(--blue-lt);color:var(--blue);padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;">
+            <i class="fas fa-lightning" style="margin-right:4px;"></i> Operational
         </div>
-      </div>
-      {% endif %}
-      {% if dual_caps.consumer.needs_event_creation or dual_caps.consumer.needs_venue_booking or dual_caps.consumer.needs_ticket_purchasing %}
-      <div class="stat-card info">
-        <div class="stat-icon"><i class="bi bi-ticket-perforated"></i></div>
-        <div class="stat-content">
-          <div class="stat-value">{{ upcoming_events or '—' }}</div>
-          <div class="stat-label">Upcoming Events</div>
-        </div>
-      </div>
-      {% endif %}
-      {% if dual_caps.consumer.needs_tour_booking %}
-      <div class="stat-card warning">
-        <div class="stat-icon"><i class="bi bi-map"></i></div>
-        <div class="stat-content">
-          <div class="stat-value">{{ upcoming_tours or '—' }}</div>
-          <div class="stat-label">Upcoming Tours</div>
-        </div>
-      </div>
-      {% endif %}
-    {% else %}
-      <div class="stat-card warning">
-        <div class="stat-icon"><i class="bi bi-calendar-event"></i></div>
-        <div class="stat-content">
-          <div class="stat-value">{{ 'Active' if stats.active_modules|length > 0 else '0' }}</div>
-          <div class="stat-label">Active Events</div>
-        </div>
-      </div>
-    {% endif %}
-  </div>
-
-  <!-- Consumer Quick Actions -->
-  <div class="col-layout-8-4" style="margin-bottom: 24px;">
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span class="panel-title-icon blue"><i class="bi bi-lightning"></i></span>
-          Quick Actions — Book & Manage
-        </div>
-      </div>
-      <div class="panel-body">
-        <div class="quick-list">
-          {% if dual_caps and dual_caps.consumer.needs_hotel_booking %}
-          <button type="button" class="quick-action-btn" onclick="bookAccommodation()">
-            <i class="bi bi-bed"></i> Book Accommodation
-          </button>
-          {% endif %}
-          {% if dual_caps and dual_caps.consumer.needs_transport_booking %}
-          <button type="button" class="quick-action-btn" onclick="bookTransport()">
-            <i class="bi bi-bus-front"></i> Book Transport
-          </button>
-          {% endif %}
-          {% if dual_caps and dual_caps.consumer.needs_event_creation %}
-          <button type="button" class="quick-action-btn" onclick="createEvent()">
-            <i class="bi bi-calendar-event"></i> Create Event
-          </button>
-          {% endif %}
-          {% if dual_caps and dual_caps.consumer.needs_ticket_purchasing %}
-          <button type="button" class="quick-action-btn" onclick="buyTickets()">
-            <i class="bi bi-ticket-perforated"></i> Buy Tickets
-          </button>
-          {% endif %}
-          {% if dual_caps and dual_caps.consumer.needs_tour_booking %}
-          <button type="button" class="quick-action-btn" onclick="bookTour()">
-            <i class="bi bi-map"></i> Book Tour
-          </button>
-          {% endif %}
-          <button type="button" class="quick-action-btn" onclick="viewTransactions()">
-            <i class="bi bi-clock-history"></i> View Transactions
-          </button>
-          <button type="button" class="quick-action-btn" onclick="downloadReport()">
-            <i class="bi bi-download"></i> Download Report
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span class="panel-title-icon orange"><i class="bi bi-credit-card"></i></span>
-          Wallet & Payments
-        </div>
-      </div>
-      <div class="panel-body">
-        <div class="stat-grid" style="grid-template-columns: repeat(2, 1fr); gap: 12px;">
-          <div class="stat-card accent" style="cursor:default;">
-            <div class="stat-icon"><i class="bi bi-wallet2"></i></div>
-            <div class="stat-content">
-              <div class="stat-value">UGX {{ org.wallet_balance }}</div>
-              <div class="stat-label">Wallet Balance</div>
-            </div>
-          </div>
-          <div class="stat-card success" style="cursor:default;">
-            <div class="stat-icon"><i class="bi bi-arrow-repeat"></i></div>
-            <div class="stat-content">
-              <div class="stat-value">{{ recent_transactions or '—' }}</div>
-              <div class="stat-label">Recent Transactions</div>
-            </div>
-          </div>
-          <div class="stat-card warning" style="cursor:default;">
-            <div class="stat-icon"><i class="bi bi-clock-history"></i></div>
-            <div class="stat-content">
-              <div class="stat-value">{{ pending_payments or '—' }}</div>
-              <div class="stat-label">Pending Payments</div>
-            </div>
-          </div>
-          <div class="stat-card info" style="cursor:default;">
-            <div class="stat-icon"><i class="bi bi-cash-stack"></i></div>
-            <div class="stat-content">
-              <div class="stat-value">UGX {{ monthly_spend or '—' }}</div>
-              <div class="stat-label">Monthly Spend</div>
-            </div>
-          </div>
-        </div>
-        <div class="d-grid gap-2 mt-3">
-          <a class="btn btn-primary btn-sm" href="{{ url_for('org.wallet', org_id=org.slug) }}">
-            <i class="bi bi-wallet2 me-1"></i> Manage Wallet
-          </a>
-          <a class="btn btn-outline btn-sm" href="{{ url_for('org.wallet', org_id=org.slug) }}#transactions">
-            <i class="bi bi-clock-history me-1"></i> View Transactions
-          </a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Consumer Module Access Grid -->
-  <div class="panel">
-    <div class="panel-header">
-      <div class="panel-title">
-        <span class="panel-title-icon blue"><i class="bi bi-grid-3x3-gap"></i></span>
-        Your Services — Book & Manage
-      </div>
-      <span style="font-size: 12px; color: var(--muted);">Services your organization can consume</span>
-    </div>
-    <div class="panel-body">
-      <div class="module-grid">
-
-        {% if dual_caps and dual_caps.consumer.needs_hotel_booking %}
-        <a class="module-card" href="{{ url_for('accommodation.home') }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="bi bi-building-fill"></i></div>
-          <h3 class="module-title">Accommodation</h3>
-          <p class="module-desc">Search and book rooms, stays, and accommodations</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Search & Book</div>
-        </a>
         {% endif %}
-
-        {% if dual_caps and dual_caps.consumer.needs_transport_booking %}
-        <a class="module-card" href="{{ url_for('transport.home') }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--orange-lt); color: var(--orange);"><i class="bi bi-bus-front-fill"></i></div>
-          <h3 class="module-title">Transport</h3>
-          <p class="module-desc">Book rides, shuttles, and transport services</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Book Transport</div>
-        </a>
-        {% endif %}
-
-        {% if dual_caps and dual_caps.consumer.needs_event_creation %}
-        <a class="module-card" href="{{ url_for('events.list') }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-calendar-event-fill"></i></div>
-          <h3 class="module-title">Events</h3>
-          <p class="module-desc">Discover, create, and buy tickets for events</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Browse Events</div>
-        </a>
-        {% endif %}
-
-        {% if dual_caps and dual_caps.consumer.needs_tour_booking %}
-        <a class="module-card" href="{{ url_for('tourism.home') }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-map-fill"></i></div>
-          <h3 class="module-title">Tours & Experiences</h3>
-          <p class="module-desc">Book tours, activities, and local experiences</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Browse Tours</div>
-        </a>
-        {% endif %}
-
-        {% if dual_caps and dual_caps.consumer.needs_venue_booking %}
-        <a class="module-card" href="{{ url_for('org.events', org_id=org.slug) }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-building"></i></div>
-          <h3 class="module-title">Venues</h3>
-          <p class="module-desc">Book venues and spaces for your events</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Find Venues</div>
-        </a>
-        {% endif %}
-
-        <a class="module-card" href="{{ url_for('org.wallet', org_id=org.slug) }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--accent-lt); color: var(--accent);"><i class="bi bi-wallet-fill"></i></div>
-          <h3 class="module-title">Wallet & Payments</h3>
-          <p class="module-desc">Manage wallet, payments, and transactions</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Manage Wallet</div>
-        </a>
-
-        <a class="module-card" href="{{ url_for('org.reports', org_id=org.slug) }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-graph-up"></i></div>
-          <h3 class="module-title">Reports & Analytics</h3>
-          <p class="module-desc">View spending, bookings, and activity analytics</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> View Reports</div>
-        </a>
-
-        <a class="module-card" href="{{ url_for('org.settings', org_id=org.slug) }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--bg-2); color: var(--ink);"><i class="bi bi-gear-fill"></i></div>
-          <h3 class="module-title">Settings</h3>
-          <p class="module-desc">Manage organization preferences and team</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Manage Settings</div>
-        </a>
-
-        <a class="module-card" href="{{ url_for('org.members', org_id=org.slug) }}" style="text-decoration:none; color:inherit;">
-          <div class="module-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="bi bi-people-fill"></i></div>
-          <h3 class="module-title">Members</h3>
-          <p class="module-desc">Manage team members, roles, and permissions</p>
-          <div class="mt-2"><i class="bi bi-arrow-right me-1"></i> Manage Members</div>
-        </a>
-
-      </div>
-    </div>
-  </div>
-
-  <!-- Recent Consumer Activity -->
-  <div class="panel" style="margin-top: 24px;">
-    <div class="panel-header">
-      <div class="panel-title">
-        <span class="panel-title-icon blue"><i class="bi bi-clock-history"></i></span>
-        Recent Bookings & Activity
-      </div>
-    </div>
-    <div class="panel-body" style="padding: 0;">
-      {% if recent_bookings %}
-        {% for booking in recent_bookings[:5] %}
-        <div class="activity-item">
-          <span class="activity-icon" style="background: var(--blue-lt); color: var(--blue);">
-            <i class="bi bi-{{ booking.icon }}"></i>
-          </span>
-          <div class="activity-content">
-            <h6>{{ booking.title }}</h6>
-            <p>{{ booking.date }} • {{ booking.status }}</p>
-          </div>
-          <a class="btn btn-sm btn-outline" href="{{ booking.url }}">View</a>
-        </div>
-        {% endfor %}
-      {% else %}
-        <div class="empty-state" style="padding: 40px 20px;">
-          <i class="bi bi-calendar-check empty-icon"></i>
-          <h6>No recent bookings</h6>
-          <p>Your bookings and reservations will appear here.</p>
-        </div>
-      {% endif %}
-    </div>
-  </div>
-
-</div>
-
-<!-- ============================================================
-     PROVIDER DASHBOARD (Secondary View)
-     What this organization PROVIDES - activated capabilities
-     ============================================================ -->
-<div id="provider-dashboard" class="mode-panel {% if active_mode == 'provider' %}active{% endif %}" style="display: none;">
-
-  <!-- Provider Capabilities Banner -->
-  {% if activated_capabilities %}
-  <div class="panel" style="margin-bottom: 24px; border-color: var(--green);">
-    <div class="panel-header" style="background: var(--green-lt);">
-      <div class="panel-title">
-        <span class="panel-title-icon green"><i class="bi bi-check-circle"></i></span>
-        Activated Provider Capabilities
-      </div>
-    </div>
-    <div class="panel-body" style="padding: 12px 20px;">
-      <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-        {% for code, caps in activated_capabilities.items() %}
-        <span class="badge badge-approved">
-          <i class="bi bi-{{ capability_icons.get(code, 'check-circle') }} me-1"></i>
-          {{ capability_labels.get(code, code.title()) }}
+        <span class="badge badge-{{ 'approved' if org.verification_status == 'verified' else 'pending' }}" style="font-size:11px;">
+            {{ org.get_effective_org_type().value if org.business_category else 'Organization' }}
         </span>
-        {% endfor %}
-      </div>
     </div>
-  </div>
-  {% else %}
-  <div class="panel" style="margin-bottom: 24px; border-color: var(--orange);">
-    <div class="panel-header" style="background: var(--orange-lt);">
-      <div class="panel-title">
-        <span class="panel-title-icon orange"><i class="bi bi-exclamation-triangle"></i></span>
-        No Provider Capabilities Activated
-      </div>
-    </div>
-    <div class="panel-body">
-      <p class="text-muted mb-3">Your organization doesn't have any activated provider capabilities yet.</p>
-      <p class="text-muted mb-3">Activate capabilities from Settings → Capabilities to start offering services on AFCON 360.</p>
-      <a class="btn btn-primary" href="{{ url_for('org.settings', org_id=org.slug) }}#capabilities">
-        <i class="bi bi-plus me-1"></i> Activate Capability
-      </a>
-    </div>
-  </div>
-  {% endif %}
-
-  <!-- Provider Key Metrics -->
-  <div class="stat-grid" style="margin-bottom: 24px;">
-    {% if activated_capabilities.accommodation %}
-    <div class="stat-card info">
-      <div class="stat-icon"><i class="bi bi-door-open"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ total_rooms or '—' }}</div>
-        <div class="stat-label">Total Rooms</div>
-      </div>
-    </div>
-    <div class="stat-card success">
-      <div class="stat-icon"><i class="bi bi-graph-up"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ occupancy_rate or '—' }}%</div>
-        <div class="stat-label">Occupancy Rate</div>
-      </div>
-    </div>
-    <div class="stat-card warning">
-      <div class="stat-icon"><i class="bi bi-cash-stack"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">UGX {{ avg_daily_rate|format_currency or '—' }}</div>
-        <div class="stat-label">Avg Daily Rate</div>
-      </div>
-    </div>
-    {% endif %}
-
-    {% if activated_capabilities.transport %}
-    <div class="stat-card info">
-      <div class="stat-icon"><i class="bi bi-truck"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ total_vehicles or '—' }}</div>
-        <div class="stat-label">Active Vehicles</div>
-      </div>
-    </div>
-    <div class="stat-card success">
-      <div class="stat-icon"><i class="bi bi-people"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ total_drivers or '—' }}</div>
-        <div class="stat-label">Active Drivers</div>
-      </div>
-    </div>
-    <div class="stat-card warning">
-      <div class="stat-icon"><i class="bi bi-graph-up"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ trips_this_month or '—' }}</div>
-        <div class="stat-label">Trips This Month</div>
-      </div>
-    </div>
-    {% endif %}
-
-    {% if activated_capabilities.events %}
-    <div class="stat-card success">
-      <div class="stat-icon"><i class="bi bi-calendar-event"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ upcoming_events or '—' }}</div>
-        <div class="stat-label">Upcoming Events</div>
-      </div>
-    </div>
-    <div class="stat-card info">
-      <div class="stat-icon"><i class="bi bi-ticket-perforated"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ tickets_sold or '—' }}</div>
-        <div class="stat-label">Tickets Sold</div>
-      </div>
-    </div>
-    <div class="stat-card warning">
-      <div class="stat-icon"><i class="bi bi-people"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ total_attendees or '—' }}</div>
-        <div class="stat-label">Total Attendees</div>
-      </div>
-    </div>
-    {% endif %}
-
-    {% if activated_capabilities.tourism %}
-    <div class="stat-card success">
-      <div class="stat-icon"><i class="bi bi-map"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ active_tours or '—' }}</div>
-        <div class="stat-label">Active Tours</div>
-      </div>
-    </div>
-    <div class="stat-card info">
-      <div class="stat-icon"><i class="bi bi-bookmark"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ bookings_this_month or '—' }}</div>
-        <div class="stat-label">Bookings This Month</div>
-      </div>
-    </div>
-    <div class="stat-card warning">
-      <div class="stat-icon"><i class="bi bi-star"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ avg_rating or '—' }}</div>
-        <div class="stat-label">Avg Rating</div>
-      </div>
-    </div>
-    {% endif %}
-
-    {% if activated_capabilities.venue %}
-    <div class="stat-card info">
-      <div class="stat-icon"><i class="bi bi-building"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ total_venues or '—' }}</div>
-        <div class="stat-label">Active Venues</div>
-      </div>
-    </div>
-    <div class="stat-card success">
-      <div class="stat-icon"><i class="bi bi-calendar-check"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">{{ venue_bookings or '—' }}</div>
-        <div class="stat-label">Bookings</div>
-      </div>
-    </div>
-    <div class="stat-card warning">
-      <div class="stat-icon"><i class="bi bi-graph-up"></i></div>
-      <div class="stat-content">
-        <div class="stat-value">UGX {{ venue_revenue or '—' }}</div>
-        <div class="stat-label">Revenue</div>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-
-  <!-- Provider Quick Actions -->
-  <div class="col-layout-8-4" style="margin-bottom: 24px;">
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span class="panel-title-icon orange"><i class="bi bi-lightning"></i></span>
-          Quick Actions — Manage & Operate
-        </div>
-      </div>
-      <div class="panel-body">
-        <div class="quick-list">
-          {% if activated_capabilities.accommodation %}
-          <button type="button" class="quick-action-btn" onclick="createProperty()">
-            <i class="bi bi-plus-circle"></i> Add New Property
-          </button>
-          <button type="button" class="quick-action-btn" onclick="manageRooms()">
-            <i class="bi bi-door-open"></i> Manage Room Types
-          </button>
-          <button type="button" class="quick-action-btn" onclick="viewBookings()">
-            <i class="bi bi-calendar-check"></i> View Today's Bookings
-          </button>
-          {% endif %}
-          {% if activated_capabilities.transport %}
-          <button type="button" class="quick-action-btn" onclick="addVehicle()">
-            <i class="bi bi-plus-circle"></i> Add Vehicle
-          </button>
-          <button type="button" class="quick-action-btn" onclick="createRoute()">
-            <i class="bi bi-geo-alt"></i> Create Route
-          </button>
-          <button type="button" class="quick-action-btn" onclick="assignDriver()">
-            <i class="bi bi-person-badge"></i> Assign Driver
-          </button>
-          {% endif %}
-          {% if activated_capabilities.events %}
-          <button type="button" class="quick-action-btn" onclick="createEvent()">
-            <i class="bi bi-plus-circle"></i> Create New Event
-          </button>
-          <button type="button" class="quick-action-btn" onclick="manageTickets()">
-            <i class="bi bi-ticket-perforated"></i> Manage Tickets
-          </button>
-          <button type="button" class="quick-action-btn" onclick="viewAttendees()">
-            <i class="bi bi-people"></i> View Attendees
-          </button>
-          {% endif %}
-          {% if activated_capabilities.venue %}
-          <button type="button" class="quick-action-btn" onclick="manageVenue()">
-            <i class="bi bi-building"></i> Manage Venue
-          </button>
-          {% endif %}
-          {% if activated_capabilities.tourism %}
-          <button type="button" class="quick-action-btn" onclick="createTour()">
-            <i class="bi bi-plus-circle"></i> Create New Tour
-          </button>
-          <button type="button" class="quick-action-btn" onclick="managePackages()">
-            <i class="bi bi-box"></i> Manage Packages
-          </button>
-          <button type="button" class="quick-action-btn" onclick="viewItineraries()">
-            <i class="bi bi-journal"></i> View Itineraries
-          </button>
-          {% endif %}
-        </div>
-      </div>
-    </div>
-
-    <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span class="panel-title-icon accent"><i class="bi bi-gear"></i></span>
-          Provider Settings
-        </div>
-      </div>
-      <div class="panel-body">
-        <div class="d-grid gap-2">
-          <a class="btn btn-primary btn-sm" href="{{ url_for('org.settings', org_id=org.slug) }}#capabilities">
-            <i class="bi bi-sliders me-1"></i> Manage Capabilities
-          </a>
-          <a class="btn btn-outline btn-sm" href="{{ url_for('org.settings', org_id=org.slug) }}#compliance">
-            <i class="bi bi-shield-check me-1"></i> Compliance & Licenses
-          </a>
-          <a class="btn btn-outline btn-sm" href="{{ url_for('org.reports', org_id=org.slug) }}#provider">
-            <i class="bi bi-graph-up me-1"></i> Provider Analytics
-          </a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Provider Module Access Grid -->
-  <div class="panel">
-    <div class="panel-header">
-      <div class="panel-title">
-        <span class="panel-title-icon accent"><i class="bi bi-grid-3x3-gap"></i></span>
-        Provider Modules — Your Active Services
-      </div>
-      <span style="font-size: 12px; color: var(--muted);">Only shows activated provider capabilities</span>
-    </div>
-    <div class="panel-body">
-      <div class="module-grid">
-
-        {% if activated_capabilities.events %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-calendar-event-fill"></i></div>
-          <h3 class="module-title">Events</h3>
-          <p class="module-desc">Create and manage events, conferences, and meetings</p>
-          <a class="btn btn-success btn-sm" href="{{ url_for('org.events', org_id=org.slug) }}">Manage Events</a>
-        </div>
-        {% endif %}
-
-        {% if activated_capabilities.accommodation %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="bi bi-building-fill"></i></div>
-          <h3 class="module-title">Accommodation</h3>
-          <p class="module-desc">Manage properties, rooms, and bookings</p>
-          <a class="btn btn-info btn-sm" href="{{ url_for('org.accommodation', org_id=org.slug) }}">Manage Properties</a>
-        </div>
-        {% endif %}
-
-        {% if activated_capabilities.transport %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--orange-lt); color: var(--orange);"><i class="bi bi-truck"></i></div>
-          <h3 class="module-title">Transport</h3>
-          <p class="module-desc">Manage fleet, scheduling, and logistics</p>
-          <a class="btn btn-warning btn-sm" href="{{ url_for('org.transport', org_id=org.slug) }}">Manage Fleet</a>
-        </div>
-        {% endif %}
-
-        {% if activated_capabilities.tourism %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-map-fill"></i></div>
-          <h3 class="module-title">Tourism</h3>
-          <p class="module-desc">Manage tours, packages, and attractions</p>
-          <a class="btn btn-dark btn-sm" href="{{ url_for('org.tourism', org_id=org.slug) }}">Manage Tours</a>
-        </div>
-        {% endif %}
-
-        {% if activated_capabilities.venue %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-building"></i></div>
-          <h3 class="module-title">Venues</h3>
-          <p class="module-desc">Manage venues, halls, and spaces</p>
-          <a class="btn btn-dark btn-sm" href="{{ url_for('org.events', org_id=org.slug) }}">Manage Venues</a>
-        </div>
-        {% endif %}
-
-        {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--accent-lt); color: var(--accent);"><i class="bi bi-wallet-fill"></i></div>
-          <h3 class="module-title">Wallet</h3>
-          <p class="module-desc">Manage finances, payments, and transactions</p>
-          <a class="btn btn-dark btn-sm" href="{{ url_for('org.wallet', org_id=org.slug) }}">Manage Wallet</a>
-        </div>
-        {% endif %}
-
-        {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-graph-up"></i></div>
-          <h3 class="module-title">Reports</h3>
-          <p class="module-desc">View analytics, insights, and performance metrics</p>
-          <a class="btn btn-success btn-sm" href="{{ url_for('org.reports', org_id=org.slug) }}">View Reports</a>
-        </div>
-        {% endif %}
-
-        {% if 'settings' in accessible_modules or 'settings' in stats.active_modules %}
-        <div class="module-card">
-          <div class="module-icon" style="background: var(--bg-2); color: var(--ink);"><i class="bi bi-gear-fill"></i></div>
-          <h3 class="module-title">Settings</h3>
-          <p class="module-desc">Configure organization preferences and policies</p>
-          <a class="btn btn-primary btn-sm" href="{{ url_for('org.settings', org_id=org.slug) }}">Manage Settings</a>
-        </div>
-        {% endif %}
-
-      </div>
-    </div>
-  </div>
-
-  <!-- Provider Recent Activity -->
-  <div class="panel" style="margin-top: 24px;">
-    <div class="panel-header">
-      <div class="panel-title">
-        <span class="panel-title-icon blue"><i class="bi bi-clock-history"></i></span>
-        Provider Activity
-      </div>
-    </div>
-    <div class="panel-body" style="padding: 0;">
-      {% if activated_capabilities %}
-        {% if activated_capabilities.events %}
-        <div class="activity-item">
-          <span class="activity-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="bi bi-calendar-event-fill"></i></span>
-          <div class="activity-content">
-            <h6>Event Hosting Active</h6>
-            <p>Event management capability is enabled for this organisation</p>
-          </div>
-        </div>
-        {% endif %}
-        {% if activated_capabilities.transport %}
-        <div class="activity-item">
-          <span class="activity-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-truck-fill"></i></span>
-          <div class="activity-content">
-            <h6>Transport Hosting Active</h6>
-            <p>Fleet and logistics capability is enabled for this organisation</p>
-          </div>
-        </div>
-        {% endif %}
-        {% if activated_capabilities.accommodation %}
-        <div class="activity-item">
-          <span class="activity-icon" style="background: var(--cyan-lt); color: var(--cyan);"><i class="bi bi-bed-fill"></i></span>
-          <div class="activity-content">
-            <h6>Accommodation Hosting Active</h6>
-            <p>Property and booking capability is enabled for this organisation</p>
-          </div>
-        </div>
-        {% endif %}
-        {% if activated_capabilities.tourism %}
-        <div class="activity-item">
-          <span class="activity-icon" style="background: var(--orange-lt); color: var(--orange);"><i class="bi bi-map-fill"></i></span>
-          <div class="activity-content">
-            <h6>Tourism Hosting Active</h6>
-            <p>Tour and attraction capability is enabled for this organisation</p>
-          </div>
-        </div>
-        {% endif %}
-        {% if activated_capabilities.venue %}
-        <div class="activity-item">
-          <span class="activity-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-building"></i></span>
-          <div class="activity-content">
-            <h6>Venue Rental Active</h6>
-            <p>Venue and space rental capability is enabled for this organisation</p>
-          </div>
-        </div>
-        {% endif %}
-      {% else %}
-        <div class="empty-state" style="padding: 40px 20px;">
-          <i class="bi bi-inbox empty-icon"></i>
-          <h6>No provider capabilities active</h6>
-          <p>Activate a provider capability from Settings → Capabilities to start hosting.</p>
-          <a class="btn btn-primary mt-3" href="{{ url_for('org.settings', org_id=org.slug) }}#capabilities">
-            <i class="bi bi-plus me-1"></i> Activate Capability
-          </a>
-        </div>
-      {% endif %}
-    </div>
-  </div>
-
 </div>
 
-<!-- ============================================================
-     ORGANIZATION CAPABILITIES SUMMARY (Always visible at bottom)
-     ============================================================ -->
-<div class="panel" style="margin-top: 24px;">
-  <div class="panel-header">
-    <div class="panel-title">
-      <span class="panel-title-icon accent"><i class="bi bi-shield-check"></i></span>
-      Organization Capabilities Summary
-    </div>
-  </div>
-  <div class="panel-body">
-    <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;">
-      {# Provider capabilities #}
-      <div style="flex: 1; min-width: 200px;">
-        <h6 style="font-size: 12px; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px;">PROVIDER (We Supply)</h6>
-        <div style="display: flex; flex-wrap: wrap; gap: 6px;">
-          {% for code, caps in activated_capabilities.items() %}
-          <span class="capability-badge {{ capability_badge_classes.get(code, 'text-primary') }}">
-            <i class="bi bi-{{ capability_icons.get(code, 'check-circle') }}"></i>
-            {{ capability_labels.get(code, code.title()) }}
-          </span>
-          {% endfor %}
-          {% if not activated_capabilities|length %}
-          <span class="text-muted" style="font-size: 12px;">None activated</span>
-          {% endif %}
+<!-- Key Metrics Grid -->
+<div class="stat-grid">
+    <a href="{{ url_for('org.members', org_id=org.slug) }}" class="stat-card">
+        <div class="stat-icon" style="background: var(--blue-lt); color: var(--blue);">
+            <i class="fas fa-users"></i>
         </div>
-      </div>
-
-      {# Consumer capabilities #}
-      <div style="flex: 1; min-width: 200px;">
-        <h6 style="font-size: 12px; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px;">CONSUMER (We Book)</h6>
-        <div style="display: flex; flex-wrap: wrap; gap: 6px;">
-          {% if dual_caps %}
-            {% if dual_caps.consumer.needs_event_creation or dual_caps.consumer.needs_venue_booking or dual_caps.consumer.needs_ticket_purchasing %}
-            <span class="capability-badge text-primary"><i class="bi bi-calendar-event"></i> Events</span>
-            {% endif %}
-            {% if dual_caps.consumer.needs_hotel_booking or dual_caps.consumer.needs_conference_booking %}
-            <span class="capability-badge text-info"><i class="bi bi-bed"></i> Accommodation</span>
-            {% endif %}
-            {% if dual_caps.consumer.needs_transport_booking or dual_caps.consumer.needs_shuttle_service %}
-            <span class="capability-badge text-success"><i class="bi bi-truck"></i> Transport</span>
-            {% endif %}
-            {% if dual_caps.consumer.needs_tour_booking %}
-            <span class="capability-badge text-warning"><i class="bi bi-map"></i> Tourism</span>
-            {% endif %}
-            {% if dual_caps.consumer.needs_payment_processing or dual_caps.consumer.needs_wallet_for_payments %}
-            <span class="capability-badge text-dark"><i class="bi bi-wallet"></i> Payments</span>
-            {% endif %}
-          {% else %}
-            <span class="capability-badge text-body"><i class="bi bi-shop"></i> Consumer</span>
-          {% endif %}
-          {% if 'staff' in accessible_modules %}
-          <span class="capability-badge text-dark"><i class="bi bi-people"></i> Staff</span>
-          {% endif %}
-          {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
-          <span class="capability-badge text-dark"><i class="bi bi-wallet"></i> Finance</span>
-          {% endif %}
-          {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
-          <span class="capability-badge text-dark"><i class="bi bi-graph-up"></i> Analytics</span>
-          {% endif %}
+        <div class="stat-content">
+            <div class="stat-value">{{ stats.total_members }}</div>
+            <div class="stat-label">Total Members</div>
         </div>
-      </div>
+        <div class="stat-arrow"><i class="fas fa-chevron-right"></i></div>
+    </a>
+
+    <a href="{{ url_for('org.accommodation', org_id=org.slug) }}" class="stat-card" {% if not activated_capabilities.accommodation %}style="opacity:0.5;pointer-events:none;"{% endif %}>
+        <div class="stat-icon" style="background: var(--blue-lt); color: var(--blue);">
+            <i class="fas fa-building"></i>
+        </div>
+        <div class="stat-content">
+            <div class="stat-value">{{ stats.active_modules|length > 0 and 'Active' or '0' }}</div>
+            <div class="stat-label">Properties</div>
+        </div>
+        <div class="stat-arrow"><i class="fas fa-chevron-right"></i></div>
+    </a>
+
+    <a href="{{ url_for('org.wallet', org_id=org.slug) }}" class="stat-card">
+        <div class="stat-icon" style="background: var(--green-lt); color: var(--green);">
+            <i class="fas fa-wallet"></i>
+        </div>
+        <div class="stat-content">
+            <div class="stat-value">UGX {{ org.wallet_balance }}</div>
+            <div class="stat-label">Wallet Balance</div>
+        </div>
+        <div class="stat-arrow"><i class="fas fa-chevron-right"></i></div>
+    </a>
+
+    <a href="{{ url_for('org.events', org_id=org.slug) }}" class="stat-card" {% if not activated_capabilities.events %}style="opacity:0.5;pointer-events:none;"{% endif %}>
+        <div class="stat-icon" style="background: var(--green-lt); color: var(--green);">
+            <i class="fas fa-calendar-event"></i>
+        </div>
+        <div class="stat-content">
+            <div class="stat-value">{{ 'Active' if activated_capabilities.events else 'Inactive' }}</div>
+            <div class="stat-label">Events</div>
+        </div>
+        <div class="stat-arrow"><i class="fas fa-chevron-right"></i></div>
+    </a>
+</div>
+
+<!-- Performance Chart + Quick Actions -->
+<div class="col-layout-8-4">
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">
+                <span class="panel-title-icon" style="background: var(--blue-lt); color: var(--blue);">
+                    <i class="fas fa-chart-line"></i>
+                </span>
+                Organization Performance
+            </div>
+            <span style="font-size: 12px; color: var(--muted);">Last 6 months</span>
+        </div>
+        <div class="panel-body">
+            <canvas id="performanceChart" height="110"></canvas>
+        </div>
     </div>
 
-    {% if stats.requires_license or stats.requires_insurance %}
-    <div class="alert alert-warning" style="margin-top: 16px;">
-      <i class="fas fa-exclamation-triangle"></i>
-      <div>
-        <h6>Compliance Requirements</h6>
-        <p style="margin: 0; font-size: 12px;">
-          {% if stats.requires_license %}
-          <i class="bi bi-file-text me-1"></i> Business License Required<br>
-          {% endif %}
-          {% if stats.requires_insurance %}
-          <i class="bi bi-shield me-1"></i> Insurance Certificate Required
-          {% endif %}
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">
+                <span class="panel-title-icon" style="background: var(--orange-lt); color: var(--orange);">
+                    <i class="fas fa-bolt"></i>
+                </span>
+                Quick Actions
+            </div>
+        </div>
+        <div class="panel-body">
+            <div class="quick-list">
+                {% if activated_capabilities.accommodation %}
+                <button type="button" class="quick-action-btn" onclick="createProperty()">
+                    <i class="fas fa-plus-circle"></i> Add Property
+                </button>
+                {% endif %}
+                {% if 'staff' in accessible_modules %}
+                <button type="button" class="quick-action-btn" onclick="inviteNewMember()">
+                    <i class="fas fa-user-plus"></i> Invite Team Member
+                </button>
+                {% endif %}
+                {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
+                <button type="button" class="quick-action-btn" onclick="viewTransactions()">
+                    <i class="fas fa-clock"></i> View Transactions
+                </button>
+                {% endif %}
+                {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
+                <button type="button" class="quick-action-btn" onclick="downloadReport()">
+                    <i class="fas fa-download"></i> Download Report
+                </button>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Workspace Context -->
+<div class="panel">
+    <div class="panel-header">
+        <div class="panel-title">
+            <span class="panel-title-icon" style="background: var(--purple-lt); color: var(--purple);">
+                <i class="fas fa-diagram-project"></i>
+            </span>
+            Organisation Context
+        </div>
+        <span style="font-size: 12px; color: var(--muted);">One user · one identity</span>
+    </div>
+    <div class="panel-body">
+        <p style="font-size: 13px; color: var(--muted); margin-bottom: 16px;">
+            <strong>Role / authority:</strong> {{ organisation_role_label }}
         </p>
-        <button type="button" class="btn btn-warning btn-sm" style="margin-top: 8px;" onclick="uploadDocuments()">
-          <i class="bi bi-upload me-1"></i> Upload Documents
-        </button>
-      </div>
+        <div class="col-layout-2">
+            {% if activated_capabilities.events or activated_capabilities.accommodation %}
+            <div style="border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px;">
+                <h3 style="font-family: var(--font-display); font-weight: 700; font-size: 13px; color: var(--ink); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+                    <i class="bi bi-calendar-event" style="color: var(--accent);"></i> Operations
+                </h3>
+                <p style="font-size: 12px; color: var(--muted); margin-bottom: 12px;">Work on resources owned by this organisation.</p>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                    {% if activated_capabilities.events %}
+                    <a class="btn btn-success btn-sm" href="{{ url_for('org.events', org_id=org.slug) }}">Events</a>
+                    {% endif %}
+                    {% if activated_capabilities.accommodation %}
+                    <a class="btn btn-info btn-sm" href="{{ url_for('org.accommodation', org_id=org.slug) }}">Properties</a>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+            {% if activated_capabilities.accommodation %}
+            <div style="border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px;">
+                <h3 style="font-family: var(--font-display); font-weight: 700; font-size: 13px; color: var(--ink); margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+                    <i class="bi bi-calendar-check" style="color: var(--blue);"></i> Bookings
+                </h3>
+                <p style="font-size: 12px; color: var(--muted); margin-bottom: 12px;">Review bookings for this organisation's properties.</p>
+                <a class="btn btn-primary btn-sm" href="{{ url_for('org.bookings', org_id=org.slug) }}">View bookings</a>
+            </div>
+            {% endif %}
+        </div>
     </div>
-    {% endif %}
-  </div>
+</div>
+
+<!-- Module Access Grid -->
+<div class="panel">
+    <div class="panel-header">
+        <div class="panel-title">
+            <span class="panel-title-icon" style="background: var(--accent-lt); color: var(--accent);">
+                <i class="fas fa-th-large"></i>
+            </span>
+            Organization Modules
+        </div>
+        <span style="font-size: 12px; color: var(--muted);">Access based on your organization type and permissions</span>
+    </div>
+    <div class="panel-body">
+        <div class="module-grid">
+
+            {% if 'staff' in accessible_modules %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="fas fa-users"></i></div>
+                <h3 class="module-title">Staff Management</h3>
+                <p class="module-desc">Manage team members, roles, and permissions</p>
+                <a class="btn btn-primary btn-sm" href="{{ url_for('org.members', org_id=org.slug) }}">Manage Staff</a>
+            </div>
+            {% endif %}
+
+            {% if activated_capabilities.events %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="fas fa-calendar-alt"></i></div>
+                <h3 class="module-title">Events</h3>
+                <p class="module-desc">Create and manage events, conferences, and meetings</p>
+                <a class="btn btn-success btn-sm" href="{{ url_for('org.events', org_id=org.slug) }}">Manage Events</a>
+            </div>
+            {% endif %}
+
+            {% if activated_capabilities.accommodation %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="fas fa-building"></i></div>
+                <h3 class="module-title">Accommodation</h3>
+                <p class="module-desc">Manage properties, rooms, and bookings</p>
+                <a class="btn btn-info btn-sm" href="{{ url_for('org.accommodation', org_id=org.slug) }}">Manage Properties</a>
+            </div>
+            {% endif %}
+
+            {% if activated_capabilities.transport %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--orange-lt); color: var(--orange);"><i class="fas fa-bus"></i></div>
+                <h3 class="module-title">Transport</h3>
+                <p class="module-desc">Manage fleet, scheduling, and logistics</p>
+                <a class="btn btn-warning btn-sm" href="{{ url_for('org.transport', org_id=org.slug) }}">Manage Fleet</a>
+            </div>
+            {% endif %}
+
+            {% if activated_capabilities.tourism %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="fas fa-map-marked-alt"></i></div>
+                <h3 class="module-title">Tourism</h3>
+                <p class="module-desc">Manage tours, packages, and attractions</p>
+                <a class="btn btn-purple btn-sm" href="{{ url_for('org.tourism', org_id=org.slug) }}">Manage Tours</a>
+            </div>
+            {% endif %}
+
+            {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--accent-lt); color: var(--accent);"><i class="fas fa-wallet"></i></div>
+                <h3 class="module-title">Wallet</h3>
+                <p class="module-desc">Manage finances, payments, and transactions</p>
+                <a class="btn btn-dark btn-sm" href="{{ url_for('org.wallet', org_id=org.slug) }}">Manage Wallet</a>
+            </div>
+            {% endif %}
+
+            {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="fas fa-chart-bar"></i></div>
+                <h3 class="module-title">Reports</h3>
+                <p class="module-desc">View analytics, insights, and performance metrics</p>
+                <a class="btn btn-success btn-sm" href="{{ url_for('org.reports', org_id=org.slug) }}">View Reports</a>
+            </div>
+            {% endif %}
+
+            {% if 'settings' in accessible_modules or 'settings' in stats.active_modules %}
+            <div class="module-card">
+                <div class="module-icon" style="background: var(--bg-secondary); color: var(--ink);"><i class="fas fa-cog"></i></div>
+                <h3 class="module-title">Settings</h3>
+                <p class="module-desc">Configure organization preferences and policies</p>
+                <a class="btn btn-primary btn-sm" href="{{ url_for('org.settings', org_id=org.slug) }}">Manage Settings</a>
+            </div>
+            {% endif %}
+
+        </div>
+    </div>
+</div>
+
+<!-- Two-column: Recent Activity + Organization Capabilities -->
+<div class="col-layout-8-4">
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">
+                <span class="panel-title-icon" style="background: var(--blue-lt); color: var(--blue);">
+                    <i class="fas fa-history"></i>
+                </span>
+                Recent Activity
+            </div>
+        </div>
+        <div class="panel-body" style="padding: 0;">
+            {% set has_activity = activated_capabilities.events or activated_capabilities.transport or activated_capabilities.accommodation or activated_capabilities.tourism %}
+
+            {% if has_activity %}
+                {% if activated_capabilities.events %}
+                <div class="activity-item">
+                    <span class="activity-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="fas fa-calendar-alt"></i></span>
+                    <div class="activity-content">
+                        <h6>Event Management Active</h6>
+                        <p>Event management capability is enabled for this organisation</p>
+                    </div>
+                </div>
+                {% endif %}
+                {% if activated_capabilities.transport %}
+                <div class="activity-item">
+                    <span class="activity-icon" style="background: var(--green-lt); color: var(--green);"><i class="fas fa-bus"></i></span>
+                    <div class="activity-content">
+                        <h6>Transport Active</h6>
+                        <p>Fleet and logistics capability is enabled</p>
+                    </div>
+                </div>
+                {% endif %}
+                {% if activated_capabilities.accommodation %}
+                <div class="activity-item">
+                    <span class="activity-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="fas fa-building"></i></span>
+                    <div class="activity-content">
+                        <h6>Accommodation Active</h6>
+                        <p>Property management capability is enabled</p>
+                    </div>
+                </div>
+                {% endif %}
+                {% if activated_capabilities.tourism %}
+                <div class="activity-item">
+                    <span class="activity-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="fas fa-map-marker-alt"></i></span>
+                    <div class="activity-content">
+                        <h6>Tourism Active</h6>
+                        <p>Tour and experience capability is enabled</p>
+                    </div>
+                </div>
+                {% endif %}
+            {% else %}
+            <div class="empty-state" style="padding: 40px 20px;">
+                <i class="fas fa-inbox empty-icon" style="font-size: 48px; color: var(--muted);"></i>
+                <h6 style="margin: 12px 0 8px;">No active capabilities</h6>
+                <p style="color: var(--muted);">Activate capabilities in Settings to start operations</p>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">
+                <span class="panel-title-icon" style="background: var(--accent-lt); color: var(--accent);">
+                    <i class="fas fa-shield-alt"></i>
+                </span>
+                Organization Capabilities
+            </div>
+        </div>
+        <div class="panel-body">
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;">
+                {% if activated_capabilities.events %}
+                <span class="capability-badge" style="background: var(--green-lt); color: var(--green); border-color: var(--green);">
+                    <i class="fas fa-calendar-alt"></i> Events
+                </span>
+                {% endif %}
+                {% if activated_capabilities.transport %}
+                <span class="capability-badge" style="background: var(--orange-lt); color: var(--orange); border-color: var(--orange);">
+                    <i class="fas fa-bus"></i> Transport
+                </span>
+                {% endif %}
+                {% if activated_capabilities.accommodation %}
+                <span class="capability-badge" style="background: var(--blue-lt); color: var(--blue); border-color: var(--blue);">
+                    <i class="fas fa-building"></i> Accommodation
+                </span>
+                {% endif %}
+                {% if activated_capabilities.tourism %}
+                <span class="capability-badge" style="background: var(--purple-lt); color: var(--purple); border-color: var(--purple);">
+                    <i class="fas fa-map-marker-alt"></i> Tourism
+                </span>
+                {% endif %}
+
+                <span class="capability-badge" style="background: var(--bg-secondary); color: var(--ink); border-color: var(--border);">
+                    <i class="fas fa-store"></i> Consumer
+                </span>
+
+                {% if 'staff' in accessible_modules %}
+                <span class="capability-badge" style="background: var(--bg-secondary); color: var(--ink); border-color: var(--border);">
+                    <i class="fas fa-users"></i> Staff
+                </span>
+                {% endif %}
+                {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
+                <span class="capability-badge" style="background: var(--bg-secondary); color: var(--ink); border-color: var(--border);">
+                    <i class="fas fa-wallet"></i> Finance
+                </span>
+                {% endif %}
+                {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
+                <span class="capability-badge" style="background: var(--bg-secondary); color: var(--ink); border-color: var(--border);">
+                    <i class="fas fa-chart-bar"></i> Analytics
+                </span>
+                {% endif %}
+            </div>
+
+            {% if stats.requires_license or stats.requires_insurance %}
+            <div class="alert alert-warning" style="margin-top: 16px;">
+                <i class="fas fa-exclamation-triangle"></i>
+                <div>
+                    <h6>Compliance Requirements</h6>
+                    <p style="margin: 0; font-size: 12px;">
+                        {% if stats.requires_license %}
+                        <i class="fas fa-file-contract"></i> Business License Required<br>
+                        {% endif %}
+                        {% if stats.requires_insurance %}
+                        <i class="fas fa-shield-alt"></i> Insurance Certificate Required
+                        {% endif %}
+                    </p>
+                    <button type="button" class="btn btn-warning btn-sm" style="margin-top: 8px;" onclick="uploadDocuments()">
+                        <i class="fas fa-upload"></i> Upload Documents
+                    </button>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
 </div>
 
 <!-- Floating Action Button -->
-<button class="floating-action-btn d-none d-lg-flex" onclick="openQuickActions()" aria-label="Quick actions">
-  <i class="bi bi-plus"></i>
+<button class="floating-action-btn d-none d-lg-flex" onclick="openQuickActions()" aria-label="Quick actions" style="position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:var(--accent);color:#fff;border:none;box-shadow:0 4px 20px rgba(0,0,0,0.15);display:flex;align-items:center;justify-content:center;font-size:24px;cursor:pointer;z-index:1000;transition:all 0.2s;">
+    <i class="fas fa-plus"></i>
 </button>
 
 <!-- Quick Actions Modal -->
 <div class="modal fade" id="quickActionsModal" tabindex="-1" aria-modal="true" aria-labelledby="quickActionsModalLabel">
-  <div class="modal-dialog modal-dialog-centered" role="document">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title" id="quickActionsModalLabel">Quick Actions</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-      </div>
-      <div class="modal-body">
-        <div class="d-grid gap-2">
-          {% if activated_capabilities.events %}
-          <button type="button" class="btn btn-primary" onclick="createEvent()">
-            <i class="bi bi-calendar-event me-2"></i> Create New Event
-          </button>
-          {% endif %}
-          {% if 'staff' in accessible_modules %}
-          <button type="button" class="btn btn-success" onclick="inviteNewMember()">
-            <i class="bi bi-person-plus me-2"></i> Invite Team Member
-          </button>
-          {% endif %}
-          {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
-          <button type="button" class="btn btn-info" onclick="addFunds()">
-            <i class="bi bi-wallet2 me-2"></i> Add Funds to Wallet
-          </button>
-          {% endif %}
-          {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
-          <button type="button" class="btn btn-dark" onclick="generateReport()">
-            <i class="bi bi-file-text me-2"></i> Generate Report
-          </button>
-          {% endif %}
-          {% if activated_capabilities.accommodation %}
-          <button type="button" class="btn btn-primary" onclick="createProperty()">
-            <i class="bi bi-plus-circle me-2"></i> Add Property
-          </button>
-          {% endif %}
-          {% if activated_capabilities.transport %}
-          <button type="button" class="btn btn-warning" onclick="addVehicle()">
-            <i class="bi bi-truck me-2"></i> Add Vehicle
-          </button>
-          {% endif %}
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="quickActionsModalLabel">Quick Actions</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-grid gap-2">
+                    {% if activated_capabilities.events %}
+                    <button type="button" class="btn btn-primary" onclick="createEvent()">
+                        <i class="fas fa-calendar-plus me-2"></i> Create New Event
+                    </button>
+                    {% endif %}
+                    {% if 'staff' in accessible_modules %}
+                    <button type="button" class="btn btn-success" onclick="inviteNewMember()">
+                        <i class="fas fa-user-plus me-2"></i> Invite Team Member
+                    </button>
+                    {% endif %}
+                    {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
+                    <button type="button" class="btn btn-info" onclick="addFunds()">
+                        <i class="fas fa-wallet me-2"></i> Add Funds to Wallet
+                    </button>
+                    {% endif %}
+                    {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
+                    <button type="button" class="btn btn-dark" onclick="generateReport()">
+                        <i class="fas fa-file-alt me-2"></i> Generate Report
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
         </div>
-      </div>
     </div>
-  </div>
 </div>
+
+{% block extra_style %}
+<style nonce="{{ csp_nonce }}">
+    .stat-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 16px;
+        margin-bottom: 24px;
+    }
+
+    .stat-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 20px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        text-decoration: none;
+        transition: all 0.2s;
+        cursor: pointer;
+    }
+
+    .stat-card:hover {
+        border-color: var(--accent);
+        box-shadow: var(--shadow-md);
+        transform: translateY(-2px);
+    }
+
+    .stat-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: var(--radius);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        flex-shrink: 0;
+    }
+
+    .stat-content {
+        flex: 1;
+    }
+
+    .stat-value {
+        font-family: var(--font-display);
+        font-weight: 800;
+        font-size: 28px;
+        color: var(--ink);
+        line-height: 1;
+    }
+
+    .stat-label {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 4px;
+    }
+
+    .stat-arrow {
+        color: var(--muted-2);
+        font-size: 12px;
+    }
+
+    .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        overflow: hidden;
+        box-shadow: var(--shadow);
+    }
+
+    .panel + .panel { margin-top: 16px; }
+
+    .panel-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-2);
+    }
+
+    .panel-title {
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 14px;
+        color: var(--ink);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .panel-title-icon {
+        width: 26px; height: 26px;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+    }
+
+    .panel-body { padding: 20px; }
+
+    .quick-list { display: flex; flex-direction: column; gap: 8px; }
+
+    .quick-action-btn {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        padding: 12px 16px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: var(--radius);
+        font-family: var(--font-body);
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink-2);
+        cursor: pointer;
+        text-align: left;
+        transition: all 0.15s;
+    }
+
+    .quick-action-btn:hover {
+        border-color: var(--accent);
+        background: var(--accent-lt);
+        color: var(--accent-dk);
+    }
+
+    .quick-action-btn i { font-size: 16px; width: 20px; text-align: center; }
+
+    .module-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 16px;
+    }
+
+    .module-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 20px;
+        transition: all 0.2s;
+    }
+
+    .module-card:hover {
+        border-color: var(--accent);
+        box-shadow: var(--shadow-md);
+        transform: translateY(-2px);
+    }
+
+    .module-icon {
+        width: 44px; height: 44px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        margin-bottom: 12px;
+    }
+
+    .module-card .module-title {
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 15px;
+        color: var(--ink);
+        margin-bottom: 6px;
+    }
+
+    .module-card .module-desc {
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 16px;
+        line-height: 1.5;
+    }
+
+    .module-card .btn { width: 100%; justify-content: center; }
+
+    .activity-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 12px;
+        border-bottom: 1px solid var(--bg);
+    }
+
+    .activity-item:last-child { border-bottom: none; }
+
+    .activity-icon {
+        width: 32px; height: 32px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        flex-shrink: 0;
+    }
+
+    .activity-content { flex: 1; min-width: 0; }
+    .activity-content h6 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--ink); }
+    .activity-content p { margin: 0; font-size: 12px; color: var(--muted); }
+
+    .capability-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 20px;
+        font-size: 12px;
+        font-weight: 500;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--ink-2);
+    }
+
+    .floating-action-btn {
+        position: fixed;
+        bottom: 28px; right: 28px;
+        width: 56px; height: 56px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #fff;
+        border: none;
+        box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 22px;
+        cursor: pointer;
+        z-index: 1000;
+        transition: all 0.2s;
+    }
+    .floating-action-btn:hover { background: var(--accent-dk); transform: scale(1.05); }
+
+    .modal-content { border-radius: var(--radius-lg); border: none; box-shadow: var(--shadow-lg); }
+    .modal-header { border-bottom: 1px solid var(--border); padding: 16px 20px; }
+    .modal-title { font-family: var(--font-display); font-weight: 700; font-size: 16px; }
+    .modal-body { padding: 20px; }
+    .modal-body .d-grid { gap: 10px; }
+    .modal-body .btn { width: 100%; justify-content: center; }
+
+    .empty-state {
+        text-align: center;
+        padding: 60px 24px;
+    }
+    .empty-state .empty-icon {
+        font-size: 48px;
+        color: var(--muted);
+        margin-bottom: 12px;
+    }
+    .empty-state h6 { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 6px; }
+    .empty-state p { font-size: 13px; color: var(--muted); }
+
+    .col-layout-8-4 {
+        display: grid;
+        grid-template-columns: 8fr 4fr;
+        gap: 20px;
+    }
+    .col-layout-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+    }
+
+    @media (max-width: 900px) {
+        .col-layout-8-4,
+        .col-layout-2 {
+            grid-template-columns: 1fr;
+        }
+    }
+    @media (max-width: 600px) {
+        .stat-grid { grid-template-columns: 1fr 1fr; }
+        .floating-action-btn { bottom: 16px; right: 16px; }
+        .page-heading { font-size: 22px; }
+    }
+
+    .mode-toggle {
+        display: flex;
+        gap: 4px;
+        background: var(--bg);
+        padding: 4px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+    }
+    .mode-btn {
+        padding: 6px 12px;
+        border: none;
+        background: transparent;
+        border-radius: var(--radius);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted);
+        cursor: pointer;
+        transition: all 0.2s;
+    }
+    .mode-btn.active {
+        background: var(--accent);
+        color: #fff;
+    }
+    .mode-btn:hover:not(.active) {
+        background: var(--bg-secondary);
+        color: var(--ink);
+    }
+
+    .mode-panel {
+        display: none;
+    }
+    .mode-panel.active {
+        display: block;
+    }
+
+    @keyframes fadeUp {
+        from { opacity: 0; transform: translateY(8px); }
+        to   { opacity: 1; transform: translateY(0); }
+    }
+    .animate-up { animation: fadeUp 0.3s ease both; }
+    .animate-up:nth-child(2) { animation-delay: 0.06s; }
+    .animate-up:nth-child(3) { animation-delay: 0.12s; }
+    .animate-up:nth-child(4) { animation-delay: 0.18s; }
+</style>
 {% endblock %}
 
 {% block extra_script %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="{{ url_for('static', filename='js/modules/user/kyc-ribbon.js') }}"></script>
 <script>
-// Capability icons and labels for dashboard
-const capability_icons = {
-  'events': 'calendar-event',
-  'accommodation': 'building',
-  'transport': 'truck',
-  'tourism': 'map',
-  'venue': 'building'
-};
-
-const capability_labels = {
-  'events': 'Events',
-  'accommodation': 'Accommodation',
-  'transport': 'Transport',
-  'tourism': 'Tourism',
-  'venue': 'Venues'
-};
-
-const capability_badge_classes = {
-  'events': 'text-primary',
-  'accommodation': 'text-info',
-  'transport': 'text-success',
-  'tourism': 'text-warning',
-  'venue': 'text-dark'
-};
-
 document.addEventListener('DOMContentLoaded', function () {
 
-  /* ---------- Mode Toggle ---------- */
-  const modeButtons = document.querySelectorAll('.mode-btn');
-  const consumerPanel = document.getElementById('consumer-dashboard');
-  const providerPanel = document.getElementById('provider-dashboard');
+    /* ---------- Mode Toggle ---------- */
+    const modeButtons = document.querySelectorAll('.mode-btn');
+    const consumerPanel = document.getElementById('consumer-dashboard');
+    const providerPanel = document.getElementById('provider-dashboard');
 
-  function setMode(mode) {
-    // Update buttons
-    modeButtons.forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.mode === mode);
-    });
-    // Update panels
-    if (consumerPanel && providerPanel) {
-      consumerPanel.style.display = mode === 'consumer' ? 'block' : 'none';
-      providerPanel.style.display = mode === 'provider' ? 'block' : 'none';
+    function setMode(mode) {
+        modeButtons.forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.mode === mode);
+        });
+        if (consumerPanel && providerPanel) {
+            consumerPanel.style.display = mode === 'consumer' ? 'block' : 'none';
+            providerPanel.style.display = mode === 'provider' ? 'block' : 'none';
+        }
+        localStorage.setItem('org_dashboard_mode', mode);
     }
-    // Persist preference
-    localStorage.setItem('org_dashboard_mode', mode);
-  }
 
-  // Restore saved mode
-  const savedMode = localStorage.getItem('org_dashboard_mode') || 'consumer';
-  setMode(savedMode);
+    // Restore saved mode
+    const savedMode = localStorage.getItem('org_dashboard_mode') || 'consumer';
+    setMode(savedMode);
 
-  modeButtons.forEach(btn => {
-    btn.addEventListener('click', () => setMode(btn.dataset.mode));
-  });
-
-  /* ---------- Performance chart ---------- */
-  const ctx = document.getElementById('performanceChart');
-  if (ctx && window.Chart) {
-    new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
-        datasets: [
-          {
-            label: 'Revenue',
-            data: [0, 0, 0, 0, 0, 0],
-            borderColor: '#16a34a',
-            backgroundColor: 'rgba(22, 163, 74, 0.10)',
-            fill: true,
-            tension: 0.4,
-            borderWidth: 2,
-            pointRadius: 3
-          },
-          {
-            label: 'Active Users',
-            data: [0, 0, 0, 0, 0, 0],
-            borderColor: '#2563eb',
-            backgroundColor: 'rgba(37, 99, 235, 0.10)',
-            fill: true,
-            tension: 0.4,
-            borderWidth: 2,
-            pointRadius: 3
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
-        plugins: {
-          legend: { position: 'top', labels: { usePointStyle: true, boxWidth: 8 } }
-        },
-        scales: {
-          y: { beginAtZero: true, grid: { color: 'rgba(148,163,184,0.18)' } },
-          x: { grid: { display: false } }
-        }
-      }
+    modeButtons.forEach(btn => {
+        btn.addEventListener('click', () => setMode(btn.dataset.mode));
     });
-  }
 
-  /* ---------- Reveal on scroll ---------- */
-  const reveal = document.querySelectorAll('.stat-card, .panel, .module-card');
-  if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.style.opacity = '1';
-          entry.target.style.transform = 'translateY(0)';
-          observer.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    /* ---------- Performance chart ---------- */
+    const ctx = document.getElementById('performanceChart');
+    if (ctx && window.Chart) {
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+                datasets: [
+                    {
+                        label: 'Revenue',
+                        data: [0, 0, 0, 0, 0, 0],
+                        borderColor: '#16a34a',
+                        backgroundColor: 'rgba(22, 163, 74, 0.10)',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 3
+                    },
+                    {
+                        label: 'Active Users',
+                        data: [0, 0, 0, 0, 0, 0],
+                        borderColor: '#2563eb',
+                        backgroundColor: 'rgba(37, 99, 235, 0.10)',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 3
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'top', labels: { usePointStyle: true, boxWidth: 8 } }
+                },
+                scales: {
+                    y: { beginAtZero: true, grid: { color: 'rgba(148,163,184,0.18)' } },
+                    x: { grid: { display: false } }
+                }
+            }
+        });
+    }
 
-    reveal.forEach(el => {
-      el.style.opacity = '0';
-      el.style.transform = 'translateY(16px)';
-      el.style.transition = 'opacity .5s ease, transform .5s ease';
-      observer.observe(el);
-    });
-  }
+    /* ---------- Reveal on scroll ---------- */
+    const reveal = document.querySelectorAll('.stat-card, .panel, .module-card');
+    if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    entry.target.style.opacity = '1';
+                    entry.target.style.transform = 'translateY(0)';
+                    observer.unobserve(entry.target);
+                }
+            });
+        }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+
+        reveal.forEach(el => {
+            el.style.opacity = '0';
+            el.style.transform = 'translateY(16px)';
+            el.style.transition = 'opacity .5s ease, transform .5s ease';
+            observer.observe(el);
+        });
+    }
 });
 
 /* ---------- Quick action handlers ---------- */
 function openQuickActions() {
-  const el = document.getElementById('quickActionsModal');
-  if (el && window.bootstrap) new bootstrap.Modal(el).show();
+    const el = document.getElementById('quickActionsModal');
+    if (el && window.bootstrap) new bootstrap.Modal(el).show();
 }
-function createEvent() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
+function createEvent()  { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
 function inviteNewMember() { window.location.href = '{{ url_for("org.members", org_id=org.slug) }}'; }
-function viewTransactions() { window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
-function downloadReport() { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
-function addFunds() { window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
-function generateReport() { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
+function viewTransactions(){ window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
+function downloadReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
+function addFunds()        { window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
+function generateReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
 function uploadDocuments() { window.location.href = '{{ url_for("org.settings", org_id=org.slug) }}'; }
 
-// Consumer actions - use correct endpoints
-function bookAccommodation() { window.location.href = '{{ url_for("accommodation.guest_search") }}'; }
-function bookTransport() { window.location.href = '{{ url_for("transport.home") }}'; }
-function buyTickets() { window.location.href = '{{ url_for("events.list") }}'; }
-
-function bookTour() { window.location.href = '{{ url_for("tourism.home") }}'; }
 // Provider actions
 function createProperty() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}'; }
 function manageRooms() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}#rooms'; }
@@ -1040,4 +913,6 @@ function createTour() { window.location.href = '{{ url_for("org.tourism", org_id
 function managePackages() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#packages'; }
 function viewItineraries() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#itineraries'; }
 </script>
+{% endblock %}
+
 {% endblock %}
