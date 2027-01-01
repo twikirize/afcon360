@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, BackHandler, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaFrame } from "@afcon360/mobile-ui";
 import { useRouter } from "expo-router";
 import * as Location from "expo-location";
 import { authClient } from "../../services/api";
@@ -676,7 +676,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
   // stacked-cards version hid the map and the CTA behind a scroll.
   if (stage === "where") {
     return (
-      <SafeAreaView style={styles.whereSafe} edges={["top", "left", "right"]}>
+      <SafeAreaFrame style={styles.whereSafe} edges={["top", "left", "right"]}>
       <RideWhere
         pickup={pickup}
         dropoff={dropoff}
@@ -705,7 +705,7 @@ const reverseLabel = useCallback(async (latitude: number, longitude: number, sou
         resetCommitment={resetCommitment}
         onMapMessage={handleMapMessage}
       />
-      </SafeAreaView>
+      </SafeAreaFrame>
     );
   }
 

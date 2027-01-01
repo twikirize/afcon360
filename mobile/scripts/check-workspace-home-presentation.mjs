@@ -16,6 +16,14 @@ const home = read("src/components/workspace/WorkspaceHomeView.tsx");
 const wallet = read("src/components/home/WalletCard.tsx");
 const feed = read("src/components/home/AdventureFeed.tsx");
 const notificationScreen = read("app/(service)/notifications.tsx");
+const appHome = read("app/(tabs)/index.tsx");
+const pamojaScreen = read("src/components/PamojaScreen.tsx");
+const rideScreen = read("src/components/ride/RideScreen.tsx");
+const mobileUi = fs.readFileSync(
+  path.join(mobileRoot, "packages/ui/src/index.tsx"),
+  "utf8"
+);
+const appConfig = read("app.config.ts");
 const headerConfig = read("src/components/workspace/workspaceHeaderConfig.ts");
 const journey = fs.readFileSync(
   path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
@@ -31,7 +39,64 @@ const workflow = fs.readFileSync(
   "utf8"
 );
 
+function extractTopLevelPythonFunction(source, name) {
+  const declarations = /^def ([A-Za-z_]\w*)\s*\(/gm;
+  let target = null;
+
+  for (let match; (match = declarations.exec(source));) {
+    if (target === null) {
+      if (match[1] === name) target = match;
+      continue;
+    }
+
+    // Require the next top-level function boundary. If it is missing, fail
+    // closed rather than letting this contract scan the rest of the file.
+    return source.slice(target.index, match.index);
+  }
+
+  return "";
+}
+
+const pythonFunctionScopeRegression = (() => {
+  const fixture = [
+    "def wait_for_workspace_drawer_state(timeout):",
+    '    wait_for_text_scrolling("Your Activity")',
+    "    wait_for_text_scrolling(",
+    '        "Your Activity"',
+    "    )",
+    '    return "observer-only"',
+    "def open_workspace_navigation(timeout):",
+    '    return "drawer-only"',
+    "def later_helper():",
+    '    return "later-only"',
+  ].join("\n");
+  const observer = extractTopLevelPythonFunction(
+    fixture,
+    "wait_for_workspace_drawer_state"
+  );
+  const drawer = extractTopLevelPythonFunction(
+    fixture,
+    "open_workspace_navigation"
+  );
+  const activityPattern = /wait_for_text_scrolling\(\s*"Your Activity"/g;
+  const activityMatches = fixture.match(activityPattern) || [];
+
+  return (
+    observer.includes('return "observer-only"') &&
+    !observer.includes("drawer-only") &&
+    drawer.includes('return "drawer-only"') &&
+    !drawer.includes("later-only") &&
+    activityMatches.length === 2 &&
+    extractTopLevelPythonFunction(fixture, "missing_helper") === "" &&
+    extractTopLevelPythonFunction("def final_helper():\n    pass", "final_helper") === ""
+  );
+})();
+
 const checks = [
+  [
+    pythonFunctionScopeRegression,
+    "The activity matcher handles single-line and multiline calls, and Python helper scans stop at the next top-level function or fail closed."
+  ],
   [
     header.includes("rgba(4, 32, 21, 0.90)") &&
       header.includes("rgba(11, 75, 47, 0.82)") &&
@@ -168,12 +233,48 @@ const checks = [
     "The disposable backend fixture seeds cross-module inbox records and pre-build tests verify list, module/unread filters, single read, mark-all-read, and the empty unread result."
   ],
   [
-    (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
-      journey.includes('def open_workspace_navigation(') &&
-      journey.includes('wait_for_text(\n        "Close navigation"') &&
-      journey.includes("anchor_label=value") &&
-      journey.includes("clickable_descendants >= 2"),
-    "Dashboard checks assert the top scene and lower Activity section across their real scroll positions; drawer navigation waits for the open state and scrolls only a verified menu container."
+    (() => {
+      const observer = extractTopLevelPythonFunction(
+        journey,
+        "wait_for_workspace_drawer_state"
+      );
+      const drawer = extractTopLevelPythonFunction(
+        journey,
+        "open_workspace_navigation"
+      );
+      return (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
+        observer.includes("root = dump_tree(retries=1, command_timeout=command_timeout)") &&
+        observer.includes("deadline = time.monotonic() + timeout") &&
+        observer.includes('if "Close navigation" in current:') &&
+        observer.includes("return current, root") &&
+        observer.includes("command_timeout = min(8, max(2, int(remaining)))") &&
+        drawer.includes("observe_budget = min(10, int(remaining - retry_reserve))") &&
+        drawer.includes("attempts = 2") &&
+        drawer.includes("opened_text, observed_root = wait_for_workspace_drawer_state(observe_budget)") &&
+        drawer.includes('if opened_text and "Close navigation" in opened_text:') &&
+        drawer.includes("trigger_still_available = enabled_trigger(observed_root) is not None") &&
+        drawer.includes("if not trigger_still_available:") &&
+        drawer.includes("raise AssertionError(") &&
+        journey.includes("anchor_label=value") &&
+        journey.includes("clickable_descendants >= 2");
+    })(),
+    "Dashboard checks verify both real scroll positions; drawer opening is confirmed from fresh UI snapshots, snapshot retries have a bounded observation budget, physical retries require a fresh enabled trigger, and failure stays closed unless Close navigation appears."
+  ],
+  [
+    appConfig.includes("androidStatusBar: {") &&
+      appConfig.includes("translucent: true") &&
+      mobileUi.includes("StatusBar.currentHeight") &&
+      mobileUi.includes("Math.max(0, safeAreaTop, statusBarHeight)") &&
+      mobileUi.includes("export function SafeAreaFrame") &&
+      mobileUi.includes("const nonTopEdges = edges.filter((edge) => edge !== \"top\")") &&
+      shell.includes("getEffectiveTopInset(insets.top)") &&
+      shell.includes("topInset={topInset}") &&
+      home.includes("getEffectiveTopInset(insets.top)") &&
+      appHome.includes("<SafeAreaFrame") &&
+      pamojaScreen.includes("<SafeAreaFrame") &&
+      notificationScreen.includes("<SafeAreaFrame") &&
+      rideScreen.includes("<SafeAreaFrame"),
+    "All User top-level screens share one safe-area frame; Android status-bar height is a lower-bound fallback when native safe-area metrics are missing, while iOS and the measured inset retain their normal behavior."
   ],
   [
     journey.includes('bell_match = re.search(r"Notifications,\\s+(\\d+)\\s+unread"') &&

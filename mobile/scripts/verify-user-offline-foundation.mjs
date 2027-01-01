@@ -60,15 +60,18 @@ const checks = [
 ],
   ["Expo Updates native module remains installed", read("apps/user/package.json").includes('"expo-updates"')],
   ["Expo Updates native config plugin remains enabled", /"expo-updates"/.test(read("apps/user/app.config.ts"))],
-  ["Production release OTA compatibility uses native fingerprint; internal builds use app version",
+  ["Production uses native fingerprint; internal builds and Metro preflight use app version",
   (() => {
     const config = read("apps/user/app.config.ts");
     const eas = JSON.parse(read("apps/user/eas.json"));
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
     const production = eas.build?.production;
 
     return (
       /const isReleaseBuild = process\.env\.AFCON360_RELEASE_BUILD === "true"/.test(config) &&
       /runtimeVersion:\s*isReleaseBuild\s*\?\s*\{\s*policy:\s*"fingerprint"\s*\}\s*:\s*\{\s*policy:\s*"appVersion"\s*\}/.test(config) &&
+      workflow.includes('appVersionRuntime: c.runtimeVersion?.policy === "appVersion"') &&
+      !workflow.includes('fingerprintRuntime: c.runtimeVersion?.policy === "fingerprint"') &&
       production?.environment === "production" &&
       production?.channel === "production" &&
       production?.env?.AFCON360_RELEASE_BUILD === "true" &&
@@ -307,7 +310,18 @@ const checks = [
       !workflow.includes("AFCON360_E2E_LOGIN_NAVIGATION_ONLY=1");
   })()],
   ["Android E2E selects Explore through the FAB accessibility label, not the obsolete five-equal-tab coordinate fallback", read("scripts/verify-user-authenticated-journey.py").includes('tap_text("Explore Pamoja", last=True, allow_tab_bar=True)') && /accessibilityLabel="Explore Pamoja"/.test(read("apps/user/src/components/home/PamojaTabBar.tsx"))],
-  ["Android-version matrix runs only after the primary journey succeeds", /needs\.user-authenticated-journey\.result == 'success'[\s\S]*?needs\.user-authenticated-journey\.outputs\.apk_rebuilt == 'true'/.test(read("../.github/workflows/mobile-workspace.yml"))],
+  ["Android-version matrix runs after a successful primary journey for rebuilt APKs, OTA app changes or E2E harness changes", (() => {
+    const workflow = read("../.github/workflows/mobile-workspace.yml");
+    const lines = workflow.split(/\r?\n/);
+    const start = lines.findIndex((line) => line === "  user-android-version-compatibility:");
+    const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9-]+:$/.test(line));
+    const matrix = start >= 0 ? lines.slice(start, next < 0 ? lines.length : next).join("\n") : "";
+    return matrix.includes("needs.user-authenticated-journey.result == 'success'") &&
+      matrix.includes("needs.user-authenticated-journey.outputs.apk_ready == 'true'") &&
+      matrix.includes("needs.user-authenticated-journey.outputs.apk_rebuilt == 'true'") &&
+      matrix.includes("needs.classify-user-changes.outputs.ota == 'true'") &&
+      matrix.includes("needs.classify-user-changes.outputs.e2e_harness == 'true'");
+  })()],
   ["Failure diagnostics capture the app process log independently", /failure-app-logcat\.txt/.test(read("scripts/verify-user-authenticated-journey.py")) && /failure-activity-top\.txt/.test(read("scripts/verify-user-authenticated-journey.py"))],
   ["Android journey checks the updated Home wallet card, not the removed My bookings tile", /wait_for_text_scrolling\(\s*"Open your Pamoja wallet"/.test(read("scripts/verify-user-authenticated-journey.py")) && !/My bookings|Manage your stays and rides/.test(read("scripts/verify-user-authenticated-journey.py"))],
   ["Active offline foundation branch is included in CI", /feat\/user-offline-first-foundation-20261117/.test(read("../.github/workflows/mobile-workspace.yml"))],

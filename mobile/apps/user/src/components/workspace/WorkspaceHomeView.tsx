@@ -21,6 +21,7 @@ import Svg, {
   Rect,
   Stop,
 } from "react-native-svg";
+import { getEffectiveTopInset } from "@afcon360/mobile-ui";
 import type {
   AccommodationBooking,
   NativeEventRegistration,
@@ -245,6 +246,7 @@ function formatTimeLeft(iso?: string | null, now = Date.now()): string {
 export function WorkspaceHomeView() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const topInset = getEffectiveTopInset(insets.top);
   const fontsLoaded = useWorkspaceTypography();
   const { openDrawer, showMenu } = useContext(WorkspaceDrawerContext);
   const { unreadCount } = useNotifications();
@@ -810,7 +812,7 @@ export function WorkspaceHomeView() {
         end={{ x: 0, y: 1 }}
         style={[
           styles.heroBlock,
-          { paddingTop: insets.top + 10 },
+          { paddingTop: topInset + 10 },
         ]}
       >
         {/* Top bar row: hamburger, search pill, bell with unread dot, gold avatar */}

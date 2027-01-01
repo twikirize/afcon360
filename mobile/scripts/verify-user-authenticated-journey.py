@@ -26,6 +26,7 @@ UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
 
 PROGRESS = EVIDENCE / "journey-progress.json"
 LAUNCHER_ANR_MAX_RECOVERIES = 4
+HOME_LAUNCHER_PACKAGE = ""
 
 
 def mark_stage(stage: str) -> None:
@@ -134,7 +135,25 @@ def dump_tree(retries: int = 4, command_timeout: int = 15) -> ET.Element:
     last_error = "Android did not return a UI hierarchy."
     for attempt in range(1, retries + 1):
         run_adb("shell", "rm", "-f", UI_XML, check=False)
-        result = run_adb("shell", "uiautomator", "dump", UI_XML, check=False, timeout=command_timeout)
+        try:
+            result = run_adb(
+                "shell", "uiautomator", "dump", UI_XML,
+                check=False, timeout=command_timeout,
+            )
+        except RuntimeError as error:
+            # adb can hit its local command deadline after the emulator has
+            # already written the requested hierarchy. run_adb preserves the
+            # command's partial stdout on timeout; accept this path only when
+            # that output explicitly confirms the fresh file was written.
+            diagnostic = str(error)
+            if "timed out after" not in diagnostic.casefold() or "dumped to:" not in diagnostic.casefold():
+                raise
+            result = diagnostic
+            print(
+                "ANDROID_UI_TREE_DUMP_COMPLETED_AFTER_ADB_TIMEOUT: the fresh "
+                "hierarchy file was reported written; reading that exact file.",
+                flush=True,
+            )
         if "dumped to:" not in result.lower():
             last_error = (
                 "Android did not create a fresh UI hierarchy: "
@@ -209,6 +228,316 @@ def resumed_activity_from_dump(activity_dump: str) -> str:
     return ""
 
 
+def focused_window_line(window_dump: str) -> str:
+    """Return Window Manager's focused-window/input-target record across API formats."""
+    lines = window_dump.splitlines()
+    for marker in ("mCurrentFocus=", "mFocusedWindow="):
+        for line in lines:
+            if marker in line:
+                return line.split(marker, 1)[1].strip()
+
+    # Recent Android emulator images may omit mCurrentFocus/mFocusedWindow from
+    # dumpsys window windows while still exposing the active input target. This
+    # is the actual target record seen in API 36 evidence:
+    # imeInputTarget in display# 0 Window{... u0 package/activity}.
+    for line in lines:
+        if "imeInputTarget in display" in line:
+            return line.strip()
+    return ""
+
+
+def _focused_package_from_line(line: str) -> str:
+    # Window Manager can include a user handle ("u0 package/activity"),
+    # whereas InputDispatcher commonly emits the owning component directly.
+    user_handle = re.search(
+        r"\bu\d+\s+([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)(?:/|(?=\s|\}))",
+        line,
+    )
+    if user_handle:
+        return user_handle.group(1)
+    component = re.search(
+        r"\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)/[A-Za-z0-9_.$]+",
+        line,
+    )
+    return component.group(1) if component else ""
+
+
+def focused_window_package_from_dump(window_dump: str) -> str:
+    """Extract the package that owns the current focused Android window."""
+    return _focused_package_from_line(focused_window_line(window_dump))
+
+
+def focused_input_window_line(input_dump: str) -> str:
+    """Return InputManager's focused input window across Android dump formats."""
+    lines = input_dump.splitlines()
+    for index, line in enumerate(lines):
+        if not re.search(r"\bfocused\s*windows?\s*[:=]", line, re.IGNORECASE):
+            continue
+        for candidate in [line, *lines[index + 1:index + 8]]:
+            if (
+                "name=" in candidate
+                and "<none>" not in candidate.casefold()
+                and (
+                    "Window{" in candidate
+                    or re.search(
+                        r"\b[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+",
+                        candidate,
+                    )
+                )
+            ):
+                return candidate.strip()
+    return ""
+
+
+def android_error_dialog_has_focus(window_dump: str) -> bool:
+    """Require the system error dialog itself to own input focus before tapping it."""
+    line = focused_window_line(window_dump)
+    package = focused_window_package_from_dump(window_dump)
+    return (
+        package == "android"
+        or "application error" in line.casefold()
+    )
+
+
+def is_android_anr_dialog(root: ET.Element) -> bool:
+    """Recognize Android's native App-Not-Responding dialog accessibility structure."""
+    has_anr_title = any(
+        node.attrib.get("resource-id") == "android:id/alertTitle"
+        and "isn't responding" in node.attrib.get("text", "").casefold()
+        for node in root.iter("node")
+    )
+    has_wait_action = any(
+        node.attrib.get("resource-id") == "android:id/aerr_wait"
+        and node.attrib.get("text", "").strip().casefold() == "wait"
+        and node.attrib.get("clickable", "").casefold() == "true"
+        and node.attrib.get("enabled", "").casefold() == "true"
+        for node in root.iter("node")
+    )
+    return has_anr_title and has_wait_action
+
+
+def last_anr_belongs_to_home_package() -> bool:
+    """Return whether Android's recorded last ANR belongs to the resolved HOME app."""
+    if not HOME_LAUNCHER_PACKAGE:
+        return False
+    last_anr = run_adb(
+        "shell", "dumpsys", "activity", "lastanr",
+        check=False,
+        timeout=20,
+    )
+    last_anr_packages = re.findall(
+        r"(?m)\bpackageName=([A-Za-z0-9_.]+)",
+        last_anr,
+    )
+    return bool(last_anr_packages and last_anr_packages[0] == HOME_LAUNCHER_PACKAGE)
+
+
+def home_package_from_activity_dump(activity_dump: str) -> str:
+    """Resolve HOME from the resumed HOME task on Android versions with older pm shells."""
+    resumed = resumed_activity_from_dump(activity_dump)
+    component = re.search(
+        r"\bu\d+\s+([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)",
+        resumed,
+    )
+    if not component:
+        return ""
+
+    package, activity = component.groups()
+    resumed_component = f"{package}/{activity}"
+
+    # Android 7/8 report TaskRecord; newer ActivityManager versions report Task.
+    # Require the resumed component, HOME intent category and explicit HOME task
+    # type to occur in the same task block. Never infer HOME from an app task.
+    task_records = re.split(r"(?m)^\s*\*?\s*Task(?:Record)?\{", activity_dump)
+    for task in task_records:
+        if resumed_component not in task:
+            continue
+        if "android.intent.category.HOME" not in task:
+            continue
+        home_activity_type = (
+            "HOME_ACTIVITY_TYPE" in task
+            or re.search(r"\bmActivityType\s*=\s*home\b", task, re.IGNORECASE)
+            or re.search(r"\btype=home\b", task, re.IGNORECASE)
+        )
+        if home_activity_type:
+            return package
+    return ""
+
+
+def resolve_android_home_package() -> str:
+    """Resolve HOME via Package Manager, with a verified ActivityManager fallback."""
+    result = run_adb(
+        "shell", "pm", "resolve-activity", "--brief",
+        "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.HOME",
+        check=False,
+        timeout=20,
+    )
+    components = re.findall(
+        r"(?m)^\s*([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)\s*$",
+        result,
+    )
+    if components:
+        return components[-1][0]
+
+    # Older Android package-manager shells may emit command help instead of
+    # a resolved component. Recover only from the currently resumed Activity
+    # when its containing task explicitly declares the HOME intent/type.
+    activity_dump = run_adb(
+        "shell", "dumpsys", "activity", "activities",
+        check=False,
+        timeout=20,
+    )
+    home_package = home_package_from_activity_dump(activity_dump)
+    if home_package:
+        print(
+            "ANDROID_HOME_RESOLVED_FROM_ACTIVITY_MANAGER: "
+            f"verified resumed HOME task belongs to {home_package}.",
+            flush=True,
+        )
+        return home_package
+
+    raise RuntimeError(
+        "ANDROID_TEST_INFRA_FAILURE: Android could not resolve its HOME activity. "
+        f"Package Manager output: {result[-1200:]}; "
+        "ActivityManager had no resumed task explicitly identified as HOME."
+    )
+
+
+def wait_for_android_home_stability(
+    launcher_package: str,
+    timeout: int = 15,
+    stable_checks: int = 3,
+) -> tuple[bool, str, str]:
+    """Require the configured HOME Activity and its window to own focus repeatedly."""
+    if not launcher_package or timeout < 1 or stable_checks < 1:
+        raise ValueError("Launcher package, timeout and stable_checks must be valid.")
+
+    deadline = time.monotonic() + timeout
+    consecutive_ready = 0
+    last_resumed = ""
+    last_focused_window = ""
+
+    while time.monotonic() < deadline:
+        activity_dump = run_adb(
+            "shell", "dumpsys", "activity", "activities",
+            check=False,
+            timeout=20,
+        )
+        window_dump = run_adb(
+            "shell", "dumpsys", "window",
+            check=False,
+            timeout=20,
+        )
+        last_resumed = resumed_activity_from_dump(activity_dump)
+        last_focused_window = focused_window_line(window_dump)
+        focused_package = focused_window_package_from_dump(window_dump)
+        if not focused_package:
+            # Some emulator/API combinations omit Window Manager's legacy
+            # focus fields from the "windows" subcommand. InputManager exposes
+            # the actual input target, including system dialogs; use it as a
+            # fallback rather than treating a resumed HOME Activity as proof.
+            input_dump = run_adb(
+                "shell", "dumpsys", "input",
+                check=False,
+                timeout=20,
+            )
+            input_focus = focused_input_window_line(input_dump)
+            if input_focus:
+                last_focused_window = input_focus
+                focused_package = _focused_package_from_line(input_focus)
+
+        if launcher_package in last_resumed and focused_package == launcher_package:
+            consecutive_ready += 1
+            if consecutive_ready >= stable_checks:
+                return True, last_resumed, last_focused_window
+        else:
+            consecutive_ready = 0
+
+        time.sleep(1)
+
+    return False, last_resumed, last_focused_window
+
+
+def wait_for_android_launcher_ready(
+    initial_timeout: int = 15,
+    recovery_timeout: int = 25,
+    stable_checks: int = 3,
+) -> str:
+    """Stabilize Android HOME before Pamoja launch, with one launcher-only recovery.
+
+    Android can report boot and Package Manager readiness while the HOME app is
+    still drawing its first window. If that process stalls, the system can leave
+    an ANR/accessibility surface behind the subsequently launched app. We only
+    restart the dynamically resolved HOME package, never the emulator or Pamoja.
+    """
+    launcher_package = resolve_android_home_package()
+    global HOME_LAUNCHER_PACKAGE
+    HOME_LAUNCHER_PACKAGE = launcher_package
+    ready, resumed, focused = wait_for_android_home_stability(
+        launcher_package,
+        timeout=initial_timeout,
+        stable_checks=stable_checks,
+    )
+    if ready:
+        print(
+            "ANDROID_HOME_READY: "
+            f"{launcher_package} is resumed and owns the focused window "
+            f"for {stable_checks} consecutive checks.",
+            flush=True,
+        )
+        return launcher_package
+
+    print(
+        "ANDROID_HOME_RECOVERY: HOME did not obtain a stable focused window; "
+        f"restarting only {launcher_package}. Last resumed={resumed or 'unknown'}; "
+        f"last focused window={focused or 'unknown'}.",
+        flush=True,
+    )
+    run_adb(
+        "shell", "am", "force-stop", launcher_package,
+        check=False,
+        timeout=20,
+    )
+    relaunch = run_adb(
+        "shell", "am", "start", "-W",
+        "-a", "android.intent.action.MAIN",
+        "-c", "android.intent.category.HOME",
+        check=False,
+        timeout=45,
+    )
+    ready, resumed, focused = wait_for_android_home_stability(
+        launcher_package,
+        timeout=recovery_timeout,
+        stable_checks=stable_checks,
+    )
+    if ready:
+        print(
+            "ANDROID_HOME_RECOVERED: "
+            f"{launcher_package} restarted and owns the focused window "
+            f"for {stable_checks} consecutive checks.",
+            flush=True,
+        )
+        return launcher_package
+
+    EVIDENCE.mkdir(parents=True, exist_ok=True)
+    (EVIDENCE / "android-home-readiness.txt").write_text(
+        f"launcher_package={launcher_package}\n"
+        f"initial_timeout={initial_timeout}\n"
+        f"recovery_timeout={recovery_timeout}\n"
+        f"last_resumed_activity={resumed}\n"
+        f"last_focused_window={focused}\n"
+        f"home_relaunch_output:\n{relaunch}\n",
+        encoding="utf-8",
+    )
+    raise RuntimeError(
+        "ANDROID_TEST_INFRA_FAILURE: Android HOME did not become stable after "
+        f"one launcher-only restart ({launcher_package}). "
+        f"Last resumed={resumed or 'unknown'}; "
+        f"last focused window={focused or 'unknown'}."
+    )
+
+
 def require_user_app_foreground() -> tuple[str, str]:
     """Fail closed unless the live Pamoja process is still the resumed Activity."""
     app_pid = run_adb("shell", "pidof", PACKAGE).strip()
@@ -245,6 +574,9 @@ def wait_for_text(
     """
     deadline = time.monotonic() + timeout
     last = ""
+    last_focused_window = ""
+    stale_launcher_hierarchy_reported = False
+    unfocused_launcher_dialog_reported = False
     launcher_anr_wait_recoveries = 0
     while time.monotonic() < deadline:
         try:
@@ -268,17 +600,67 @@ def wait_for_text(
             print(f"PASS: {label}: " + " | ".join(needles), flush=True)
             return last
 
-        # A Pixel Launcher ANR dialog can cover a still-running Pamoja Activity
-        # on overloaded Google APIs emulators. Dismiss only that exact system
-        # dialog, only while Pamoja is the top-resumed Activity, and only a
-        # bounded number of times. The requested app text assertion remains
-        # mandatory after recovery; "Wait" never counts as a screen pass.
-        if "pixel launcher isn't responding" in last.casefold():
+        # UIAutomator can retain an old system-dialog accessibility root after
+        # Window Manager has already returned focus to Pamoja. Never tap a stale
+        # "Wait" node: consult the authoritative focused window first.
+        if is_android_anr_dialog(root):
+            window_dump = run_adb(
+                "shell", "dumpsys", "window", "windows",
+                check=False,
+                timeout=20,
+            )
+            last_focused_window = focused_window_line(window_dump)
+            focused_package = focused_window_package_from_dump(window_dump)
+
+            if focused_package == PACKAGE:
+                if not stale_launcher_hierarchy_reported:
+                    print(
+                        "ANDROID_STALE_SYSTEM_DIALOG_HIERARCHY: UIAutomator reported "
+                        "the old HOME launcher ANR while Window Manager reports "
+                        "Pamoja owns input focus. Ignoring the stale Wait node and "
+                        "requesting a fresh hierarchy.",
+                        flush=True,
+                    )
+                    stale_launcher_hierarchy_reported = True
+                time.sleep(0.5)
+                continue
+
+            # A real system ANR surface must own focus. A background launcher's
+            # historical ANR record alone is not evidence that its dialog is
+            # currently blocking the app.
+            if not android_error_dialog_has_focus(window_dump):
+                if not unfocused_launcher_dialog_reported:
+                    print(
+                        "ANDROID_SYSTEM_DIALOG_NOT_FOCUSED: the launcher ANR text "
+                        "is present in UIAutomator, but the focused window is "
+                        f"{last_focused_window or 'unknown'}. Refusing to tap it.",
+                        flush=True,
+                    )
+                    unfocused_launcher_dialog_reported = True
+                time.sleep(0.5)
+                continue
+
+            # A focused system ANR dialog is dismissible here only when Android's
+            # own last-ANR record identifies the configured HOME package. Never
+            # dismiss an unrelated app's ANR just because it uses the same dialog.
+            if not last_anr_belongs_to_home_package():
+                if not unfocused_launcher_dialog_reported:
+                    print(
+                        "ANDROID_UNRELATED_SYSTEM_ANR_DIALOG: Android's focused "
+                        "ANR dialog is not recorded against the configured HOME "
+                        "launcher. Refusing to dismiss it.",
+                        flush=True,
+                    )
+                    unfocused_launcher_dialog_reported = True
+                time.sleep(0.5)
+                continue
+
             if launcher_anr_wait_recoveries >= LAUNCHER_ANR_MAX_RECOVERIES:
                 app_pid, resumed = require_user_app_foreground()
                 raise AssertionError(
-                    f"Pixel Launcher repeatedly reported an ANR while waiting for {label} "
-                    f"(recoveries={LAUNCHER_ANR_MAX_RECOVERIES}; Pamoja pid={app_pid}; resumed={resumed}). "
+                    f"Android HOME launcher repeatedly reported an ANR while waiting for {label} "
+                    f"(recoveries={LAUNCHER_ANR_MAX_RECOVERIES}; Pamoja pid={app_pid}; "
+                    f"resumed={resumed}; focused window={last_focused_window}). "
                     f"The expected app UI was still not verified. "
                     f"Last visible hierarchy:\\n{last[:6000]}"
                 )
@@ -287,9 +669,10 @@ def wait_for_text(
                 tap_text("Wait", timeout=4)
             except Exception as error:
                 raise AssertionError(
-                    f"Pixel Launcher ANR overlay appeared while Pamoja remained top-resumed "
-                    f"(pid={app_pid}; resumed={resumed}), but its exact Wait action could "
-                    f"not be safely selected: {error}"
+                    f"Android HOME launcher ANR dialog owned system input focus while Pamoja "
+                    f"remained top-resumed (pid={app_pid}; resumed={resumed}; "
+                    f"focused window={last_focused_window}), but its exact Wait action "
+                    f"could not be safely selected: {error}"
                 ) from error
             launcher_anr_wait_recoveries += 1
             print(
@@ -300,14 +683,18 @@ def wait_for_text(
             )
             time.sleep(1.5)
             continue
-
         if resolve_location_prompt and resolve_android_location_prompt(root):
             # The sheet owned the window, so this hierarchy proved nothing about
             # the app screen. Take a fresh one immediately.
             continue
         time.sleep(1)
+    focus_detail = (
+        f"\nLast focused window: {last_focused_window}"
+        if last_focused_window else ""
+    )
     raise AssertionError(
-        f"Timed out waiting for {label}: {needles}. Last visible hierarchy:\n{last[:6000]}"
+        f"Timed out waiting for {label}: {needles}. "
+        f"Last visible hierarchy:\n{last[:6000]}{focus_detail}"
     )
 
 
@@ -319,6 +706,79 @@ def bounds_rect(value: str) -> tuple[int, int, int, int] | None:
     if right <= left or bottom <= top:
         return None
     return left, top, right, bottom
+
+
+
+def status_bar_window_frame(window_dump: str) -> tuple[int, int, int, int] | None:
+    """Read the physical Android StatusBar window frame from WindowManager."""
+    blocks = re.split(
+        r"(?=^\s*Window\s+#\d+\s+)",
+        window_dump or "",
+        flags=re.MULTILINE,
+    )
+    for block in blocks:
+        header = block.splitlines()[0] if block.splitlines() else ""
+        if not re.search(r"\bStatusBar\}", header, re.IGNORECASE):
+            continue
+        match = re.search(
+            r"\bmFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]",
+            block,
+        )
+        if not match:
+            continue
+        frame = tuple(map(int, match.groups()))
+        if frame[2] > frame[0] and frame[3] > frame[1]:
+            return frame  # physical pixels, matching UIAutomator bounds
+    return None
+
+
+def require_android_control_below_status_bar(node: ET.Element, *, label: str) -> None:
+    """On legacy Android, prove a tappable header control is below the real status bar."""
+    sdk_text = run_adb(
+        "shell", "getprop", "ro.build.version.sdk", timeout=10
+    ).strip()
+    if not re.fullmatch(r"\d+", sdk_text):
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: Android SDK level could not be read "
+            f"before checking {label!r}: {sdk_text!r}"
+        )
+    sdk = int(sdk_text)
+    # The known regression was reproduced on Android 7.0/7.1, whose WindowManager
+    # exposes an unambiguous StatusBar window frame. Keep this geometry gate
+    # focused on those legacy images rather than guessing at newer inset formats.
+    if sdk > 25:
+        return
+
+    window_dump = run_adb(
+        "shell", "dumpsys", "window", "windows",
+        check=False, timeout=20,
+    )
+    status_frame = status_bar_window_frame(window_dump)
+    if status_frame is None:
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: could not resolve the Android StatusBar "
+            f"window frame on API {sdk}; refusing to tap {label!r} without geometry proof."
+        )
+
+    target_bounds = bounds_rect(node.attrib.get("bounds", ""))
+    if target_bounds is None:
+        raise AssertionError(
+            f"Android safe-area check could not read tappable bounds for {label!r}."
+        )
+    status_bar_bottom = status_frame[3]
+    if target_bounds[1] < status_bar_bottom:
+        raise AssertionError(
+            "Android safe-area regression: "
+            f"{label!r} begins at y={target_bounds[1]}px, above the StatusBar "
+            f"bottom y={status_bar_bottom}px (StatusBar frame={status_frame}; "
+            f"target bounds={target_bounds})."
+        )
+    print(
+        "PASS: Android safe-area geometry: "
+        f"{label!r} starts at y={target_bounds[1]}px below StatusBar "
+        f"bottom y={status_bar_bottom}px (API {sdk}).",
+        flush=True,
+    )
 
 
 def bounds_center(value: str) -> tuple[int, int] | None:
@@ -809,7 +1269,7 @@ def tap_text(
                 break
             root = dump_tree(
                 retries=1,
-                command_timeout=min(4, max(1, int(remaining))),
+                command_timeout=min(8, max(2, int(remaining) + 1)),
             )
             parents = {
                 child: parent
@@ -1000,6 +1460,19 @@ def tap_text(
     )
 
 
+def ui_hierarchy_observation_unavailable(error: BaseException) -> bool:
+    """Distinguish a failed Android snapshot from a fresh tree missing its target."""
+    diagnostic = str(error).casefold()
+    return any(
+        marker in diagnostic
+        for marker in (
+            "uiautomator dump",
+            "fresh android ui hierarchy",
+            "could not produce a fresh ui hierarchy",
+        )
+    )
+
+
 def wait_for_text_scrolling(
     *needles: str,
     timeout: int = 35,
@@ -1115,10 +1588,15 @@ def tap_text_scrolling(
     """
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
+        # Drawer selections can coincide with a transient UIAutomator bridge
+        # timeout while the drawer itself is still open and the item is visible.
+        # Give that observation a bounded window; a missing hierarchy is not
+        # evidence that the item is off-screen and must never trigger another swipe.
+        observation_timeout = 8
         try:
             tap_text(
                 value,
-                timeout=2,
+                timeout=observation_timeout,
                 allow_bottom_action=allow_bottom_action,
                 allow_drawer_navigation=allow_drawer_navigation,
                 last=last,
@@ -1127,6 +1605,19 @@ def tap_text_scrolling(
             return
         except AssertionError as error:
             last_error = error
+
+        snapshot_unavailable = ui_hierarchy_observation_unavailable(last_error)
+        if snapshot_unavailable:
+            print(
+                "ANDROID_UI_TREE_OBSERVATION_RETRY: the fresh hierarchy was "
+                "unavailable; retrying the same screen without a gesture.",
+                flush=True,
+            )
+            if attempt < max_swipes:
+                time.sleep(0.25)
+                continue
+            break
+
         if attempt < max_swipes:
             if allow_drawer_navigation:
                 swipe_drawer_navigation("down", anchor_label=value)
@@ -1147,16 +1638,25 @@ def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | Non
     """
     deadline = time.monotonic() + timeout
     last_root: ET.Element | None = None
+    last_snapshot_error = ""
     while time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
-        command_timeout = min(4, max(1, int(remaining)))
+        command_timeout = min(8, max(2, int(remaining)))
         try:
             root = dump_tree(retries=1, command_timeout=command_timeout)
-        except Exception:
-            # The absence of a fresh tree is never treated as an opened drawer
-            # or as permission to repeat a tap. Continue only within this
-            # bounded observation window.
-            time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+        except Exception as error:
+            # A missing accessibility snapshot is not proof that the drawer
+            # stayed closed. Keep observing the same screen; never send a
+            # second tap without a fresh tree proving the trigger is still open.
+            if not last_snapshot_error:
+                print(
+                    "ANDROID_WORKSPACE_DRAWER_SNAPSHOT_RETRY: "
+                    f"fresh hierarchy unavailable ({str(error)[:350]}); "
+                    "retrying observation without another gesture.",
+                    flush=True,
+                )
+            last_snapshot_error = str(error)
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
             continue
 
         current = tree_text(root)
@@ -1167,6 +1667,12 @@ def wait_for_workspace_drawer_state(timeout: int) -> tuple[str, ET.Element | Non
         if remaining > 0:
             time.sleep(min(0.25, remaining))
 
+    if last_root is None and last_snapshot_error:
+        print(
+            "ANDROID_WORKSPACE_DRAWER_SNAPSHOT_UNAVAILABLE: "
+            + last_snapshot_error[:500],
+            flush=True,
+        )
     return "", last_root
 
 
@@ -1227,6 +1733,11 @@ def open_workspace_navigation(timeout: int = 25) -> str:
         if trigger is None:
             break
 
+        require_android_control_below_status_bar(
+            trigger,
+            label="Open workspace navigation",
+        )
+
         remaining = deadline - time.monotonic()
         retry_reserve = 8 if attempt < attempts else 0
         tap_budget = min(4, int(remaining - retry_reserve))
@@ -1245,7 +1756,11 @@ def open_workspace_navigation(timeout: int = 25) -> str:
         # Poll using fresh, single-attempt UI snapshots; don't burn the retry
         # budget on dump_tree's four-attempt recovery loop.
         remaining = deadline - time.monotonic()
-        observe_budget = min(4, int(remaining - retry_reserve))
+        # Older/slow emulator APIs can take several seconds to deliver a
+        # fresh accessibility tree after a React Native modal transition.
+        # Spend more of the overall deadline observing; a missing snapshot is
+        # never evidence that the open drawer failed to render.
+        observe_budget = min(10, int(remaining - retry_reserve))
         if observe_budget < 1:
             break
 
@@ -1356,10 +1871,11 @@ def tap_search_result(value: str, max_swipes: int = 4) -> None:
     if max_swipes < 0:
         raise ValueError("max_swipes must be zero or greater")
 
+    observation_timeout = 8
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(value, timeout=observation_timeout)
             print(
                 f"PASS: selected GEO suggestion after {attempt} inner-panel scroll(s): {value}",
                 flush=True,
@@ -1367,6 +1883,20 @@ def tap_search_result(value: str, max_swipes: int = 4) -> None:
             return
         except AssertionError as error:
             last_error = error
+
+        # A failed hierarchy snapshot says nothing about whether the suggestion
+        # is visible. Retry the same screen; never swipe away a result that may
+        # already be present and clickable.
+        if ui_hierarchy_observation_unavailable(last_error):
+            print(
+                "ANDROID_UI_TREE_OBSERVATION_RETRY: GEO suggestion hierarchy "
+                "was unavailable; retrying without an inner-panel gesture.",
+                flush=True,
+            )
+            if attempt < max_swipes:
+                time.sleep(0.25)
+                continue
+            break
 
         if attempt >= max_swipes:
             break
@@ -1422,10 +1952,11 @@ def clear_edit_field(label: str, max_chars: int = 120) -> None:
 
 def tap_suggestion_chip(value: str, max_swipes: int = 4) -> None:
     """Tap a personal/area destination chip inside the Rider's search panel."""
+    observation_timeout = 8
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(value, timeout=observation_timeout)
             print(
                 f"PASS: selected destination suggestion chip after {attempt} "
                 f"inner-panel scroll(s): {value}",
@@ -1434,6 +1965,16 @@ def tap_suggestion_chip(value: str, max_swipes: int = 4) -> None:
             return
         except AssertionError as error:
             last_error = error
+        if ui_hierarchy_observation_unavailable(last_error):
+            print(
+                "ANDROID_UI_TREE_OBSERVATION_RETRY: destination chip hierarchy "
+                "was unavailable; retrying without an inner-panel gesture.",
+                flush=True,
+            )
+            if attempt < max_swipes:
+                time.sleep(0.25)
+                continue
+            break
         if attempt >= max_swipes:
             break
         root = dump_tree()
@@ -2109,6 +2650,9 @@ def main() -> None:
     # Wait for emulator DNS before ON_LOAD so a transient boot-time resolver race
     # cannot silently leave the test running the older embedded JS bundle.
     wait_for_android_hostname_resolution("u.expo.dev")
+    # Do not launch Pamoja over a HOME process that has not drawn/focused its
+    # first window. Older Google APIs images can leave a stale launcher ANR root.
+    wait_for_android_launcher_ready()
     # Location is deliberately not pre-granted before launch. RideScreen raises
     # Android's while-in-use prompt when the booking screen first opens and the
     # journey answers that sheet on screen; see resolve_android_location_prompt.

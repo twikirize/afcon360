@@ -9,7 +9,8 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Slot, usePathname, useRouter } from "expo-router";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { getEffectiveTopInset, SafeAreaFrame } from "@afcon360/mobile-ui";
 import { useAuth } from "../../auth/AuthProvider";
 import { WorkspaceHeaderBand } from "./WorkspaceHeaderBand";
 import { WorkspaceTypographyProvider } from "./WorkspaceTypography";
@@ -203,6 +204,7 @@ export function UserWorkspaceShell() {
   const pathname = usePathname();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const topInset = getEffectiveTopInset(insets.top);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const { user, logout } = useAuth();
@@ -249,7 +251,7 @@ export function UserWorkspaceShell() {
       <WorkspaceDrawerContext.Provider value={drawerContextValue}>
       <View style={[styles.shell, !wideLayout ? styles.mobileShell : null]}>
       {wideLayout ? (
-        <SafeAreaView style={styles.desktopSidebar} edges={["top", "left", "bottom"]}>
+        <SafeAreaFrame style={styles.desktopSidebar} edges={["top", "left", "bottom"]}>
           <NavigationPanel
             pathname={pathname}
             displayName={displayName}
@@ -259,10 +261,10 @@ export function UserWorkspaceShell() {
             onBack={returnToApp}
             onSignOut={() => void handleSignOut()}
           />
-        </SafeAreaView>
+        </SafeAreaFrame>
       ) : !isWorkspaceHome ? (
         <WorkspaceHeaderBand
-          topInset={insets.top}
+          topInset={topInset}
           title={activeLabel === "Home" ? "Pamoja" : activeLabel}
           tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
           avatarInitial={avatarInitial}
@@ -276,7 +278,7 @@ export function UserWorkspaceShell() {
       <View style={styles.contentPane}>
         {wideLayout && !isWorkspaceHome ? (
           <WorkspaceHeaderBand
-            topInset={insets.top}
+            topInset={topInset}
             title={activeLabel === "Home" ? "Pamoja" : activeLabel}
             tabLabel={activeLabel === "Home" ? "Trips" : activeLabel}
             avatarInitial={avatarInitial}
@@ -301,7 +303,7 @@ export function UserWorkspaceShell() {
             onPress={() => setDrawerOpen(false)}
             style={styles.drawerScrim}
           />
-          <SafeAreaView
+          <SafeAreaFrame
             style={styles.drawerSidebar}
             edges={["top", "left", "bottom"]}
           >
@@ -315,7 +317,7 @@ export function UserWorkspaceShell() {
               onSignOut={() => void handleSignOut()}
               onClose={() => setDrawerOpen(false)}
             />
-          </SafeAreaView>
+          </SafeAreaFrame>
         </View>
       ) : null}
       </View>

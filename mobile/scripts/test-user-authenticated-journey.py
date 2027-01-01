@@ -51,6 +51,55 @@ def make_ui_tree(
     return ET.fromstring(xml)
 
 
+class UiTreeDumpTimeoutTests(unittest.TestCase):
+    def test_reads_fresh_tree_when_adb_times_out_after_dump_completed(self) -> None:
+        xml = (
+            "<?xml version='1.0' encoding='UTF-8'?>"
+            '<hierarchy><node text="Sign out" /></hierarchy>'
+        )
+
+        def fake_adb(*args: str, **kwargs: object) -> str:
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise RuntimeError(
+                    "adb shell uiautomator dump timed out after 2s: "
+                    f"UI hierchary dumped to: {journey.UI_XML}"
+                )
+            if args == ("shell", "cat", journey.UI_XML):
+                return xml
+            raise AssertionError(f"Unexpected ADB command: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb) as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            root = journey.dump_tree(retries=1, command_timeout=2)
+
+        self.assertEqual(journey.tree_text(root), "Sign out")
+        self.assertEqual(adb.call_count, 3)
+        self.assertEqual(adb.call_args_list[-1].args, ("shell", "cat", journey.UI_XML))
+
+    def test_does_not_read_stale_tree_when_timeout_does_not_confirm_dump(self) -> None:
+        def fake_adb(*args: str, **kwargs: object) -> str:
+            if args == ("shell", "rm", "-f", journey.UI_XML):
+                return ""
+            if args == ("shell", "uiautomator", "dump", journey.UI_XML):
+                raise RuntimeError(
+                    "adb shell uiautomator dump timed out after 2s: no output"
+                )
+            raise AssertionError(f"Unexpected ADB command after unconfirmed timeout: {args!r}")
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb) as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "timed out after 2s"):
+                journey.dump_tree(retries=1, command_timeout=2)
+
+        self.assertEqual(adb.call_count, 2)
+
+
 class AndroidOtaDnsReadinessTests(unittest.TestCase):
     def test_waits_for_two_dns_resolutions_before_app_launch(self) -> None:
         output = "PING u.expo.dev (203.0.113.10) 56(84) bytes of data."
@@ -142,7 +191,7 @@ class DashboardBundleGateTests(unittest.TestCase):
         with (
             patch.object(journey, "run_adb", return_value="Physical size: 1080x2400") as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 2.0]),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -178,6 +227,512 @@ class LauncherAnrRecoveryTests(unittest.TestCase):
             "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}\\n"
         )
         self.assertNotIn(journey.PACKAGE, journey.resumed_activity_from_dump(dump))
+
+    def test_focused_window_parser_extracts_pamoja_package(self) -> None:
+        dump = (
+            "  mCurrentFocus=Window{cd9c157 u0 "
+            "space.pamoja.afcon360.user.preview/"
+            "space.pamoja.afcon360.user.preview.MainActivity}\n"
+        )
+        self.assertEqual(
+            journey.focused_window_package_from_dump(dump),
+            journey.PACKAGE,
+        )
+
+    def test_focused_window_parser_supports_modern_android_ime_input_target(self) -> None:
+        dump = (
+            "  imeInputTarget in display# 0 Window{98fc2fd u0 "
+            "com.google.android.apps.nexuslauncher/"
+            "com.google.android.apps.nexuslauncher.NexusLauncherActivity}\n"
+        )
+        self.assertIn("imeInputTarget", journey.focused_window_line(dump))
+        self.assertEqual(
+            journey.focused_window_package_from_dump(dump),
+            "com.google.android.apps.nexuslauncher",
+        )
+
+    def test_focused_input_window_parser_supports_input_manager_focus_list(self) -> None:
+        dump = (
+            "FocusedWindows:\n"
+            "  displayId=0, name='Window{abc u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}', "
+            "displayId=0\n"
+        )
+        line = journey.focused_input_window_line(dump)
+        self.assertIn("Window{abc", line)
+        self.assertEqual(
+            journey._focused_package_from_line(line),
+            "com.android.launcher3",
+        )
+
+    def test_focused_input_window_parser_supports_component_only_name(self) -> None:
+        dump = (
+            "FocusedWindows:\n"
+            "  displayId=0, name='com.android.launcher3/"
+            "com.android.launcher3.Launcher'\n"
+        )
+        line = journey.focused_input_window_line(dump)
+        self.assertIn("name=", line)
+        self.assertEqual(
+            journey._focused_package_from_line(line),
+            "com.android.launcher3",
+        )
+
+    def test_focused_window_parser_extracts_system_dialog_package(self) -> None:
+        dump = "  mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
+        self.assertEqual(journey.focused_window_package_from_dump(dump), "android")
+        self.assertTrue(journey.android_error_dialog_has_focus(dump))
+
+    def test_resolves_home_package_without_assuming_pixel_launcher(self) -> None:
+        output = (
+            "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 "
+            "isDefault=true\n"
+            "com.android.launcher3/.Launcher\n"
+        )
+        with patch.object(journey, "run_adb", return_value=output) as adb:
+            package = journey.resolve_android_home_package()
+
+        self.assertEqual(package, "com.android.launcher3")
+        adb.assert_called_once_with(
+            "shell", "pm", "resolve-activity", "--brief",
+            "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.HOME",
+            check=False,
+            timeout=20,
+        )
+
+    def test_resolves_legacy_android_home_from_the_resumed_home_task(self) -> None:
+        launcher = "com.google.android.apps.nexuslauncher"
+        package_manager_help = (
+            "Package Manager shell help\n"
+            "pm clear: deletes all data associated with a package.\n"
+            "Options:\n"
+        )
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "  Stack #0:\n"
+            "    * TaskRecord{f68db4c #5 "
+            "I=com.google.android.apps.nexuslauncher/.NexusLauncherActivity U=0 StackId=0 sz=1}\n"
+            "      intent={act=android.intent.action.MAIN "
+            "cat=[android.intent.category.HOME] flg=0x10000100 "
+            "cmp=com.google.android.apps.nexuslauncher/.NexusLauncherActivity}\n"
+            "      realActivity=com.google.android.apps.nexuslauncher/.NexusLauncherActivity\n"
+            "      * Hist #0: ActivityRecord{f19113b u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t5}\n"
+            "          state=RESUMED stopped=false\n"
+            "          mActivityType=HOME_ACTIVITY_TYPE\n"
+            "  mResumedActivity: ActivityRecord{f19113b u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t5}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ) as adb:
+            package = journey.resolve_android_home_package()
+
+        self.assertEqual(package, launcher)
+        self.assertEqual(adb.call_count, 2)
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "dumpsys", "activity", "activities"),
+        )
+
+    def test_resolves_modern_android_home_from_the_resumed_home_task(self) -> None:
+        launcher = "com.google.android.apps.nexuslauncher"
+        package_manager_help = "Package Manager shell help\nOptions:\n"
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "Display #0 (activities from top to bottom):\n"
+            "  * Task{ab4f15b #9 type=home A=10153:com.google.android.apps.nexuslauncher U=0 visible=true}\n"
+            "    topResumedActivity=ActivityRecord{2d9d2d1 u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t9}\n"
+            "    * Hist #0: ActivityRecord{2d9d2d1 u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t9}\n"
+            "      Intent { act=android.intent.action.MAIN "
+            "cat=[android.intent.category.HOME] "
+            "cmp=com.google.android.apps.nexuslauncher/.NexusLauncherActivity }\n"
+            "      mActivityType=home\n"
+            "  mResumedActivity: ActivityRecord{2d9d2d1 u0 "
+            "com.google.android.apps.nexuslauncher/.NexusLauncherActivity t9}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ) as adb:
+            package = journey.resolve_android_home_package()
+
+        self.assertEqual(package, launcher)
+        self.assertEqual(adb.call_count, 2)
+
+    def test_does_not_resolve_a_modern_standard_task_as_android_home(self) -> None:
+        package_manager_help = "Package Manager shell help\nOptions:\n"
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "  * Task{ab4f15b #9 type=standard A=10174:space.pamoja.afcon360.user.preview U=0 visible=true}\n"
+            "    topResumedActivity=ActivityRecord{2d9d2d1 u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t9}\n"
+            "    * Hist #0: ActivityRecord{2d9d2d1 u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t9}\n"
+            "      Intent { act=android.intent.action.MAIN "
+            "cat=[android.intent.category.LAUNCHER] "
+            "cmp=space.pamoja.afcon360.user.preview/.MainActivity }\n"
+            "      mActivityType=standard\n"
+            "  mResumedActivity: ActivityRecord{2d9d2d1 u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t9}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "no resumed task explicitly identified as HOME",
+            ):
+                journey.resolve_android_home_package()
+
+    def test_does_not_resolve_an_arbitrary_resumed_app_as_android_home(self) -> None:
+        package_manager_help = "Package Manager shell help\nOptions:\n"
+        activity_dump = (
+            "ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)\n"
+            "    * TaskRecord{abc #7 I=space.pamoja.afcon360.user.preview/.MainActivity}\n"
+            "      intent={act=android.intent.action.MAIN "
+            "cat=[android.intent.category.LAUNCHER] "
+            "cmp=space.pamoja.afcon360.user.preview/.MainActivity}\n"
+            "      realActivity=space.pamoja.afcon360.user.preview/.MainActivity\n"
+            "      * Hist #0: ActivityRecord{def u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t7}\n"
+            "          state=RESUMED stopped=false\n"
+            "          mActivityType=STANDARD\n"
+            "  mResumedActivity: ActivityRecord{def u0 "
+            "space.pamoja.afcon360.user.preview/.MainActivity t7}\n"
+        )
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=[package_manager_help, activity_dump],
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "no resumed task explicitly identified as HOME",
+            ):
+                journey.resolve_android_home_package()
+
+    def test_home_readiness_requires_resumed_activity_and_focused_window(self) -> None:
+        launcher = "com.android.launcher3"
+        activity = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}\n"
+        )
+        window = (
+            "  mCurrentFocus=Window{abc u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}\n"
+        )
+        with (
+            patch.object(journey, "run_adb", side_effect=[activity, window, activity, window]),
+            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            ready, resumed, focused = journey.wait_for_android_home_stability(
+                launcher,
+                timeout=10,
+                stable_checks=2,
+            )
+
+        self.assertTrue(ready)
+        self.assertIn(launcher, resumed)
+        self.assertIn(launcher, focused)
+
+    def test_launcher_readiness_restarts_only_the_resolved_home_package(self) -> None:
+        launcher = "com.android.launcher3"
+        initial = (
+            False,
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}",
+            "mCurrentFocus=Window{abc u0 android/android.app.Dialog}",
+        )
+        recovered = (
+            True,
+            "topResumedActivity=ActivityRecord{def u0 "
+            "com.android.launcher3/.Launcher t7}",
+            "mCurrentFocus=Window{def u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}",
+        )
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", ""),
+            patch.object(journey, "resolve_android_home_package", return_value=launcher),
+            patch.object(
+                journey, "wait_for_android_home_stability",
+                side_effect=[initial, recovered],
+            ) as stable,
+            patch.object(journey, "run_adb") as adb,
+            patch.object(journey.time, "sleep"),
+        ):
+            result = journey.wait_for_android_launcher_ready(
+                initial_timeout=1,
+                recovery_timeout=2,
+                stable_checks=2,
+            )
+            # Assert before patch.object restores the original module global.
+            self.assertEqual(journey.HOME_LAUNCHER_PACKAGE, launcher)
+
+        self.assertEqual(result, launcher)
+        self.assertEqual(
+            stable.call_args_list,
+            [
+                unittest.mock.call(launcher, timeout=1, stable_checks=2),
+                unittest.mock.call(launcher, timeout=2, stable_checks=2),
+            ],
+        )
+        self.assertEqual(
+            adb.call_args_list,
+            [
+                unittest.mock.call(
+                    "shell", "am", "force-stop", launcher,
+                    check=False,
+                    timeout=20,
+                ),
+                unittest.mock.call(
+                    "shell", "am", "start", "-W",
+                    "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.HOME",
+                    check=False,
+                    timeout=45,
+                ),
+            ],
+        )
+
+    def test_home_readiness_uses_input_manager_when_window_dump_omits_focus(self) -> None:
+        launcher = "com.android.launcher3"
+        activity = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}\n"
+        )
+        no_window_focus = "WINDOW MANAGER WINDOWS (dumpsys window windows)\n"
+        focused_input = (
+            "FocusedWindows:\n"
+            "  displayId=0, name='Window{abc u0 "
+            "com.android.launcher3/com.android.launcher3.Launcher}', "
+            "displayId=0\n"
+        )
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                side_effect=[
+                    activity, no_window_focus, focused_input,
+                    activity, no_window_focus, focused_input,
+                ],
+            ) as adb,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            ready, resumed, focused = journey.wait_for_android_home_stability(
+                launcher,
+                timeout=10,
+                stable_checks=2,
+            )
+
+        self.assertTrue(ready)
+        self.assertIn(launcher, resumed)
+        self.assertIn(launcher, focused)
+        self.assertEqual(
+            [call.args[:3] for call in adb.call_args_list],
+            [
+                ("shell", "dumpsys", "activity"),
+                ("shell", "dumpsys", "window"),
+                ("shell", "dumpsys", "input"),
+                ("shell", "dumpsys", "activity"),
+                ("shell", "dumpsys", "window"),
+                ("shell", "dumpsys", "input"),
+            ],
+        )
+
+    def test_home_readiness_rejects_resumed_launcher_without_focused_window(self) -> None:
+        launcher = "com.android.launcher3"
+        activity = (
+            "topResumedActivity=ActivityRecord{abc u0 "
+            "com.android.launcher3/.Launcher t7}\n"
+        )
+        window = (
+            "  mCurrentFocus=Window{abc u0 "
+            "space.pamoja.afcon360.user.preview/"
+            "space.pamoja.afcon360.user.preview.MainActivity}\n"
+        )
+        with (
+            patch.object(journey, "run_adb", side_effect=[activity, window]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            ready, _, focused = journey.wait_for_android_home_stability(
+                launcher,
+                timeout=1,
+                stable_checks=2,
+            )
+
+        self.assertFalse(ready)
+        self.assertIn(journey.PACKAGE, focused)
+
+    def test_native_android_anr_dialog_requires_platform_title_and_wait_action(self) -> None:
+        dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'resource-id="android:id/alertTitle" '
+            'text="Launcher isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
+        )
+        self.assertTrue(journey.is_android_anr_dialog(dialog))
+
+        incomplete = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'text="Launcher isn&#39;t responding" /></hierarchy>'
+        )
+        self.assertFalse(journey.is_android_anr_dialog(incomplete))
+
+    def test_last_anr_must_match_the_resolved_home_package(self) -> None:
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.android.launcher3"),
+            patch.object(
+                journey, "run_adb",
+                return_value="packageName=com.android.launcher3 processName=com.android.launcher3",
+            ) as adb,
+        ):
+            self.assertTrue(journey.last_anr_belongs_to_home_package())
+
+        adb.assert_called_once_with(
+            "shell", "dumpsys", "activity", "lastanr",
+            check=False,
+            timeout=20,
+        )
+
+    def test_anr_for_an_unrelated_app_is_not_treated_as_home_launcher_anr(self) -> None:
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.android.launcher3"),
+            patch.object(
+                journey, "run_adb",
+                return_value="packageName=com.example.other processName=com.example.other",
+            ),
+        ):
+            self.assertFalse(journey.last_anr_belongs_to_home_package())
+
+    def test_wait_ignores_stale_launcher_anr_hierarchy_when_pamoja_has_focus(self) -> None:
+        stale_dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'resource-id="android:id/alertTitle" '
+            'text="Pixel Launcher isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
+        )
+        wallet = ET.fromstring(
+            '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
+            'class="android.widget.TextView" '
+            'text="Power Your Payments with Our Wallet" /></hierarchy>'
+        )
+        # Match the API 33 failure evidence: Window Manager exposed this
+        # through imeInputTarget rather than mCurrentFocus/mFocusedWindow.
+        focused_pamoja = (
+            "imeInputTarget in display# 0 Window{cd9c157 u0 "
+            "space.pamoja.afcon360.user.preview/"
+            "space.pamoja.afcon360.user.preview.MainActivity}\n"
+        )
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.google.android.apps.nexuslauncher"),
+            patch.object(journey, "dump_tree", side_effect=[stale_dialog, wallet]),
+            patch.object(journey, "run_adb", return_value=focused_pamoja) as adb,
+            patch.object(journey, "tap_text") as tap,
+            patch.object(journey.time, "sleep"),
+        ):
+            observed = journey.wait_for_text(
+                "Power Your Payments with Our Wallet",
+                timeout=5,
+                label="signed-out Wallet guest page",
+            )
+
+        self.assertIn("Power Your Payments with Our Wallet", observed)
+        adb.assert_called_once_with(
+            "shell", "dumpsys", "window", "windows",
+            check=False,
+            timeout=20,
+        )
+        tap.assert_not_called()
+
+    def test_wait_dismisses_only_a_focused_home_launcher_anr_dialog(self) -> None:
+        stale_dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'resource-id="android:id/alertTitle" '
+            'text="Pixel Launcher isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
+        )
+        wallet = ET.fromstring(
+            '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
+            'class="android.widget.TextView" '
+            'text="Power Your Payments with Our Wallet" /></hierarchy>'
+        )
+        focused_system_dialog = (
+            "mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
+        )
+        last_anr = "packageName=com.google.android.apps.nexuslauncher processName=com.google.android.apps.nexuslauncher"
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.google.android.apps.nexuslauncher"),
+            patch.object(journey, "dump_tree", side_effect=[stale_dialog, wallet]),
+            patch.object(journey, "run_adb", side_effect=[focused_system_dialog, last_anr]),
+            patch.object(
+                journey, "require_user_app_foreground",
+                return_value=("3178", "topResumedActivity=space.pamoja.afcon360.user.preview/.MainActivity"),
+            ),
+            patch.object(journey, "tap_text") as tap,
+            patch.object(journey.time, "sleep"),
+        ):
+            observed = journey.wait_for_text(
+                "Power Your Payments with Our Wallet",
+                timeout=5,
+                label="signed-out Wallet guest page",
+            )
+
+        self.assertIn("Power Your Payments with Our Wallet", observed)
+        tap.assert_called_once_with("Wait", timeout=4)
+
+    def test_wait_does_not_dismiss_an_unrelated_system_app_anr(self) -> None:
+        unrelated_dialog = ET.fromstring(
+            '<hierarchy><node package="android" class="android.widget.TextView" '
+            'resource-id="android:id/alertTitle" '
+            'text="Another app isn&#39;t responding" />'
+            '<node package="android" class="android.widget.Button" '
+            'resource-id="android:id/aerr_wait" text="Wait" '
+            'clickable="true" enabled="true" /></hierarchy>'
+        )
+        wallet = ET.fromstring(
+            '<hierarchy><node package="space.pamoja.afcon360.user.preview" '
+            'class="android.widget.TextView" '
+            'text="Power Your Payments with Our Wallet" /></hierarchy>'
+        )
+        focused_system_dialog = (
+            "mCurrentFocus=Window{abc u0 android/android.app.Dialog}\n"
+        )
+        unrelated_last_anr = "packageName=com.example.other processName=com.example.other"
+        with (
+            patch.object(journey, "HOME_LAUNCHER_PACKAGE", "com.android.launcher3"),
+            patch.object(journey, "dump_tree", side_effect=[unrelated_dialog, wallet]),
+            patch.object(journey, "run_adb", side_effect=[focused_system_dialog, unrelated_last_anr]),
+            patch.object(journey, "require_user_app_foreground") as foreground,
+            patch.object(journey, "tap_text") as tap,
+            patch.object(journey.time, "sleep"),
+        ):
+            observed = journey.wait_for_text(
+                "Power Your Payments with Our Wallet",
+                timeout=5,
+                label="signed-out Wallet guest page",
+            )
+
+        self.assertIn("Power Your Payments with Our Wallet", observed)
+        foreground.assert_not_called()
+        tap.assert_not_called()
 
     def test_recovery_requires_live_pamoja_process_and_pamoja_foreground(self) -> None:
         resumed = (
@@ -235,7 +790,7 @@ class RiderBottomActionTests(unittest.TestCase):
                 ),
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text("See Ride Options", allow_bottom_action=True)
@@ -259,7 +814,7 @@ class RiderBottomActionTests(unittest.TestCase):
                 return_value="Physical size: 1080x2400",
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 13.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 13.0]),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -380,8 +935,8 @@ class RiderSearchSuggestionTests(unittest.TestCase):
         self.assertEqual(tap.call_count, 2)
         self.assertEqual(tap.call_args_list[0].args, (label,))
         self.assertEqual(tap.call_args_list[1].args, (label,))
-        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 2})
-        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 2})
+        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 8})
+        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 8})
         # [100,300][980,780] is the smallest ScrollView containing Pickup.
         # Do not use a full-screen swipe or coordinates from clipped bounds.
         adb.assert_called_once_with(
@@ -409,7 +964,7 @@ class RiderSearchSuggestionTests(unittest.TestCase):
             ):
                 journey.tap_search_result(label, max_swipes=2)
 
-        tap.assert_called_once_with(label, timeout=2)
+        tap.assert_called_once_with(label, timeout=8)
         adb.assert_not_called()
 
 
@@ -468,6 +1023,95 @@ class RiderInputScrollTests(unittest.TestCase):
                 journey.scroll_input_container_into_view("Destination", root)
             )
         adb.assert_not_called()
+
+
+
+class AndroidStatusBarSafeAreaTests(unittest.TestCase):
+    WINDOW_DUMP = """Window #7 Window{3d033e9 u0 StatusBar}:
+  mOwnerUid=10021 mShowToOwnerOnly=false package=com.android.systemui appop=NONE
+  mAttrs=WM.LayoutParams{(0,0)(fillx63) gr=#30 sim=#10 ty=2000}
+  Requested w=1080 h=63
+  mFrame=[0,0][1080,63] last=[0,0][1080,63]
+Window #6 Window{d9a2fa8 u0 KeyguardScrim}:
+  mFrame=[0,0][1080,1920] last=[0,0][1080,1920]
+"""
+
+    @staticmethod
+    def trigger(top: int) -> ET.Element:
+        return ET.fromstring(
+            '<node class="android.widget.Button" '
+            'content-desc="Open workspace navigation" clickable="true" '
+            f'enabled="true" bounds="[42,{top}][158,{top + 73}]" />'
+        )
+
+    def test_status_bar_parser_reads_the_legacy_physical_window_frame(self) -> None:
+        self.assertEqual(
+            journey.status_bar_window_frame(self.WINDOW_DUMP),
+            (0, 0, 1080, 63),
+        )
+
+    def test_status_bar_parser_does_not_guess_when_window_is_missing(self) -> None:
+        self.assertIsNone(
+            journey.status_bar_window_frame("Window #2 Window{abc u0 KeyguardScrim}:")
+        )
+
+    def test_rejects_header_control_overlapped_by_legacy_status_bar(self) -> None:
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                side_effect=["24", self.WINDOW_DUMP],
+            ) as adb,
+        ):
+            with self.assertRaisesRegex(
+                AssertionError,
+                "Android safe-area regression.*y=0px.*bottom y=63px",
+            ):
+                journey.require_android_control_below_status_bar(
+                    self.trigger(0),
+                    label="Open workspace navigation",
+                )
+        self.assertEqual(adb.call_count, 2)
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "dumpsys", "window", "windows"),
+        )
+
+    def test_accepts_header_control_below_legacy_status_bar(self) -> None:
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=["24", self.WINDOW_DUMP],
+        ):
+            journey.require_android_control_below_status_bar(
+                self.trigger(92),
+                label="Open workspace navigation",
+            )
+
+    def test_fails_closed_when_legacy_status_bar_geometry_is_unavailable(self) -> None:
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=["24", "Window #2 Window{abc u0 KeyguardScrim}:"],
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "ANDROID_TEST_INFRA_FAILURE.*could not resolve.*StatusBar",
+            ):
+                journey.require_android_control_below_status_bar(
+                    self.trigger(92),
+                    label="Open workspace navigation",
+                )
+
+    def test_does_not_assume_legacy_window_format_on_newer_android(self) -> None:
+        with patch.object(journey, "run_adb", return_value="36") as adb:
+            journey.require_android_control_below_status_bar(
+                self.trigger(0),
+                label="Open workspace navigation",
+            )
+        adb.assert_called_once_with(
+            "shell", "getprop", "ro.build.version.sdk", timeout=10
+        )
 
 
 class DrawerNavigationScrollTests(unittest.TestCase):
@@ -545,7 +1189,7 @@ class DrawerNavigationScrollTests(unittest.TestCase):
                 return_value="Physical size: 1080x2400",
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0]),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text(
@@ -558,6 +1202,176 @@ class DrawerNavigationScrollTests(unittest.TestCase):
             adb.call_args_list[-1].args,
             ("shell", "input", "tap", "374", "807"),
         )
+
+
+class TapTextScrollingRecoveryTests(unittest.TestCase):
+    def test_transient_drawer_ui_tree_timeout_retries_without_swiping(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: 'Events'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 1s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "swipe_drawer_navigation") as swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling(
+                "Events",
+                allow_drawer_navigation=True,
+                max_swipes=4,
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        swipe.assert_not_called()
+
+    def test_drawer_scrolls_only_after_a_fresh_hierarchy_misses_target(self) -> None:
+        missing_target = AssertionError(
+            "Could not find tappable Android UI text: 'Events'."
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[missing_target, None],
+            ) as tap,
+            patch.object(journey, "swipe_drawer_navigation") as swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling(
+                "Events",
+                allow_drawer_navigation=True,
+                max_swipes=1,
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        swipe.assert_called_once_with("down", anchor_label="Events")
+
+
+    def test_non_drawer_more_page_control_uses_long_observation_window(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: 'Version and updates'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 1s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "swipe_page_body") as swipe,
+            patch.object(journey, "swipe_drawer_navigation") as drawer_swipe,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text_scrolling("Version and updates", max_swipes=2)
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        swipe.assert_not_called()
+        drawer_swipe.assert_not_called()
+
+
+class UiHierarchyCommandTimeoutTests(unittest.TestCase):
+    def test_short_tap_timeout_does_not_round_adb_dump_down_to_one_second(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" '
+            'text="Version and updates" clickable="true" enabled="true" '
+            'bounds="[100,100][900,200]" /></hierarchy>'
+        )
+
+        def fake_adb(*args: str, **kwargs: object) -> str:
+            if args == ("shell", "wm", "size"):
+                return "Physical size: 1080x2400"
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey, "dump_tree", return_value=root) as dump,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.1]),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Version and updates", timeout=2)
+
+        self.assertEqual(dump.call_args.kwargs["command_timeout"], 2)
+
+
+class TapSearchResultRecoveryTests(unittest.TestCase):
+    def test_geo_result_snapshot_timeout_retries_without_scrolling(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: "
+            "'AFCON360 E2E Pickup, Kampala, Uganda'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 2s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "dump_tree") as dump,
+            patch.object(journey, "scroll_input_container_into_view") as scroll,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_search_result("AFCON360 E2E Pickup, Kampala, Uganda")
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        dump.assert_not_called()
+        scroll.assert_not_called()
+
+    def test_geo_result_scrolls_only_after_fresh_hierarchy_misses_target(self) -> None:
+        actual_miss = AssertionError(
+            "Could not find tappable Android UI text: 'AFCON360 E2E Pickup, Kampala, Uganda'."
+        )
+        root = ET.fromstring("<hierarchy />")
+        with (
+            patch.object(journey, "tap_text", side_effect=[actual_miss, None]) as tap,
+            patch.object(journey, "dump_tree", return_value=root) as dump,
+            patch.object(
+                journey, "scroll_input_container_into_view", return_value=True
+            ) as scroll,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_search_result(
+                "AFCON360 E2E Pickup, Kampala, Uganda",
+                max_swipes=1,
+            )
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        dump.assert_called_once_with()
+        scroll.assert_called_once_with("place suggestion", root)
+
+    def test_destination_chip_snapshot_timeout_retries_without_scrolling(self) -> None:
+        transient_snapshot_failure = AssertionError(
+            "Could not find tappable Android UI text: 'Kampala'. "
+            "RuntimeError: adb shell uiautomator dump timed out after 2s"
+        )
+        with (
+            patch.object(
+                journey,
+                "tap_text",
+                side_effect=[transient_snapshot_failure, None],
+            ) as tap,
+            patch.object(journey, "dump_tree") as dump,
+            patch.object(journey, "scroll_input_container_into_view") as scroll,
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_suggestion_chip("Kampala")
+
+        self.assertEqual(tap.call_count, 2)
+        self.assertEqual(tap.call_args_list[0].kwargs["timeout"], 8)
+        self.assertEqual(tap.call_args_list[1].kwargs["timeout"], 8)
+        dump.assert_not_called()
+        scroll.assert_not_called()
 
 
 class PageScrollBandTests(unittest.TestCase):
@@ -696,9 +1510,15 @@ class WorkspaceSafeAreaProviderTests(unittest.TestCase):
         self.assertLess(root_layout.index("<SafeAreaProvider"), root_layout.index("<Stack"))
         self.assertLess(root_layout.index("<Stack"), root_layout.index("</SafeAreaProvider>"))
         self.assertIn("const insets = useSafeAreaInsets();", workspace_shell)
-        self.assertIn("topInset={insets.top}", workspace_shell)
+        self.assertIn("getEffectiveTopInset(insets.top)", workspace_shell)
+        self.assertIn("topInset={topInset}", workspace_shell)
         self.assertIn("const insets = useSafeAreaInsets();", workspace_home)
-        self.assertIn("{ paddingTop: insets.top + 10 }", workspace_home)
+        self.assertIn("getEffectiveTopInset(insets.top)", workspace_home)
+        self.assertIn("{ paddingTop: topInset + 10 }", workspace_home)
+        mobile_ui = (mobile_root / "packages/ui/src/index.tsx").read_text(encoding="utf-8")
+        self.assertIn("StatusBar.currentHeight", mobile_ui)
+        self.assertIn("Math.max(0, safeAreaTop, statusBarHeight)", mobile_ui)
+        self.assertIn("export function SafeAreaFrame", mobile_ui)
         menu_start = workspace_home.index('accessibilityLabel="Open workspace navigation"')
         menu_pressable = workspace_home[menu_start:menu_start + 240]
         self.assertIn("hitSlop={10}", menu_pressable)
@@ -740,7 +1560,7 @@ class WorkspaceNavigationRetryTests(unittest.TestCase):
                 unittest.mock.call("Open workspace navigation", timeout=4),
             ],
         )
-        self.assertEqual(observe.call_args_list, [unittest.mock.call(4), unittest.mock.call(4)])
+        self.assertEqual(observe.call_args_list, [unittest.mock.call(10), unittest.mock.call(10)])
         self.assertTrue(
             all(call.args[0] == "Open workspace navigation" for call in tap.call_args_list),
             "A retry must invoke the actual menu control, not a guessed coordinate.",
@@ -800,6 +1620,27 @@ class WorkspaceNavigationRetryTests(unittest.TestCase):
         self.assertIn("Close navigation", state)
         self.assertIs(tree, self.drawer_open)
         self.assertEqual(dump.call_count, 2)
+
+    def test_drawer_observer_recovers_from_transient_uiautomator_snapshot_failures(self) -> None:
+        with (
+            patch.object(
+                journey,
+                "dump_tree",
+                side_effect=[
+                    RuntimeError("uiautomator dump timed out while attaching"),
+                    RuntimeError("uiautomator accessibility service restarted"),
+                    self.drawer_open,
+                ],
+            ) as dump,
+            patch.object(journey.time, "monotonic", return_value=0.0),
+            patch.object(journey.time, "sleep"),
+        ):
+            state, tree = journey.wait_for_workspace_drawer_state(timeout=10)
+
+        self.assertIn("Close navigation", state)
+        self.assertIs(tree, self.drawer_open)
+        self.assertEqual(dump.call_count, 3)
+        self.assertEqual(dump.call_args_list[0].kwargs["command_timeout"], 8)
 
 
 class RestoredDashboardAccountHeaderTests(unittest.TestCase):
