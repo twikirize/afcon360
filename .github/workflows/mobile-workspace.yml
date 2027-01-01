@@ -686,6 +686,49 @@ jobs:
     secrets:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
 
+  commit-user-test-lockfile:
+    name: Pin generated User test dependency lockfile
+    needs: [mobile-typecheck]
+    if: >-
+      ${{
+        github.event_name == 'pull_request' &&
+        github.head_ref == 'test/native-user-fast-test-foundation-20270101' &&
+        needs.mobile-typecheck.result == 'success'
+      }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # This job only copies the generated lockfile artifact. It does not check
+      # out or execute PR scripts while a write-capable token is available.
+      - name: Check out the exact PR head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+          persist-credentials: true
+      - name: Download generated pnpm lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: user-test-foundation-lockfile-bootstrap
+          path: /tmp/user-test-lockfile
+      - name: Commit the resolved lockfile to the PR branch
+        shell: bash
+        env:
+          GITHUB_HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          test -s /tmp/user-test-lockfile/pnpm-lock.yaml
+          cp /tmp/user-test-lockfile/pnpm-lock.yaml mobile/pnpm-lock.yaml
+          if git diff --quiet -- mobile/pnpm-lock.yaml; then
+            echo "The pnpm lockfile already matches the resolved dependency graph."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mobile/pnpm-lock.yaml
+          git commit -m "chore(mobile): pin User test dependency lockfile"
+          git push origin "HEAD:${GITHUB_HEAD_REF}"
+
   user-prebuild-tests:
     name: User pre-build backend integration and session-security tests
     needs: [classify-user-changes, mobile-typecheck]
