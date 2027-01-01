@@ -813,14 +813,18 @@ class AdminOnlineOverrideService:
                 resource_id=driver_code,
             )
         fresh_actor = cls._fresh_actor_and_scope(actor, driver)
-        if cls._blocked(driver):
+        if cls._blocked(driver) and action in {"grant", "renew"}:
             raise ValidationError(
                 "Deleted or blocked drivers cannot receive or renew an online override.",
                 field="compliance_status",
             )
 
         metadata = dict(driver.driver_metadata or {})
-        old = dict(metadata.get("admin_online_override") or {})
+        raw_old = metadata.get("admin_online_override")
+        old = dict(raw_old) if isinstance(raw_old, dict) else (
+            {"enabled": True, "malformed_original_type": type(raw_old).__name__}
+            if raw_old is not None else {}
+        )
         old_state = {
             "grant_id": old.get("grant_id"),
             "enabled": bool(old.get("enabled")),
@@ -830,19 +834,11 @@ class AdminOnlineOverrideService:
         }
         old_active = cls.is_active(driver, now=current_time)
         old_expiry = _parse_utc(old.get("expires_at"))
-        old_duration_valid = old.get("duration_hours") in (24, 72, 168)
-        old_schema_valid = bool(
-            old.get("grant_id")
-            and old_expiry is not None
-            and old_duration_valid
-            and _parse_utc(old.get("granted_at") or old.get("at")) is not None
-            and 10 <= len(str(old.get("reason") or "").strip()) <= 500
-            and str(old.get("purpose") or "") in OVERRIDE_PURPOSES
-        )
+        old_schema_valid = cls._grant_metadata_error(old) is None
 
         if action == "grant" and old_active:
             raise OverrideConflictError("An active override already exists; use explicit renewal.")
-        if action in {"grant", "renew"} and old.get("enabled") and not old_active:
+        if action in {"grant", "renew"} and old and old.get("enabled") is not False and not old_active:
             if not old_schema_valid:
                 raise OverrideConflictError(
                     "An enabled legacy or malformed override requires the approved "
@@ -862,17 +858,11 @@ class AdminOnlineOverrideService:
             action = "grant"
 
         if action == "revoke":
-            legacy_manual_revoke = (
-                not cls.ttl_enabled()
-                and bool(old.get("enabled"))
-                and bool(old)
-            )
-            if (
-                not old
-                or not old.get("enabled")
-                or not old_active
-                or (not old.get("grant_id") and not legacy_manual_revoke)
-            ):
+            # Revocation is the safe terminal action: permit it for any
+            # non-terminal override projection, including malformed flags,
+            # expired-but-not-yet-swept grants and blocked/deleted drivers.
+            manual_revoke_candidate = bool(old) and old.get("enabled") is not False
+            if not manual_revoke_candidate:
                 raise OverrideConflictError("There is no active override to revoke.")
             grant = dict(old)
             grant.update({
