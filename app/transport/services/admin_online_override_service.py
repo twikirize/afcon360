@@ -1323,7 +1323,7 @@ class AdminOnlineOverrideService:
     @classmethod
     def run_expiry_sweep(cls, *, now: Optional[datetime] = None) -> dict:
         """Expire due grants and issue one 24-hour warning under a PG advisory lock."""
-        from sqlalchemy import text
+        from sqlalchemy import or_, text
 
         # Finite grants must continue to expire even during a feature-flag
         # rollback. While in legacy compatibility mode, only scan records
@@ -1361,11 +1361,14 @@ class AdminOnlineOverrideService:
                 DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
             )
             if not ttl_enabled:
-                due_query = due_query.filter(
-                    DriverProfile.driver_metadata["admin_online_override"]["expires_at"]
-                    .as_string()
-                    .is_not(None)
+                override_metadata = DriverProfile.driver_metadata["admin_online_override"]
+                finite_grant_marker = or_(
+                    override_metadata["grant_id"].as_string().is_not(None),
+                    override_metadata["granted_at"].as_string().is_not(None),
+                    override_metadata["duration_hours"].as_string().is_not(None),
+                    override_metadata["expires_at"].as_string().is_not(None),
                 )
+                due_query = due_query.filter(finite_grant_marker)
             driver_ids = [int(row[0]) for row in due_query.with_entities(DriverProfile.id).all()]
             stats["scanned"] = len(driver_ids)
 

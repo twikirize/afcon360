@@ -2188,3 +2188,56 @@ def test_T33_expiry_worker_still_expires_finite_grants_during_flag_rollback(app)
         (Vehicle, vehicle_id),
         (User, user_id),
     )
+
+
+
+def test_T34_worker_fails_closed_on_malformed_finite_grant_during_rollback(app):
+    from datetime import datetime, timezone
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, "ovrT34"
+    )
+    now = datetime.now(timezone.utc)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-malformed-rollback-{uuid.uuid4().hex}",
+            "by": user_id,
+            "at": now.isoformat(),
+            "granted_at": now.isoformat(),
+            "reason": "Malformed finite grant must fail closed",
+            "duration_hours": 24,
+            # expires_at is intentionally missing to simulate damaged TTL data.
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        assert AdminOnlineOverrideService.is_active(
+            db.session.get(DriverProfile, driver_id), now=now
+        ) is False
+        result = AdminOnlineOverrideService.run_expiry_sweep(now=now)
+        assert result["expired"] >= 1, result
+
+        driver = db.session.get(DriverProfile, driver_id)
+        override = driver.driver_metadata["admin_online_override"]
+        assert override["enabled"] is False
+        assert override["expiry_failure_reason"] == "missing_or_invalid_expiry"
+        assert driver.is_online is False
+        assert driver.is_available is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
