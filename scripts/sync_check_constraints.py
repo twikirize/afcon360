@@ -412,8 +412,8 @@ def normalize_sql(sql: Optional[str]) -> str:
     # constraints; do not rewrite LEADING, TRAILING, or custom-character
     # trimming.
     s = re.sub(
-        r"\\btrim\\s*\\(\\s*both\\s+from\\s+([a-z_][a-z0-9_.]*)\\s*\\)",
-        r"trim(\\1)",
+        r"\btrim\s*\(\s*both\s+from\s+([a-z_][a-z0-9_.]*)\s*\)",
+        r"trim(\1)",
         s,
         flags=re.IGNORECASE,
     )
@@ -439,22 +439,22 @@ def normalize_sql(sql: Optional[str]) -> str:
     nested_text_length_between = re.compile(
         r"""
         (?P<expr>
-            (?:length|char_length)\\s*\\(
-                \\s*
+            (?:length|char_length)\s*\(
+                \s*
                 (?:
-                    trim\\s*\\(\\s*(?:both\\s+from\\s+)?
+                    trim\s*\(\s*(?:both\s+from\s+)?
                     |
-                    btrim\\s*\\(
+                    btrim\s*\(
                 )
-                \\s*[a-z_][a-z0-9_.]*\\s*
-                \\)
-                \\s*
-            \\)
+                \s*[a-z_][a-z0-9_.]*\s*
+                \)
+                \s*
+            \)
         )
-        \\s+between\\s+
-        (?P<lower>[+-]?\\d+(?:\\.\\d+)?)
-        \\s+and\\s+
-        (?P<upper>[+-]?\\d+(?:\\.\\d+)?)
+        \s+between\s+
+        (?P<lower>[+-]?\d+(?:\.\d+)?)
+        \s+and\s+
+        (?P<upper>[+-]?\d+(?:\.\d+)?)
         """,
         re.IGNORECASE | re.VERBOSE,
     )
