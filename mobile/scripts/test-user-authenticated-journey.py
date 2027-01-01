@@ -1025,6 +1025,95 @@ class RiderInputScrollTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+
+class AndroidStatusBarSafeAreaTests(unittest.TestCase):
+    WINDOW_DUMP = """Window #7 Window{3d033e9 u0 StatusBar}:
+  mOwnerUid=10021 mShowToOwnerOnly=false package=com.android.systemui appop=NONE
+  mAttrs=WM.LayoutParams{(0,0)(fillx63) gr=#30 sim=#10 ty=2000}
+  Requested w=1080 h=63
+  mFrame=[0,0][1080,63] last=[0,0][1080,63]
+Window #6 Window{d9a2fa8 u0 KeyguardScrim}:
+  mFrame=[0,0][1080,1920] last=[0,0][1080,1920]
+"""
+
+    @staticmethod
+    def trigger(top: int) -> ET.Element:
+        return ET.fromstring(
+            '<node class="android.widget.Button" '
+            'content-desc="Open workspace navigation" clickable="true" '
+            f'enabled="true" bounds="[42,{top}][158,{top + 73}]" />'
+        )
+
+    def test_status_bar_parser_reads_the_legacy_physical_window_frame(self) -> None:
+        self.assertEqual(
+            journey.status_bar_window_frame(self.WINDOW_DUMP),
+            (0, 0, 1080, 63),
+        )
+
+    def test_status_bar_parser_does_not_guess_when_window_is_missing(self) -> None:
+        self.assertIsNone(
+            journey.status_bar_window_frame("Window #2 Window{abc u0 KeyguardScrim}:")
+        )
+
+    def test_rejects_header_control_overlapped_by_legacy_status_bar(self) -> None:
+        with (
+            patch.object(
+                journey,
+                "run_adb",
+                side_effect=["24", self.WINDOW_DUMP],
+            ) as adb,
+        ):
+            with self.assertRaisesRegex(
+                AssertionError,
+                "Android safe-area regression.*y=0px.*bottom y=63px",
+            ):
+                journey.require_android_control_below_status_bar(
+                    self.trigger(0),
+                    label="Open workspace navigation",
+                )
+        self.assertEqual(adb.call_count, 2)
+        self.assertEqual(
+            adb.call_args_list[1].args,
+            ("shell", "dumpsys", "window", "windows"),
+        )
+
+    def test_accepts_header_control_below_legacy_status_bar(self) -> None:
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=["24", self.WINDOW_DUMP],
+        ):
+            journey.require_android_control_below_status_bar(
+                self.trigger(92),
+                label="Open workspace navigation",
+            )
+
+    def test_fails_closed_when_legacy_status_bar_geometry_is_unavailable(self) -> None:
+        with patch.object(
+            journey,
+            "run_adb",
+            side_effect=["24", "Window #2 Window{abc u0 KeyguardScrim}:"],
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "ANDROID_TEST_INFRA_FAILURE.*could not resolve.*StatusBar",
+            ):
+                journey.require_android_control_below_status_bar(
+                    self.trigger(92),
+                    label="Open workspace navigation",
+                )
+
+    def test_does_not_assume_legacy_window_format_on_newer_android(self) -> None:
+        with patch.object(journey, "run_adb", return_value="36") as adb:
+            journey.require_android_control_below_status_bar(
+                self.trigger(0),
+                label="Open workspace navigation",
+            )
+        adb.assert_called_once_with(
+            "shell", "getprop", "ro.build.version.sdk", timeout=10
+        )
+
+
 class DrawerNavigationScrollTests(unittest.TestCase):
     def test_drawer_scroll_stays_inside_scrollable_drawer(self) -> None:
         root = ET.fromstring(
