@@ -155,17 +155,17 @@
           {% if override_status == 'legacy' %}Do not treat an indefinite legacy enabled flag as a time-limited grant.
           {% elif override_status == 'transition' %}The displayed expiry is the final grace deadline; no automatic extension is permitted.{% endif %}
         </div>
-        {% if override_status in ['legacy', 'transition'] and override and override.enabled %}
+        {% if override_status in ['legacy', 'transition', 'active'] and override and override.enabled %}
         <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
           <label style="font-size:0.82rem; font-weight:600;" for="ovReason">
-            Reason for ending this legacy override (10–500 characters)
+            {% if override_status == 'active' %}Reason for revoking this active temporary override{% else %}Reason for ending this legacy override{% endif %} (10–500 characters)
             <input type="text" id="ovReason" class="form-control" minlength="10" maxlength="500"
-                   placeholder="Explain why this legacy exception is being revoked"
+                   placeholder="Explain why this override is being revoked"
                    value="" style="margin-top:4px;">
           </label>
           <button type="button" class="btn btn-danger" data-override-action="revoke"
                   data-url="/api/transport/drivers/{{ driver.driver_code }}/admin-online-override">
-            <i class="fa-solid fa-ban"></i> Revoke legacy override
+            <i class="fa-solid fa-ban"></i> {% if override_status == 'active' %}Revoke active override{% else %}Revoke legacy override{% endif %}
           </button>
         </div>
         {% endif %}
