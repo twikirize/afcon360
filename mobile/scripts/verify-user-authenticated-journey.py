@@ -275,17 +275,17 @@ def focused_input_window_line(input_dump: str) -> str:
             continue
         for candidate in [line, *lines[index + 1:index + 8]]:
             if (
-            "name=" in candidate
-            and "<none>" not in candidate.casefold()
-            and (
-                "Window{" in candidate
-                or re.search(
-                    r"\b[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+",
-                    candidate,
+                "name=" in candidate
+                and "<none>" not in candidate.casefold()
+                and (
+                    "Window{" in candidate
+                    or re.search(
+                        r"\b[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+",
+                        candidate,
+                    )
                 )
-            )
-        ):
-            return candidate.strip()
+            ):
+                return candidate.strip()
     return ""
 
 
