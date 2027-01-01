@@ -103,22 +103,22 @@ def upgrade():
         SELECT
             gen_random_uuid()::text,
             audit.entity_id::bigint,
-            source.new_value ->> 'driver_code',
+            left(source.new_value ->> 'driver_code', 20),
             right(
                 audit.operation,
                 length(audit.operation) -
                     length('driver_admin_online_override_')
             ),
-            source.new_value ->> 'grant_id',
+            left(source.new_value ->> 'grant_id', 128),
             audit.changed_by,
-            source.new_value ->> 'purpose',
+            left(source.new_value ->> 'purpose', 64),
             CASE
                 WHEN COALESCE(source.new_value ->> 'duration_hours', '') IN ('24', '72', '168')
                 THEN (source.new_value ->> 'duration_hours')::smallint
                 ELSE NULL
             END,
             audit.created_at,
-            source.new_value ->> 'reason',
+            left(source.new_value ->> 'reason', 500),
             jsonb_build_object(
                 'source', 'data_change_logs_migration_backfill',
                 'old_value', source.old_value,
@@ -132,7 +132,43 @@ def upgrade():
                 COALESCE(audit.old_value::jsonb, '{}'::jsonb) AS old_value
         ) AS source
         WHERE audit.entity_type = 'transport_driver'
-          AND audit.entity_id ~ '^[0-9]+        sa.Column("singleton_id", sa.SmallInteger(), nullable=False),
+          AND audit.entity_id ~ '^[0-9]+$'
+          AND audit.operation IN (
+              'driver_admin_online_override_grant',
+              'driver_admin_online_override_renew',
+              'driver_admin_online_override_legacy_transition'
+          )
+    """)
+
+    op.execute("""
+        CREATE FUNCTION public.transport_admin_override_event_immutable_guard()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = pg_catalog, public
+        AS $function$
+        BEGIN
+            RAISE EXCEPTION
+                'Transport admin override event ledger is append-only'
+                USING ERRCODE = '55000';
+        END;
+        $function$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_transport_admin_override_event_immutable
+        BEFORE UPDATE OR DELETE ON public.transport_admin_override_events
+        FOR EACH ROW
+        EXECUTE FUNCTION public.transport_admin_override_event_immutable_guard();
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_transport_admin_override_event_no_truncate
+        BEFORE TRUNCATE ON public.transport_admin_override_events
+        FOR EACH STATEMENT
+        EXECUTE FUNCTION public.transport_admin_override_event_immutable_guard();
+    """)
+
+    op.create_table(
+        "transport_admin_override_policy",
+        sa.Column("singleton_id", sa.SmallInteger(), nullable=False),
         sa.Column("sealed", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("sealed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("sealed_by", sa.BigInteger(), nullable=True),
@@ -420,6 +456,23 @@ def downgrade():
         "DROP FUNCTION IF EXISTS public.transport_admin_override_policy_guard()"
     )
     op.drop_table("transport_admin_override_policy")
+
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_transport_admin_override_event_no_truncate "
+        "ON public.transport_admin_override_events"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_transport_admin_override_event_immutable "
+        "ON public.transport_admin_override_events"
+    )
+    op.execute(
+        "DROP FUNCTION IF EXISTS public.transport_admin_override_event_immutable_guard()"
+    )
+    op.drop_index(
+        "ix_transport_admin_override_event_driver_type",
+        table_name="transport_admin_override_events",
+    )
+    op.drop_table("transport_admin_override_events")
 
           AND audit.operation IN (
               'driver_admin_online_override_grant',
