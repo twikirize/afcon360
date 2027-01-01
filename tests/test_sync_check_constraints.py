@@ -190,10 +190,29 @@ class TestPartitionChecks:
             "pickup_time > created_at",
             "whitespace only",
         ),
+        (
+            "CHECK ((length(TRIM(BOTH FROM approval_reference)) >= 1 AND "
+            "length(TRIM(BOTH FROM approval_reference)) <= 200))",
+            "length(trim(approval_reference)) BETWEEN 1 AND 200",
+            "nested function BETWEEN and PostgreSQL default TRIM deparse",
+        ),
     ],
 )
 def test_normalize_equal_pairs(db_sql, model_sql, reason):
     assert normalize_sql(db_sql) == normalize_sql(model_sql), reason
+
+
+def test_nested_text_length_between_keeps_changed_bounds_different():
+    database_expression = (
+        "length(TRIM(BOTH FROM approval_reference)) >= 1 AND "
+        "length(TRIM(BOTH FROM approval_reference)) <= 200"
+    )
+    changed_model_expression = (
+        "length(trim(approval_reference)) BETWEEN 1 AND 199"
+    )
+    assert normalize_sql(database_expression) != normalize_sql(
+        changed_model_expression
+    )
 
 
 # ---------------------------------------------------------------------------
