@@ -149,11 +149,17 @@ class AdminOnlineOverrideService:
         if not override.get("enabled") or cls._blocked(driver):
             return False
 
-        if not cls.ttl_enabled():
-            # Compatibility window only. This is shut off by the separately
-            # approved inventory/legacy-conversion rollout gate.
+        finite_ttl_fields = ("grant_id", "granted_at", "duration_hours", "expires_at")
+        has_finite_ttl_metadata = any(key in override for key in finite_ttl_fields)
+
+        if not cls.ttl_enabled() and not has_finite_ttl_metadata:
+            # Preserve only genuine pre-TTL indefinite records during the
+            # inventory window. A finite grant never becomes active again
+            # merely because an operator rolls the feature flag back.
             return True
 
+        # Any finite-grant marker requires the complete finite schema and
+        # exact expiry enforcement, regardless of the current feature flag.
         if cls._grant_metadata_error(override):
             return False
         expires_at = _parse_utc(override.get("expires_at"))
@@ -172,11 +178,17 @@ class AdminOnlineOverrideService:
         override expires or is manually revoked. This makes the worker cleanup,
         not the enforcement boundary.
         """
-        if not cls.ttl_enabled() or cls.is_active(driver, now=now):
-            return False
-
         override = cls.override_snapshot(driver)
         if not override:
+            return False
+
+        finite_ttl_fields = ("grant_id", "granted_at", "duration_hours", "expires_at")
+        has_finite_ttl_metadata = any(key in override for key in finite_ttl_fields)
+        if not cls.ttl_enabled() and not has_finite_ttl_metadata:
+            # Genuine indefinite legacy records remain compatible only until
+            # the separately approved inventory/transition gate is completed.
+            return False
+        if cls.is_active(driver, now=now):
             return False
         has_override_history = bool(
             override.get("grant_id")
@@ -1222,7 +1234,7 @@ class AdminOnlineOverrideService:
     @classmethod
     def record_normal_go_live(cls, driver, *, now: Optional[datetime] = None) -> bool:
         """Clear the reactivation hold after the normal go-live gate succeeds."""
-        if not cls.ttl_enabled() or not cls.requires_normal_reactivation(driver, now=now):
+        if not cls.requires_normal_reactivation(driver, now=now):
             return False
         override = cls.override_snapshot(driver)
         override["normal_go_live_at"] = _utc_now(now).isoformat()

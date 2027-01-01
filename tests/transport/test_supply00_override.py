@@ -549,14 +549,16 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
 # ============================================================================
 # T10: override lets driver go online
 # ============================================================================
-def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
+def test_T10_override_only_waives_platform_verification_signal(
     app, admin_client, monkeypatch
 ):
+    from datetime import datetime, timedelta, timezone
     from app.transport.models import VerificationTier
+    from app.transport.services.go_live_service import can_go_live
     import app.auth.kyc_compliance as kyc_compliance
 
-    # Prove that the override bypasses even when the feature flag requires
-    # vehicle verification and the KYC authority reports the driver unqualified.
+    # An emergency exception may cover the Pamoja platform-verification tier
+    # signal only. All substantive go-live requirements must already pass.
     monkeypatch.setattr(
         "app.transport.models.get_setting",
         lambda key, default=False: (
@@ -564,38 +566,53 @@ def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
         ),
     )
     monkeypatch.setattr(
-        kyc_compliance,
-        "driver_go_live_kyc_qualified",
-        lambda user_id: False,
+        kyc_compliance, "driver_go_live_kyc_qualified", lambda _user_id: True
     )
 
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "drv_T10")
     with app.app_context():
+        now = datetime.now(timezone.utc)
         drv = db.session.get(DriverProfile, drv_id)
         drv.is_online = False
         drv.is_available = False
-        drv.compliance_status = ComplianceStatus.PENDING_REVIEW
+        drv.compliance_status = ComplianceStatus.APPROVED
         drv.verification_tier = VerificationTier.PENDING
-        drv.license_number = None
-        drv.license_expiry = None
-        drv.license_verified = False
+        drv.license_number = "VALID-T10-123"
+        drv.license_expiry = now + timedelta(days=365)
+        drv.license_verified = True
 
         vehicle = db.session.get(Vehicle, veh_id)
-        vehicle.status = "pending"
-        vehicle.insurance_verified = False
-        vehicle.insurance_expiry = None
-        vehicle.roadworthiness_certificate = None
-        vehicle.roadworthiness_expiry = None
+        vehicle.status = "active"
+        vehicle.insurance_verified = True
+        vehicle.insurance_expiry = now + timedelta(days=365)
+        vehicle.roadworthiness_certificate = "VALID-T10-ROAD"
+        vehicle.roadworthiness_expiry = now + timedelta(days=365)
         db.session.commit()
 
     override_response = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 72, "reason": "Authorized controlled exception"},
+        json={
+            "enabled": True,
+            "duration_hours": 72,
+            "reason": "Temporary Pamoja verification system failure",
+        },
     )
     assert override_response.status_code == 200, override_response.get_data(as_text=True)
 
     with app.app_context():
         drv = db.session.get(DriverProfile, drv_id)
+        checklist = can_go_live(drv)
+        checks = {item.key: item for item in checklist.checks}
+        assert checklist.ready is True
+        assert checks["verification_tier"].ok is False
+        assert checks["verification_tier"].required is False
+        assert checks["kyc"].ok is True and checks["kyc"].required is True
+        assert checks["approval"].ok is True and checks["approval"].required is True
+        assert checks["licence"].ok is True and checks["licence"].required is True
+        assert checks["licence_verified"].ok is True and checks["licence_verified"].required is True
+        assert checks["vehicle_verification"].ok is True
+        assert checks["vehicle_verification"].required is True
+
         result = get_provider_service().set_driver_operational_status(
             driver_id=drv_id,
             user_id=drv.user_id,
@@ -1891,3 +1908,229 @@ def test_T28_expired_override_cannot_restore_availability_without_normal_go_live
         (User, user_id),
     )
 
+
+
+@pytest.mark.parametrize("failure", ["kyc", "approval", "licence", "vehicle"])
+def test_T29_override_does_not_bypass_non_platform_requirements(
+    app, monkeypatch, failure
+):
+    from datetime import datetime, timedelta, timezone
+    import app.auth.kyc_compliance as kyc_compliance
+    from app.transport.models import VerificationTier
+    from app.transport.services.go_live_service import can_go_live
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, f"ovrT29{failure}"
+    )
+    now = datetime.now(timezone.utc)
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
+    monkeypatch.setattr(
+        "app.transport.models.get_setting",
+        lambda key, default=False: (
+            True if key == "require_vehicle_verification_for_go_live" else default
+        ),
+    )
+    monkeypatch.setattr(
+        kyc_compliance, "driver_go_live_kyc_qualified", lambda _user_id: True
+    )
+
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_id)
+        vehicle = db.session.get(Vehicle, vehicle_id)
+        driver.is_online = False
+        driver.is_available = True
+        driver.compliance_status = ComplianceStatus.APPROVED
+        driver.verification_tier = VerificationTier.PENDING
+        driver.license_number = "VALID-T29-123"
+        driver.license_expiry = now + timedelta(days=365)
+        driver.license_verified = True
+        vehicle.status = "active"
+        vehicle.insurance_verified = True
+        vehicle.insurance_expiry = now + timedelta(days=365)
+        vehicle.roadworthiness_certificate = "VALID-T29-ROAD"
+        vehicle.roadworthiness_expiry = now + timedelta(days=365)
+        driver.driver_metadata = {
+            **(driver.driver_metadata or {}),
+            "admin_online_override": {
+                "enabled": True,
+                "grant_id": f"test-T29-{uuid.uuid4().hex}",
+                "by": user_id,
+                "at": now.isoformat(),
+                "granted_at": now.isoformat(),
+                "reason": "Temporary platform verification system failure",
+                "duration_hours": 24,
+                "expires_at": (now + timedelta(hours=24)).isoformat(),
+                "first_used_at": None,
+                "previous_grant_id": None,
+                "legacy_transition": False,
+            },
+        }
+
+        if failure == "kyc":
+            monkeypatch.setattr(
+                kyc_compliance, "driver_go_live_kyc_qualified", lambda _user_id: False
+            )
+        elif failure == "approval":
+            driver.compliance_status = ComplianceStatus.PENDING_REVIEW
+        elif failure == "licence":
+            driver.license_number = None
+        elif failure == "vehicle":
+            vehicle.status = "pending"
+            vehicle.insurance_verified = False
+        db.session.commit()
+
+        checklist = can_go_live(db.session.get(DriverProfile, driver_id))
+        checks = {item.key: item for item in checklist.checks}
+        assert checklist.ready is False
+        assert checks["verification_tier"].required is False
+        assert checks["admin_override"].ok is True
+        failed_key = {
+            "kyc": "kyc",
+            "approval": "approval",
+            "licence": "licence",
+            "vehicle": "vehicle_verification",
+        }[failure]
+        assert checks[failed_key].required is True
+        assert checks[failed_key].ok is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_T30_finite_expired_override_remains_inactive_after_flag_rollback(app):
+    from datetime import datetime, timedelta, timezone
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, "ovrT30"
+    )
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-rollback-{uuid.uuid4().hex}",
+            "by": 1,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Finite grant must stay expired during rollback",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.is_active(driver, now=now) is False
+        assert AdminOnlineOverrideService.requires_normal_reactivation(
+            driver, now=now
+        ) is True
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_T31_legacy_indefinite_override_is_compatible_only_before_cutover(app):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, "ovrT31"
+    )
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": 1,
+            "at": datetime.now(timezone.utc).isoformat(),
+            "reason": "Existing pre-TTL legacy override",
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.is_active(driver) is True
+
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        assert AdminOnlineOverrideService.is_active(driver) is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_T32_normal_reactivation_clears_expiry_hold_after_flag_rollback(app):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, "ovrT32"
+    )
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-reactivate-{uuid.uuid4().hex}",
+            "by": 1,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Expired finite grant requires normal reactivation",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.requires_normal_reactivation(
+            driver, now=now
+        ) is True
+        assert AdminOnlineOverrideService.record_normal_go_live(
+            driver, now=now + timedelta(minutes=1)
+        ) is True
+        assert AdminOnlineOverrideService.requires_normal_reactivation(
+            driver, now=now + timedelta(minutes=1)
+        ) is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )

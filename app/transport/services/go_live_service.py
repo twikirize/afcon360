@@ -98,13 +98,11 @@ def service_requires_own_vehicle(driver: Any) -> bool:
 def can_go_live(driver: Any) -> "GoLiveChecklist":
     """Compose the authoritative go-live gates for a DriverProfile.
 
-    Without an active admin override, all configured identity/KYC, compliance,
-    licence, certification and assigned-vehicle requirements are enforced.
-
-    An already-active, independently authorized and audited admin override is
-    an explicit exception to those normal requirements. It bypasses them while
-    retaining two absolute protections: the driver profile must exist and be
-    active, and suspended/revoked/blacklisted compliance states remain blocked.
+    An active, independently authorized and audited admin override is a narrow
+    exception to the Pamoja platform-verification tier signal only. KYC,
+    compliance approval, licence validity/support verification, required
+    vehicle assignment, vehicle approval and vehicle-safety checks remain
+    mandatory. Suspended/revoked/blacklisted compliance states remain absolute.
     """
     from app.auth.context import _BLOCKED_DRIVER_STATES
     now = datetime.now(timezone.utc)
@@ -120,9 +118,7 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     except Exception:
         require_vehicle_verification = False
 
-    # --- 0. Admin online override (independently authorized + audited) --
-    # An active override bypasses normal eligibility requirements. Profile
-    # existence and blocked compliance states remain absolute safeguards.
+    # --- 0. Narrow, independently authorized emergency exception ----------
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
     )
@@ -378,6 +374,44 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
                 ),
             ),
         )
+
+    if override_active:
+        # The override covers only a temporary failure of Pamoja's platform
+        # verification signal. It never waives KYC, approved compliance,
+        # licence, required vehicle assignment or vehicle-safety requirements.
+        scoped_checks = []
+        for item in checks:
+            tier_is_the_only_exception = (
+                item.key == "verification_tier" and not item.ok
+            )
+            scoped_checks.append(
+                GoLiveCheckItem(
+                    key=item.key,
+                    label=item.label,
+                    ok=item.ok,
+                    required=False if tier_is_the_only_exception else item.required,
+                    hint=(
+                        (item.hint + " " if item.hint else "")
+                        + "Temporarily waived by an active administrative "
+                          "platform-verification exception."
+                        if tier_is_the_only_exception else item.hint
+                    ),
+                )
+            )
+        scoped_checks.append(
+            GoLiveCheckItem(
+                key="admin_override",
+                label="Temporary platform-verification exception active",
+                ok=True,
+                required=False,
+                hint=(
+                    "Reason: " + str(_ov.get("reason") or "Not recorded")
+                    + ". This exception does not waive KYC, compliance, "
+                      "licence, vehicle or vehicle-safety requirements."
+                ),
+            )
+        )
+        checks = scoped_checks
 
     required_failures = [c for c in checks if c.required and not c.ok]
     return GoLiveChecklist(ready=not required_failures, checks=checks)
