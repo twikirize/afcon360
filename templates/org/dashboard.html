@@ -792,6 +792,48 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="{{ url_for('static', filename='js/modules/user/kyc-ribbon.js') }}"></script>
 <script>
+/* ---------- Quick action handlers (global scope) ---------- */
+function openQuickActions() {
+    const el = document.getElementById('quickActionsModal');
+    if (el && window.bootstrap) new bootstrap.Modal(el).show();
+}
+function createEvent()  { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
+function inviteNewMember() { window.location.href = '{{ url_for("org.members", org_id=org.slug) }}'; }
+function viewTransactions(){ window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
+function downloadReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
+function addFunds()        { window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
+function generateReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
+function uploadDocuments() { window.location.href = '{{ url_for("org.settings", org_id=org.slug) }}'; }
+
+function openQuickActions() {
+    const el = document.getElementById('quickActionsModal');
+    if (el && window.bootstrap) new bootstrap.Modal(el).show();
+}
+function createEvent()  { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
+function inviteNewMember() { window.location.href = '{{ url_for("org.members", org_id=org.slug) }}'; }
+function viewTransactions(){ window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
+function downloadReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
+function addFunds()        { window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
+function generateReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
+function uploadDocuments() { window.location.href = '{{ url_for("org.settings", org_id=org.slug) }}'; }
+
+// Provider actions
+function createProperty() { window.location.href = '{{ url_for("accommodation.host_create_listing") }}'; }
+function manageRooms() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}#rooms'; }
+function viewBookings() { window.location.href = '{{ url_for("org.bookings", org_id=org.slug) }}'; }
+function scheduleTransfer() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#transfers'; }
+function addVehicle() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}'; }
+function createRoute() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#routes'; }
+function assignDriver() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#drivers'; }
+function manageTickets() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#tickets'; }
+function viewAttendees() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#attendees'; }
+function manageVenue() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
+function createTour() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}'; }
+function managePackages() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#packages'; }
+function viewItineraries() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#itineraries'; }
+</script>
+
+<script>
 document.addEventListener('DOMContentLoaded', function () {
 
     /* ---------- Mode Toggle ---------- */
@@ -884,34 +926,6 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 });
-
-/* ---------- Quick action handlers ---------- */
-function openQuickActions() {
-    const el = document.getElementById('quickActionsModal');
-    if (el && window.bootstrap) new bootstrap.Modal(el).show();
-}
-function createEvent()  { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
-function inviteNewMember() { window.location.href = '{{ url_for("org.members", org_id=org.slug) }}'; }
-function viewTransactions(){ window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
-function downloadReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
-function addFunds()        { window.location.href = '{{ url_for("org.wallet", org_id=org.slug) }}'; }
-function generateReport()  { window.location.href = '{{ url_for("org.reports", org_id=org.slug) }}'; }
-function uploadDocuments() { window.location.href = '{{ url_for("org.settings", org_id=org.slug) }}'; }
-
-// Provider actions
-function createProperty() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}'; }
-function manageRooms() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}#rooms'; }
-function viewBookings() { window.location.href = '{{ url_for("org.bookings", org_id=org.slug) }}'; }
-function scheduleTransfer() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#transfers'; }
-function addVehicle() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}'; }
-function createRoute() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#routes'; }
-function assignDriver() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}#drivers'; }
-function manageTickets() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#tickets'; }
-function viewAttendees() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}#attendees'; }
-function manageVenue() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
-function createTour() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}'; }
-function managePackages() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#packages'; }
-function viewItineraries() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}#itineraries'; }
 </script>
 {% endblock %}
 

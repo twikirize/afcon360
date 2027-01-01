@@ -50,8 +50,8 @@ def seed_system_configs(*, verbose: bool = True) -> int:
     created = 0
     for key, value, description in SYSTEM_CONFIG_DEFAULTS:
         result = db.session.execute(text("""
-            INSERT INTO system_configs (key, value, description, updated_at, created_at)
-            VALUES (:key, :value, :description, NOW(), NOW())
+            INSERT INTO system_configs (key, value, description, is_deleted, updated_at, created_at)
+            VALUES (:key, :value, :description, FALSE, NOW(), NOW())
             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
             RETURNING key
         """), {'key': key, 'value': value, 'description': description})

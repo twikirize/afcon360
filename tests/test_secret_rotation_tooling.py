@@ -280,15 +280,15 @@ def _seed_full_schema(connection):
         {"s": "LEGACY-TOTP", "b": "LEGACY-CODES"},
     )
     connection.execute(
-        text("INSERT INTO system_configs (key, value) VALUES (:k, :v)"),
+        text("INSERT INTO system_configs (key, value, is_deleted) VALUES (:k, :v, FALSE)"),
         {"k": "TWILIO_AUTH_TOKEN", "v": rotation.SYSTEM_CONFIG_PREFIX + enc(old_app, "TWILIO-TOKEN-1")},
     )
     connection.execute(
-        text("INSERT INTO system_configs (key, value) VALUES (:k, :v)"),
+        text("INSERT INTO system_configs (key, value, is_deleted) VALUES (:k, :v, FALSE)"),
         {"k": "TWILIO_AUTH_TOKEN", "v": "TWILIO-LEGACY"},
     )
     connection.execute(
-        text("INSERT INTO system_configs (key, value) VALUES (:k, :v)"),
+        text("INSERT INTO system_configs (key, value, is_deleted) VALUES (:k, :v, FALSE)"),
         {"k": "OTHER_SECRET", "v": "UNTOUCHED-SYSTEM"},
     )
     connection.execute(

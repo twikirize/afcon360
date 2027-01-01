@@ -28,8 +28,8 @@ def seed_configs():
 
         for key, value, description in defaults:
             db.session.execute(text("""
-                INSERT INTO system_configs (key, value, description)
-                VALUES (:key, :value, :description)
+                INSERT INTO system_configs (key, value, description, is_deleted)
+                VALUES (:key, :value, :description, FALSE)
                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
             """), {'key': key, 'value': value, 'description': description})
 
