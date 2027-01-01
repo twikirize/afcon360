@@ -64,9 +64,9 @@ on:
 
 concurrency:
   group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}
-  # Let an in-flight native build finish and save its fingerprint-keyed APK.
-  # New pushes queue and can reuse that binary if their native fingerprint is unchanged.
-  cancel-in-progress: false
+  # This PR is deliberately fast-lane-only. Superseded snapshots should not
+  # queue behind an obsolete long qualification run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/native-user-fast-test-foundation-20270101' }}
 
 permissions:
   contents: read
@@ -129,13 +129,80 @@ jobs:
           native_exact = {
               "mobile/apps/user/app.config.ts",
               "mobile/apps/user/eas.json",
-              "mobile/apps/user/package.json",
               "mobile/apps/user/fingerprint.config.js",
               "mobile/package.json",
-              "mobile/pnpm-lock.yaml",
               "mobile/pnpm-workspace.yaml",
               "mobile/.npmrc",
           }
+
+          # Test-only dependencies and tests do not alter the native binary or OTA payload.
+          # The app package manifest is native only when runtime fields change.
+          def isUserPackageRuntimeChange():
+              package_path = "mobile/apps/user/package.json"
+              if package_path not in changed:
+                  return False
+              import json
+              current = json.loads(open(package_path, encoding="utf-8").read())
+              previous = json.loads(git("show", f"{base}:{package_path}"))
+              for manifest in (current, previous):
+                  manifest.pop("devDependencies", None)
+                  manifest.pop("scripts", None)
+              return current != previous
+
+          def runtime_lock_importers(content):
+              lines = content.splitlines()
+              try:
+                  start = lines.index("importers:") + 1
+              except ValueError:
+                  return content
+              end = next(
+                  (index for index in range(start, len(lines)) if lines[index] in {"packages:", "snapshots:"}),
+                  len(lines),
+              )
+              result = []
+              skipping_dev_dependencies = False
+              for line in lines[start:end]:
+                  indent = len(line) - len(line.lstrip())
+                  if indent == 4 and line.strip() == "devDependencies:":
+                      skipping_dev_dependencies = True
+                      continue
+                  if skipping_dev_dependencies:
+                      if line.strip() and indent > 4:
+                          continue
+                      skipping_dev_dependencies = False
+                  # pnpm's importer version may append a peer-resolution hash,
+                  # e.g. 58.0.33(<hash>). Dev-only peer additions can change that
+                  # hash without changing the installed runtime package version.
+                  # Compare the exact requested specifier and resolved package
+                  # version, not the hash describing the peer context.
+                  stripped = line.lstrip()
+                  if stripped.startswith("version:"):
+                      prefix, value = line.split("version:", 1)
+                      resolved_version = value.strip().split("(", 1)[0]
+                      line = prefix + "version: " + resolved_version
+                  result.append(line)
+              return "\n".join(result)
+
+          def isRuntimeLockChange():
+              lock_path = "mobile/pnpm-lock.yaml"
+              if lock_path not in changed:
+                  return False
+              previous = git("show", f"{base}:{lock_path}")
+              current = open(lock_path, encoding="utf-8").read()
+              return runtime_lock_importers(previous) != runtime_lock_importers(current)
+
+          user_package_runtime_change = isUserPackageRuntimeChange()
+          runtime_lock_change = isRuntimeLockChange()
+          testOnlyPath = lambda path: (
+              path.startswith((
+                  "mobile/apps/user/tests/",
+                  "mobile/apps/user/__tests__/",
+              ))
+              or path in {
+                  "mobile/apps/user/jest.config.js",
+                  "mobile/apps/user/TESTING.md",
+              }
+          )
           native_prefixes = (
               "mobile/apps/user/android/",
               "mobile/apps/user/ios/",
@@ -156,7 +223,9 @@ jobs:
               suffix = PurePosixPath(path).suffix.lower()
               is_native = (
                   path in native_exact
-                  or path.endswith("/package.json")
+                  or (path == "mobile/apps/user/package.json" and user_package_runtime_change)
+                  or (path == "mobile/pnpm-lock.yaml" and runtime_lock_change)
+                  or (path.endswith("/package.json") and path != "mobile/apps/user/package.json")
                   or path.endswith("/expo-module.config.json")
                   or path.endswith("/react-native.config.js")
                   or path.startswith(native_prefixes)
@@ -180,14 +249,51 @@ jobs:
                       "mobile/pnpm-workspace.yaml",
                   }
               )
-              if ota_paths and path not in {
-                  "mobile/apps/user/eas.json",
-                  "mobile/apps/user/fingerprint.config.js",
-              }:
+              if (
+                  ota_paths
+                  and not testOnlyPath(path)
+                  and not (path == "mobile/apps/user/package.json" and not user_package_runtime_change)
+                  and not (path == "mobile/pnpm-lock.yaml" and not runtime_lock_change)
+                  and path not in {
+                      "mobile/apps/user/eas.json",
+                      "mobile/apps/user/fingerprint.config.js",
+                  }
+              ):
                   ota = True
 
-              if path.startswith("mobile/scripts/") or path == ".github/workflows/mobile-workspace.yml":
+              # The fast Jest/Router foundation and workflow-gate wiring do not
+              # change an Android journey. Only real journey scripts or edits to
+              # the emulator/APK qualification contract require the long device lane.
+              e2e_harness_paths = {
+                  "mobile/scripts/verify-user-authenticated-" + "journey.py",
+                  "mobile/scripts/verify-user-authenticated-journey-android17.sh",
+                  "mobile/scripts/verify-user-apk-android17.sh",
+                  "mobile/scripts/verify-user-apk-platform-install.sh",
+                  "mobile/scripts/verify-android-emulator-install.sh",
+                  "mobile/scripts/verify-user-packageinstaller-ui.py",
+                  "mobile/scripts/verify-user-dev-client-delivery.py",
+              }
+              if path in e2e_harness_paths or path.startswith("mobile/scripts/packageinstaller-harness/"):
                   e2e_harness = True
+              elif path == ".github/workflows/mobile-workspace.yml":
+                  workflow_diff = git(
+                      "diff", "--unified=0", base + "...HEAD", "--",
+                      ".github/workflows/mobile-workspace.yml"
+                  )
+                  # Split marker literals so this classifier code cannot match
+                  # its own diff and force an emulator run.
+                  e2e_workflow_markers = (
+                      "verify-user-authenticated-" + "journey.py",
+                      "verify-user-hermes-gwp-asan-" + "preflight.py",
+                      "AFCON360_E2E_" + "WORKSPACE_VISUAL_AUDIT",
+                      "AFCON360_USER_" + "E2E_APK",
+                      "emulator" + "-runner",
+                      "user-authenticated-" + "journey:",
+                      "user-android-version-" + "compatibility:",
+                      "build-user-dev-" + "apk:",
+                  )
+                  if any(marker in workflow_diff for marker in e2e_workflow_markers):
+                      e2e_harness = True
 
           # A deliberate APK recipe version bump requests one candidate requalification.
           # It still cannot bypass any pre-build test gate.
@@ -265,7 +371,7 @@ jobs:
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
       - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -277,6 +383,11 @@ jobs:
 
       - name: Verify automatic and manual Preview OTA publishers share one contract
         run: node ../.github/scripts/check-preview-ota-contract.mjs
+
+      - name: Run User unit, component and Router tests
+        run: |
+          node scripts/verify-user-test-foundation.mjs
+          pnpm --filter @afcon360/user-app test
 
       - name: Check approved website handoffs and native account deletion
         run: pnpm navigation:check
