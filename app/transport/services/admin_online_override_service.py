@@ -14,11 +14,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
-from app.transport.models import DriverProfile
+from app.transport.models import ComplianceStatus, DriverProfile
 from app.utils.exceptions import NotFoundError, ValidationError
 
 logger = logging.getLogger(__name__)
@@ -230,10 +230,24 @@ class AdminOnlineOverrideService:
 
     @classmethod
     def _authorized_actor(cls, actor):
-        if actor is None or not getattr(actor, "is_authenticated", True):
+        if actor is None:
             raise OverrideAuthorizationError("Authentication is required.")
         try:
-            actor_id = int(actor.id)
+            # SQLAlchemy keeps a mapped object's primary-key identity available
+            # even after its session expires or detaches it. Avoid evaluating
+            # Flask-Login's is_authenticated/is_active properties on mapped
+            # objects: they may refresh a detached ORM instance before we can
+            # reload and authorize it from persisted state.
+            from sqlalchemy import inspect as sa_inspect
+            actor_state = sa_inspect(actor, raiseerr=False)
+            if actor_state is None:
+                if not getattr(actor, "is_authenticated", False):
+                    raise OverrideAuthorizationError("Authentication is required.")
+                raw_actor_id = getattr(actor, "id", None)
+            else:
+                identity = getattr(actor_state, "identity", None)
+                raw_actor_id = identity[0] if identity else None
+            actor_id = int(raw_actor_id)
         except (TypeError, ValueError, AttributeError):
             raise OverrideAuthorizationError("Authenticated actor is invalid.")
 
@@ -291,6 +305,23 @@ class AdminOnlineOverrideService:
         """Public read-control check using the same service-level global-role gate."""
         fresh, _review_service = cls._authorized_actor(actor)
         return fresh
+
+    @classmethod
+    def _enforce_active_organisation(cls, driver, actor) -> None:
+        """Apply the canonical Driver Review organisation boundary to override reads.
+
+        Resolve the actor and their active global role again at the service
+        boundary. The organisation is obtained only from trusted server-side
+        context; request parameters cannot widen this driver lookup.
+        """
+        fresh_actor, review_service = cls._authorized_actor(actor)
+        from app.transport.services.driver_review_service import (
+            DriverReviewAuthorizationError,
+        )
+        try:
+            review_service._enforce_active_organisation(driver, fresh_actor)
+        except DriverReviewAuthorizationError as exc:
+            raise OverrideAuthorizationError(str(exc)) from exc
 
     @classmethod
     def _assert_module_enabled(cls) -> None:
@@ -584,6 +615,12 @@ class AdminOnlineOverrideService:
     ) -> dict:
         """Grant, renew or revoke one override and atomically persist audit/inbox."""
         cls._assert_module_enabled()
+        # Always resolve the actor's current persisted global role before
+        # evaluating feature gates or request semantics. This keeps the
+        # service boundary authoritative even when rollout is disabled:
+        # unauthorized callers must be denied as unauthorized, not receive
+        # a feature-state response that can mask a missing permission.
+        cls.authorize_actor(actor)
         action = str(action or "").strip().lower()
         if action not in {"grant", "renew", "revoke"}:
             raise ValidationError("Unsupported override action.", field="action")
@@ -849,7 +886,9 @@ class AdminOnlineOverrideService:
                 "compliance_status": _value(driver.compliance_status),
                 "blocked_or_deleted": blocked,
                 "active_vehicle_assignment_count": active_assignment_count,
-                "organisation_ids": sorted(cls._driver_organisation_ids(driver)),
+                "organisation_ids": sorted(
+                    review_service._driver_organisation_ids(driver)
+                ),
                 "first_use_established": first_use_audit is not None,
                 "first_used_at": (
                     (first_use_audit.new_value or {}).get("first_used_at")
