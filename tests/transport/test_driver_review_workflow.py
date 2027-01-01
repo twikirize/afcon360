@@ -783,7 +783,7 @@ def test_review_approval_uses_original_flow_with_or_without_scoped_override(
     with app.app_context():
         profile = db_session.get(DriverProfile, driver._review_driver_id)
         profile.verification_tier = VerificationTier(initial_tier_value)
-        profile.service_types = ["shuttle"]  # This review test is not a vehicle-onboarding test.
+        profile.service_types = ["stadium_shuttle"]  # This review test is not a vehicle-onboarding test.
         profile.license_number = "TEST-REVIEW-LICENCE"
         profile.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
         profile.license_verified = True
@@ -1464,7 +1464,7 @@ def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_off
         # Exercise the alternate branch: an active override permits this
         # pending platform tier only; all other approval gates are satisfied.
         profile.verification_tier = VerificationTier.PENDING
-        profile.service_types = ["shuttle"]
+        profile.service_types = ["stadium_shuttle"]
         profile.license_number = "TEST-REINSTATE-LICENCE"
         profile.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
         profile.license_verified = True
