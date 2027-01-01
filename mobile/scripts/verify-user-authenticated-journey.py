@@ -7,6 +7,7 @@ services. No production account, payment, booking, or financial write is used.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -23,6 +24,7 @@ EMAIL = os.environ.get("AFCON360_E2E_EMAIL", "native-e2e@afcon360.test")
 PASSWORD = os.environ.get("AFCON360_E2E_PASSWORD", "NativeE2ePassword2026")
 EVIDENCE = Path(os.environ.get("AFCON360_E2E_EVIDENCE_DIR", "mobile-e2e-evidence"))
 UI_XML = "/sdcard/afcon360-user-e2e-ui.xml"
+ANDROID_UI_TAP_TIMEOUT = 8
 
 PROGRESS = EVIDENCE / "journey-progress.json"
 LAUNCHER_ANR_MAX_RECOVERIES = 4
@@ -809,7 +811,7 @@ def tap_text(
                 break
             root = dump_tree(
                 retries=1,
-                command_timeout=min(4, max(1, int(remaining))),
+                command_timeout=min(4, max(1, math.ceil(remaining))),
             )
             parents = {
                 child: parent
@@ -1120,7 +1122,7 @@ def tap_text_scrolling(
                 value,
                 # A short tap budget is rounded down to a one-second adb UI dump timeout.
                 # Give the React Native drawer snapshot a bounded CI-safe window.
-                timeout=8,
+                timeout=ANDROID_UI_TAP_TIMEOUT,
                 allow_bottom_action=allow_bottom_action,
                 allow_drawer_navigation=allow_drawer_navigation,
                 last=last,
@@ -1361,7 +1363,7 @@ def tap_search_result(value: str, max_swipes: int = 4) -> None:
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(value, timeout=ANDROID_UI_TAP_TIMEOUT)
             print(
                 f"PASS: selected GEO suggestion after {attempt} inner-panel scroll(s): {value}",
                 flush=True,
@@ -1427,7 +1429,7 @@ def tap_suggestion_chip(value: str, max_swipes: int = 4) -> None:
     last_error: AssertionError | None = None
     for attempt in range(max_swipes + 1):
         try:
-            tap_text(value, timeout=2)
+            tap_text(value, timeout=ANDROID_UI_TAP_TIMEOUT)
             print(
                 f"PASS: selected destination suggestion chip after {attempt} "
                 f"inner-panel scroll(s): {value}",

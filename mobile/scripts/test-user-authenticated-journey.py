@@ -380,8 +380,8 @@ class RiderSearchSuggestionTests(unittest.TestCase):
         self.assertEqual(tap.call_count, 2)
         self.assertEqual(tap.call_args_list[0].args, (label,))
         self.assertEqual(tap.call_args_list[1].args, (label,))
-        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": 2})
-        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": 2})
+        self.assertEqual(tap.call_args_list[0].kwargs, {"timeout": journey.ANDROID_UI_TAP_TIMEOUT})
+        self.assertEqual(tap.call_args_list[1].kwargs, {"timeout": journey.ANDROID_UI_TAP_TIMEOUT})
         # [100,300][980,780] is the smallest ScrollView containing Pickup.
         # Do not use a full-screen swipe or coordinates from clipped bounds.
         adb.assert_called_once_with(
@@ -411,6 +411,46 @@ class RiderSearchSuggestionTests(unittest.TestCase):
 
         tap.assert_called_once_with(label, timeout=2)
         adb.assert_not_called()
+
+
+class RiderSuggestionTapTimeoutTests(unittest.TestCase):
+    def test_saved_destination_chip_uses_the_shared_tap_timeout(self) -> None:
+        label = "Kampala"
+        with patch.object(journey, "tap_text") as tap:
+            journey.tap_suggestion_chip(label)
+
+        tap.assert_called_once_with(label, timeout=journey.ANDROID_UI_TAP_TIMEOUT)
+
+    def test_geo_suggestion_uses_the_shared_tap_timeout(self) -> None:
+        label = "AFCON360 E2E Pickup, Kampala, Uganda"
+        with patch.object(journey, "tap_text") as tap:
+            journey.tap_search_result(label)
+
+        tap.assert_called_once_with(label, timeout=journey.ANDROID_UI_TAP_TIMEOUT)
+
+
+class TapTextSnapshotTimeoutTests(unittest.TestCase):
+    def test_two_second_action_budget_is_not_truncated_to_one_second_dump(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" text="Events" '
+            'clickable="true" enabled="true" bounds="[100,500][500,600]" />'
+            '</hierarchy>'
+        )
+
+        def fake_adb(*args, **kwargs):
+            if args == ("shell", "wm", "size"):
+                return "Physical size: 1080x2400"
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_adb),
+            patch.object(journey, "dump_tree", return_value=root) as dump_tree,
+            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 0.0, 3.0]),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Events", timeout=2)
+
+        dump_tree.assert_called_once_with(retries=1, command_timeout=2)
 
 
 class RiderInputScrollTests(unittest.TestCase):
