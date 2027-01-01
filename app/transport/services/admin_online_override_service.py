@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
@@ -1064,14 +1064,28 @@ class AdminOnlineOverrideService:
         fresh_actor, review_service = cls._authorized_actor(actor)
 
         from app.audit.comprehensive_audit import DataChangeLog
-        from app.transport.models import DriverProfile, DriverVehicleHistory
+        from app.transport.models import (
+            DriverProfile,
+            DriverVehicleHistory,
+            TransportAdminOverrideEvent,
+        )
 
-        # Use the JSONB key-existence operator, not a boolean cast. It
-        # catches malformed values while avoiding a full scan of profiles
-        # that have never carried an override projection.
+        # Inventory both current JSON projections and profiles identified by
+        # the append-only event ledger. A missing JSON key is not evidence that
+        # a historical grant never existed: that projection may have been
+        # deleted before this migration installed its capture trigger.
+        event_driver_ids = {
+            int(row[0])
+            for row in db.session.query(
+                TransportAdminOverrideEvent.driver_id
+            ).distinct().all()
+        }
         rows = (
             DriverProfile.query
-            .filter(DriverProfile.driver_metadata.has_key("admin_online_override"))
+            .filter(or_(
+                DriverProfile.driver_metadata.has_key("admin_online_override"),
+                DriverProfile.id.in_(event_driver_ids),
+            ))
             .order_by(DriverProfile.driver_code.asc())
             .all()
         )
@@ -1082,6 +1096,7 @@ class AdminOnlineOverrideService:
             "malformed_enabled_flag": 0,
             "malformed_override_metadata": 0,
             "audit_projection_mismatch": 0,
+            "history_without_projection": 0,
             "finite_active": 0,
             "finite_expired": 0,
             "blocked": 0,
@@ -1089,20 +1104,34 @@ class AdminOnlineOverrideService:
         items = []
         for driver in rows:
             driver_metadata = getattr(driver, "driver_metadata", None)
-            if not isinstance(driver_metadata, dict) or "admin_online_override" not in driver_metadata:
+            has_projection = (
+                isinstance(driver_metadata, dict)
+                and "admin_online_override" in driver_metadata
+            )
+            if not has_projection and driver.id not in event_driver_ids:
                 continue
 
-            raw_override = driver_metadata.get("admin_online_override")
+            raw_override = (
+                driver_metadata.get("admin_online_override")
+                if has_projection else None
+            )
             override = dict(raw_override) if isinstance(raw_override, dict) else {}
             if isinstance(raw_override, dict) and raw_override.get("enabled") is False:
                 continue
 
-            counts["enabled_total"] += 1
+            if has_projection:
+                counts["enabled_total"] += 1
             metadata_error = None
             audit_projection_mismatch = False
             expires_at = _parse_utc(override.get("expires_at"))
 
-            if not isinstance(raw_override, dict):
+            if not has_projection:
+                category = "malformed_override_metadata"
+                metadata_error = "override_projection_missing_with_immutable_history"
+                audit_projection_mismatch = True
+                counts["history_without_projection"] += 1
+                counts["audit_projection_mismatch"] += 1
+            elif not isinstance(raw_override, dict):
                 category = "malformed_override_metadata"
                 metadata_error = "override_metadata_is_not_an_object"
             elif override.get("enabled") is not True:
