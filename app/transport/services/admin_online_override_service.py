@@ -1599,15 +1599,34 @@ class AdminOnlineOverrideService:
 
     @classmethod
     def _expire_one(cls, driver, *, now: datetime) -> tuple[bool, list]:
-        override = cls.override_snapshot(driver)
-        if not override.get("enabled"):
+        raw_metadata = getattr(driver, "driver_metadata", None)
+        if not isinstance(raw_metadata, dict) or "admin_online_override" not in raw_metadata:
             return False, []
-        # Leave pre-TTL indefinite records untouched until the approved
-        # inventory/transition. Finite grants always expire, including rollback.
-        if not cls.ttl_enabled() and not cls._has_finite_grant_fields(override):
+        raw_override = raw_metadata.get("admin_online_override")
+        malformed_object = not isinstance(raw_override, dict)
+        override = dict(raw_override) if isinstance(raw_override, dict) else {}
+        enabled_value = override.get("enabled")
+        if enabled_value is False:
             return False, []
+        strict_mode = cls.ttl_enabled()
+        finite_markers = cls._has_finite_grant_fields(override)
+        if enabled_value is not True and not strict_mode and not finite_markers:
+            # Legacy compatibility is limited to the exact old JSON boolean
+            # true projection. Malformed truthy strings are never active.
+            return False, []
+        if malformed_object:
+            override = {
+                "enabled": True,
+                "reason": "Malformed override metadata",
+            }
         expires_at = _parse_utc(override.get("expires_at"))
-        metadata_error = cls._grant_metadata_error(override)
+        metadata_error = (
+            "override_metadata_is_not_an_object"
+            if malformed_object else
+            "enabled_flag_is_not_boolean_true"
+            if enabled_value is not True else
+            cls._grant_metadata_error(override)
+        )
         invalid_expiry = expires_at is None
         # A structurally invalid grant fails closed immediately, even when an
         # otherwise parseable expiry lies in the future. This also gives the
@@ -1712,7 +1731,7 @@ class AdminOnlineOverrideService:
 
             due_query = DriverProfile.query.filter(
                 DriverProfile.is_deleted.is_(False),
-                DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
+                DriverProfile.driver_metadata.has_key("admin_online_override"),
             )
             driver_ids = [int(row[0]) for row in due_query.with_entities(DriverProfile.id).all()]
             stats["scanned"] = len(driver_ids)
