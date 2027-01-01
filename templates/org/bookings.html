@@ -72,7 +72,7 @@
 {% block extra_script %}
 <script>
 function viewBooking(id) {
-  window.location.href = '{{ url_for("org.booking_detail", org_id=org.slug, booking_id=id) }}'.replace('id=', 'id=' + id);
+  window.location.href = '{{ url_for("accommodation.host_booking_detail", booking_id=id) }}';
 }
 </script>
 {% endblock %}
