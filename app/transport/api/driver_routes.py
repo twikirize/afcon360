@@ -357,6 +357,15 @@ class DriverDetailResource(Resource):
             bool(requested_available)
             if requested_available is not None else bool(driver.is_available)
         )
+        if projected_online and not projected_available and requested_available is not None:
+            # Enforce the operational invariant before the broader go-live
+            # checklist so explicit invalid writes return the precise error.
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "Driver cannot be online without being available",
+            }, 422
+
         from app.transport.services.admin_online_override_service import (
             AdminOnlineOverrideService,
         )
