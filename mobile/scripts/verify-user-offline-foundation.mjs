@@ -111,7 +111,7 @@ const checks = [
   ["Authenticated-journey APK is reused across OTA-only commits when its isolated E2E channel and native fingerprint match", /afcon360-user-e2e-apk-recipe-\$\{AFCON360_USER_E2E_APK_RECIPE_VERSION\}-channel-\$\{AFCON360_USER_E2E_UPDATE_CHANNEL\}-native-\$FINGERPRINT/.test(read("../.github/workflows/mobile-workspace.yml")) && !/source-\$GITHUB_SHA/.test(read("../.github/workflows/mobile-workspace.yml")) && !/EXPECTED_SOURCE_COMMIT/.test(read("../.github/workflows/mobile-workspace.yml"))],
 
   ["CI parses PowerShell development helpers before APK-related validation", /Parse Windows User App development helpers/.test(read("../.github/workflows/mobile-workspace.yml")) && /Parser\]::ParseFile/.test(read("../.github/workflows/mobile-workspace.yml"))],
-  ["Reconciliation branch runs pre-build checks before the Metro APK", (() => {
+  ["Reconciliation branch pre-build ordering and Preview publisher readiness remain enforced", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
     const prebuildStart = workflow.indexOf("  user-prebuild-tests:");
     const prebuildEnd = workflow.indexOf("  user-authenticated-journey:", prebuildStart);
@@ -120,6 +120,10 @@ const checks = [
     const previewStart = workflow.indexOf("  publish-preview-ota:");
     const previewEnd = workflow.indexOf("  user-prebuild-tests:", previewStart);
     const previewJob = previewStart >= 0 && previewEnd > previewStart ? workflow.slice(previewStart, previewEnd) : "";
+    const readinessStart = workflow.indexOf("  preview-ota-readiness:");
+    const readinessEnd = workflow.indexOf("  build-user-dev-apk:", readinessStart);
+    const readinessJob = readinessStart >= 0 && readinessEnd > readinessStart
+      ? workflow.slice(readinessStart, readinessEnd) : "";
     const throwawayEnd = workflow.indexOf("  user-android-version-compatibility:", throwawayStart);
     const prebuildJob = prebuildStart >= 0 && prebuildEnd > prebuildStart
       ? workflow.slice(prebuildStart, prebuildEnd) : "";
@@ -136,8 +140,11 @@ const checks = [
       metroJob.includes("outputs.e2e_harness == 'true'") &&
       metroJob.includes("steps.validate-dev-apk.outputs.reusable != 'true'") &&
       metroJob.includes("Exact signed developer APK cache hit; SHA-256 verified") &&
-      previewJob.includes("needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]") &&
-      previewJob.includes("needs.user-prebuild-tests.result == 'success'") &&
+      previewJob.includes("needs: [classify-user-changes, preview-ota-readiness]") &&
+      previewJob.includes("needs.preview-ota-readiness.result == 'success'") &&
+      readinessJob.includes("user-prebuild-tests") &&
+      readinessJob.includes("user-authenticated-journey") &&
+      readinessJob.includes("user-android-version-compatibility") &&
       throwawayJob.includes("needs: [classify-user-changes, mobile-typecheck, user-prebuild-tests]") &&
       throwawayJob.includes("needs.user-prebuild-tests.result == 'success'") &&
       !throwawayJob.includes("github.ref_name != 'reconcile/user-local-files-20261121'");
