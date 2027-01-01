@@ -1,4 +1,4 @@
-"""Read-only inventory and explicitly approved legacy override transition CLI."""
+"""Read-only inventory, approved legacy transition and one-way TTL seal CLI."""
 from __future__ import annotations
 
 import json
@@ -143,4 +143,80 @@ def transition(
         click.echo(
             "TRANSITION APPLIED: selected grants received one bounded grace expiry. "
             "Strict TTL mode remains disabled pending the separate rollout decision."
+        )
+
+
+@override_group.command("seal")
+@click.option(
+    "--actor-user-id",
+    type=click.IntRange(min=1),
+    required=True,
+    help="Global owner or super_admin authorizing the permanent expiry lock.",
+)
+@click.option(
+    "--approval-reference",
+    default="",
+    help="Human approval/decision reference. Required with --apply.",
+)
+@click.option(
+    "--lock-reason",
+    default="",
+    help="Documented reason for permanently sealing strict override expiry. Required with --apply.",
+)
+@click.option(
+    "--apply",
+    is_flag=True,
+    default=False,
+    help="Create the one-way expiry lock. Without this flag the command is read-only dry-run.",
+)
+def seal(actor_user_id: int, approval_reference: str, lock_reason: str, apply: bool):
+    """Permanently lock strict expiry after the reviewed legacy inventory is clean."""
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideAuthorizationError,
+        OverrideConflictError,
+        OverrideFeatureDisabledError,
+    )
+
+    if apply:
+        if not approval_reference.strip():
+            raise click.ClickException("--approval-reference is required with --apply.")
+        if not lock_reason.strip():
+            raise click.ClickException("--lock-reason is required with --apply.")
+        click.confirm(
+            "Permanently seal Transport override expiry after confirming the clean inventory?",
+            abort=True,
+        )
+
+    try:
+        actor = _actor_or_fail(actor_user_id)
+        result = AdminOnlineOverrideService.seal_ttl_enforcement(
+            actor=actor,
+            approval_reference=approval_reference,
+            lock_reason=lock_reason,
+            apply=bool(apply),
+        )
+    except (
+        OverrideAuthorizationError,
+        OverrideConflictError,
+        OverrideFeatureDisabledError,
+        ValueError,
+    ) as exc:
+        db.session.rollback()
+        raise click.ClickException(str(exc)) from exc
+    except Exception as exc:
+        db.session.rollback()
+        raise click.ClickException(
+            f"Transport override expiry seal failed: {type(exc).__name__}"
+        ) from exc
+
+    click.echo(json.dumps(result, indent=2, sort_keys=True, default=str))
+    if result.get("dry_run"):
+        click.echo("DRY RUN ONLY: no setting or audit record was written.")
+    elif result.get("locked"):
+        click.echo(
+            "STRICT EXPIRY PERMANENTLY SEALED. Keep TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED=true "
+            "in the deployment environment for rollback to PR #348 or any earlier TTL-aware "
+            "build. Do not roll back below the first finite-expiry implementation. "
+            "Restoring a database backup from before this lock requires a separate safety review."
         )

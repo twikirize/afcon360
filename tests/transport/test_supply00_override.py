@@ -1677,7 +1677,7 @@ def test_T26_legacy_inventory_is_read_only_and_transition_is_idempotent(app):
     cutover_at = datetime.now(timezone.utc)
 
     with app.app_context():
-        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = ttl_flag
         driver = db.session.get(DriverProfile, driver_id)
         driver.is_online = True
         driver.is_available = True
@@ -1858,7 +1858,8 @@ def test_T27_legacy_override_can_be_revoked_before_ttl_cutover(app):
 
 
 
-def test_T29_finite_grant_expiry_is_enforced_during_flag_rollback(app):
+@pytest.mark.parametrize("ttl_flag", [False, True])
+def test_T29_finite_grant_expiry_is_enforced_during_flag_rollback(app, ttl_flag):
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
     )
@@ -2096,3 +2097,152 @@ def test_T28_expired_override_cannot_restore_availability_without_normal_go_live
         (User, user_id),
     )
 
+
+
+
+def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
+    app, admin_client, monkeypatch
+):
+    """Expiry is human-readable in Kampala while UTC remains explicit for audit."""
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT30")
+    grantor_id = _make_role_user(app, "expiryDisplayGrantor", "super_admin")
+    driver_code = _driver_code(app, driver_id)
+    granted_at = "2030-02-02T13:30:00+00:00"
+    expires_at = "2030-02-03T13:30:00+00:00"
+
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-kampala-expiry-{uuid.uuid4().hex}",
+            "by": grantor_id,
+            "at": granted_at,
+            "granted_at": granted_at,
+            "reason": "Display the exact time in the driver's override panel",
+            "purpose": "system_verification_failure",
+            "duration_hours": 24,
+            "expires_at": expires_at,
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+    response = admin_client.get(
+        _admin_page_url(
+            app,
+            "transport_admin.admin_driver_detail",
+            driver_code=driver_code,
+        )
+    )
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Expires: 3 February 2030, 16:30 EAT" in html
+    assert "UTC audit time: 2030-02-03 13:30:00 UTC" in html
+    assert expires_at not in html
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, grantor_id),
+    )
+
+
+def test_T31_ttl_enforcement_lock_requires_clean_inventory_and_is_one_way(app):
+    from app.models.system_config import SystemConfig
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideConflictError,
+    )
+
+    lock_key = AdminOnlineOverrideService.TTL_ENFORCEMENT_LOCK_KEY
+    actor_id = _make_role_user(app, "ttlSealOwner", "owner")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT31")
+
+    with app.app_context():
+        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
+        db.session.commit()
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        actor = db.session.get(User, actor_id)
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": actor_id,
+            "at": datetime.now(timezone.utc).isoformat(),
+            "reason": "Unconverted legacy override must block the permanent seal",
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        with pytest.raises(OverrideConflictError, match="enabled legacy or malformed overrides"):
+            AdminOnlineOverrideService.seal_ttl_enforcement(
+                actor=actor,
+                apply=False,
+            )
+        assert SystemConfig.query.filter_by(key=lock_key).first() is None
+
+        # The reviewed transition has already been completed for this fixture:
+        # remove the legacy projection before attempting the final seal.
+        driver.driver_metadata = {}
+        driver.is_online = False
+        driver.is_available = False
+        db.session.commit()
+
+        preview = AdminOnlineOverrideService.seal_ttl_enforcement(
+            actor=actor,
+            apply=False,
+        )
+        assert preview["read_only"] is True
+        assert preview["eligible"] is True
+        assert SystemConfig.query.filter_by(key=lock_key).first() is None
+
+        sealed = AdminOnlineOverrideService.seal_ttl_enforcement(
+            actor=actor,
+            approval_reference="TEST-APPROVAL-TTL-LOCK-01",
+            lock_reason="The reviewed legacy inventory is clean and expiry is permanent.",
+            apply=True,
+        )
+        assert sealed["locked"] is True
+        assert sealed["already_locked"] is False
+        db.session.expire_all()
+        assert SystemConfig.query.filter_by(key=lock_key).first() is not None
+
+    # A new app context proves the latch is persisted, not only request-local.
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": actor_id,
+            "at": datetime.now(timezone.utc).isoformat(),
+            "reason": "Old indefinite state cannot bypass the permanent TTL lock",
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.ttl_enabled() is True
+        assert AdminOnlineOverrideService.is_active(driver) is False
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is True
+
+        # No reset path is provided. Test cleanup removes only this test's row.
+        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
+        db.session.commit()
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, actor_id),
+    )

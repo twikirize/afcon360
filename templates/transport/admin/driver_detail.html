@@ -100,11 +100,14 @@
             {% if override.duration_hours %}
               Duration: {{ override.duration_hours }} hours<br>
             {% endif %}
-            {% if override.expires_at %}
-              Expires at <span class="dd-mono">{{ override.expires_at }}</span> UTC<br>
+            {% if override.expires_at and override_expiry_eat_label and override_expiry_utc_label %}
+              <strong>Expires: {{ override_expiry_eat_label }}</strong> (Kampala time)<br>
+              <span class="dd-mono">UTC audit time: {{ override_expiry_utc_label }}</span><br>
               {% if override_remaining_label %}
                 Time remaining: <strong>{{ override_remaining_label }}</strong><br>
               {% endif %}
+            {% elif override.expires_at %}
+              <strong>Invalid expiry timestamp — this override is not valid.</strong><br>
             {% else %}
               <strong>No valid expiry is recorded.</strong><br>
             {% endif %}

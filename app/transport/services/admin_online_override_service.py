@@ -75,13 +75,66 @@ def _value(value: Any) -> str:
 class AdminOnlineOverrideService:
     """Authoritative, transaction-aware administrative override lifecycle."""
 
-    @staticmethod
-    def ttl_enabled() -> bool:
+    TTL_ENFORCEMENT_LOCK_KEY = "TRANSPORT_ADMIN_OVERRIDE_TTL_ENFORCEMENT_LOCKED"
+
+    @classmethod
+    def ttl_enforcement_locked(cls) -> bool:
+        """Read the permanent, DB-backed strict-TTL latch.
+
+        The key's presence is the lock; its value is intentionally not a
+        boolean toggle. Once sealed, removing the environment feature flag
+        cannot restore pre-TTL legacy compatibility in this application.
+        Cache only for the current Flask app/request context so candidate
+        selection does not add one DB query per driver.
+        """
+        try:
+            from flask import g, has_app_context
+            if not has_app_context():
+                return False
+            cache_key = "_transport_admin_override_ttl_enforcement_locked"
+            cached = getattr(g, cache_key, None)
+            if cached is not None:
+                return bool(cached)
+            from app.models.system_config import SystemConfig
+            locked = (
+                SystemConfig.query
+                .filter_by(key=cls.TTL_ENFORCEMENT_LOCK_KEY)
+                .first()
+                is not None
+            )
+            setattr(g, cache_key, locked)
+            return locked
+        except RuntimeError:
+            return False
+        except Exception:
+            # An unreadable safety latch must never restore legacy bypass.
+            logger.exception("Could not read the Transport override TTL safety lock; failing closed")
+            return True
+
+    @classmethod
+    def _cache_ttl_enforcement_lock(cls, locked: bool) -> None:
+        try:
+            from flask import g, has_app_context
+            if has_app_context():
+                setattr(g, "_transport_admin_override_ttl_enforcement_locked", bool(locked))
+        except RuntimeError:
+            pass
+
+    @classmethod
+    def ttl_enabled(cls) -> bool:
+        """Return whether strict expiry semantics are active.
+
+        Before the one-way seal, the environment flag controls the legacy
+        inventory window. After the seal, its DB marker permanently keeps
+        strict expiry semantics active even if that flag is rolled back.
+        """
         try:
             from flask import current_app, has_app_context
+            if not has_app_context():
+                return False
             return bool(
-                has_app_context()
-                and current_app.config.get("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
+                current_app.config.get("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
+                or cls.ttl_enforcement_locked()
             )
         except RuntimeError:
             return False
@@ -944,6 +997,155 @@ class AdminOnlineOverrideService:
             "ttl_feature_enabled": cls.ttl_enabled(),
             "counts": counts,
             "items": items,
+        }
+
+    @classmethod
+    def seal_ttl_enforcement(
+        cls, *, actor, approval_reference: Optional[str] = None,
+        lock_reason: Optional[str] = None, apply: bool = False,
+    ) -> dict:
+        """Permanently seal strict expiry after a clean, reviewed inventory.
+
+        This is an explicit post-transition action. It has no inverse operation:
+        the presence of the SystemConfig marker keeps legacy indefinite grants
+        invalid even if the environment feature flag is later disabled.
+        """
+        cls._assert_module_enabled()
+        fresh_actor, _review_service = cls._authorized_actor(actor)
+
+        global_roles = {
+            str(getattr(getattr(item, "role", None), "name", "") or "").strip().lower()
+            for item in (fresh_actor.roles or [])
+            if str(getattr(getattr(item, "role", None), "scope", "") or "").strip().lower() == "global"
+        }
+        elevated_roles = {"owner", "super_admin"}
+        if not (global_roles & elevated_roles):
+            raise OverrideAuthorizationError(
+                "Permanently sealing override expiry requires a global owner or super_admin."
+            )
+        try:
+            from flask import has_request_context, session
+            if has_request_context():
+                active_role = str(session.get("active_global_role") or "").strip().lower()
+                if active_role and active_role not in elevated_roles:
+                    raise OverrideAuthorizationError(
+                        "Select the owner or super_admin global role to seal override expiry."
+                    )
+        except RuntimeError:
+            pass
+
+        if cls.ttl_enforcement_locked():
+            return {
+                "locked": True,
+                "already_locked": True,
+                "read_only": not apply,
+                "message": "Strict Transport override expiry is already permanently sealed.",
+            }
+
+        try:
+            from flask import current_app
+            configured_ttl = bool(
+                current_app.config.get("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
+            )
+        except RuntimeError:
+            configured_ttl = False
+        if not configured_ttl:
+            raise OverrideFeatureDisabledError(
+                "Enable TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED only after the reviewed "
+                "legacy transition, then seal strict expiry."
+            )
+
+        inventory = cls.inventory_legacy_overrides(actor=fresh_actor)
+        counts = inventory.get("counts") or {}
+        unresolved = {
+            key: int(counts.get(key, 0) or 0)
+            for key in ("legacy_indefinite", "malformed_timebound")
+            if int(counts.get(key, 0) or 0) > 0
+        }
+        if unresolved:
+            raise OverrideConflictError(
+                "Strict expiry cannot be permanently sealed while enabled legacy or "
+                f"malformed overrides remain: {unresolved}. Resolve them from the reviewed inventory first."
+            )
+
+        if not apply:
+            return {
+                "read_only": True,
+                "dry_run": True,
+                "eligible": True,
+                "locked": False,
+                "counts": counts,
+                "message": (
+                    "Inventory is clean. An explicit approval reference and reason are "
+                    "still required to create the permanent TTL safety lock."
+                ),
+            }
+
+        approval = str(approval_reference or "").strip()
+        if not approval or len(approval) > 200:
+            raise ValidationError(
+                "An approval reference of 1–200 characters is required.",
+                field="approval_reference",
+            )
+        clean_reason = cls._reason(lock_reason)
+
+        from app.models.system_config import SystemConfig
+        setting = (
+            SystemConfig.query
+            .filter_by(key=cls.TTL_ENFORCEMENT_LOCK_KEY)
+            .with_for_update()
+            .first()
+        )
+        if setting is not None:
+            cls._cache_ttl_enforcement_lock(True)
+            return {
+                "locked": True,
+                "already_locked": True,
+                "counts": counts,
+            }
+
+        setting = SystemConfig(
+            key=cls.TTL_ENFORCEMENT_LOCK_KEY,
+            value="locked",
+            value_type="str",
+            category="transport_override_safety",
+            description=(
+                "Permanent one-way marker: time-bound Transport override expiry "
+                "has been sealed after reviewed legacy transition."
+            ),
+            is_public=False,
+            requires_restart=False,
+            updated_by=int(fresh_actor.id),
+        )
+        db.session.add(setting)
+
+        from app.audit.comprehensive_audit import DataChangeLog
+        DataChangeLog.log_change(
+            entity_type="system_config",
+            entity_id=cls.TTL_ENFORCEMENT_LOCK_KEY,
+            operation="transport_admin_override_ttl_enforcement_locked",
+            old_value={"lock_present": False},
+            new_value={
+                "lock_present": True,
+                "approval_reference": approval,
+                "reason": clean_reason,
+                "enabled_override_counts": counts,
+            },
+            changed_by=int(fresh_actor.id),
+            extra_data={"node": OVERRIDE_NODE, "one_way": True},
+        )
+        db.session.commit()
+        cls._cache_ttl_enforcement_lock(True)
+        return {
+            "locked": True,
+            "already_locked": False,
+            "approval_reference": approval,
+            "counts": counts,
+            "rollback_requirement": (
+                "Keep TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED=true in the deployment "
+                "environment for rollback to PR #348 or any earlier TTL-aware build. "
+                "Do not roll back below the first finite-expiry implementation."
+            ),
         }
 
     @classmethod
