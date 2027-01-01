@@ -409,7 +409,7 @@ class RiderSearchSuggestionTests(unittest.TestCase):
             ):
                 journey.tap_search_result(label, max_swipes=2)
 
-        tap.assert_called_once_with(label, timeout=2)
+        tap.assert_called_once_with(label, timeout=journey.ANDROID_UI_TAP_TIMEOUT)
         adb.assert_not_called()
 
 
