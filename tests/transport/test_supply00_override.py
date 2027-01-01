@@ -2103,35 +2103,27 @@ def test_T28_expired_override_cannot_restore_availability_without_normal_go_live
 def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
     app, admin_client, monkeypatch
 ):
-    """Expiry is human-readable in Kampala while UTC remains explicit for audit."""
-    from app.models.system_config import SystemConfig
+    """Expiry is human-readable and revocation remains available after sealing."""
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
     )
 
     monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
+    monkeypatch.setattr(
+        AdminOnlineOverrideService,
+        "ttl_enforcement_locked",
+        classmethod(lambda cls: True),
+    )
     user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT30")
     grantor_id = _make_role_user(app, "expiryDisplayGrantor", "super_admin")
     driver_code = _driver_code(app, driver_id)
     granted_at = "2030-02-02T13:30:00+00:00"
     expires_at = "2030-02-03T13:30:00+00:00"
-    lock_key = AdminOnlineOverrideService.TTL_ENFORCEMENT_LOCK_KEY
 
     with app.app_context():
-        # A sealed installation keeps expiry enforcement active while new
-        # grants are disabled by the independent environment flag.
-        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
-        db.session.add(SystemConfig(
-            key=lock_key,
-            value="locked",
-            value_type="str",
-            category="transport_override_safety",
-            description="Test-only permanent TTL enforcement marker",
-            is_public=False,
-            requires_restart=False,
-            updated_by=grantor_id,
-        ))
         driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
         metadata = dict(driver.driver_metadata or {})
         metadata["admin_online_override"] = {
             "enabled": True,
@@ -2171,8 +2163,6 @@ def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
     with app.app_context():
         assert AdminOnlineOverrideService.ttl_enabled() is True
         assert AdminOnlineOverrideService.ttl_mutations_enabled() is False
-        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
-        db.session.commit()
 
     _delete(
         app,
@@ -2184,97 +2174,292 @@ def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
     )
 
 
-def test_T31_ttl_enforcement_lock_requires_clean_inventory_and_is_one_way(app):
-    from app.models.system_config import SystemConfig
+def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
+    app, monkeypatch
+):
+    from hashlib import sha256
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    from app.transport.models import TransportAdminOverridePolicy
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideConflictError,
+        OverrideFeatureDisabledError,
+    )
+
+    token = "test-only-policy-token-" + ("x" * 48)
+    monkeypatch.setitem(app.config, "TRANSPORT_OVERRIDE_POLICY_TOKEN", token)
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
+    actor_id = _make_role_user(app, "ttlSealOwner", "owner")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT31")
+
+    try:
+        with app.app_context():
+            # Force a fresh connection so the SQLAlchemy connect hook loads
+            # this test deployment's secret proof before policy activation.
+            db.session.remove()
+            db.engine.dispose()
+            actor = db.session.get(User, actor_id)
+            policy = TransportAdminOverridePolicy.query.filter_by(
+                singleton_id=AdminOnlineOverrideService.TTL_POLICY_SINGLETON_ID
+            ).one()
+            assert policy.sealed is False
+
+            driver = db.session.get(DriverProfile, driver_id)
+            metadata = dict(driver.driver_metadata or {})
+            metadata["admin_online_override"] = {
+                "enabled": True,
+                "by": actor_id,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "reason": "Unconverted legacy override must block the permanent seal",
+            }
+            driver.driver_metadata = metadata
+            db.session.commit()
+
+            with pytest.raises(
+                OverrideConflictError,
+                match="Strict expiry cannot be sealed while",
+            ):
+                AdminOnlineOverrideService.seal_ttl_enforcement(
+                    actor=actor,
+                    apply=False,
+                )
+            policy = TransportAdminOverridePolicy.query.filter_by(singleton_id=1).one()
+            assert policy.sealed is False
+
+            # Resolve this test's only dirty override; preview must make no
+            # persistent policy change.
+            driver = db.session.get(DriverProfile, driver_id)
+            driver.driver_metadata = {}
+            driver.is_online = False
+            driver.is_available = False
+            db.session.commit()
+
+            preview = AdminOnlineOverrideService.seal_ttl_enforcement(
+                actor=actor,
+                apply=False,
+            )
+            assert preview["read_only"] is True
+            assert preview["eligible"] is True
+            policy = TransportAdminOverridePolicy.query.filter_by(singleton_id=1).one()
+            assert policy.sealed is False
+
+            sealed = AdminOnlineOverrideService.seal_ttl_enforcement(
+                actor=actor,
+                approval_reference="TEST-APPROVAL-TTL-LOCK-01",
+                lock_reason="The reviewed legacy inventory is clean and expiry is permanent.",
+                apply=True,
+            )
+            assert sealed["locked"] is True
+            assert sealed["already_locked"] is False
+            db.session.expire_all()
+            policy = TransportAdminOverridePolicy.query.filter_by(singleton_id=1).one()
+            assert policy.sealed is True
+            assert policy.sealed_by == actor_id
+            assert policy.app_token_hash == sha256(token.encode("utf-8")).hexdigest()
+
+            # Turning off grant creation must not turn off expiry enforcement.
+            app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+            assert AdminOnlineOverrideService.ttl_enabled() is True
+            assert AdminOnlineOverrideService.ttl_mutations_enabled() is False
+            assert AdminOnlineOverrideService.policy_connection_authenticated() is True
+            with pytest.raises(OverrideFeatureDisabledError):
+                AdminOnlineOverrideService.require_ttl_enabled()
+
+            # Policy state is one-way: ordinary application privileges cannot
+            # update it back, delete it or truncate its table.
+            with pytest.raises(DBAPIError):
+                db.session.execute(text(
+                    "UPDATE transport_admin_override_policy "
+                    "SET sealed = false, sealed_at = NULL, sealed_by = NULL, "
+                    "approval_reference = NULL, lock_reason = NULL, app_token_hash = NULL "
+                    "WHERE singleton_id = 1"
+                ))
+                db.session.commit()
+            db.session.rollback()
+
+            with pytest.raises(DBAPIError):
+                db.session.execute(text(
+                    "DELETE FROM transport_admin_override_policy WHERE singleton_id = 1"
+                ))
+                db.session.commit()
+            db.session.rollback()
+
+            with pytest.raises(DBAPIError):
+                db.session.execute(text("TRUNCATE transport_admin_override_policy"))
+                db.session.commit()
+            db.session.rollback()
+
+            # A custom GUC is not proof by itself. An old/misconfigured build
+            # with no correct secret cannot mutate driver profiles after seal.
+            with pytest.raises(DBAPIError):
+                with db.engine.begin() as connection:
+                    connection.execute(
+                        text(
+                            "SELECT set_config("
+                            "'afcon360.transport_override_policy_token', :token, true)"
+                        ),
+                        {"token": "old-build-with-no-secret"},
+                    )
+                    connection.execute(
+                        text(
+                            "UPDATE driver_profiles SET is_online = false "
+                            "WHERE id = :driver_id"
+                        ),
+                        {"driver_id": driver_id},
+                    )
+
+            # Correct policy-aware connections remain able to write.
+            driver = db.session.get(DriverProfile, driver_id)
+            driver.is_online = True
+            driver.is_available = True
+            db.session.commit()
+
+    finally:
+        # The seal is permanent in real use. Only this isolated test database
+        # is reset through explicit table-owner recovery so later tests are
+        # not left under the test token. There is no application unlock path.
+        with app.app_context():
+            db.session.remove()
+            with db.engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE transport_admin_override_policy "
+                    "DISABLE TRIGGER trg_transport_admin_override_policy_guard"
+                ))
+                connection.execute(text(
+                    "UPDATE transport_admin_override_policy SET "
+                    "sealed = false, sealed_at = NULL, sealed_by = NULL, "
+                    "approval_reference = NULL, lock_reason = NULL, "
+                    "app_token_hash = NULL, inventory_snapshot = '{}'::jsonb "
+                    "WHERE singleton_id = 1"
+                ))
+                connection.execute(text(
+                    "ALTER TABLE transport_admin_override_policy "
+                    "ENABLE TRIGGER trg_transport_admin_override_policy_guard"
+                ))
+                connection.execute(text(
+                    "UPDATE driver_profiles SET driver_metadata = '{}'::jsonb, "
+                    "is_online = false, is_available = false WHERE id = :driver_id"
+                ), {"driver_id": driver_id})
+            AdminOnlineOverrideService._cache_ttl_enforcement_lock(False)
+            db.session.remove()
+            db.engine.dispose()
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, actor_id),
+    )
+
+
+@pytest.mark.parametrize(
+    "raw_override",
+    [
+        pytest.param(
+            {"enabled": "false", "by": 1, "at": "2030-01-01T00:00:00+00:00", "reason": "malformed flag value"},
+            id="string-false",
+        ),
+        pytest.param(
+            {"enabled": 1, "by": 1, "at": "2030-01-01T00:00:00+00:00", "reason": "malformed integer flag"},
+            id="integer-flag",
+        ),
+        pytest.param(
+            {"by": 1, "at": "2030-01-01T00:00:00+00:00", "reason": "missing enabled flag"},
+            id="missing-flag",
+        ),
+        pytest.param("malformed-json-projection", id="non-object-projection"),
+    ],
+)
+def test_T32_malformed_override_projection_never_enters_supply(app, raw_override):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    from app.transport.services.provider_service import get_provider_service
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT32")
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        driver.compliance_status = ComplianceStatus.APPROVED
+        driver.driver_metadata = {
+            **(driver.driver_metadata or {}),
+            "admin_online_override": raw_override,
+        }
+        db.session.commit()
+        driver = db.session.get(DriverProfile, driver_id)
+
+        assert AdminOnlineOverrideService.is_active(driver) is False
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is True
+
+        pool = get_provider_service().get_available_drivers(limit=500)
+        assert driver_id not in {entry["driver_id"] for entry in pool}
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
         OverrideConflictError,
     )
 
-    lock_key = AdminOnlineOverrideService.TTL_ENFORCEMENT_LOCK_KEY
-    actor_id = _make_role_user(app, "ttlSealOwner", "owner")
-    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT31")
-
-    with app.app_context():
-        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
-        db.session.commit()
-        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
-        actor = db.session.get(User, actor_id)
-        driver = db.session.get(DriverProfile, driver_id)
-        metadata = dict(driver.driver_metadata or {})
-        metadata["admin_online_override"] = {
-            "enabled": True,
-            "by": actor_id,
-            "at": datetime.now(timezone.utc).isoformat(),
-            "reason": "Unconverted legacy override must block the permanent seal",
-        }
-        driver.driver_metadata = metadata
-        db.session.commit()
-
-        with pytest.raises(OverrideConflictError, match="enabled legacy or malformed overrides"):
-            AdminOnlineOverrideService.seal_ttl_enforcement(
-                actor=actor,
-                apply=False,
-            )
-        assert SystemConfig.query.filter_by(key=lock_key).first() is None
-
-        # The reviewed transition has already been completed for this fixture:
-        # remove the legacy projection before attempting the final seal.
-        driver.driver_metadata = {}
-        driver.is_online = False
-        driver.is_available = False
-        db.session.commit()
-
-        preview = AdminOnlineOverrideService.seal_ttl_enforcement(
-            actor=actor,
-            apply=False,
-        )
-        assert preview["read_only"] is True
-        assert preview["eligible"] is True
-        assert SystemConfig.query.filter_by(key=lock_key).first() is None
-
-        sealed = AdminOnlineOverrideService.seal_ttl_enforcement(
-            actor=actor,
-            approval_reference="TEST-APPROVAL-TTL-LOCK-01",
-            lock_reason="The reviewed legacy inventory is clean and expiry is permanent.",
-            apply=True,
-        )
-        assert sealed["locked"] is True
-        assert sealed["already_locked"] is False
-        db.session.expire_all()
-        assert SystemConfig.query.filter_by(key=lock_key).first() is not None
-
-    # A new app context proves the latch is persisted, not only request-local.
+    actor_id = _make_role_user(app, "projectionAuditOwner", "super_admin")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT33")
+    now = datetime.now(timezone.utc)
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
-        # The marker is keyed by presence, not its mutable setting value.
-        lock_setting = SystemConfig.query.filter_by(key=lock_key).one()
-        lock_setting.value = "false"
-        db.session.commit()
+        actor = db.session.get(User, actor_id)
         driver = db.session.get(DriverProfile, driver_id)
-        driver.is_online = True
-        driver.is_available = True
-        metadata = dict(driver.driver_metadata or {})
-        metadata["admin_online_override"] = {
-            "enabled": True,
-            "by": actor_id,
-            "at": datetime.now(timezone.utc).isoformat(),
-            "reason": "Old indefinite state cannot bypass the permanent TTL lock",
+        driver.driver_metadata = {
+            **(driver.driver_metadata or {}),
+            "admin_online_override": {
+                "enabled": True,
+                "by": actor_id,
+                "at": now.isoformat(),
+                "reason": "Projection stripped after an earlier finite grant",
+            },
         }
-        driver.driver_metadata = metadata
+        AdminOnlineOverrideService._audit(
+            driver=driver,
+            actor_id=actor_id,
+            event="grant",
+            old_state={},
+            new_state={
+                "grant_id": f"finite-audit-{uuid.uuid4().hex}",
+                "duration_hours": 24,
+                "expires_at": (now + timedelta(hours=24)).isoformat(),
+                "purpose": "system_verification_failure",
+            },
+            reason="Original finite grant evidence retained in audit history",
+            now=now,
+        )
         db.session.commit()
-        driver = db.session.get(DriverProfile, driver_id)
-        assert AdminOnlineOverrideService.ttl_enabled() is True
-        assert AdminOnlineOverrideService.ttl_mutations_enabled() is False
-        assert AdminOnlineOverrideService.is_active(driver) is False
-        assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is True
-        from app.transport.services.admin_online_override_service import OverrideFeatureDisabledError
-        with pytest.raises(OverrideFeatureDisabledError):
-            AdminOnlineOverrideService.require_ttl_enabled()
 
-        # No reset path is provided. Test cleanup removes only this test's row.
-        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
-        db.session.commit()
+        inventory = AdminOnlineOverrideService.inventory_legacy_overrides(actor=actor)
+        item = next(x for x in inventory["items"] if x["driver_code"] == driver.driver_code)
+        assert item["category"] == "malformed_timebound"
+        assert item["metadata_error"] == "finite_grant_audit_without_finite_current_projection"
+        assert inventory["counts"]["audit_projection_mismatch"] >= 1
+
+        with pytest.raises(OverrideConflictError, match="finite-grant evidence"):
+            AdminOnlineOverrideService.transition_legacy_overrides(
+                driver_codes=[driver.driver_code],
+                actor=actor,
+                approval_reference="TEST-APPROVAL-NO-FALSE-LEGACY",
+                transition_reason="Prevent damaged finite grant from being treated as indefinite",
+                apply=True,
+            )
 
     _delete(
         app,
