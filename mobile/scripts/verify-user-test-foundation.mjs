@@ -28,6 +28,7 @@ const checks = [
   ["Jest preset is jest-expo and tests live outside the Expo Router app tree", /preset:\s*"jest-expo"/.test(jestConfig) && /<rootDir>\/tests\//.test(jestConfig) && !/app\//.test(jestConfig)],
   ["Jest CI command is wired into mobile workspace CI before bundle export", workflow.indexOf("Run User unit, component and Router tests") >= 0 && workflow.indexOf("Run User unit, component and Router tests") < workflow.indexOf("Bundle User app for Android and iOS")],
   ["Test-only code and app devDependencies are not classified as native or OTA payloads", workflow.includes("testOnlyPath") && workflow.includes("mobile/apps/user/tests/") && workflow.includes("isUserPackageRuntimeChange") && workflow.includes('path.endswith("/package.json") and path != "mobile/apps/user/package.json"') && workflow.includes("runtime_lock_change")],
+  ["Runtime lock comparison ignores pnpm peer hashes but preserves resolved package versions", workflow.includes('resolved_version = value.strip().split("(", 1)[0]') && workflow.includes('line = prefix + "version: " + resolved_version')],
   ["Unit test and contract scripts do not trigger emulator qualification", workflow.includes("e2e_harness_paths") && workflow.includes('"mobile/scripts/verify-user-authenticated-" + "journey.py"') && !workflow.includes('path.startswith("mobile/scripts/")')],
   ...testFiles.map(file => [`Test file exists: ${file}`, fs.existsSync(path.join(root, file))])
 ];

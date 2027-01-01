@@ -170,6 +170,16 @@ jobs:
                       if line.strip() and indent > 4:
                           continue
                       skipping_dev_dependencies = False
+                  # pnpm's importer version may append a peer-resolution hash,
+                  # e.g. 58.0.33(<hash>). Dev-only peer additions can change that
+                  # hash without changing the installed runtime package version.
+                  # Compare the exact requested specifier and resolved package
+                  # version, not the hash describing the peer context.
+                  stripped = line.lstrip()
+                  if stripped.startswith("version:"):
+                      prefix, value = line.split("version:", 1)
+                      resolved_version = value.strip().split("(", 1)[0]
+                      line = prefix + "version: " + resolved_version
                   result.append(line)
               return "\n".join(result)
 
