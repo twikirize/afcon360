@@ -1369,6 +1369,8 @@ def create_app(config_object=None) -> Flask:
     if app.config['SOCKETIO_ENABLED']:
         from app.accommodation.sockets import HostDashboardNamespace
         socketio.on_namespace(HostDashboardNamespace('/ws/host-dashboard'))
+        from app.notifications.realtime import register_notifications_namespace
+        register_notifications_namespace(socketio)
     else:
         logger.info("🔌 Socket.IO namespace registration skipped (disabled)")
     logger.info(f"⏱ mail + socketio namespace init took {time.time() - _boot_t2:.2f}s")

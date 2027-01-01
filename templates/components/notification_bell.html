@@ -389,37 +389,137 @@
                       .forEach(function (i) { i.classList.remove('is-unread'); });
               paintAll(0);
             }).catch(function () {});
-        });
-      }
+      });
     });
+  });
 
-    // ---- Poll: refresh the badge and announce arrivals ----
-    // Deliberately NOT skipped while the tab is hidden: a backgrounded page
-    // must still push new arrivals to the phone's notification centre.
-    // Browsers throttle hidden-tab timers to roughly one beat a minute,
-    // which matches this interval.
-    setInterval(function () {
-      fetch('/api/notifications/unread-count?by_module=true', { credentials: 'same-origin' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) {
-          if (!d) return;
-          var byMod = d.unread_by_module || {};
-          roots.forEach(function (r) {
-            var rm = r.getAttribute('data-module');
-            var count = rm ? (byMod[rm] || 0) : (d.unread_count || 0);
-            var b = r.querySelector('.afc-notif__badge');
-            if (!b) return;
+    // ---- Real-time notifications via Socket.IO ----
+    // Replaces 60s polling with instant WebSocket updates.
+    (function () {
+      if (typeof io === 'undefined') {
+        console.debug('Socket.IO not available, skipping real-time notifications');
+        return;
+      }
+
+      var socket = io('/ws/notifications', {
+        transports: ['websocket', 'polling'],
+        autoConnect: true,
+      });
+
+      var currentUserId = null;
+      var csrfToken = null;
+
+      function getCsrfToken() {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? meta.getAttribute('content') : null;
+      }
+
+      socket.on('connect', function () {
+        console.debug('Socket.IO connected to /ws/notifications');
+        if (!csrfToken) csrfToken = getCsrfToken();
+        socket.emit('subscribe', {});
+      });
+
+      socket.on('disconnect', function (reason) {
+        console.debug('Socket.IO disconnected:', reason);
+      });
+
+      socket.on('connect_error', function (err) {
+        console.warn('Socket.IO connection error:', err.message);
+      });
+
+      socket.on('notification', function (n) {
+        console.debug('Real-time notification received:', n);
+        addNotificationToDropdown(n);
+        // Update badge counts
+        var total = 0;
+        roots.forEach(function (r) {
+          var count = parseInt(r.getAttribute('data-count') || '0', 10) + 1;
+          r.setAttribute('data-count', count);
+          var b = r.querySelector('.afc-notif__badge');
+          if (b) {
             b.setAttribute('data-count', count);
             b.textContent = count < 100 ? count : '99+';
-            b.classList.toggle('is-hidden', !count);
-          });
-          var total = d.unread_count || 0;
-          if (lastTotal === null) { lastTotal = total; return; }
-          if (total > lastTotal) noticeFor(total - lastTotal, 'new');
-          lastTotal = total;
-        })
-        .catch(function () {});
-    }, 60000);
+            b.classList.remove('is-hidden');
+          }
+          total += count;
+        });
+        if (lastTotal !== null && total > lastTotal) {
+          noticeFor(total - lastTotal, 'new');
+        }
+        lastTotal = total;
+      });
+
+      socket.on('unread_count', function (data) {
+        if (typeof data.count === 'number') {
+          paintAll(data.count);
+        }
+      });
+
+      // Helper: add notification item to dropdown
+      function addNotificationToDropdown(n) {
+        var list = document.querySelector('.afc-notif__list');
+        if (!list) return;
+
+        var item = document.createElement('div');
+        item.className = 'afc-notif__item is-unread';
+        item.setAttribute('data-notif-id', n.id);
+
+        var timeAgo = '';
+        if (n.created_at) {
+          var diff = Math.floor((Date.now() - new Date(n.created_at).getTime()) / 1000);
+          if (diff < 60) timeAgo = 'just now';
+          else if (diff < 3600) timeAgo = Math.floor(diff / 60) + 'm ago';
+          else if (diff < 86400) timeAgo = Math.floor(diff / 3600) + 'h ago';
+          else timeAgo = Math.floor(diff / 86400) + 'd ago';
+        }
+
+        var iconMap = {
+          'booking_confirmed': 'bi-calendar-check',
+          'booking_cancelled': 'bi-calendar-x',
+          'payment_received': 'bi-cash-stack',
+          'payment_failed': 'bi-x-circle',
+          'review_received': 'bi-star',
+          'message_received': 'bi-chat-dots',
+          'wallet_low': 'bi-exclamation-triangle',
+          'kyc_required': 'bi-shield-check',
+          'system_alert': 'bi-bell-fill',
+        };
+        var icon = iconMap[n.type] || 'bi-bell';
+
+        item.innerHTML = 
+          '<div class="afc-notif__icon"><i class="bi ' + icon + '"></i></div>' +
+          '<div class="afc-notif__content">' +
+            '<div class="afc-notif__header">' +
+              '<strong class="afc-notif__title">' + escapeHtml(n.subject) + '</strong>' +
+              '<span class="afc-notif__time">' + timeAgo + '</span>' +
+            '</div>' +
+            '<p class="afc-notif__body">' + escapeHtml(n.body) + '</p>' +
+          '</div>';
+
+        list.insertBefore(item, list.firstChild);
+
+        // Add click handler
+        item.addEventListener('click', function () {
+          if (!item.classList.contains('is-unread')) return;
+          item.classList.remove('is-unread');
+          var id = item.getAttribute('data-notif-id');
+          fetch('/api/notifications/' + id + '/read', {
+            method: 'POST',
+            headers: { 'X-CSRFToken': csrfToken || getCsrfToken(), 'Content-Type': 'application/json' },
+            credentials: 'same-origin'
+          }).then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) { if (d && typeof d.unread_count === 'number') paintAll(d.unread_count); })
+            .catch(function () {});
+        });
+      }
+
+      function escapeHtml(text) {
+        var div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+      }
+    })();
   });
 })();
 </script>
