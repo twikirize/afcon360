@@ -24,6 +24,7 @@ from flask import (
     request,
     session,
     url_for,
+    Response,
 )
 from flask_login import login_required, current_user
 from app.auth.decorators import require_role
@@ -152,8 +153,8 @@ def moderate_property_publish(property_id):
 def host_publish_property(property_id):
     """Host publishes their own approved property."""
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
     
     prop = Property.query.get_or_404(property_id)
     if not AccommodationIdentityService.can_manage_property(
@@ -1386,8 +1387,8 @@ def guest_detail(identifier):
 def host_booking_policy(property_id):
     """Host manages booking policy for a property."""
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     prop = Property.query.get_or_404(property_id)
     if not AccommodationIdentityService.can_manage_property(
@@ -4547,11 +4548,25 @@ def guest_pay_booking(booking_id):
 # ============================================================================
 
 def _ensure_host_identity():
-    """Return host identity data if current user can host; otherwise flash warning"""
+    """Return host identity data if current user can host; otherwise redirect to appropriate KYC page"""
     can_host, reason = AccommodationIdentityService.can_host(current_user)
     if not can_host:
-        flash(f"Cannot access host tools: {reason}", "warning")
-        return None
+        # Redirect to appropriate KYC page based on failure reason
+        if "not fully verified" in reason.lower() or "kyc" in reason.lower():
+            flash("Please complete your KYC verification to access host tools.", "warning")
+            return redirect(url_for("kyc.index"))
+        elif "profile incomplete" in reason.lower() or "profile incomplete" in reason.lower():
+            flash("Please complete your profile to access host tools.", "warning")
+            return redirect(url_for("profile.account_overview"))
+        else:
+            flash(f"Cannot access host tools: {reason}", "warning")
+            return redirect(url_for("index"))
+    return None
+
+
+def _is_redirect_response(response):
+    """Check if the response is a redirect (Response object from redirect())."""
+    return isinstance(response, Response)
 
     from app.auth.context import ContextType, get_active_context
 
@@ -4706,7 +4721,8 @@ def host_dashboard():
 
     host_info = _ensure_host_identity()
     if not host_info:
-        return redirect(url_for("index"))
+        # _ensure_host_identity now returns a redirect response when user can't host
+        return host_info
 
     dashboard_data = HostService.get_dashboard_data(
         owner_user_id=host_info["id"] if host_info["type"] == "individual" else None,
@@ -4808,8 +4824,8 @@ def host_release_hold(block_id):
 def host_earnings():
     """Host earnings and payout dashboard."""
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for("index"))
+    if _is_redirect_response(host_info):
+        return host_info
 
     earnings = MarketplaceService.get_host_earnings(current_user.id)
     payout_history = MarketplaceService.get_host_payout_history(current_user.id)
@@ -4831,7 +4847,9 @@ def host_property_documents(property_id):
 
     prop = Property.query.get_or_404(property_id)
     host_info = _ensure_host_identity()
-    if not host_info or not AccommodationIdentityService.can_manage_property(current_user, prop.owner_user_id, prop.owner_org_id):
+    if _is_redirect_response(host_info):
+        return host_info
+    if not AccommodationIdentityService.can_manage_property(current_user, prop.owner_user_id, prop.owner_org_id):
         flash("You do not have permission to manage this property.", "danger")
         return redirect(url_for("accommodation.host_dashboard"))
 
@@ -4925,7 +4943,9 @@ def host_delete_document(document_id):
     doc = PropertyDocument.query.get_or_404(document_id)
     prop = Property.query.get_or_404(doc.property_id)
     host_info = _ensure_host_identity()
-    if not host_info or not AccommodationIdentityService.can_manage_property(current_user, prop.owner_user_id, prop.owner_org_id):
+    if _is_redirect_response(host_info):
+        return host_info
+    if not AccommodationIdentityService.can_manage_property(current_user, prop.owner_user_id, prop.owner_org_id):
         flash("You do not have permission to manage this property.", "danger")
         return redirect(url_for("accommodation.host_dashboard"))
 
@@ -4943,8 +4963,8 @@ def host_delete_document(document_id):
 @login_required
 def host_dashboard_data():
     host_info = _ensure_host_identity()
-    if not host_info:
-        return jsonify({"error": "Unauthorized"}), 401
+    if _is_redirect_response(host_info):
+        return host_info
 
     dashboard_data = HostService.get_dashboard_data(
         owner_user_id=host_info["id"] if host_info["type"] == "individual" else None,
@@ -4990,8 +5010,8 @@ def host_api_track():
 @login_required
 def host_create_listing():
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for("index"))
+    if _is_redirect_response(host_info):
+        return host_info
 
     # Two-gate operational rule for host listings (Stage 4B-2 / Stage 4B-6 G-1):
     # 1) accommodation eligibility — can_host (individual, enforced inside
@@ -5119,8 +5139,8 @@ def host_bulk_template():
     NOT 1000 individual Property rows.
     """
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for("index"))
+    if _is_redirect_response(host_info):
+        return host_info
 
     if host_info["type"] != "organisation":
         flash("Bulk import is only available for organisation hosts.", "warning")
@@ -5145,8 +5165,8 @@ def host_bulk_template():
 @login_required
 def host_edit_listing(property_id: int):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for("index"))
+    if _is_redirect_response(host_info):
+        return host_info
 
     prop = Property.query.get_or_404(property_id)
     if not AccommodationIdentityService.can_manage_property(
@@ -5246,8 +5266,8 @@ def host_edit_listing(property_id: int):
 @login_required
 def host_calendar():
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for("index"))
+    if _is_redirect_response(host_info):
+        return host_info
     owner_user_id = host_info["id"] if host_info["type"] == "individual" else None
     owner_org_id = host_info["id"] if host_info["type"] == "organisation" else None
 
@@ -5915,8 +5935,8 @@ def _generate_property_notifications(property_obj, bookings, today):
 @login_required
 def host_bookings():
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for("index"))
+    if _is_redirect_response(host_info):
+        return host_info
 
     booking_type = request.args.get('type', '').strip()
     status_filter = request.args.get('status', '').strip()
@@ -5998,8 +6018,8 @@ def host_booking_detail(booking_id):
 @limiter.limit("20 per minute")
 def host_check_in(booking_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
     adjust_checkin = request.form.get('adjust_checkin_to_today', 'false').lower() == 'true'
     success, error, adjust_info = BookingService.check_in(
         booking_id, current_user.id, adjust_checkin_to_today=adjust_checkin
@@ -6025,8 +6045,8 @@ def host_check_in(booking_id):
 @limiter.limit("20 per minute")
 def host_check_out(booking_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
     adjust_checkout = request.form.get('adjust_checkout_to_today', 'false').lower() == 'true'
     success, error, adjust_info = BookingService.check_out(
         booking_id, current_user.id, adjust_checkout_to_today=adjust_checkout
@@ -6378,8 +6398,8 @@ def host_reject_booking(booking_id):
 @login_required
 def host_rooms(property_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     prop = Property.query.get_or_404(property_id)
     if not AccommodationIdentityService.can_manage_property(
@@ -6411,8 +6431,8 @@ def host_rooms(property_id):
 @login_required
 def host_room_type_add(property_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     prop = Property.query.get_or_404(property_id)
     if not AccommodationIdentityService.can_manage_property(
@@ -6458,8 +6478,8 @@ def host_room_type_add(property_id):
 @login_required
 def host_room_type_edit(room_type_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     room_type = RoomType.query.get_or_404(room_type_id)
     prop = Property.query.get_or_404(room_type.property_id)
@@ -6497,8 +6517,8 @@ def host_room_type_edit(room_type_id):
 @login_required
 def host_room_type_delete(room_type_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     room_type = RoomType.query.get_or_404(room_type_id)
     prop = Property.query.get_or_404(room_type.property_id)
@@ -6541,8 +6561,8 @@ def host_room_type_delete(room_type_id):
 @login_required
 def host_room_add(property_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     prop = Property.query.get_or_404(property_id)
     if not AccommodationIdentityService.can_manage_property(
@@ -6605,8 +6625,8 @@ def host_room_add(property_id):
 @login_required
 def host_room_maintenance(room_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     room = Room.query.get_or_404(room_id)
     prop = Property.query.get_or_404(room.property_id)
@@ -6639,8 +6659,8 @@ def host_room_maintenance(room_id):
 @login_required
 def host_room_delete(room_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     room = Room.query.get_or_404(room_id)
     prop = Property.query.get_or_404(room.property_id)
@@ -6672,8 +6692,8 @@ def host_room_delete(room_id):
 @login_required
 def host_room_edit(room_id):
     host_info = _ensure_host_identity()
-    if not host_info:
-        return redirect(url_for('index'))
+    if _is_redirect_response(host_info):
+        return host_info
 
     room = Room.query.get_or_404(room_id)
     prop = Property.query.get_or_404(room.property_id)
