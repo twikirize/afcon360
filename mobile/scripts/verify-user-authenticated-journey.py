@@ -712,16 +712,16 @@ def bounds_rect(value: str) -> tuple[int, int, int, int] | None:
 def status_bar_window_frame(window_dump: str) -> tuple[int, int, int, int] | None:
     """Read the physical Android StatusBar window frame from WindowManager."""
     blocks = re.split(
-        r"(?=^\\s*Window\\s+#\\d+\\s+)",
+        r"(?=^\s*Window\s+#\d+\s+)",
         window_dump or "",
         flags=re.MULTILINE,
     )
     for block in blocks:
         header = block.splitlines()[0] if block.splitlines() else ""
-        if not re.search(r"\\bStatusBar\\}", header, re.IGNORECASE):
+        if not re.search(r"\bStatusBar\}", header, re.IGNORECASE):
             continue
         match = re.search(
-            r"\\bmFrame=\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]",
+            r"\bmFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]",
             block,
         )
         if not match:
@@ -737,7 +737,7 @@ def require_android_control_below_status_bar(node: ET.Element, *, label: str) ->
     sdk_text = run_adb(
         "shell", "getprop", "ro.build.version.sdk", timeout=10
     ).strip()
-    if not re.fullmatch(r"\\d+", sdk_text):
+    if not re.fullmatch(r"\d+", sdk_text):
         raise RuntimeError(
             "ANDROID_TEST_INFRA_FAILURE: Android SDK level could not be read "
             f"before checking {label!r}: {sdk_text!r}"
