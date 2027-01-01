@@ -2427,30 +2427,26 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
         driver = db.session.get(DriverProfile, driver_id)
         driver.is_online = True
         driver.is_available = True
+        driver.is_online = True
+        driver.is_available = True
+        grant_id = f"finite-ledger-{uuid.uuid4().hex}"
+        expires_at = now + timedelta(hours=24)
         driver.driver_metadata = {
             **(driver.driver_metadata or {}),
             "admin_online_override": {
                 "enabled": True,
+                "grant_id": grant_id,
                 "by": actor_id,
                 "at": now.isoformat(),
-                "reason": "Projection stripped after an earlier finite grant",
+                "granted_at": now.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "duration_hours": 24,
+                "purpose": "system_verification_failure",
+                "reason": "Original finite grant evidence retained in append-only ledger",
             },
         }
-        AdminOnlineOverrideService._audit(
-            driver=driver,
-            actor_id=actor_id,
-            event="grant",
-            old_state={},
-            new_state={
-                "grant_id": f"finite-audit-{uuid.uuid4().hex}",
-                "duration_hours": 24,
-                "expires_at": (now + timedelta(hours=24)).isoformat(),
-                "purpose": "system_verification_failure",
-            },
-            reason="Original finite grant evidence retained in audit history",
-            now=now,
-        )
         db.session.commit()
+        # The DB trigger, not a Python helper, records all app versions.
         ledger_event = (
             TransportAdminOverrideEvent.query
             .filter_by(driver_id=driver_id, event_type="grant")
@@ -2495,6 +2491,24 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
         db.session.rollback()
 
         driver = db.session.get(DriverProfile, driver_id)
+        # Remove finite JSON projection fields while leaving enabled=true.
+        # The DB trigger appends a revoke event and forces the driver offline;
+        # the earlier grant event remains as the durable evidence.
+        driver.driver_metadata = {
+            **(driver.driver_metadata or {}),
+            "admin_online_override": {
+                "enabled": True,
+                "by": actor_id,
+                "at": now.isoformat(),
+                "reason": "Projection stripped after an earlier finite grant",
+            },
+        }
+        db.session.commit()
+        driver = db.session.get(DriverProfile, driver_id)
+        assert driver.is_online is False
+        assert driver.is_available is False
+        assert AdminOnlineOverrideService._finite_grant_audit_exists(driver_id) is True
+
         # Even while the legacy feature flag is OFF, retained grant audit
         # evidence prevents the stripped projection from being considered active.
         assert AdminOnlineOverrideService.is_active(driver) is False
