@@ -1325,7 +1325,11 @@ class AdminOnlineOverrideService:
         """Expire due grants and issue one 24-hour warning under a PG advisory lock."""
         from sqlalchemy import text
 
-        cls.require_ttl_enabled()
+        # Finite grants must continue to expire even during a feature-flag
+        # rollback. While in legacy compatibility mode, only scan records
+        # carrying an explicit expiry; indefinite legacy records remain for
+        # the approved read-only inventory/transition process.
+        ttl_enabled = cls.ttl_enabled()
         current_time = _utc_now(now)
         lock_connection = db.engine.connect()
         lock_acquired = False
@@ -1356,6 +1360,12 @@ class AdminOnlineOverrideService:
                 DriverProfile.is_deleted.is_(False),
                 DriverProfile.driver_metadata["admin_online_override"]["enabled"].as_boolean().is_(True),
             )
+            if not ttl_enabled:
+                due_query = due_query.filter(
+                    DriverProfile.driver_metadata["admin_online_override"]["expires_at"]
+                    .as_string()
+                    .is_not(None)
+                )
             driver_ids = [int(row[0]) for row in due_query.with_entities(DriverProfile.id).all()]
             stats["scanned"] = len(driver_ids)
 
