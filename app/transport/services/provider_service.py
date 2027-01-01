@@ -1531,6 +1531,19 @@ class ProviderService:
                     field="is_online",
                 )
 
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if (
+            is_available is True
+            and not projected_online
+            and AdminOnlineOverrideService.requires_normal_reactivation(driver)
+        ):
+            raise ValidationError(
+                message="Normal go-live reactivation is required before restoring availability.",
+                field="is_available",
+            )
+
         previous_is_online = bool(driver.is_online)
         updates: Dict[str, Any] = {}
         if is_online is not None:

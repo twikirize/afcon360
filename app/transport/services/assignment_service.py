@@ -183,9 +183,15 @@ class AssignmentService:
             .populate_existing()
             .first()
         )
+        # Re-evaluate against UTC after acquiring the driver lock. A request
+        # that waited behind another transaction must not use a pre-lock time
+        # from before the override expiry boundary.
+        claim_now = datetime.now(timezone.utc)
         if (
             locked_driver is None
-            or AdminOnlineOverrideService.requires_normal_reactivation(locked_driver, now=now)
+            or AdminOnlineOverrideService.requires_normal_reactivation(
+                locked_driver, now=claim_now
+            )
         ):
             db.session.rollback()
             raise DispatchClaimError(
