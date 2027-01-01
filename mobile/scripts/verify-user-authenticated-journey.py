@@ -708,6 +708,79 @@ def bounds_rect(value: str) -> tuple[int, int, int, int] | None:
     return left, top, right, bottom
 
 
+
+def status_bar_window_frame(window_dump: str) -> tuple[int, int, int, int] | None:
+    """Read the physical Android StatusBar window frame from WindowManager."""
+    blocks = re.split(
+        r"(?=^\\s*Window\\s+#\\d+\\s+)",
+        window_dump or "",
+        flags=re.MULTILINE,
+    )
+    for block in blocks:
+        header = block.splitlines()[0] if block.splitlines() else ""
+        if not re.search(r"\\bStatusBar\\}", header, re.IGNORECASE):
+            continue
+        match = re.search(
+            r"\\bmFrame=\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]",
+            block,
+        )
+        if not match:
+            continue
+        frame = tuple(map(int, match.groups()))
+        if frame[2] > frame[0] and frame[3] > frame[1]:
+            return frame  # physical pixels, matching UIAutomator bounds
+    return None
+
+
+def require_android_control_below_status_bar(node: ET.Element, *, label: str) -> None:
+    """On legacy Android, prove a tappable header control is below the real status bar."""
+    sdk_text = run_adb(
+        "shell", "getprop", "ro.build.version.sdk", timeout=10
+    ).strip()
+    if not re.fullmatch(r"\\d+", sdk_text):
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: Android SDK level could not be read "
+            f"before checking {label!r}: {sdk_text!r}"
+        )
+    sdk = int(sdk_text)
+    # The known regression was reproduced on Android 7.0/7.1, whose WindowManager
+    # exposes an unambiguous StatusBar window frame. Keep this geometry gate
+    # focused on those legacy images rather than guessing at newer inset formats.
+    if sdk > 25:
+        return
+
+    window_dump = run_adb(
+        "shell", "dumpsys", "window", "windows",
+        check=False, timeout=20,
+    )
+    status_frame = status_bar_window_frame(window_dump)
+    if status_frame is None:
+        raise RuntimeError(
+            "ANDROID_TEST_INFRA_FAILURE: could not resolve the Android StatusBar "
+            f"window frame on API {sdk}; refusing to tap {label!r} without geometry proof."
+        )
+
+    target_bounds = bounds_rect(node.attrib.get("bounds", ""))
+    if target_bounds is None:
+        raise AssertionError(
+            f"Android safe-area check could not read tappable bounds for {label!r}."
+        )
+    status_bar_bottom = status_frame[3]
+    if target_bounds[1] < status_bar_bottom:
+        raise AssertionError(
+            "Android safe-area regression: "
+            f"{label!r} begins at y={target_bounds[1]}px, above the StatusBar "
+            f"bottom y={status_bar_bottom}px (StatusBar frame={status_frame}; "
+            f"target bounds={target_bounds})."
+        )
+    print(
+        "PASS: Android safe-area geometry: "
+        f"{label!r} starts at y={target_bounds[1]}px below StatusBar "
+        f"bottom y={status_bar_bottom}px (API {sdk}).",
+        flush=True,
+    )
+
+
 def bounds_center(value: str) -> tuple[int, int] | None:
     rect = bounds_rect(value)
     if not rect:
@@ -1659,6 +1732,11 @@ def open_workspace_navigation(timeout: int = 25) -> str:
         trigger = enabled_trigger(root)
         if trigger is None:
             break
+
+        require_android_control_below_status_bar(
+            trigger,
+            label="Open workspace navigation",
+        )
 
         remaining = deadline - time.monotonic()
         retry_reserve = 8 if attempt < attempts else 0
