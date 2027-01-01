@@ -3524,9 +3524,8 @@ if __name__ != "__main__":
 class TransportAdminOverridePolicy(db.Model):
     """Database-owned, one-way seal for finite Transport admin overrides.
 
-    The PostgreSQL migration installs immutable-row and driver_profiles write
-    fence triggers. This model is intentionally not a general SystemConfig:
-    changing ordinary platform settings must never unlock this policy.
+    PostgreSQL triggers enforce the singleton and reject driver-profile writes
+    from connections that cannot prove possession of the deployment token.
     """
 
     __tablename__ = "transport_admin_override_policy"
@@ -3546,37 +3545,7 @@ class TransportAdminOverridePolicy(db.Model):
             "AND length(trim(approval_reference)) BETWEEN 1 AND 200 "
             "AND lock_reason IS NOT NULL "
             "AND length(trim(lock_reason)) BETWEEN 10 AND 500 "
-            "AND app_token_hash ~ '^[0-9a-f]{64}    )
-
-    singleton_id = db.Column(db.SmallInteger, primary_key=True)
-    sealed = db.Column(
-        db.Boolean,
-        nullable=False,
-        default=False,
-        server_default=sa.false(),
-    )
-    sealed_at = db.Column(db.DateTime(timezone=True), nullable=True)
-    sealed_by = db.Column(
-        db.BigInteger,
-        db.ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=True,
-    )
-    approval_reference = db.Column(db.String(200), nullable=True)
-    lock_reason = db.Column(db.String(500), nullable=True)
-    app_token_hash = db.Column(db.String(64), nullable=True)
-    inventory_snapshot = db.Column(
-        JSONB,
-        nullable=False,
-        default=dict,
-        server_default=sa.text("'{}'::jsonb"),
-    )
-
-    def __repr__(self):
-        return (
-            "<TransportAdminOverridePolicy "
-            f"singleton_id={self.singleton_id} sealed={self.sealed}>"
-        )
-"
+            "AND length(app_token_hash) = 64"
             ")",
             name="ck_transport_admin_override_policy_seal_fields",
         ),
@@ -3597,6 +3566,7 @@ class TransportAdminOverridePolicy(db.Model):
     )
     approval_reference = db.Column(db.String(200), nullable=True)
     lock_reason = db.Column(db.String(500), nullable=True)
+    app_token_hash = db.Column(db.String(64), nullable=True)
     inventory_snapshot = db.Column(
         JSONB,
         nullable=False,

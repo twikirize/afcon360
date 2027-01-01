@@ -58,9 +58,11 @@ def upgrade():
             "AND length(trim(approval_reference)) BETWEEN 1 AND 200 "
             "AND lock_reason IS NOT NULL "
             "AND length(trim(lock_reason)) BETWEEN 10 AND 500 "
-            "AND app_token_hash ~ '^[0-9a-f]{64}            ")",
+            "AND length(app_token_hash) = 64"
+            ")",
             name="ck_transport_admin_override_policy_seal_fields",
         ),
+
     )
     op.execute(
         "INSERT INTO public.transport_admin_override_policy "
@@ -199,10 +201,11 @@ def upgrade():
         AS $function$
         DECLARE
             policy_is_sealed boolean;
+            policy_token_hash text;
             policy_marker text;
         BEGIN
-            SELECT policy.sealed
-              INTO policy_is_sealed
+            SELECT policy.sealed, policy.app_token_hash
+              INTO policy_is_sealed, policy_token_hash
               FROM public.transport_admin_override_policy AS policy
              WHERE policy.singleton_id = 1
              FOR SHARE;
