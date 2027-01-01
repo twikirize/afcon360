@@ -208,17 +208,19 @@ def upgrade():
         BEGIN
             IF TG_OP = 'UPDATE' THEN
                 old_override := COALESCE(
-                    OLD.driver_metadata -> 'admin_online_override',
+                    OLD.metadata -> 'admin_online_override',
                     '{}'::jsonb
                 );
+                old_normal_reactivated_at :=
+                    OLD.metadata ->> 'transport_override_normal_reactivated_at';
             END IF;
 
             override_key_present := COALESCE(
-                NEW.driver_metadata ? 'admin_online_override',
+                NEW.metadata ? 'admin_online_override',
                 false
             );
             new_override := COALESCE(
-                NEW.driver_metadata -> 'admin_online_override',
+                NEW.metadata -> 'admin_online_override',
                 '{}'::jsonb
             );
 
@@ -234,8 +236,8 @@ def upgrade():
             new_grant_id := new_override ->> 'grant_id';
             old_expires_at := old_override ->> 'expires_at';
             new_expires_at := new_override ->> 'expires_at';
-            old_normal_reactivated_at := OLD.driver_metadata ->> 'transport_override_normal_reactivated_at';
-            new_normal_reactivated_at := NEW.driver_metadata ->> 'transport_override_normal_reactivated_at';
+            new_normal_reactivated_at :=
+                NEW.metadata ->> 'transport_override_normal_reactivated_at';
 
             IF TG_OP = 'UPDATE'
                AND NULLIF(old_normal_reactivated_at, '') IS DISTINCT FROM NULLIF(new_normal_reactivated_at, '') 
@@ -401,7 +403,7 @@ def upgrade():
     """)
     op.execute("""
         CREATE TRIGGER trg_transport_driver_override_event_capture
-        BEFORE INSERT OR UPDATE OF driver_metadata ON public.driver_profiles
+        BEFORE INSERT OR UPDATE OF metadata ON public.driver_profiles
         FOR EACH ROW
         EXECUTE FUNCTION public.transport_driver_override_event_capture();
     """)
@@ -533,11 +535,22 @@ def upgrade():
         AS $function$
         DECLARE
             latest_event_type text;
+            policy_is_sealed boolean;
             override_projection jsonb;
             expiry_text text;
         BEGIN
             IF NEW.is_online IS NOT TRUE THEN
                 RETURN NEW;
+            END IF;
+
+            SELECT sealed
+              INTO policy_is_sealed
+              FROM public.transport_admin_override_policy
+             WHERE singleton_id = 1;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION
+                    'Transport admin override policy singleton is missing; refusing online activation'
+                    USING ERRCODE = '55000';
             END IF;
 
             SELECT event_type
@@ -547,8 +560,26 @@ def upgrade():
              ORDER BY id DESC
              LIMIT 1;
 
-            IF latest_event_type IS NULL
-               OR latest_event_type = 'normal_reactivation' THEN
+            IF latest_event_type IS NULL THEN
+                -- A clean driver with no override history may go online through
+                -- the ordinary go-live path. Once sealed, however, an
+                -- eventless legacy/malformed override projection cannot fall
+                -- through the legacy compatibility path.
+                IF policy_is_sealed IS TRUE
+                   AND NEW.metadata ? 'admin_online_override' THEN
+                    override_projection := NEW.metadata -> 'admin_online_override';
+                    IF jsonb_typeof(override_projection) IS DISTINCT FROM 'object'
+                       OR jsonb_typeof(override_projection -> 'enabled') IS DISTINCT FROM 'boolean'
+                       OR override_projection ->> 'enabled' IS DISTINCT FROM 'false' THEN
+                        RAISE EXCEPTION
+                            'Sealed Transport policy rejects an eventless legacy or malformed override; normal go-live reactivation is required'
+                            USING ERRCODE = '55000';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END IF;
+
+            IF latest_event_type = 'normal_reactivation' THEN
                 RETURN NEW;
             END IF;
 
@@ -558,7 +589,7 @@ def upgrade():
                     USING ERRCODE = '55000';
             END IF;
 
-            override_projection := NEW.driver_metadata -> 'admin_online_override';
+            override_projection := NEW.metadata -> 'admin_online_override';
             IF jsonb_typeof(override_projection) IS DISTINCT FROM 'object'
                OR jsonb_typeof(override_projection -> 'enabled') IS DISTINCT FROM 'boolean'
                OR override_projection ->> 'enabled' IS DISTINCT FROM 'true' THEN
@@ -700,16 +731,48 @@ def upgrade():
 
 def downgrade():
     bind = op.get_bind()
-    sealed = bind.execute(
-        sa.text(
-            "SELECT sealed FROM public.transport_admin_override_policy "
-            "WHERE singleton_id = 1"
-        )
-    ).scalar()
-    if sealed:
+    state = bind.execute(
+        sa.text("""
+            SELECT
+                sealed,
+                EXISTS (
+                    SELECT 1
+                    FROM public.transport_admin_override_events
+                ) AS has_immutable_events,
+                EXISTS (
+                    SELECT 1
+                    FROM public.driver_profiles
+                    WHERE COALESCE(metadata, '{}'::jsonb) ? 'admin_online_override'
+                ) AS has_override_projections,
+                EXISTS (
+                    SELECT 1
+                    FROM public.data_change_logs
+                    WHERE entity_type = 'transport_driver'
+                      AND operation IN (
+                          'driver_admin_online_override_grant',
+                          'driver_admin_online_override_renew',
+                          'driver_admin_online_override_legacy_transition'
+                      )
+                ) AS has_legacy_audit
+            FROM public.transport_admin_override_policy
+            WHERE singleton_id = 1
+        """)
+    ).mappings().one_or_none()
+
+    if state is None:
         raise RuntimeError(
-            "Refusing to downgrade the sealed Transport override policy. "
-            "The driver_profiles compatibility fence is permanent; use a "
+            "Refusing to downgrade: the Transport override policy singleton is missing."
+        )
+    if (
+        state["sealed"]
+        or state["has_immutable_events"]
+        or state["has_override_projections"]
+        or state["has_legacy_audit"]
+    ):
+        raise RuntimeError(
+            "Refusing to downgrade the Transport override evidence/fence after "
+            "grant history or override projections exist. Removing the append-only "
+            "ledger could reclassify a stripped finite grant as legacy. Use a "
             "separately approved database recovery procedure."
         )
 
