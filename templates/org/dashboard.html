@@ -230,7 +230,7 @@
         {% endif %}
 
         {% if dual_caps and dual_caps.consumer.needs_transport_booking %}
-        <a class="module-card" href="{{ url_for('transport.search') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('transport.index') }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--orange-lt); color: var(--orange);"><i class="bi bi-bus-front-fill"></i></div>
           <h3 class="module-title">Transport</h3>
           <p class="module-desc">Book rides, shuttles, and transport services</p>
@@ -239,7 +239,7 @@
         {% endif %}
 
         {% if dual_caps and dual_caps.consumer.needs_event_creation %}
-        <a class="module-card" href="{{ url_for('events.discover') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('events.index') }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-calendar-event-fill"></i></div>
           <h3 class="module-title">Events</h3>
           <p class="module-desc">Discover, create, and buy tickets for events</p>
@@ -248,7 +248,7 @@
         {% endif %}
 
         {% if dual_caps and dual_caps.consumer.needs_tour_booking %}
-        <a class="module-card" href="{{ url_for('tourism.discover') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('tourism.home') }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--purple-lt); color: var(--purple);"><i class="bi bi-map-fill"></i></div>
           <h3 class="module-title">Tours & Experiences</h3>
           <p class="module-desc">Book tours, activities, and local experiences</p>
@@ -1021,10 +1021,10 @@ function uploadDocuments() { window.location.href = '{{ url_for("org.settings", 
 
 // Consumer actions - use correct endpoints
 function bookAccommodation() { window.location.href = '{{ url_for("accommodation.guest_search") }}'; }
-function bookTransport() { window.location.href = '{{ url_for("org.transport", org_id=org.slug) }}'; }
-function buyTickets() { window.location.href = '{{ url_for("org.events", org_id=org.slug) }}'; }
-function bookTour() { window.location.href = '{{ url_for("org.tourism", org_id=org.slug) }}'; }
+function bookTransport() { window.location.href = '{{ url_for("transport.index") }}'; }
+function buyTickets() { window.location.href = '{{ url_for("events.index") }}'; }
 
+function bookTour() { window.location.href = '{{ url_for("tourism.home") }}'; }
 // Provider actions
 function createProperty() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}'; }
 function manageRooms() { window.location.href = '{{ url_for("org.accommodation", org_id=org.slug) }}#rooms'; }
