@@ -1911,7 +1911,7 @@ def test_pre_ttl_indefinite_legacy_record_remains_compatible_until_transition(ap
         AdminOnlineOverrideService,
     )
 
-    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrLegacyCompat")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "leg")
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
         driver = db.session.get(DriverProfile, driver_id)
@@ -1944,7 +1944,7 @@ def test_system_verification_override_does_not_bypass_kyc_approval_or_licence(
     from app.transport.services.go_live_service import can_go_live
     import app.auth.kyc_compliance as kyc_compliance
 
-    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrScoped")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "scp")
     now = datetime.now(timezone.utc)
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
@@ -2002,7 +2002,7 @@ def test_system_verification_override_does_not_bypass_kyc_approval_or_licence(
 
 
 def test_controlled_testing_override_is_rejected_outside_test_mode(app, admin_client):
-    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrTestOnly")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "tst")
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
         app.config["TESTING"] = False

@@ -747,8 +747,17 @@ def test_lifecycle_review_preserves_separate_operational_online_override(
     assert reviewed.is_available is False
 
 
-def test_review_approval_honors_active_admin_online_override_for_requirements(
-    app, client, db_session, monkeypatch
+@pytest.mark.parametrize(
+    ("use_override", "initial_tier_value", "expected_tier_value"),
+    [
+        pytest.param(False, "pending", "platform_verified", id="original-normal-approval-flow"),
+        pytest.param(True, "platform_verified", "platform_verified", id="override-driver-already-platform-verified"),
+        pytest.param(True, "pending", "pending", id="override-only-waives-platform-tier"),
+    ],
+)
+def test_review_approval_uses_original_flow_with_or_without_scoped_override(
+    app, client, db_session, monkeypatch,
+    use_override, initial_tier_value, expected_tier_value,
 ):
     from datetime import datetime, timedelta, timezone
     from app.transport.models import (
@@ -757,32 +766,73 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         VerificationTier,
     )
     import app.auth.kyc_compliance as kyc_compliance
+    from app.transport.services.go_live_service import can_go_live
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
 
-    # This test exercises the explicitly gated TTL grant path; the
-    # production default must remain disabled until legacy transition approval.
+    # Run the real checklist in both branches. The only simulated dependency is
+    # the canonical KYC authority, so these tests exercise the real override,
+    # licence, compliance and platform-tier decisions.
     monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
-    reviewer = _create_user(db_session, "override_reviewer", ["admin"])
-    driver, _ = _create_driver(db_session)
-    driver.verification_tier = VerificationTier.PENDING
-    driver.license_number = "TEST-REVIEW-LICENCE"
-    driver.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
-    driver.license_verified = True
-    db_session.commit()
-    monkeypatch.setattr(kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: True)
+    monkeypatch.setattr(
+        kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: True
+    )
+    reviewer = _create_user(db_session, "override_review_matrix", ["admin"])
+    driver, _owner = _create_driver(db_session)
+    with app.app_context():
+        profile = db_session.get(DriverProfile, driver._review_driver_id)
+        profile.verification_tier = VerificationTier(initial_tier_value)
+        profile.service_types = ["shuttle"]  # This review test is not a vehicle-onboarding test.
+        profile.license_number = "TEST-REVIEW-LICENCE"
+        profile.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        profile.license_verified = True
+        db_session.commit()
     _login(client, reviewer._review_public_id)
 
-    # Use the real, role-protected admin control so the override is granted
-    # through its audited service path rather than by editing metadata in test.
-    override_response = client.post(
-        f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
-        json={
-            "enabled": True,
-            "duration_hours": 24,
-            "purpose": "system_verification_failure",
-            "reason": "Temporary platform verification system failure during review",
-        },
-    )
-    assert override_response.status_code == 200, override_response.get_data(as_text=True)
+    grant_id = None
+    if use_override:
+        override_response = client.post(
+            f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
+            json={
+                "action": "grant",
+                "duration_hours": 24,
+                "purpose": "system_verification_failure",
+                "reason": "Temporary platform verification system failure during review",
+            },
+        )
+        assert override_response.status_code == 200, override_response.get_data(as_text=True)
+        grant_data = override_response.get_json()["data"]
+        assert grant_data["status"] == "active"
+        assert grant_data["purpose"] == "system_verification_failure"
+        grant_id = grant_data["grant_id"]
+
+    # Preflight exactly the projected state the approval service evaluates.
+    # Without an override, the original flow promotes the tier before checking;
+    # with an override, the persisted tier must remain whatever it actually was.
+    with app.app_context():
+        db_session.expire_all()
+        profile = db_session.get(DriverProfile, driver._review_driver_id)
+        profile.compliance_status = ComplianceStatus.APPROVED
+        if not use_override:
+            profile.verification_tier = VerificationTier.PLATFORM_VERIFIED
+        checklist = can_go_live(profile)
+        required_failures = [
+            {"key": item.key, "hint": item.hint}
+            for item in checklist.checks
+            if item.required and not item.ok
+        ]
+        assert not required_failures, {
+            "required_failures": required_failures,
+            "override_active": AdminOnlineOverrideService.is_active(profile),
+            "tier": str(profile.verification_tier),
+            "service_types": profile.service_types,
+        }
+        if use_override:
+            assert AdminOnlineOverrideService.is_active(profile) is True
+        else:
+            assert AdminOnlineOverrideService.is_active(profile) is False
+        db_session.rollback()
 
     _act(
         app,
@@ -796,18 +846,16 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         driver_code=driver._review_driver_code
     ).one()
     assert reviewed.compliance_status == ComplianceStatus.APPROVED
-    # The scoped override waived only the platform-verification tier check;
-    # it did not manufacture KYC, licence, support verification or compliance approval.
-    assert reviewed.verification_tier == VerificationTier.PENDING
-    assert reviewed.driver_metadata["admin_online_override"]["enabled"] is True
-    assert reviewed.driver_metadata["admin_online_override"]["by"] == reviewer.id
-    assert reviewed.driver_metadata["admin_online_override"]["reason"] == (
-        "Temporary platform verification system failure during review"
-    )
-    assert reviewed.driver_metadata["admin_online_override"]["purpose"] == "system_verification_failure"
-    # An approval decision does not silently turn supply online or available.
+    assert reviewed.verification_tier == VerificationTier(expected_tier_value)
     assert reviewed.is_online is False
     assert reviewed.is_available is False
+    stored_override = (reviewed.driver_metadata or {}).get("admin_online_override", {})
+    if use_override:
+        assert stored_override["enabled"] is True
+        assert stored_override["grant_id"] == grant_id
+        assert stored_override["purpose"] == "system_verification_failure"
+    else:
+        assert not stored_override.get("enabled", False)
 
 
 @pytest.mark.parametrize(
@@ -1392,10 +1440,17 @@ def test_legacy_driver_verification_api_keeps_credential_checks_admin_only(
 
 
 def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_offline(
-    app, client, db_session
+    app, client, db_session, monkeypatch
 ):
-    from app.transport.models import ComplianceStatus, DriverProfile
-    from app.transport.services.driver_review_service import DriverReviewService
+    from datetime import datetime, timedelta, timezone
+    from app.transport.models import (
+        ComplianceStatus, DriverProfile, VerificationTier,
+    )
+    import app.auth.kyc_compliance as kyc_compliance
+
+    monkeypatch.setattr(
+        kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: True
+    )
 
     reviewer = _create_user(
         db_session, "override_reinstate_moderator", ["moderator"]
@@ -1405,6 +1460,15 @@ def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_off
     )
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        profile = db_session.get(DriverProfile, driver._review_driver_id)
+        # Exercise the alternate branch: an active override permits this
+        # pending platform tier only; all other approval gates are satisfied.
+        profile.verification_tier = VerificationTier.PENDING
+        profile.service_types = ["shuttle"]
+        profile.license_number = "TEST-REINSTATE-LICENCE"
+        profile.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        profile.license_verified = True
+        db_session.commit()
 
     _login(client, reviewer._review_public_id)
     grant = client.post(
@@ -1412,7 +1476,8 @@ def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_off
         json={
             "action": "grant",
             "duration_hours": 72,
-            "reason": "Temporary eligibility exception approved for reinstatement test.",
+            "purpose": "system_verification_failure",
+            "reason": "Temporary system verification failure approved for reinstatement test.",
         },
     )
     assert grant.status_code == 200, grant.get_data(as_text=True)
@@ -1452,6 +1517,7 @@ def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_off
         driver_code=driver._review_driver_code
     ).one()
     assert reinstated.compliance_status == ComplianceStatus.APPROVED
+    assert reinstated.verification_tier == VerificationTier.PENDING
     assert reinstated.is_online is False
     assert reinstated.is_available is False
     assert reinstated.driver_metadata["admin_online_override"]["grant_id"] == grant_data["grant_id"]
@@ -1497,7 +1563,7 @@ def test_driver_review_approval_without_valid_override_rejects_incomplete_eligib
         ),
     )
 
-    with pytest.raises(ValidationError, match="normal eligibility"):
+    with pytest.raises(ValidationError, match="scoped admin override may waive only platform verification"):
         _act(
             app,
             driver_code=driver._review_driver_code,
