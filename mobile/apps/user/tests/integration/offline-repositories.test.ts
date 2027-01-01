@@ -57,7 +57,7 @@ describe("User offline repository privacy and resilience", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(getSelectedApiBaseUrl).mockResolvedValue("https://api.pamoja.test");
-    jest.mocked(getOfflineAccountScope).mockResolvedValue("https://api.pamoja.test::usr_test_123");
+    jest.mocked(getOfflineAccountScope).mockReturnValue("https://api.pamoja.test::usr_test_123");
     jest.mocked(readOfflineCache).mockResolvedValue(null);
     jest.mocked(writeOfflineCache).mockResolvedValue(undefined);
   });

@@ -15,7 +15,9 @@ const testFiles = [
   "apps/user/tests/unit/feedUtils.test.ts",
   "apps/user/tests/unit/ride-utils.test.ts",
   "apps/user/tests/components/PamojaScreen.test.tsx",
-  "apps/user/tests/integration/router.test.tsx"
+  "apps/user/tests/integration/router.test.tsx",
+  "apps/user/tests/integration/mobile-auth-client.test.ts",
+  "apps/user/tests/integration/offline-repositories.test.ts"
 ];
 
 const checks = [
