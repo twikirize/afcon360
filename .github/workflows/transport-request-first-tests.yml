@@ -409,7 +409,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
+          report="$(python scripts/sync_check_constraints.py --dry-run --environment ci --debug)"
           printf '%s\\n' "$report"
           if ! grep -Fq "No CHECK constraint migration required." <<< "$report"; then
             echo "CHECK-constraint drift remains between PostgreSQL and SQLAlchemy metadata."
@@ -478,7 +478,7 @@ jobs:
 
             echo "Checking model-defined CHECK constraints on $database"
             local constraint_report
-            constraint_report="$(python scripts/sync_check_constraints.py --dry-run --environment ci)"
+            constraint_report="$(python scripts/sync_check_constraints.py --dry-run --environment ci --debug)"
             printf '%s\\n' "$constraint_report"
             if ! grep -Fq "No CHECK constraint migration required." <<< "$constraint_report"; then
               echo "CHECK-constraint drift remains after upgrade of $database"
