@@ -27,6 +27,7 @@ OVERRIDE_ROLES = frozenset({
     "owner", "super_admin", "admin", "transport_admin", "moderator",
 })
 OVERRIDE_DURATIONS_HOURS = frozenset({24, 72, 168})
+OVERRIDE_PURPOSES = frozenset({"system_verification_failure", "controlled_testing", "legacy_transition"})
 BLOCKED_STATES = frozenset({"suspended", "revoked", "blacklisted"})
 OVERRIDE_NODE = "SUPPLY-ADMIN-OVERRIDE-TTL-01"
 OVERRIDE_PREFIX = "transport-admin-online-override"
@@ -107,11 +108,43 @@ class AdminOnlineOverrideService:
             return True
         return _value(getattr(driver, "compliance_status", None)) in BLOCKED_STATES
 
+    @staticmethod
+    def _has_finite_grant_fields(override: dict) -> bool:
+        """Distinguish pre-TTL indefinite records from finite grants."""
+        return any(
+            override.get(key) not in (None, "")
+            for key in ("grant_id", "granted_at", "expires_at", "duration_hours")
+        )
+
+    @staticmethod
+    def _testing_mode() -> bool:
+        try:
+            from flask import current_app, has_app_context
+            return bool(has_app_context() and current_app.config.get("TESTING", False))
+        except RuntimeError:
+            return False
+
+    @staticmethod
+    def _purpose(value: Any) -> str:
+        purpose = str(value or "").strip().lower()
+        if purpose not in {"system_verification_failure", "controlled_testing"}:
+            raise ValidationError(
+                "Choose a supported override purpose: system verification failure or controlled testing.",
+                field="purpose",
+            )
+        if purpose == "controlled_testing" and not AdminOnlineOverrideService._testing_mode():
+            raise ValidationError(
+                "Controlled-testing overrides are allowed only when TESTING=True.",
+                field="purpose",
+            )
+        return purpose
+
     @classmethod
     def _grant_metadata_error(cls, override: dict) -> Optional[str]:
         """Return a stable failure reason for malformed finite-grant metadata."""
         grant_id = str(override.get("grant_id") or "").strip()
         reason = str(override.get("reason") or "").strip()
+        purpose = str(override.get("purpose") or "").strip().lower()
         try:
             grantor_id = int(override.get("by"))
             duration = int(override.get("duration_hours"))
@@ -127,6 +160,10 @@ class AdminOnlineOverrideService:
             return "invalid_grantor"
         if not 10 <= len(reason) <= 500:
             return "invalid_reason"
+        if purpose not in OVERRIDE_PURPOSES:
+            return "missing_or_invalid_purpose"
+        if purpose == "controlled_testing" and not cls._testing_mode():
+            return "controlled_testing_grant_outside_test_mode"
         if duration not in OVERRIDE_DURATIONS_HOURS:
             return "invalid_duration"
         if granted_at is None:
@@ -139,20 +176,18 @@ class AdminOnlineOverrideService:
 
     @classmethod
     def is_active(cls, driver: Any, *, now: Optional[datetime] = None) -> bool:
-        """Return whether the current grant is valid at this exact instant.
+        """Return whether a valid override is active at this exact instant.
 
-        Before the explicit legacy cutover flag is enabled, preserve existing
-        legacy runtime behavior without granting any new TTL mutations. Once
-        enabled, the complete finite-grant schema is mandatory.
+        The rollout flag controls new grants, not validity of finite grants
+        already issued. Only old pre-TTL records with no finite markers retain
+        compatibility while the separately approved inventory/transition runs.
         """
         override = cls.override_snapshot(driver)
         if not override.get("enabled") or cls._blocked(driver):
             return False
 
-        if not cls.ttl_enabled():
-            # Compatibility window only. This is shut off by the separately
-            # approved inventory/legacy-conversion rollout gate.
-            return True
+        if not cls._has_finite_grant_fields(override):
+            return not cls.ttl_enabled()
 
         if cls._grant_metadata_error(override):
             return False
@@ -172,7 +207,7 @@ class AdminOnlineOverrideService:
         override expires or is manually revoked. This makes the worker cleanup,
         not the enforcement boundary.
         """
-        if not cls.ttl_enabled() or cls.is_active(driver, now=now):
+        if cls.is_active(driver, now=now):
             return False
 
         override = cls.override_snapshot(driver)
@@ -538,6 +573,7 @@ class AdminOnlineOverrideService:
                     "grant_id": grant_id,
                     "reason": reason,
                     "duration_hours": duration,
+                    "purpose": grant.get("purpose"),
                     "expires_at": grant.get("expires_at"),
                     "forced_offline": bool(forced_offline),
                     "admin_recipient_fallback_used": fallback_used,
@@ -610,7 +646,7 @@ class AdminOnlineOverrideService:
     @classmethod
     def _transition(
         cls, *, driver_code: str, action: str, actor,
-        reason: Any, duration_hours: Any = None,
+        reason: Any, duration_hours: Any = None, purpose: Any = None,
         now: Optional[datetime] = None,
     ) -> dict:
         """Grant, renew or revoke one override and atomically persist audit/inbox."""
@@ -633,8 +669,10 @@ class AdminOnlineOverrideService:
         clean_reason = cls._reason(reason)
 
         duration = None
+        clean_purpose = None
         if action in {"grant", "renew"}:
             duration = cls._duration(duration_hours)
+            clean_purpose = cls._purpose(purpose)
 
         current_time = _utc_now(now)
         driver = (
@@ -674,6 +712,7 @@ class AdminOnlineOverrideService:
             and old_duration_valid
             and _parse_utc(old.get("granted_at") or old.get("at")) is not None
             and 10 <= len(str(old.get("reason") or "").strip()) <= 500
+            and str(old.get("purpose") or "") in OVERRIDE_PURPOSES
         )
 
         if action == "grant" and old_active:
@@ -763,6 +802,7 @@ class AdminOnlineOverrideService:
             "at": granted_at.isoformat(),
             "granted_at": granted_at.isoformat(),
             "reason": clean_reason,
+            "purpose": clean_purpose,
             "duration_hours": duration,
             "expires_at": expires_at.isoformat(),
             "first_used_at": None,
@@ -785,6 +825,7 @@ class AdminOnlineOverrideService:
                 "previous_grant_id": grant.get("previous_grant_id"),
                 "enabled": True,
                 "duration_hours": duration,
+                "purpose": clean_purpose,
                 "granted_at": granted_at.isoformat(),
                 "expires_at": expires_at.isoformat(),
                 "is_online": False,
@@ -1055,6 +1096,7 @@ class AdminOnlineOverrideService:
                 "first_used_at": first_used_at,
                 "previous_grant_id": override.get("grant_id"),
                 "legacy_transition": True,
+                "purpose": "legacy_transition",
                 "legacy_original_at": original_at.isoformat(),
                 "legacy_transition_at": current_time.isoformat(),
                 "legacy_transition_approved_by": int(fresh_actor.id),
@@ -1157,6 +1199,7 @@ class AdminOnlineOverrideService:
                 "granted_at": grant.get("granted_at") or grant.get("at"),
                 "expires_at": grant.get("expires_at"),
                 "reason": grant.get("reason"),
+                "purpose": grant.get("purpose"),
                 "first_used_at": grant.get("first_used_at"),
                 "status": (
                     "active" if grant.get("enabled") else
@@ -1222,7 +1265,7 @@ class AdminOnlineOverrideService:
     @classmethod
     def record_normal_go_live(cls, driver, *, now: Optional[datetime] = None) -> bool:
         """Clear the reactivation hold after the normal go-live gate succeeds."""
-        if not cls.ttl_enabled() or not cls.requires_normal_reactivation(driver, now=now):
+        if not cls.requires_normal_reactivation(driver, now=now):
             return False
         override = cls.override_snapshot(driver)
         override["normal_go_live_at"] = _utc_now(now).isoformat()
@@ -1235,6 +1278,10 @@ class AdminOnlineOverrideService:
     def _expire_one(cls, driver, *, now: datetime) -> tuple[bool, list]:
         override = cls.override_snapshot(driver)
         if not override.get("enabled"):
+            return False, []
+        # Leave pre-TTL indefinite records untouched until the approved
+        # inventory/transition. Finite grants always expire, including rollback.
+        if not cls.ttl_enabled() and not cls._has_finite_grant_fields(override):
             return False, []
         expires_at = _parse_utc(override.get("expires_at"))
         metadata_error = cls._grant_metadata_error(override)
@@ -1313,7 +1360,7 @@ class AdminOnlineOverrideService:
         """Expire due grants and issue one 24-hour warning under a PG advisory lock."""
         from sqlalchemy import text
 
-        cls.require_ttl_enabled()
+        # Continue expiring finite grants even while the creation flag is OFF.
         current_time = _utc_now(now)
         lock_connection = db.engine.connect()
         lock_acquired = False

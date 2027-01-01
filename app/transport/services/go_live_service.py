@@ -139,45 +139,6 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     compliance_raw = compliance_raw or getattr(driver, "compliance_status", None)
     blocked_ok = str(compliance_raw or "").lower() not in _BLOCKED_DRIVER_STATES
 
-    # An active, audited admin override bypasses normal eligibility checks.
-    # The driver's profile must still exist and be active, and blocked states
-    # remain absolute (suspended, revoked or blacklisted drivers cannot go live).
-    if override_active:
-        checks = [
-            GoLiveCheckItem(
-                key="profile",
-                label="Active driver profile",
-                ok=profile_ok,
-                required=True,
-                hint="Register as a driver to continue." if not profile_ok else "",
-            ),
-            GoLiveCheckItem(
-                key="blocked",
-                label="Not suspended or blocked",
-                ok=blocked_ok,
-                required=True,
-                hint="Contact support - your driver account is blocked."
-                if not blocked_ok else "",
-            ),
-            GoLiveCheckItem(
-                key="admin_override",
-                label="Admin online override active",
-                ok=True,
-                required=False,
-                hint=(
-                    "Granted by platform admin"
-                    + (
-                        ": " + str(_ov.get("reason"))
-                        if (isinstance(_ov, dict) and _ov.get("reason"))
-                        else ""
-                    )
-                    + " -- normal driver eligibility requirements bypassed."
-                ),
-            ),
-        ]
-        required_failures = [c for c in checks if c.required and not c.ok]
-        return GoLiveChecklist(ready=not required_failures, checks=checks)
-
     # --- 4. Independent Pamoja platform verification ------------------------
     tier_ok = _check_driver_certification(driver)
 
@@ -377,6 +338,63 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
                     else ""
                 ),
             ),
+        )
+
+    if override_active:
+        purpose = str(_ov.get("purpose") or "").strip().lower()
+        bypassable = set()
+        if purpose in {"system_verification_failure", "legacy_transition"}:
+            # Live emergency access is scoped to a platform-verification
+            # technical failure. It cannot waive KYC, approval, licence or
+            # vehicle/safety requirements.
+            bypassable = {"verification_tier"}
+        elif purpose == "controlled_testing" and AdminOnlineOverrideService._testing_mode():
+            bypassable = {
+                "kyc", "licence", "licence_verified", "verification_tier",
+                "vehicle", "vehicle_verification",
+            }
+        elif not purpose and not AdminOnlineOverrideService.ttl_enabled():
+            # Temporary compatibility for genuinely old indefinite records
+            # pending the separately approved inventory/transition.
+            bypassable = {
+                "kyc", "licence", "licence_verified", "verification_tier",
+                "vehicle", "vehicle_verification",
+            }
+
+        checks = [
+            GoLiveCheckItem(
+                key=item.key,
+                label=item.label,
+                ok=item.ok,
+                required=(item.required and item.key not in bypassable),
+                hint=(
+                    item.hint + " Temporarily bypassed by the scoped override."
+                    if item.key in bypassable and not item.ok else item.hint
+                ),
+            )
+            for item in checks
+        ]
+        override_hint = {
+            "system_verification_failure": (
+                "Only the Pamoja platform-verification tier check is bypassed. "
+                "KYC, approval, valid licence, licence verification, vehicle and safety checks remain mandatory."
+            ),
+            "legacy_transition": (
+                "One-time legacy transition grant; all current mandatory checks remain enforced "
+                "except the platform-verification tier check."
+            ),
+            "controlled_testing": (
+                "Non-production controlled-testing override; allowed only with TESTING=True."
+            ),
+        }.get(purpose, "Pre-TTL legacy compatibility record pending approved inventory and transition.")
+        checks.append(
+            GoLiveCheckItem(
+                key="admin_override",
+                label="Admin online override active",
+                ok=True,
+                required=False,
+                hint=override_hint,
+            )
         )
 
     required_failures = [c for c in checks if c.required and not c.ok]
