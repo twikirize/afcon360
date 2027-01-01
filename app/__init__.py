@@ -114,6 +114,16 @@ def _sqla_assert_postgresql_utc(dbapi_connection, connection_record):
         operation="AFCON360 application database connection",
     )
 
+    # Versioned DB compatibility marker. Once the Transport override policy
+    # is sealed, PostgreSQL rejects driver_profiles writes from older builds
+    # that do not establish this marker on their pooled DB connections.
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("SET afcon360.transport_override_policy = 'v2'")
+    finally:
+        cursor.close()
+    dbapi_connection.commit()
+
 
 def _sqla_before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
     if not has_request_context():
