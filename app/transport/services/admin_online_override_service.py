@@ -377,52 +377,61 @@ class AdminOnlineOverrideService:
             return False
 
     @classmethod
-    def requires_normal_reactivation(
-        cls, driver: Any, *, now: Optional[datetime] = None
-    ) -> bool:
-        """Block stale online state until a successful normal go-live transition.
+    def _latest_override_event(cls, driver_id: int):
+        """Return the last immutable Transport override lifecycle event."""
+        try:
+            from app.transport.models import TransportAdminOverrideEvent
+            return (
+                TransportAdminOverrideEvent.query
+                .filter_by(driver_id=int(driver_id))
+                .order_by(TransportAdminOverrideEvent.id.desc())
+                .first()
+            )
+        except Exception:
+            logger.exception(
+                "Could not read immutable Transport override history for driver %s",
+                driver_id,
+            )
+            return None
 
-        A later normal_go_live_at is the only way to re-enter supply after an
-        override expires or is manually revoked. This makes the worker cleanup,
-        not the enforcement boundary.
+    @classmethod
+    def requires_normal_reactivation(
+        cls, driver: Any, now: Optional[datetime] = None
+    ) -> bool:
+        """Fail closed after any override until normal go-live is recorded.
+
+        Immutable event history remains authoritative when the JSON projection
+        or the entire admin_online_override key has been deleted.
         """
         if cls.is_active(driver, now=now):
             return False
 
+        driver_id = getattr(driver, "id", None)
+        if driver_id is not None:
+            latest_event = cls._latest_override_event(driver_id)
+            if latest_event is not None:
+                # Only an explicit normal reactivation event clears the gate.
+                return latest_event.event_type != "normal_reactivation"
+
         raw_metadata = getattr(driver, "driver_metadata", None)
         if not isinstance(raw_metadata, dict) or "admin_online_override" not in raw_metadata:
             return False
+
         raw_override = raw_metadata.get("admin_online_override")
         if not isinstance(raw_override, dict):
-            # Malformed override objects must never leave a driver matchable.
             return True
-        override = dict(raw_override)
+        if cls._finite_grant_audit_exists(driver_id or 0):
+            return True
+
         has_override_history = bool(
-            any(key in override for key in (
+            any(key in raw_override for key in (
                 "grant_id", "granted_at", "expires_at", "duration_hours",
                 "purpose", "legacy_transition", "expired_at", "revoked_at",
                 "at", "by", "reason",
             ))
-            or ("enabled" in override and override.get("enabled") is not False)
+            or ("enabled" in raw_override and raw_override.get("enabled") is not False)
         )
-        if not has_override_history:
-            return False
-
-        # expires_at is the policy boundary; expired_at is the worker's
-        # later cleanup timestamp. Comparing normal_go_live_at against
-        # expired_at would incorrectly invalidate a valid normal reactivation
-        # that occurred after expiry but before the delayed worker ran.
-        terminal_at = (
-            _parse_utc(override.get("revoked_at"))
-            or _parse_utc(override.get("expires_at"))
-            or _parse_utc(override.get("expired_at"))
-            or _parse_utc(override.get("at"))
-        )
-        normal_at = _parse_utc(override.get("normal_go_live_at"))
-        if terminal_at is not None and normal_at is not None and normal_at > terminal_at:
-            return False
-        return True
-
+        return has_override_history
     @staticmethod
     def _reason(reason: Any) -> str:
         value = str(reason or "").strip()
@@ -1698,6 +1707,9 @@ class AdminOnlineOverrideService:
         override = cls.override_snapshot(driver)
         override["normal_go_live_at"] = _utc_now(now).isoformat()
         metadata = dict(driver.driver_metadata or {})
+        metadata["transport_override_normal_reactivated_at"] = (
+            datetime.now(timezone.utc).isoformat()
+        )
         metadata["admin_online_override"] = override
         driver.driver_metadata = metadata
         return True

@@ -82,7 +82,7 @@ def upgrade():
         sa.CheckConstraint(
             "event_type IN ("
             "'grant', 'renew', 'legacy_transition', 'revoke', "
-            "'expire', 'first_online', 'reminder_24h'"
+            "'expire', 'first_online', 'reminder_24h', 'normal_reactivation'"
             ")",
             name="ck_transport_admin_override_event_type",
         ),
@@ -190,6 +190,8 @@ def upgrade():
             new_grant_id text;
             old_expires_at text;
             new_expires_at text;
+            old_normal_reactivated_at text;
+            new_normal_reactivated_at text;
             event_kind text;
             actor_text text;
             actor_id bigint;
@@ -226,8 +228,14 @@ def upgrade():
             new_grant_id := new_override ->> 'grant_id';
             old_expires_at := old_override ->> 'expires_at';
             new_expires_at := new_override ->> 'expires_at';
+            old_normal_reactivated_at := OLD.driver_metadata ->> 'transport_override_normal_reactivated_at';
+            new_normal_reactivated_at := NEW.driver_metadata ->> 'transport_override_normal_reactivated_at';
 
-            IF NULLIF(old_override ->> 'first_used_at', '') IS NULL
+            IF TG_OP = 'UPDATE'
+               AND NULLIF(old_normal_reactivated_at, '') IS DISTINCT FROM NULLIF(new_normal_reactivated_at, '') 
+               AND NULLIF(new_normal_reactivated_at, '') IS NOT NULL THEN
+                event_kind := 'normal_reactivation';
+            ELSIF NULLIF(old_override ->> 'first_used_at', '') IS NULL
                AND NULLIF(new_override ->> 'first_used_at', '') IS NOT NULL THEN
                 event_kind := 'first_online';
 

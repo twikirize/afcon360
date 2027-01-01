@@ -3608,7 +3608,7 @@ class TransportAdminOverrideEvent(db.Model):
         db.CheckConstraint(
             "event_type IN ("
             "'grant', 'renew', 'legacy_transition', 'revoke', "
-            "'expire', 'first_online', 'reminder_24h'"
+            "'expire', 'first_online', 'reminder_24h', 'normal_reactivation'"
             ")",
             name="ck_transport_admin_override_event_type",
         ),
