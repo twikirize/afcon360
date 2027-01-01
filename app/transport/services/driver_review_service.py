@@ -228,7 +228,7 @@ class DriverReviewService:
 
     @classmethod
     def _assert_go_live_eligible(cls, driver) -> None:
-        """Honor an active admin override; otherwise enforce normal driver gates."""
+        """Enforce mandatory go-live gates, honoring only the scoped tier exception."""
         from app.transport.services.go_live_service import can_go_live
 
         # Never remove or rewrite the persisted override to manufacture a
@@ -236,11 +236,11 @@ class DriverReviewService:
         # authorized and audited exception created through the admin control.
         checklist = can_go_live(driver)
 
-        # Vehicle onboarding is a separate workflow. Without an override,
-        # driver-level KYC, licence and certification checks remain mandatory
-        # for approval/reinstatement; vehicle assignment/verification remains
-        # enforced by the actual go-live path. With an active override,
-        # can_go_live returns only the absolute profile/blocked-state gates.
+        # Vehicle onboarding is a separate workflow. A live-system override
+        # may waive only the platform-verification tier check; KYC, compliance
+        # approval, licence validity and support verification remain mandatory
+        # for review approval/reinstatement. Vehicle assignment/verification
+        # remains enforced by the actual go-live path.
         vehicle_checks = {"vehicle", "vehicle_verification"}
         failures = [
             item.hint or item.label
@@ -250,9 +250,9 @@ class DriverReviewService:
         if failures:
             raise ValidationError(
                 message=(
-                    "Driver cannot be approved or reinstated until the normal "
-                    "eligibility requirements are satisfied, or an authorized "
-                    "admin online override is active."
+                    "Driver cannot be approved or reinstated until KYC, compliance "
+                    "approval, licence and other mandatory requirements pass; a "
+                    "scoped admin override may waive only platform verification."
                 ),
                 details=failures,
                 code="DRIVER_REVIEW_NOT_ELIGIBLE",
@@ -342,8 +342,8 @@ class DriverReviewService:
                         "Only pending or under-review applications can be approved."
                     )
                 # Evaluate the projected approved state through the real go-live
-                # authority. An active admin override waives normal eligibility
-                # requirements; deleted/blocked safeguards remain absolute.
+                # authority. A scoped override can waive only the platform-tier
+                # system check; all other mandatory requirements remain enforced.
                 # Review approval itself always leaves supply offline.
                 driver.compliance_status = ComplianceStatus.APPROVED
                 # An admin override may authorize an operational exception, but

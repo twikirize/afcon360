@@ -2376,6 +2376,7 @@ class DriverAdminOnlineOverrideResource(Resource):
                 actor=current_user,
                 reason=data.get("reason"),
                 duration_hours=data.get("duration_hours"),
+                purpose=data.get("purpose"),
             )
             # The service response is deliberately public-code-only. Internal
             # profile/user/grantor database identifiers are not returned.

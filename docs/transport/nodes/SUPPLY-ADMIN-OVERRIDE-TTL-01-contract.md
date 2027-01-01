@@ -13,7 +13,7 @@
 
 ## 1. Guarantee and policy decision
 
-An administrator may grant a driver a temporary exception to normal go-live eligibility requirements. An override must never be indefinite, silently renewed, or usable after its exact expiry timestamp.
+An authorized administrator may grant a temporary, purpose-scoped operational exception for a Pamoja platform-verification system failure. It is not a general waiver of driver requirements. In live mode it may bypass only the Pamoja platform-verification tier check; KYC qualification, compliance approval, a valid unexpired licence, support licence verification, required vehicle assignment and mandatory vehicle-safety checks remain enforced. An override must never be indefinite, silently renewed, or usable after its exact expiry timestamp.
 
 **Maximum validity is seven days (168 hours) per grant. Automatic renewal is prohibited.** The administrator must select one of these server-validated durations when granting or renewing an override:
 
@@ -23,7 +23,7 @@ An administrator may grant a driver a temporary exception to normal go-live elig
 | 72 hours | Standard exception | 72 hours |
 | 7 days | Maximum exception | 168 hours |
 
-The server computes and persists the exact UTC expiry from the grant's authoritative creation time. The UI must show that exact expiry and the remaining time. A renewal is a new, explicit authorization decision with a new reason, grant identity, audit history and notifications; it is not an in-place extension and never happens automatically.
+Each grant must record an explicit purpose: `system_verification_failure` or `controlled_testing`. The former is the only live-system exception and bypasses only the platform-verification tier check. The latter is accepted only when the server is running with `TESTING=True`; it is not a production operating mode. The server computes and persists the exact UTC expiry from the grant's authoritative creation time. The UI must show that exact expiry and the remaining time. A renewal is a new, explicit authorization decision with a new purpose, reason, grant identity, audit history and notifications; it is not an in-place extension and never happens automatically.
 
 At expiry, the override becomes invalid at once. The driver is forced offline and unavailable, and all go-live, supply, matching and claim decisions must treat the override as inactive even if the scheduled expiry worker has not run yet.
 
@@ -46,9 +46,9 @@ Expiry does **not** silently reverse a completed driver-review approval or rewri
 
 This is the specific, later policy amendment for administrative override lifecycle. It takes override expiry and override-notification reliability out of the non-goals of SUPPLY-ELIGIBILITY-v1 and gives them this node as their authority. It does not replace the approved supply predicate or change unrelated supply policy.
 
-DRIVER-REVIEW-WORKFLOW-01 remains the authority for reviewer access and review decisions. It must honor only an authorized, enabled, **unexpired** override when evaluating approval/reinstatement and go-live. The review decision itself remains mandatory: an override is not a substitute for explicit reviewer approval and must not make a pending, unreviewed driver dispatchable.
+DRIVER-REVIEW-WORKFLOW-01 remains the authority for reviewer access and review decisions. It must honor only an authorized, enabled, **unexpired**, purpose-valid override when evaluating approval/reinstatement and go-live. A live-system override can waive only the platform-verification tier check; KYC, compliance approval, licence validity and support verification, assigned vehicle and mandatory vehicle-safety checks remain required. The review decision itself remains mandatory: an override is not a substitute for explicit reviewer approval and must not make a pending, unreviewed driver dispatchable.
 
-**Product-owner clarification (31 December 2026): Pamoja platform verification and event-organiser certification are separate, cumulative qualifications.** `PLATFORM_VERIFIED` means Pamoja independently completed its platform verification requirements. It must never be set merely because an administrator granted an online override or a reviewer approved an override-assisted exception. Where an active override permits review approval despite unmet normal requirements, the reviewer may persist `compliance_status=APPROVED`, but must preserve the existing verification tier. Only an approval after the ordinary platform checks pass may promote the tier to `PLATFORM_VERIFIED`.
+**Product-owner clarification (31 December 2026; safety amendment 1 January 2027): Pamoja platform verification and event-organiser certification are separate, cumulative qualifications.** `PLATFORM_VERIFIED` means Pamoja independently completed its platform verification requirements. It must never be set merely because an administrator granted an online override or a reviewer approved an override-assisted exception. Where a valid `system_verification_failure` override allows review to proceed, all non-tier requirements must still pass; the reviewer may persist `compliance_status=APPROVED`, but must preserve the existing verification tier. Only approval after the ordinary platform checks pass may promote the tier to `PLATFORM_VERIFIED`.
 
 The legacy global `EVENT_CERTIFIED` enum value is not an organiser badge and must not substitute for `PLATFORM_VERIFIED` in go-live, event transport, workspace access, Marketplace eligibility, or any other platform-verification consumer. Event certification is an additional organiser decision scoped to one specific event. Event transport eligibility therefore requires independent Pamoja platform verification **and** an active organiser certification for that exact event, alongside compliance, operational and vehicle checks. Event certification does not alter the driver's platform verification and cannot be reused for another event.
 
@@ -133,6 +133,7 @@ A successful grant creates a distinct grant identity and records the following c
 - `by`: authenticated grantor identity.
 - `at` / `granted_at`: authoritative UTC grant timestamp.
 - `reason`: validated reason supplied by the administrator.
+- `purpose`: `system_verification_failure` or test-environment-only `controlled_testing`; legacy conversion uses the internal `legacy_transition` value.
 - `duration_hours`: exactly 24, 72 or 168.
 - `expires_at`: server-computed UTC expiry.
 - `first_used_at`: UTC timestamp of first successful online use, or null.
@@ -155,12 +156,12 @@ There must be one shared evaluator used by every relevant consumer. A grant is a
 
 1. The driver profile exists and is not deleted.
 2. The override record is structurally valid and explicitly enabled.
-3. The grant identity, grantor, reason and grant timestamp are present and valid.
+3. The grant identity, grantor, reason, purpose and grant timestamp are present and valid.
 4. `expires_at` is a valid timezone-aware UTC timestamp.
 5. Current UTC time is strictly earlier than `expires_at`.
 6. The driver is not in an absolute blocked state.
 
-The expiry boundary is exclusive: when `now >= expires_at`, the override is expired. Missing, malformed, naive/unparseable, or otherwise invalid expiry data is **not active**. Legacy metadata with only `enabled=true` must never be treated as an indefinitely active grant after this contract is implemented.
+The expiry boundary is exclusive: when `now >= expires_at`, the override is expired. Missing, malformed, naive/unparseable, or otherwise invalid expiry/purpose data is **not active**. The rollout flag controls creation of new grants, not enforcement of already-issued finite expiries: disabling the flag must never reactivate an expired finite grant. Only genuinely pre-TTL records with no finite grant markers retain temporary compatibility until the separately approved inventory/transition; the expiry worker must continue processing finite grants while the flag is OFF.
 
 No call site may independently interpret the JSON metadata's `enabled` flag as sufficient proof that an override is active.
 
@@ -381,7 +382,7 @@ Before the combined override/review workstream is marked closed, the evidence re
 14. **Override replay:** duplicate grant/revoke requests, retried API calls and duplicate worker runs must return safe prior/current outcomes without extending expiry or duplicating audit/notifications.
 15. **Worker/renewal races:** an old expiry/reminder worker must not revoke, offline or notify expiry for a newer grant created by renewal. Test worker restart, multiple concurrent worker instances, renewal-at-expiry and revoke-at-expiry races.
 16. **Cache invalidation:** status, go-live, available-driver, candidate, search and supply caches must not continue to expose a driver after expiry/revocation. Simulate cache outage and prove fail-closed authorization/supply behavior.
-17. **Verification-tier semantics:** verify that the implemented review override preserves the existing tier when ordinary platform checks are bypassed, and that all consumers distinguish platform verification from the legacy global event tier. The legacy `EVENT_CERTIFIED` enum remains readable only for persisted-data compatibility; it must not grant platform-verification privileges. Record the downstream consumer trace, including review, go-live, event transport, auth/workspace, `is_fully_verified`, Marketplace and moderation/reporting.
+17. **Verification-tier semantics:** verify that an explicit `system_verification_failure` override bypasses only the platform-verification tier check, preserves the existing tier during review approval, and that all consumers distinguish platform verification from the legacy global event tier. The legacy `EVENT_CERTIFIED` enum remains readable only for persisted-data compatibility; it must not grant platform-verification privileges. Record the downstream consumer trace, including review, go-live, event transport, auth/workspace, `is_fully_verified`, Marketplace and moderation/reporting.
 18. **Schema and transaction safety:** prove grant, renew, revoke and expiry can use the existing metadata/audit/notification mechanisms transactionally and idempotently. If required uniqueness, query safety, or per-channel retries need schema/outbox changes, stop for a separate human-approved amendment.
 
 ### 11.2 Required notification proofs
@@ -438,7 +439,7 @@ A green selected Transport suite alone does not close this node. The earlier suc
 
 The override node is PASS only when all applicable items below are evidenced:
 
-1. Exact duration choices and maximum are enforced by the API and service.
+1. Exact duration choices, maximum and required purpose categories are enforced by the API and service.
 2. Service-boundary authorization denies every unauthorized role and every invalid tenant/organisation scope.
 3. Empty reason, invalid duration, malformed expiry and arbitrary caller-supplied expiry fail closed.
 4. Every grant has a unique identity, exact UTC expiry, grantor, timestamp and reason.
@@ -453,7 +454,7 @@ The override node is PASS only when all applicable items below are evidenced:
 13. Caches are invalidated and concurrency tests cover expiry/renewal/claim races.
 14. Legacy inventory and any one-time grace conversion follow §9 with explicit human authorization; no unreviewed bulk change occurs.
 15. Focused tests, full required Transport CI, non-production browser walkthrough and evidence record pass. No unrelated scope is introduced.
-16. **Rollback safety:** tests and the release/rollback runbook prove an older application version cannot treat an expired time-bound grant as an indefinite active override.
+16. **Rollback safety:** tests prove a finite grant stays expired and is synchronously excluded from supply after the TTL flag is disabled; the expiry worker also completes forced-offline cleanup while the flag is OFF. Only legacy indefinite records remain in the separately controlled compatibility window.
 17. Reasons for grant, renewal and revocation enforce the 10–500 character server-side limit; grant leaves the driver offline.
 18. Grantor/acting-administrator recipient resolution and fallback for an unavailable legacy grantor are tested without broad notification fan-out.
 19. Renewal before expiry and renewal after expiry are tested as distinct, atomic outcomes.

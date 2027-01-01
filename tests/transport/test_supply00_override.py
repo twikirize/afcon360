@@ -501,7 +501,7 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
 
     resp = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 24, "reason": "Test T9 controlled override reason"},
+        json={"enabled": True, "duration_hours": 24, "purpose": "system_verification_failure", "reason": "Test T9 controlled override reason"},
     )
     assert resp.status_code == 200
     body = resp.get_json()
@@ -549,24 +549,33 @@ def test_T9_admin_enables_override_populates_metadata(app, admin_client):
 # ============================================================================
 # T10: override lets driver go online
 # ============================================================================
-def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
-    app, admin_client, monkeypatch
+@pytest.mark.parametrize(
+    "initial_tier_value",
+    [
+        pytest.param("pending", id="pending-platform-verification"),
+        pytest.param("platform_verified", id="already-platform-verified"),
+    ],
+)
+def test_T10_override_bypasses_only_platform_verification_system_failure(
+    app, admin_client, monkeypatch, initial_tier_value
 ):
     from app.transport.models import VerificationTier
+    initial_tier = VerificationTier(initial_tier_value)
     import app.auth.kyc_compliance as kyc_compliance
 
-    # Prove that the override bypasses even when the feature flag requires
-    # vehicle verification and the KYC authority reports the driver unqualified.
     monkeypatch.setattr(
         "app.transport.models.get_setting",
         lambda key, default=False: (
             True if key == "require_vehicle_verification_for_go_live" else default
         ),
     )
+    # KYC, compliance approval, licence validity/verification and vehicle
+    # safety are all satisfied. Only Pamoja's platform-verification tier is
+    # awaiting a technical verification result.
     monkeypatch.setattr(
         kyc_compliance,
         "driver_go_live_kyc_qualified",
-        lambda user_id: False,
+        lambda user_id: True,
     )
 
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "drv_T10")
@@ -574,23 +583,28 @@ def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
         drv = db.session.get(DriverProfile, drv_id)
         drv.is_online = False
         drv.is_available = False
-        drv.compliance_status = ComplianceStatus.PENDING_REVIEW
-        drv.verification_tier = VerificationTier.PENDING
-        drv.license_number = None
-        drv.license_expiry = None
-        drv.license_verified = False
+        drv.compliance_status = ComplianceStatus.APPROVED
+        drv.verification_tier = initial_tier
+        drv.license_number = "TEST-LICENCE-001"
+        drv.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        drv.license_verified = True
 
         vehicle = db.session.get(Vehicle, veh_id)
-        vehicle.status = "pending"
-        vehicle.insurance_verified = False
-        vehicle.insurance_expiry = None
-        vehicle.roadworthiness_certificate = None
-        vehicle.roadworthiness_expiry = None
+        vehicle.status = "active"
+        vehicle.insurance_verified = True
+        vehicle.insurance_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+        vehicle.roadworthiness_certificate = "TEST-ROADWORTHINESS"
+        vehicle.roadworthiness_expiry = datetime.now(timezone.utc) + timedelta(days=365)
         db.session.commit()
 
     override_response = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 72, "reason": "Authorized controlled exception"},
+        json={
+            "action": "grant",
+            "duration_hours": 72,
+            "purpose": "system_verification_failure",
+            "reason": "Temporary platform verification service failure",
+        },
     )
     assert override_response.status_code == 200, override_response.get_data(as_text=True)
 
@@ -606,6 +620,7 @@ def test_T10_override_lets_driver_go_online_despite_incomplete_requirements(
         drv = db.session.get(DriverProfile, drv_id)
         assert drv.is_online is True
         assert drv.is_available is True
+        assert drv.verification_tier == initial_tier
 
     _delete(
         app,
@@ -630,7 +645,7 @@ def test_T11_disable_override_forces_offline_if_no_longer_eligible(app, admin_cl
 
     admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 24, "reason": "T11 enabling controlled exception"},
+        json={"enabled": True, "duration_hours": 24, "purpose": "system_verification_failure", "reason": "T11 enabling controlled exception"},
     )
     resp = admin_client.post(
         _admin_override_url(app, drv_id),
@@ -676,7 +691,7 @@ def test_T12_override_on_suspended_driver_refused(app, admin_client):
 
     resp = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 24, "reason": "Override blocked for suspended driver"},
+        json={"enabled": True, "duration_hours": 24, "purpose": "system_verification_failure", "reason": "Override blocked for suspended driver"},
     )
     assert resp.status_code == 422
     with app.app_context():
@@ -760,7 +775,7 @@ def test_T13_override_audit_persists(app, admin_client):
 
     admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 24, "reason": "T13 audit verification controlled"},
+        json={"enabled": True, "duration_hours": 24, "purpose": "system_verification_failure", "reason": "T13 audit verification controlled"},
     )
 
     with app.app_context():
@@ -794,7 +809,7 @@ def test_T14_override_requires_admin(app, client):
 
     resp = client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 24, "reason": "should fail unauthorized request"},
+        json={"enabled": True, "duration_hours": 24, "purpose": "system_verification_failure", "reason": "should fail unauthorized request"},
     )
     # Web-style decorator redirects unauthorized API callers (302) instead
     # of 403; the security property is that no override is written.
@@ -841,7 +856,7 @@ def test_T15_role_can_use_override(app, client, role_name):
 
     resp = client.post(
         _admin_override_url(app, drv_id),
-        json={"enabled": True, "duration_hours": 24, "reason": f"T15 role {role_name} authorization"},
+        json={"enabled": True, "duration_hours": 24, "purpose": "system_verification_failure", "reason": f"T15 role {role_name} authorization"},
     )
     assert resp.status_code == 200, f"role {role_name} must be accepted"
 
@@ -988,6 +1003,7 @@ def test_override_notifications_link_to_public_driver_detail_route(
             actor=actor,
             reason="Controlled verification exception",
             duration_hours=24,
+            purpose="system_verification_failure",
         )
 
         notices = Notification.query.filter(
@@ -1232,13 +1248,13 @@ def test_T19_reason_and_duration_are_validated_server_side(app, admin_client):
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "ovrT19")
     bad_reason = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"action": "grant", "duration_hours": 24, "reason": "   "},
+        json={"action": "grant", "duration_hours": 24, "purpose": "system_verification_failure", "reason": "   "},
     )
     assert bad_reason.status_code == 422
 
     bad_duration = admin_client.post(
         _admin_override_url(app, drv_id),
-        json={"action": "grant", "duration_hours": 25, "reason": "A meaningful reason for the exception"},
+        json={"action": "grant", "duration_hours": 25, "purpose": "system_verification_failure", "reason": "A meaningful reason for the exception"},
     )
     assert bad_duration.status_code == 422
 
@@ -1247,6 +1263,7 @@ def test_T19_reason_and_duration_are_validated_server_side(app, admin_client):
         json={
             "action": "grant",
             "duration_hours": 168,
+            "purpose": "system_verification_failure",
             "reason": "A meaningful reason for the exception",
             "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
         },
@@ -1297,6 +1314,7 @@ def test_T20_expired_override_is_not_active_or_available_supply(app):
             "first_used_at": None,
             "previous_grant_id": None,
             "legacy_transition": False,
+            "purpose": "system_verification_failure",
         }
         driver.driver_metadata = metadata
         db.session.commit()
@@ -1348,6 +1366,7 @@ def test_T21_expiry_worker_forces_offline_and_notifies_driver_and_grantor(app):
             "first_used_at": None,
             "previous_grant_id": None,
             "legacy_transition": False,
+            "purpose": "system_verification_failure",
         }
         driver.driver_metadata = metadata
         db.session.commit()
@@ -1420,6 +1439,7 @@ def test_T22_force_claim_cannot_bypass_expired_override(app):
             "first_used_at": None,
             "previous_grant_id": None,
             "legacy_transition": False,
+            "purpose": "system_verification_failure",
         }
         driver.driver_metadata = metadata
         db.session.commit()
@@ -1506,6 +1526,7 @@ def test_T24_expired_override_is_rejected_by_event_assignment_contract(app):
             "first_used_at": None,
             "previous_grant_id": None,
             "legacy_transition": False,
+            "purpose": "system_verification_failure",
         }
         driver.driver_metadata = metadata
         db.session.commit()
@@ -1602,6 +1623,7 @@ def test_T25_24_hour_warning_is_once_only_for_72_hour_grant(app):
             "first_used_at": None,
             "previous_grant_id": None,
             "legacy_transition": False,
+            "purpose": "system_verification_failure",
         }
         driver.driver_metadata = metadata
         db.session.commit()
@@ -1834,6 +1856,188 @@ def test_T27_legacy_override_can_be_revoked_before_ttl_cutover(app):
     )
 
 
+
+
+def test_T29_finite_grant_expiry_is_enforced_during_flag_rollback(app):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT29")
+    grantor_id = _make_role_user(app, "ttlRollbackGrantor", "super_admin")
+    now = datetime.now(timezone.utc)
+    granted_at = now - timedelta(hours=25)
+
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-rollback-expired-{uuid.uuid4().hex}",
+            "by": grantor_id,
+            "at": granted_at.isoformat(),
+            "granted_at": granted_at.isoformat(),
+            "reason": "Finite grant expired before the TTL flag was rolled back",
+            "purpose": "system_verification_failure",
+            "duration_hours": 24,
+            "expires_at": (granted_at + timedelta(hours=24)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.is_active(driver, now=now) is False
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver, now=now) is True
+
+        result = AdminOnlineOverrideService.run_expiry_sweep(now=now)
+        assert result["expired"] >= 1, result
+
+        db.session.expire_all()
+        driver = db.session.get(DriverProfile, driver_id)
+        assert driver.driver_metadata["admin_online_override"]["enabled"] is False
+        assert driver.is_online is False
+        assert driver.is_available is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+        (User, grantor_id),
+    )
+
+
+def test_pre_ttl_indefinite_legacy_record_remains_compatible_until_transition(app):
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "leg")
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        driver = db.session.get(DriverProfile, driver_id)
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "by": 1,
+            "at": datetime.now(timezone.utc).isoformat(),
+            "reason": "Existing indefinite override awaiting approved inventory",
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+        driver = db.session.get(DriverProfile, driver_id)
+        assert AdminOnlineOverrideService.is_active(driver) is True
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is False
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_system_verification_override_does_not_bypass_kyc_approval_or_licence(
+    app, monkeypatch
+):
+    from app.transport.models import VerificationTier
+    from app.transport.services.go_live_service import can_go_live
+    import app.auth.kyc_compliance as kyc_compliance
+
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "scp")
+    now = datetime.now(timezone.utc)
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        driver = db.session.get(DriverProfile, driver_id)
+        driver.compliance_status = ComplianceStatus.APPROVED
+        driver.verification_tier = VerificationTier.PENDING
+        driver.license_number = "TEST-LICENCE-SCOPED"
+        driver.license_expiry = now + timedelta(days=365)
+        driver.license_verified = True
+        metadata = dict(driver.driver_metadata or {})
+        metadata["admin_online_override"] = {
+            "enabled": True,
+            "grant_id": f"test-scoped-{uuid.uuid4().hex}",
+            "by": 1,
+            "at": now.isoformat(),
+            "granted_at": now.isoformat(),
+            "reason": "Only platform verification has a temporary system failure",
+            "purpose": "system_verification_failure",
+            "duration_hours": 72,
+            "expires_at": (now + timedelta(hours=72)).isoformat(),
+            "first_used_at": None,
+            "previous_grant_id": None,
+            "legacy_transition": False,
+        }
+        driver.driver_metadata = metadata
+        db.session.commit()
+
+        monkeypatch.setattr(kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: True)
+        assert can_go_live(driver).ready is True
+
+        monkeypatch.setattr(kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: False)
+        checklist = can_go_live(driver)
+        assert checklist.ready is False
+        assert "kyc" in {item.key for item in checklist.checks if item.required and not item.ok}
+
+        monkeypatch.setattr(kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: True)
+        driver.compliance_status = ComplianceStatus.PENDING_REVIEW
+        checklist = can_go_live(driver)
+        assert checklist.ready is False
+        assert "approval" in {item.key for item in checklist.checks if item.required and not item.ok}
+
+        driver.compliance_status = ComplianceStatus.APPROVED
+        driver.license_number = None
+        checklist = can_go_live(driver)
+        assert checklist.ready is False
+        assert "licence" in {item.key for item in checklist.checks if item.required and not item.ok}
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
+def test_controlled_testing_override_is_rejected_outside_test_mode(app, admin_client):
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "tst")
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        app.config["TESTING"] = False
+
+    response = admin_client.post(
+        _admin_override_url(app, driver_id),
+        json={
+            "action": "grant",
+            "duration_hours": 24,
+            "purpose": "controlled_testing",
+            "reason": "Controlled non-production testing only",
+        },
+    )
+    assert response.status_code == 422
+    with app.app_context():
+        driver = db.session.get(DriverProfile, driver_id)
+        assert not (driver.driver_metadata or {}).get("admin_online_override", {}).get("enabled")
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, user_id),
+    )
+
+
 def test_T28_expired_override_cannot_restore_availability_without_normal_go_live(app):
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
@@ -1863,6 +2067,7 @@ def test_T28_expired_override_cannot_restore_availability_without_normal_go_live
             "first_used_at": None,
             "previous_grant_id": None,
             "legacy_transition": False,
+            "purpose": "system_verification_failure",
             "expired_at": now.isoformat(),
         }
         driver.driver_metadata = metadata
