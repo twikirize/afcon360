@@ -246,9 +246,8 @@
               'amber' if review_tier == 'pending'
               else 'blue' if review_tier == 'basic_verified'
               else 'green' if review_tier == 'platform_verified'
-              else 'purple' if review_tier == 'event_certified'
               else 'gray' }}">
-              {{ review_tier.replace('_', ' ').title() }}
+              {{ 'Legacy event tier (not platform verified)' if review_tier == 'event_certified' else review_tier.replace('_', ' ').title() }}
             </span>
           </div>
         </div>

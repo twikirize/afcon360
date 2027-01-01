@@ -52,8 +52,12 @@ class TransportCoordinationContract:
     # read-side "still assignable" presentation.
     ASSIGNABLE_BOOKING_STATUSES = frozenset(("confirmed", "assigned"))
 
-    # Verification tiers that qualify a driver for event service.
-    EVENT_VERIFIED_TIERS = frozenset(("platform_verified", "event_certified"))
+    # Event-service drivers must first be independently verified by Pamoja.
+    # The legacy global EVENT_CERTIFIED tier is not an event-scoped organiser
+    # badge and must never substitute for platform verification. A separate
+    # Events-owned per-event certification record is still required before
+    # organiser certification can be treated as complete.
+    PLATFORM_VERIFIED_TIER = "platform_verified"
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -132,10 +136,18 @@ class TransportCoordinationContract:
                 "DRIVER_NOT_APPROVED",
                 "The assigned driver is not approved",
             )
-        if cls._status_value(getattr(driver, "verification_tier", None)) not in cls.EVENT_VERIFIED_TIERS:
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        if AdminOnlineOverrideService.requires_normal_reactivation(driver):
             raise TransportCoordinationContractError(
-                "DRIVER_NOT_APPROVED",
-                "The assigned driver is not verified for event service",
+                "DRIVER_UNAVAILABLE",
+                "The driver's temporary admin override has expired or been revoked; normal go-live reactivation is required",
+            )
+        if cls._status_value(getattr(driver, "verification_tier", None)) != cls.PLATFORM_VERIFIED_TIER:
+            raise TransportCoordinationContractError(
+                "DRIVER_NOT_PLATFORM_VERIFIED",
+                "The assigned driver has not passed Pamoja platform verification; an event badge or admin override cannot replace it",
             )
         if getattr(vehicle, "is_deleted", False) or cls._status_value(
             getattr(vehicle, "status", "")

@@ -400,6 +400,14 @@ class Config:
     WALLET_MAX_WITHDRAWAL = Decimal(os.getenv("WALLET_MAX_WITHDRAWAL", "5000"))
     WALLET_MAX_TRANSFER  = Decimal(os.getenv("WALLET_MAX_TRANSFER",  "2000"))
 
+    # Administrative driver online overrides remain in legacy compatibility mode
+    # until a read-only inventory and the separately approved one-time legacy
+    # transition are complete. Enable TTL enforcement only at that rollout gate.
+    TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED = (
+        os.getenv("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", "false").strip().lower()
+        in ("true", "1", "yes", "on")
+    )
+
     # ---- Transport dispatch (TH-3-D2, docs/transport/d2-atomic-dispatch-claim.md §4.1) ----
     # Documented P0 defaults. Configurable override at ship/runtime; an override
     # changes only the constant, never the guard semantics (§5/§9).

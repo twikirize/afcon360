@@ -7,6 +7,8 @@
 **Approval:** Product owner approval recorded through PR #335, merged to `main` at `bf45340380e9d097c852785b5677440aba26077c`.  
 **Amendment (31 December 2026):** The product owner clarified that an already-active, independently authorized and audited `admin_online_override` is an explicit exception to normal driver eligibility requirements and must permit review approval/reinstatement. The review workflow must honor the existing override; it must not create, revoke or rewrite it. Deleted profiles and blocked compliance states remain absolute protections.
 
+**Policy clarification (31 December 2026):** Override-assisted review approval may persist `compliance_status=APPROVED`, but it must not promote the driver to `PLATFORM_VERIFIED` when normal Pamoja verification requirements were waived. Preserve the driver's prior verification tier. `PLATFORM_VERIFIED` is earned only when Pamoja's independent platform checks have passed. The legacy global `EVENT_CERTIFIED` tier is not a substitute for platform verification and is not an event-specific organiser badge. An event organiser's certification is an additional authorisation scoped to one event; event transport requires both platform verification and that event's active certification.
+
 > This approved contract is the implementation baseline. Human-approved changes recorded in the contract and its approval PR remain authoritative.
 
 ## 1. Guarantee
@@ -57,11 +59,11 @@ The canonical compliance values already include `PENDING_REVIEW`, `UNDER_REVIEW`
 
 All mutations are POST-only, CSRF-protected, permission-checked, tenant-scoped, validated server-side, and executed through one canonical Transport review/state-transition service.
 
-- **Approve:** allowed only from a pending/review state. Without an active authorized override, existing driver eligibility checks must pass. With an active `admin_online_override`, the normal eligibility requirements are waived for this decision. Persist `compliance_status=APPROVED` and `verification_tier=PLATFORM_VERIFIED`. Do not automatically set the driver online or available, and do not create or modify the override.
+- **Approve:** allowed only from a pending/review state. Without an active authorized override, existing independent Pamoja platform eligibility checks must pass; only then persist `compliance_status=APPROVED` and `verification_tier=PLATFORM_VERIFIED`. With an active `admin_online_override`, normal eligibility requirements may be waived for the review decision and `compliance_status=APPROVED` may be persisted, but preserve the driver's existing verification tier. Never promote an override-assisted approval to `PLATFORM_VERIFIED`. Do not automatically set the driver online or available, and do not create or modify the override.
 - **Reject:** require a non-empty, meaningful reason. Persist the existing rejected/revoked compliance outcome (`compliance_status=REVOKED`) and leave the driver unverified. The reason must be available to the driver and in review history.
 - **Request clarification:** require a non-empty message that tells the driver what is missing or must be corrected. Keep the application in a pending-review lifecycle; do not call the rejection operation and do not set `REVOKED`. Persist the open clarification request in existing supported storage and show it in the review queue/detail. A subsequent driver response must not silently approve the application.
 - **Suspend:** require a non-empty reason. Persist `compliance_status=SUSPENDED` and atomically force `is_online=False` and `is_available=False`. A suspended driver must not be selectable as available supply.
-- **Reinstate:** require a non-empty reason and permit reinstatement only from the suspended state. Without an active authorized override, existing driver eligibility checks must pass; with an active override, the normal eligibility requirements are waived. Persist `compliance_status=APPROVED`; leave `is_online=False` and `is_available=False` until the driver's normal availability flow. Do not create or modify the override.
+- **Reinstate:** require a non-empty reason and permit reinstatement only from the suspended state. Without an active authorized override, existing driver eligibility checks must pass; with an active override, the normal eligibility requirements are waived. Persist `compliance_status=APPROVED`, but do not upgrade the verification tier merely because an override is active; retain the driver's existing platform-verification state. Leave `is_online=False` and `is_available=False` until the driver's normal availability flow. Do not create or modify the override.
 - **Flag for follow-up:** repair the existing Flag affordance so it creates a durable, visible review/audit entry with its supplied reason/priority using the existing moderation/flag infrastructure. A flag is not approval, rejection, suspension, or a compliance-state transition.
 
 Invalid transitions must fail clearly and leave the persisted driver state unchanged. Repeated submissions must be idempotent or rejected safely; they must not create duplicate decisions or notifications.
@@ -129,7 +131,7 @@ The matrix is capability-specific. It does not grant these roles additional perm
 |---|---|---|
 | Submitted / awaiting review | `PENDING_REVIEW` | Not approved or dispatchable by this status alone |
 | Request clarification | `PENDING_REVIEW` | Persist an open clarification request and message; never `REVOKED` |
-| Approve | `APPROVED` | `verification_tier=PLATFORM_VERIFIED`; no automatic online/available state |
+| Approve | `APPROVED` | Set `PLATFORM_VERIFIED` only after normal Pamoja verification passes; when approval relies on an active override, preserve the existing tier; no automatic online/available state |
 | Reject | `REVOKED` | Reason required; remains unverified |
 | Suspend | `SUSPENDED` | `is_online=False` and `is_available=False` |
 | Reinstate | `APPROVED` | Reason required; remains offline/unavailable pending normal activation |

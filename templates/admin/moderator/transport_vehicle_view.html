@@ -519,8 +519,7 @@
                 'amber' if vehicle.owner_driver.verification_tier == 'pending' 
                 else 'blue' if vehicle.owner_driver.verification_tier == 'basic_verified'
                 else 'green' if vehicle.owner_driver.verification_tier == 'platform_verified'
-                else 'purple' if vehicle.owner_driver.verification_tier == 'event_certified'
-                else 'gray' }}">{{ vehicle.owner_driver.verification_tier.replace('_', ' ').title() }}</span>
+                else 'gray' }}">{{ 'Legacy event tier (not platform verified)' if vehicle.owner_driver.verification_tier == 'event_certified' else vehicle.owner_driver.verification_tier.replace('_', ' ').title() }}</span>
             </div>
           </div>
           <div class="info-item">

@@ -291,14 +291,35 @@ class ScheduledRouteAssignmentResource(Resource):
             return {"success": False, "error": "driver_id or vehicle_id required"}, 400
 
         if driver_id:
-            driver = DriverProfile.query.filter_by(
-                id=driver_id, is_deleted=False, is_available=True
-            ).first()
+            driver = (
+                DriverProfile.query
+                .filter_by(id=driver_id, is_deleted=False, is_available=True)
+                .with_for_update()
+                .populate_existing()
+                .first()
+            )
             if not driver:
                 return {
                     "success": False,
                     "error": f"Driver {driver_id} not found or unavailable"
                 }, 404
+
+            compliance_value = str(
+                getattr(driver.compliance_status, "value", driver.compliance_status) or ""
+            ).strip().lower()
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            if compliance_value != "approved":
+                return {
+                    "success": False,
+                    "error": "Only explicitly approved drivers may be assigned to a scheduled route",
+                }, 409
+            if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+                return {
+                    "success": False,
+                    "error": "Driver's override has expired or been revoked; normal go-live reactivation is required",
+                }, 409
             route.current_driver_id = driver_id
 
         if vehicle_id:

@@ -748,7 +748,7 @@ def test_lifecycle_review_preserves_separate_operational_online_override(
 
 
 def test_review_approval_honors_active_admin_online_override_for_requirements(
-    app, client, db_session
+    app, client, db_session, monkeypatch
 ):
     from app.transport.models import (
         ComplianceStatus,
@@ -756,6 +756,9 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         VerificationTier,
     )
 
+    # This test exercises the explicitly gated TTL grant path; the
+    # production default must remain disabled until legacy transition approval.
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
     _login(client, reviewer._review_public_id)
@@ -766,6 +769,7 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
         json={
             "enabled": True,
+            "duration_hours": 24,
             "reason": "Product-owner-authorized eligibility exception",
         },
     )
@@ -783,7 +787,9 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         driver_code=driver._review_driver_code
     ).one()
     assert reviewed.compliance_status == ComplianceStatus.APPROVED
-    assert reviewed.verification_tier == VerificationTier.PLATFORM_VERIFIED
+    # The override waived normal eligibility checks; it must not manufacture
+    # Pamoja's independent platform-verification result.
+    assert reviewed.verification_tier == VerificationTier.PENDING
     assert reviewed.driver_metadata["admin_online_override"]["enabled"] is True
     assert reviewed.driver_metadata["admin_online_override"]["by"] == reviewer.id
     assert reviewed.driver_metadata["admin_online_override"]["reason"] == (
@@ -1373,3 +1379,221 @@ def test_legacy_driver_verification_api_keeps_credential_checks_admin_only(
         json={"action": "verify_license"},
     )
     assert response.status_code == 403
+
+
+def test_override_assisted_reinstatement_uses_current_active_grant_and_stays_offline(
+    app, client, db_session
+):
+    from app.transport.models import ComplianceStatus, DriverProfile
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    reviewer = _create_user(
+        db_session, "override_reinstate_moderator", ["moderator"]
+    )
+    driver, _owner = _create_driver(
+        db_session, status="approved", online=False, available=False
+    )
+    with app.app_context():
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+
+    _login(client, reviewer._review_public_id)
+    grant = client.post(
+        f"/api/transport/drivers/{driver._review_driver_code}/admin-online-override",
+        json={
+            "action": "grant",
+            "duration_hours": 72,
+            "reason": "Temporary eligibility exception approved for reinstatement test.",
+        },
+    )
+    assert grant.status_code == 200, grant.get_data(as_text=True)
+    grant_data = grant.get_json()["data"]
+    assert grant_data["status"] == "active"
+
+    # The grant exists before the separate review suspension. Suspension
+    # makes the active predicate false while the driver is blocked; it does
+    # not manufacture or erase the independently authorized grant.
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="suspend",
+        actor=reviewer,
+        reason="Safety review temporarily suspended this driver.",
+    )
+    db_session.expire_all()
+    suspended = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert suspended.compliance_status == ComplianceStatus.SUSPENDED
+    assert suspended.is_online is False
+    assert suspended.is_available is False
+    assert suspended.driver_metadata["admin_online_override"]["grant_id"] == grant_data["grant_id"]
+
+    # DriverReviewService's real go-live authority now sees the same grant
+    # as active after the explicit SUSPENDED -> APPROVED transition.
+    _act(
+        app,
+        driver_code=driver._review_driver_code,
+        action="reinstate",
+        actor=reviewer,
+        reason="Investigation completed; reinstatement approved.",
+    )
+    db_session.expire_all()
+    reinstated = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert reinstated.compliance_status == ComplianceStatus.APPROVED
+    assert reinstated.is_online is False
+    assert reinstated.is_available is False
+    assert reinstated.driver_metadata["admin_online_override"]["grant_id"] == grant_data["grant_id"]
+
+
+def test_legacy_event_tier_is_not_platform_verification():
+    from app.transport.services.go_live_service import _check_driver_certification
+
+    assert _check_driver_certification(
+        SimpleNamespace(verification_tier="platform_verified")
+    ) is True
+    assert _check_driver_certification(
+        SimpleNamespace(verification_tier="event_certified")
+    ) is False
+
+
+def test_driver_review_approval_without_valid_override_rejects_incomplete_eligibility(
+    app, db_session, monkeypatch
+):
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.transport.models import ComplianceStatus, DriverProfile, VerificationTier
+    from app.transport.services.driver_review_service import DriverReviewService
+    from app.utils.exceptions import ValidationError
+
+    reviewer = _create_user(db_session, "no_override_approval", ["admin"])
+    driver, _owner = _create_driver(db_session, status="pending_review")
+
+    import app.transport.services.go_live_service as go_live
+    monkeypatch.setattr(
+        go_live,
+        "can_go_live",
+        lambda _profile: SimpleNamespace(
+            ready=False,
+            checks=[
+                SimpleNamespace(
+                    key="kyc",
+                    label="Identity verification",
+                    ok=False,
+                    required=True,
+                    hint="Identity verification is incomplete.",
+                )
+            ],
+        ),
+    )
+
+    with pytest.raises(ValidationError, match="normal eligibility"):
+        _act(
+            app,
+            driver_code=driver._review_driver_code,
+            action="approve",
+            actor=reviewer,
+        )
+
+    db_session.expire_all()
+    unchanged = DriverProfile.query.filter_by(
+        driver_code=driver._review_driver_code
+    ).one()
+    assert unchanged.compliance_status == ComplianceStatus.PENDING_REVIEW
+    assert unchanged.verification_tier == VerificationTier.PENDING
+    assert unchanged.is_online is False
+    assert unchanged.is_available is False
+    assert DataChangeLog.query.filter_by(
+        entity_type="transport_driver",
+        entity_id=str(driver._review_driver_id),
+        operation="driver_review_approve",
+    ).count() == 0
+
+
+def test_driver_review_notification_retries_failed_channel_without_resending_successful_ones(
+    app, db_session, monkeypatch
+):
+    from app.notifications.delivery import deliver_driver_review_notification
+    from app.notifications.models import (
+        Notification,
+        NotificationChannel,
+        NotificationStatus,
+    )
+    from app.notifications.preferences import PreferenceService
+    from app.notifications.services import NotificationService
+    from app.transport.services.driver_review_service import DriverReviewService
+
+    recipient = _create_user(db_session, "notification_partial_retry", ["independent_driver"])
+    with app.app_context():
+        notification = DriverReviewService._add_in_app_notification(
+            user_id=recipient.id,
+            notification_type="system_alert",
+            title="Temporary override notice",
+            message="A temporary override notice for retry verification.",
+            link="/transport/driver-dashboard",
+            idempotency_key="override-retry-test:grant-01:user:" + str(recipient.id),
+            data={"event": "transport_admin_override_grant"},
+        )
+        db_session.commit()
+        notification_id = notification.id
+
+    class _FakeChannel:
+        def __init__(self, failures=0):
+            self.failures = failures
+            self.calls = 0
+
+        def validate_recipient(self, _recipient):
+            return True
+
+        def deliver(self, _notification, _recipient):
+            self.calls += 1
+            if self.failures:
+                self.failures -= 1
+                return {"success": False, "error_code": "temporary_provider_error"}
+            return {"success": True, "external_id": "test-delivery-" + str(self.calls)}
+
+    email_handler = _FakeChannel()
+    push_handler = _FakeChannel(failures=1)
+    handlers = dict(NotificationService.HANDLERS)
+    handlers["email"] = email_handler
+    handlers["push"] = push_handler
+    monkeypatch.setattr(NotificationService, "HANDLERS", handlers)
+    monkeypatch.setattr(
+        PreferenceService,
+        "get_enabled_channels",
+        lambda *_args, **_kwargs: ["email", "push"],
+    )
+    monkeypatch.setattr(
+        PreferenceService,
+        "is_allowed",
+        lambda *_args, **_kwargs: True,
+    )
+
+    with app.app_context():
+        with pytest.raises(RuntimeError, match="channels still failing"):
+            deliver_driver_review_notification(notification_id)
+
+        from app.notifications.models import NotificationLog
+        first_logs = NotificationLog.query.filter_by(
+            notification_id=notification_id
+        ).all()
+        assert any(row.channel == "email" and row.status == "success" for row in first_logs)
+        assert any(row.channel == "push" and row.status == "failure" for row in first_logs)
+
+        delivered = deliver_driver_review_notification(notification_id)
+        assert delivered.status == NotificationStatus.DELIVERED
+        assert email_handler.calls == 1
+        assert push_handler.calls == 2
+
+        latest_logs = (
+            NotificationLog.query.filter_by(notification_id=notification_id)
+            .order_by(NotificationLog.id.desc())
+            .all()
+        )
+        latest_by_channel = {}
+        for row in latest_logs:
+            latest_by_channel.setdefault(row.channel, row.status)
+        assert latest_by_channel["email"] == "success"
+        assert latest_by_channel["push"] == "success"
+
+

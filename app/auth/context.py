@@ -100,7 +100,7 @@ _BLOCKED_EVENT_STATES = {"suspended", "deactivated", "deleted", "archived"}
 # Operational approval tiers for a driver (workspace entry must NOT require
 # them — see _driver_contexts). Kept here as the single reference so the
 # transport services can enforce operational access without duplicating it.
-_APPROVED_DRIVER_TIERS = {"platform_verified", "event_certified"}
+_APPROVED_DRIVER_TIERS = {"platform_verified"}
 _BLOCKED_DRIVER_STATES = {"suspended", "revoked", "blacklisted"}
 
 

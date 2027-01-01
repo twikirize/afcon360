@@ -20,10 +20,10 @@ it does not invent new rules.
 5. Vehicle          — required only when the driver's operating mode needs one
    (on-demand dispatch rejects offer-accept without a current vehicle).
 
-Verification tier (``platform_verified`` / ``event_certified``) and document
-verification are intentionally NOT hard requirements here: the general
-dispatch claim does not require them, and the event-service coordination
-contract keeps its own stricter tier requirement unchanged.
+Pamoja platform verification (``platform_verified``) is a distinct system
+qualification. The legacy global ``event_certified`` tier is not a substitute
+for it. Event-organizer certification is event-scoped and is evaluated by the
+Event/Transport coordination contract, never by this platform go-live check.
 
 Changes to the composed rule set are BEHAVIORAL and must be specified before
 implementation.  This module is read-mostly; treat it as a single source of
@@ -123,9 +123,11 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     # --- 0. Admin online override (independently authorized + audited) --
     # An active override bypasses normal eligibility requirements. Profile
     # existence and blocked compliance states remain absolute safeguards.
-    meta = getattr(driver, "driver_metadata", None) or {}
-    _ov = meta.get("admin_online_override") if isinstance(meta, dict) else None
-    override_active = bool(isinstance(_ov, dict) and _ov.get("enabled"))
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    _ov = AdminOnlineOverrideService.override_snapshot(driver)
+    override_active = AdminOnlineOverrideService.is_active(driver, now=now)
 
     # --- 1. Participation / live profile ---------------------------------
     profile_ok = bool(getattr(driver, "id", None)) and not bool(
@@ -176,7 +178,7 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
         required_failures = [c for c in checks if c.required and not c.ok]
         return GoLiveChecklist(ready=not required_failures, checks=checks)
 
-    # --- 4. Driver certification (PLATFORM_VERIFIED or EVENT_CERTIFIED) --
+    # --- 4. Independent Pamoja platform verification ------------------------
     tier_ok = _check_driver_certification(driver)
 
     # --- 5. Licence verified by support -----------------------------------
@@ -343,7 +345,7 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
             ok=tier_ok,
             required=True,
             hint=(
-                "Your driver profile must be certified by support (Platform Verified or Event Certified)."
+                "Pamoja must complete your platform verification before normal go-live."
                 if not tier_ok
                 else ""
             ),
@@ -382,13 +384,17 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
 
 
 def _check_driver_certification(driver: Any) -> bool:
-    """Check if driver has PLATFORM_VERIFIED or EVENT_CERTIFIED tier."""
+    """Only independent Pamoja platform verification satisfies this gate.
+
+    Event certification is a separate, event-scoped organiser decision and
+    cannot confer platform verification or authorise ordinary go-live.
+    """
     from app.transport.models import VerificationTierEnum
     verification_tier = getattr(driver, "verification_tier", None)
     if verification_tier is None:
         return False
     tier_value = verification_tier.value if hasattr(verification_tier, "value") else str(verification_tier)
-    return tier_value in ("platform_verified", "event_certified")
+    return tier_value == "platform_verified"
 
 
 def _check_vehicle_verification(driver: Any, now: datetime) -> bool:

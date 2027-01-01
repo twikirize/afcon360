@@ -385,7 +385,15 @@ def available_candidates(
 
     rows = db.session.execute(stmt).all()
     candidates: List[Dict[str, Any]] = []
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
     for driver, vehicle in rows:
+        # The SQL predicate covers the ordinary flags/compliance state. This
+        # service-level guard is the time boundary: an expired/revoked override
+        # cannot remain matchable while its one-minute cleanup worker is late.
+        if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+            continue
         actual_class = str(getattr(vehicle.vehicle_class, "value", vehicle.vehicle_class)).lower()
         driver_classes = [
             str(getattr(item, "value", item)).strip().lower()
@@ -487,7 +495,7 @@ def nearest_eta_minutes_for_class(
 
     fresh = _freshness_cutoff()
     stmt = (
-        select(DriverProfile.last_location)
+        select(DriverProfile, DriverProfile.last_location)
         .join(
             DriverVehicleHistory,
             and_(
@@ -514,8 +522,13 @@ def nearest_eta_minutes_for_class(
     )
     origin = GeoPoint(lat_p, lng_p)
     best_km: Optional[float] = None
-    for row in db.session.execute(stmt).all():
-        loc = row.last_location or {}
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+    for driver, last_location in db.session.execute(stmt).all():
+        if AdminOnlineOverrideService.requires_normal_reactivation(driver):
+            continue
+        loc = last_location or {}
         try:
             lat = float(loc.get("latitude"))
             lng = float(loc.get("longitude"))

@@ -7,7 +7,7 @@ from app.extensions import db
 from app.transport.models import DriverProfile, DriverVehicleHistory, Booking, BookingPayment, Vehicle
 from app.utils.enums import BookingStatus, PaymentStatus, ComplianceStatus, VerificationTier
 from app.auth.decorators import admin_required
-from app.transport.decorator import transport_admin_required
+from app.transport.decorator import transport_admin_required, module_enabled_required
 from app.transport.utils.helpers import paginate, filter_query, sort_query
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -300,10 +300,16 @@ class DriverDetailResource(Resource):
 
     @transport_admin_required
     def put(self, driver_id):
-        """Update driver fields"""
-        driver = DriverProfile.query.get_or_404(driver_id)
+        """Update driver fields without bypassing the authoritative go-live gate."""
+        driver = (
+            DriverProfile.query
+            .filter_by(id=driver_id, is_deleted=False)
+            .with_for_update()
+            .populate_existing()
+            .first_or_404()
+        )
         data = request.get_json()
-        if not data:
+        if not isinstance(data, dict):
             return {"success": False, "error": "JSON body required"}, 400
         if "payout_schedule" in data or "payout_delay_days" in data:
             return {
@@ -315,7 +321,7 @@ class DriverDetailResource(Resource):
             "languages_spoken", "vehicle_classes", "service_types",
             "operational_zones", "preferred_zones",
             "max_passenger_capacity", "max_luggage_capacity",
-            "commission_rate", "is_online", "is_available",
+            "commission_rate",
         ]
         if "commission_rate" in data:
             from decimal import Decimal, InvalidOperation
@@ -327,30 +333,99 @@ class DriverDetailResource(Resource):
                 return {"success": False, "error": "commission_rate must be between 0 and 100"}, 400
             data["commission_rate"] = commission_rate
 
-        # SUPPLY-00c: enforce is_online => is_available against the projected
-        # end state before applying any field.
-        projected_online = data.get("is_online", driver.is_online)
-        projected_available = data.get("is_available", driver.is_available)
-        if projected_online and not projected_available:
-            return {
-                "success": False,
-                "error": "Driver cannot be online without being available",
-            }, 422
+        requested_online = None
+        requested_available = None
+        try:
+            if "is_online" in data:
+                requested_online = parse_bool(str(data["is_online"]))
+            if "is_available" in data:
+                requested_available = parse_bool(str(data["is_available"]))
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}, 400
+
+        # Apply non-operational profile edits before evaluating the projected
+        # go-live state, but keep them in this transaction so a failed gate
+        # rolls the entire request back.
         for field in updatable_fields:
             if field in data:
                 setattr(driver, field, data[field])
 
+        projected_online = (
+            bool(requested_online) if requested_online is not None else bool(driver.is_online)
+        )
+        projected_available = (
+            bool(requested_available)
+            if requested_available is not None else bool(driver.is_available)
+        )
+        if projected_online and not projected_available and requested_available is not None:
+            # Enforce the online => available invariant before the broader
+            # go-live checklist so callers receive the precise state error.
+            # Roll back profile edits made above and leave the persisted state
+            # untouched.
+            db.session.rollback()
+            return {
+                "success": False,
+                "error": "Driver cannot be online without being available",
+            }, 422
+
+        if projected_online:
+            from app.transport.services.go_live_service import can_go_live
+            checklist = can_go_live(driver)
+            if not checklist.ready:
+                db.session.rollback()
+                return {
+                    "success": False,
+                    "error": "Driver is not eligible to go live.",
+                    "go_live": checklist.to_dict(),
+                }, 422
+            if not projected_available:
+                # Normal eligibility passed. This safely restores qualification
+                # after expiry/revocation forced both flags off when the client
+                # did not explicitly request unavailable state.
+                projected_available = True
+
+        was_online = bool(driver.is_online)
+        if requested_online is not None:
+            driver.is_online = bool(requested_online)
+            if driver.is_online:
+                driver.last_seen_at = datetime.now(timezone.utc)
+        if requested_available is not None or (
+            requested_online is True and projected_available != bool(driver.is_available)
+        ):
+            driver.is_available = projected_available
+
+        notifications = []
+        if requested_online is True:
+            from app.transport.services.admin_online_override_service import (
+                AdminOnlineOverrideService,
+            )
+            notifications = AdminOnlineOverrideService.record_first_online_transition(
+                driver=driver,
+                was_online=was_online,
+                is_online=True,
+            )
+            AdminOnlineOverrideService.record_normal_go_live(driver)
+
         try:
             db.session.commit()
-            logger.info(f"Driver {driver_id} updated")
+            from app.transport.services.provider_service import get_provider_service
+            provider = get_provider_service()
+            provider._invalidate_driver_caches(driver_id)
+            provider._invalidate_available_drivers_cache()
+            if notifications:
+                from app.transport.services.admin_online_override_service import (
+                    AdminOnlineOverrideService,
+                )
+                AdminOnlineOverrideService._dispatch(notifications)
+            logger.info("Driver %s updated", driver_id)
             return {
                 "success": True,
                 "data": driver.to_dict(exclude=["license_number_encrypted"]),
             }
-        except Exception as e:
+        except Exception as exc:
             db.session.rollback()
-            logger.error(f"Error updating driver {driver_id}: {e}", exc_info=True)
-            return {"success": False, "error": str(e)}, 500
+            logger.error("Error updating driver %s: %s", driver_id, exc, exc_info=True)
+            return {"success": False, "error": "Could not update driver"}, 500
 
     @admin_required
     def delete(self, driver_id):
@@ -1970,13 +2045,22 @@ class DriverStatusResource(Resource):
         # SUPPLY-00b: corrected invariant -- is_online => is_available.
         # Project the end state so partial payloads are validated against the
         # resulting state, not only against fields present in the request.
+        checklist = None
         projected_online = is_online if is_online is not None else driver.is_online
         projected_available = is_available if is_available is not None else driver.is_available
         if projected_online and not projected_available:
-            return {
-                "success": False,
-                "error": "Driver must be available to become online",
-            }, 422
+            # The go-live checklist above is authoritative. When the driver
+            # explicitly requests online and does not override availability in
+            # the payload, a successful normal eligibility check may restore
+            # qualification after an expired/revoked override forced both
+            # operational flags off. An explicit is_available=False still fails.
+            if is_online is True and is_available is None and checklist and checklist.ready:
+                projected_available = True
+            else:
+                return {
+                    "success": False,
+                    "error": "Driver must be available to become online",
+                }, 422
 
         try:
             result = get_provider_service().set_driver_operational_status(
@@ -2031,12 +2115,15 @@ class DriverStatusResource(Resource):
             }, 403
 
         checklist = can_go_live(driver)
-        
-        # Include override details if active
-        meta = dict(driver.driver_metadata or {})
-        override = meta.get("admin_online_override") if isinstance(meta, dict) else None
-        override_active = bool(isinstance(override, dict) and override.get("enabled"))
-        
+
+        # Report only a currently valid grant; do not leak the grantor's
+        # internal user ID through a driver-facing status response.
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+        )
+        override = AdminOnlineOverrideService.override_snapshot(driver)
+        override_active = AdminOnlineOverrideService.is_active(driver)
+
         return {
             "success": True,
             "data": {
@@ -2045,10 +2132,11 @@ class DriverStatusResource(Resource):
                 "is_available": driver.is_available,
                 "go_live": checklist.to_dict(),
                 "admin_override": {
-                    "active": override_active,
-                    "reason": override.get("reason") if override_active else None,
-                    "by": override.get("by") if override_active else None,
-                    "at": override.get("at") if override_active else None,
+                    "active": True,
+                    "reason": override.get("reason"),
+                    "at": override.get("granted_at") or override.get("at"),
+                    "duration_hours": override.get("duration_hours"),
+                    "expires_at": override.get("expires_at"),
                 } if override_active else None,
             }
         }, 200
@@ -2205,74 +2293,76 @@ class DriverVehicleSwitchResource(Resource):
 # ===========================================================================
 
 class DriverAdminOnlineOverrideResource(Resource):
-    """POST /api/transport/drivers/<string:driver_code>/admin-online-override.
+    """POST /api/transport/drivers/<public-driver-code>/admin-online-override."""
 
-    The public driver code is resolved to the internal profile ID inside
-    this resource. Internal database IDs are not part of the API contract.
-    """
-
-    @transport_admin_required
+    @module_enabled_required("transport")
+    @login_required
     def post(self, driver_code):
-        from app.auth.helpers import has_global_role
-        from app.transport.models import DriverProfile
-        from app.transport.services.provider_service import get_provider_service
-        from app.utils.exceptions import (
-            NotFoundError as _NotFound,
-            ValidationError as _Validation,
+        from app.transport.services.admin_online_override_service import (
+            AdminOnlineOverrideService,
+            OverrideAuthorizationError,
+            OverrideConflictError,
+            OverrideFeatureDisabledError,
         )
-
-        if not has_global_role(current_user, "owner", "super_admin", "admin", "transport_admin"):
-            return {"success": False, "error": "not authorized"}, 403
-
-        driver = DriverProfile.query.filter_by(
-            driver_code=driver_code,
-            is_deleted=False,
-        ).first()
-        if driver is None:
-            return {"success": False, "error": "driver not found"}, 404
-
-        data = request.get_json(silent=True) or {}
-        raw_enabled = data.get("enabled")
-        if raw_enabled is None:
-            return {"success": False, "error": "enabled is required"}, 400
-
-        # Safe boolean parsing
-        try:
-            enabled = parse_bool(str(raw_enabled))
-        except ValueError as e:
-            return {"success": False, "error": str(e)}, 400
-
-        reason = (data.get("reason") or "").strip()[:200]
+        from app.utils.exceptions import NotFoundError as _NotFound
+        from app.utils.exceptions import ValidationError as _Validation
 
         try:
-            result = get_provider_service().set_admin_online_override(
-                driver_id=driver.id,
-                enabled=enabled,
-                actor_user_id=current_user.id,
-                reason=reason,
+            # Route-boundary check; transition() repeats this at the service
+            # boundary so direct/internal callers cannot bypass authorization.
+            AdminOnlineOverrideService.authorize_actor(current_user)
+        except OverrideAuthorizationError as exc:
+            return {"success": False, "error": str(exc)}, 403
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return {"success": False, "error": "JSON body required"}, 400
+
+        if "expires_at" in data:
+            return {
+                "success": False,
+                "error": "expires_at is server-computed and cannot be supplied by the client",
+            }, 422
+
+        action = str(data.get("action") or "").strip().lower()
+        if not action:
+            if "enabled" not in data:
+                return {
+                    "success": False,
+                    "error": "action (grant, renew, revoke) is required",
+                }, 400
+            try:
+                action = "grant" if parse_bool(str(data.get("enabled"))) else "revoke"
+            except ValueError as exc:
+                return {"success": False, "error": str(exc)}, 400
+
+        try:
+            result = AdminOnlineOverrideService.transition(
+                driver_code=driver_code,
+                action=action,
+                actor=current_user,
+                reason=data.get("reason"),
+                duration_hours=data.get("duration_hours"),
             )
-            response = dict(result) if isinstance(result, dict) else {"result": result}
-            for private_key in ("driver_id", "user_id", "admin_user_id", "admin_online_override_by"):
-                response.pop(private_key, None)
-
-            data_payload = response.get("data")
-            if isinstance(data_payload, dict):
-                data_payload = dict(data_payload)
-                for private_key in ("driver_id", "user_id", "admin_user_id", "admin_online_override_by"):
-                    data_payload.pop(private_key, None)
-                response["data"] = data_payload
-
-            response["driver_code"] = driver_code
-            return response, 200
+            # The service response is deliberately public-code-only. Internal
+            # profile/user/grantor database identifiers are not returned.
+            return result, 200
+        except OverrideAuthorizationError as exc:
+            return {"success": False, "error": str(exc)}, 403
+        except OverrideFeatureDisabledError as exc:
+            return {"success": False, "error": str(exc)}, 503
         except _NotFound:
             return {"success": False, "error": "driver not found"}, 404
-        except _Validation as e:
-            return {"success": False, "error": str(e)}, 422
-        except Exception as e:
+        except OverrideConflictError as exc:
+            return {"success": False, "error": str(exc)}, 409
+        except _Validation as exc:
             db.session.rollback()
-            logger.error(
-                f"admin override error for driver {driver_code}: {e}",
-                exc_info=True,
+            return {"success": False, "error": str(exc)}, 422
+        except Exception:
+            db.session.rollback()
+            logger.exception(
+                "Admin override error for driver %s",
+                driver_code,
             )
             return {"success": False, "error": "could not set override"}, 500
 

@@ -379,8 +379,11 @@ class TestUpdateDriverStatusErrorPaths:
 
         monkeypatch.setattr(db.session, "commit", _boom)
         with pytest.raises(ServiceUnavailableError):
+            # Keep this test focused on commit failure rather than the
+            # independent go-live eligibility guard.
             provider_service.update_driver_status(
-                driver_profile.id, {'is_online': True}
+                driver_profile.id,
+                {'is_online': False, 'is_available': False},
             )
 
 

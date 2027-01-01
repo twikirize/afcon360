@@ -77,7 +77,7 @@
     {% for value, label in tier_options %}
     <a href="{{ url_for('admin.moderator.transport_drivers', status=value, compliance=current_compliance, kyc=current_kyc, sort=current_sort) }}" 
        class="tab-link {% if current_status == value %}active{% endif %}">
-      {{ label }}
+      {{ 'Legacy event tier (not platform verified)' if value == 'event_certified' else label }}
       {% if stats and stats[value|replace('_', '_')] is defined and stats[value|replace('_', '_')] > 0 %}
       <span class="tab-count">{{ stats[value|replace('_', '_')] }}</span>
       {% elif stats and value == 'pending_review' and stats.compliance_pending > 0 %}
@@ -150,7 +150,7 @@
         
         <select name="status" class="filter-select">
           {% for value, label in tier_options %}
-          <option value="{{ value }}" {% if current_status == value %}selected{% endif %}>{{ label }}</option>
+          <option value="{{ value }}" {% if current_status == value %}selected{% endif %}>{{ 'Legacy event tier (not platform verified)' if value == 'event_certified' else label }}</option>
           {% endfor %}
         </select>
         
@@ -243,9 +243,8 @@
                   'amber' if verification_tier == 'pending' 
                   else 'blue' if verification_tier == 'basic_verified'
                   else 'green' if verification_tier == 'platform_verified'
-                  else 'purple' if verification_tier == 'event_certified'
                   else 'gray' }} badge-lg">
-                  {{ verification_tier.replace('_', ' ').title() }}
+                  {{ 'Legacy event tier (not platform verified)' if verification_tier == 'event_certified' else verification_tier.replace('_', ' ').title() }}
                 </span>
               </td>
               <td>

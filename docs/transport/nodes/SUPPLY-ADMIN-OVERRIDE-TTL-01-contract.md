@@ -1,14 +1,15 @@
 # SUPPLY-ADMIN-OVERRIDE-TTL-01 — Time-Bound Driver Administrative Online Override
 
-**Status:** PROPOSED — awaiting explicit human / product-owner approval.  
+**Status:** APPROVED — implementation in progress.
+**Approval:** Product owner authorized implementation on 31 December 2026; the platform-verification / event-certification clarification is recorded in §2.2.  
 **Domain:** Transport / Driver Supply  
 **Node:** SUPPLY-ADMIN-OVERRIDE-TTL-01  
 **Prepared:** 31 December 2026  
-**Base:** `main` at `a7dc026606ea9512a63bf04c8e4995abd106940e`  
+**Base:** `main` at `a710c9b3ca51c7ddd70fc8d1313653cfdcdddd34`  
 **Revision:** Amendment to the initial proposal merged by PR #344; this revision adds moderator authorization and records the complete audited gap/closure matrix.  
 **Related approved contracts:** [SUPPLY-ELIGIBILITY-v1](./SUPPLY-ELIGIBILITY-v1.md) and [DRIVER-REVIEW-WORKFLOW-01](./DRIVER-REVIEW-WORKFLOW-01-contract.md).
 
-> **Approval boundary:** This is a contract proposal only. It does not authorize implementation, production data changes, migrations, deployment, or changes to the already-merged Driver Review workflow. No runtime code or tests are changed by this proposal. Implementation may begin only after explicit human approval of this contract.
+> **Approval boundary:** Product-owner approval authorizes implementation on the dedicated PR branch under this contract. It does not authorize production data changes, production inventory/transition, migrations, deployment, merge, or release. Any schema-backed event-organiser certification capability remains a separate Events-owned node and must not be smuggled into this Transport override change.
 
 ## 1. Guarantee and policy decision
 
@@ -47,7 +48,11 @@ This is the specific, later policy amendment for administrative override lifecyc
 
 DRIVER-REVIEW-WORKFLOW-01 remains the authority for reviewer access and review decisions. It must honor only an authorized, enabled, **unexpired** override when evaluating approval/reinstatement and go-live. The review decision itself remains mandatory: an override is not a substitute for explicit reviewer approval and must not make a pending, unreviewed driver dispatchable.
 
-The approved Driver Review lifecycle mapping (including its approved `APPROVED` / `PLATFORM_VERIFIED` result for approval and reinstatement) is not changed here. This contract does not manufacture identity or KYC documents, alter KYC evidence, or silently reinterpret the existing verification-tier policy. Because the override can bypass ordinary eligibility checks while Driver Review currently records `PLATFORM_VERIFIED`, implementation must first trace every authorization, workspace, reporting, moderation and downstream consumer of that tier. It must prove that the tier does not falsely assert that skipped KYC/identity/licence checks were completed or grant privileges that assume those checks passed. If the tier's meaning is ambiguous or conflates review approval with KYC completion, stop and submit a separate explicit policy amendment for human approval before changing the tier or its consumers.
+**Product-owner clarification (31 December 2026): Pamoja platform verification and event-organiser certification are separate, cumulative qualifications.** `PLATFORM_VERIFIED` means Pamoja independently completed its platform verification requirements. It must never be set merely because an administrator granted an online override or a reviewer approved an override-assisted exception. Where an active override permits review approval despite unmet normal requirements, the reviewer may persist `compliance_status=APPROVED`, but must preserve the existing verification tier. Only an approval after the ordinary platform checks pass may promote the tier to `PLATFORM_VERIFIED`.
+
+The legacy global `EVENT_CERTIFIED` enum value is not an organiser badge and must not substitute for `PLATFORM_VERIFIED` in go-live, event transport, workspace access, Marketplace eligibility, or any other platform-verification consumer. Event certification is an additional organiser decision scoped to one specific event. Event transport eligibility therefore requires independent Pamoja platform verification **and** an active organiser certification for that exact event, alongside compliance, operational and vehicle checks. Event certification does not alter the driver's platform verification and cannot be reused for another event.
+
+The current codebase has only the global `VerificationTier.EVENT_CERTIFIED` enum value; it does not yet have an event-scoped certification record, organiser grant/revoke permission, API/UI, audit lifecycle, or event-bounded expiry. Do not infer event certification from that legacy tier or from an event booking alone. The organiser certification capability must be delivered as a separate Events-owned node with its own approved contract and persisted event-scoped evidence before Pamoja can claim that the organiser-only driver-selection rule is complete. This override node must enforce the platform-verification boundary and must not invent a global substitute for the missing event badge.
 
 ### 2.3 Audited baseline gaps that this contract must close
 
@@ -66,8 +71,9 @@ The following are the specific gaps observed in the merged baseline and the earl
 11. **Review notification proof gaps:** the earlier tests did not fully prove action-specific recipient/type/reason/deep-link correctness, organisation-scoped reviewer alerts, or retrying a failed email/push channel without duplicating a channel that already succeeded.
 12. **Review UI proof gaps:** tests did not yet prove pagination retains filters/search, empty-state behavior, the pending driver's Review navigation, or the numeric legacy driver URL redirect.
 13. **Browser acceptance gap:** the required non-production browser walkthrough across all five Driver Review roles and an unauthorized role had not been recorded as complete.
-14. **Verification-tier semantic risk:** override-assisted review approval still follows the approved Driver Review mapping to `PLATFORM_VERIFIED`. All consumers of this tier must be traced to ensure the label does not incorrectly imply that bypassed KYC/identity/licence requirements were completed or grant unintended downstream access.
-15. **Legacy inventory unknown:** no live inventory has established the number, age, grantor, reason or online state of current indefinite overrides. This contract does not assume those records are absent.
+14. **Verification-tier semantic risk (policy clarified):** an override-assisted review approval must not promote the driver to `PLATFORM_VERIFIED`. The implementation must preserve the prior tier and must prove that go-live, event transport, workspace and Marketplace consumers reject the legacy global `EVENT_CERTIFIED` tier as a substitute for Pamoja platform verification.
+15. **Missing event-scoped certification capability:** the baseline has no event-keyed driver certification record or organiser grant/revoke lifecycle. The global `EVENT_CERTIFIED` enum is not sufficient. This is a separately contracted Events-owned feature; until it exists, the implementation must not claim organiser-only certification/selection is complete.
+16. **Legacy inventory unknown:** no live inventory has established the number, age, grantor, reason or online state of current indefinite overrides. This contract does not assume those records are absent.
 
 Every item above is mapped to one or more required proofs in §11. The contract is not PASS while a relevant item remains untested, unexplained or silently waived.
 
@@ -375,7 +381,7 @@ Before the combined override/review workstream is marked closed, the evidence re
 14. **Override replay:** duplicate grant/revoke requests, retried API calls and duplicate worker runs must return safe prior/current outcomes without extending expiry or duplicating audit/notifications.
 15. **Worker/renewal races:** an old expiry/reminder worker must not revoke, offline or notify expiry for a newer grant created by renewal. Test worker restart, multiple concurrent worker instances, renewal-at-expiry and revoke-at-expiry races.
 16. **Cache invalidation:** status, go-live, available-driver, candidate, search and supply caches must not continue to expose a driver after expiry/revocation. Simulate cache outage and prove fail-closed authorization/supply behavior.
-17. **Verification-tier semantics:** before implementing the override path, trace all consumers of `PLATFORM_VERIFIED`, including auth/workspace gating and moderator/reporting surfaces. Prove that review approval while bypassing ordinary eligibility does not cause consumers to interpret the tier as completed KYC/identity/licence verification or grant an unintended privilege. If proof is not possible, implementation stops for a human policy decision.
+17. **Verification-tier semantics:** verify that the implemented review override preserves the existing tier when ordinary platform checks are bypassed, and that all consumers distinguish platform verification from the legacy global event tier. The legacy `EVENT_CERTIFIED` enum remains readable only for persisted-data compatibility; it must not grant platform-verification privileges. Record the downstream consumer trace, including review, go-live, event transport, auth/workspace, `is_fully_verified`, Marketplace and moderation/reporting.
 18. **Schema and transaction safety:** prove grant, renew, revoke and expiry can use the existing metadata/audit/notification mechanisms transactionally and idempotently. If required uniqueness, query safety, or per-channel retries need schema/outbox changes, stop for a separate human-approved amendment.
 
 ### 11.2 Required notification proofs
@@ -408,9 +414,11 @@ Before the combined override/review workstream is marked closed, the evidence re
 9. Complete a non-production override browser/API walkthrough for each override-authorized role (`owner`, `super_admin`, `admin`, `transport_admin`, `moderator`) covering grant, first-online notification, warning, renewal, manual revocation and expiry/offline. Include `wallet_admin`-only or ordinary-user denial.
 10. Browser acceptance must run against a known non-production build whose deployed commit SHA is recorded. A generic error page, stale server, mocked route or hidden button is not a passing walkthrough.
 
-### 11.4 Verification-tier policy gate
+### 11.4 Verification-tier boundary
 
-The `PLATFORM_VERIFIED` trace in §11.1 item 17 is a mandatory pre-implementation decision gate, not an optional test tidy-up. The evidence must enumerate every relevant consumer and explain whether `PLATFORM_VERIFIED` means platform review approval, successful KYC/identity verification, or both. In particular, inspect authentication/workspace eligibility and moderator/reporting counters. If a consumer grants access or displays a claim of completed KYC/identity because of this tier when those checks were bypassed, stop. Do not silently change the approved Driver Review lifecycle mapping inside this node; prepare a precise policy amendment for human approval.
+The product-owner policy is resolved by the 31 December 2026 clarification recorded in §2.2 and the Driver Review contract amendment. It is not an open implementation-time choice. The implementation must preserve the existing tier when override-assisted review approval waives normal platform checks; only normal, independently successful platform verification may set `PLATFORM_VERIFIED`.
+
+The trace must include go-live, event transport, auth/workspace, `DriverProfile.is_fully_verified`, Marketplace, and admin/moderator reporting and labels. The legacy `EVENT_CERTIFIED` database enum remains for compatibility but must never be interpreted as platform verification. Separately, the baseline lacks an event-scoped certification record and organiser grant/revoke workflow. Record that as a distinct Events-owned node; do not claim organiser-only driver selection is complete until that node is implemented and tested.
 
 ### 11.5 Evidence and closure rule
 
@@ -452,9 +460,9 @@ The override node is PASS only when all applicable items below are evidenced:
 
 ## 14. Human approval record
 
-**Decision:** PENDING.  
-**Approver:** Product owner / authorized human approver.  
-**Approval date:** Not yet recorded.  
-**Approval reference:** To be recorded on the approving PR review and merged contract commit.
+**Decision:** APPROVED for scoped implementation.  
+**Approver:** Product owner.  
+**Approval date:** 31 December 2026.  
+**Approval reference:** Explicit product-owner instruction in the conversation on 31 December 2026 to proceed after the contract PRs #344–#346 had merged, followed by the clarification that platform verification and event-specific organiser certification are separate gates. This records the implementation authorization; it is not represented as a separate GitHub review.
 
-Approval of this contract confirms the policy and acceptance criteria above. It is not a claim that implementation, CI, browser acceptance, legacy inventory, production readiness or deployment has already happened.
+Approval is limited to implementation on the dedicated branch and reviewable PR. It does not authorize merge, production legacy inventory or transition, migration, deployment, release, or any change to production configuration/data. The event-scoped organiser certification capability remains a separate Events-owned node. This approval record confirms policy authorization only; it is not a claim that implementation, CI, browser acceptance, legacy inventory, or production readiness has passed.

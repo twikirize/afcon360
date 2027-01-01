@@ -365,3 +365,41 @@ def run_document_expiry_sweep(*, now: Optional[datetime] = None) -> Dict[str, in
 def document_expiry_sweep(self) -> Dict[str, int]:
     """Celery entry point for the daily document-expiry notification sweep."""
     return run_document_expiry_sweep()
+
+@celery_app.task(name="transport.admin_online_override_expiry_sweep", bind=True)
+@_with_app_context
+def admin_online_override_expiry_sweep(self) -> Dict[str, int]:
+    """Expire due admin online overrides and send once-only warning notices."""
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideFeatureDisabledError,
+    )
+
+    try:
+        result = AdminOnlineOverrideService.run_expiry_sweep()
+    except OverrideFeatureDisabledError:
+        # Safe during the legacy inventory/transition window. Strict TTL
+        # evaluation is activated only after the approved cutover gate.
+        return {
+            "scanned": 0,
+            "expired": 0,
+            "reminders": 0,
+            "errors": 0,
+            "skipped": 1,
+            "reason": "ttl_rollout_gate_disabled",
+        }
+    logger.info(
+        "Transport admin override sweep completed: scanned=%s expired=%s "
+        "reminders=%s errors=%s skipped=%s",
+        result.get("scanned", 0),
+        result.get("expired", 0),
+        result.get("reminders", 0),
+        result.get("errors", 0),
+        result.get("skipped", 0),
+    )
+    if result.get("errors"):
+        logger.error(
+            "Transport admin override expiry worker had %s record errors",
+            result["errors"],
+        )
+    return result

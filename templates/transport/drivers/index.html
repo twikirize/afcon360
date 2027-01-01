@@ -31,7 +31,7 @@
                             <option value="pending">Pending</option>
                             <option value="basic_verified">Basic</option>
                             <option value="platform_verified">Platform</option>
-                            <option value="event_certified">Event</option>
+                            <option value="event_certified">Legacy event tier</option>
                         </select>
                     </div>
                     <div class="col-md-2">
@@ -297,7 +297,7 @@ function renderDrivers(data) {
 
 function getVerificationBadge(tier) {
     const badges = {
-        'event_certified': '<span class="badge bg-success">Event Certified</span>',
+        'event_certified': '<span class="badge bg-secondary">Legacy event tier (not platform verified)</span>',
         'platform_verified': '<span class="badge bg-primary">Platform Verified</span>',
         'basic_verified': '<span class="badge bg-info">Basic Verified</span>',
         'pending': '<span class="badge bg-warning">Pending</span>'
