@@ -405,6 +405,19 @@ def normalize_sql(sql: Optional[str]) -> str:
     # PostgreSQL may quote identifiers.
     s = s.replace('"', "")
 
+    # PostgreSQL deparses the default SQL TRIM(value) form as
+    # TRIM(BOTH FROM value). With no explicit trim-character argument,
+    # these forms have identical semantics (both remove U+0020 spaces).
+    # Canonicalise only the simple column-argument form used by CHECK
+    # constraints; do not rewrite LEADING, TRAILING, or custom-character
+    # trimming.
+    s = re.sub(
+        r"\\btrim\\s*\\(\\s*both\\s+from\\s+([a-z_][a-z0-9_.]*)\\s*\\)",
+        r"trim(\\1)",
+        s,
+        flags=re.IGNORECASE,
+    )
+
     # Normalize whitespace.
     s = re.sub(r"\s+", " ", s).strip()
 
@@ -418,8 +431,47 @@ def normalize_sql(sql: Optional[str]) -> str:
     s = re.sub(r"(?<![<>=!])\s*>\s*", ">", s)
     s = re.sub(r"(?<![<>=!])\s*<\s*", "<", s)
 
-    # SQLAlchemy commonly renders ranges as BETWEEN while PostgreSQL
-    # reflection returns the equivalent pair of comparisons.
+    # PostgreSQL expands BETWEEN when its left operand is a nested text
+    # length expression (for example length(trim(reference))) into an
+    # inclusive pair of comparisons. Normalize that narrowly defined form
+    # before the simple-column BETWEEN rule below. The numeric bounds are
+    # retained verbatim, so changing either endpoint still produces drift.
+    nested_text_length_between = re.compile(
+        r"""
+        (?P<expr>
+            (?:length|char_length)\\s*\\(
+                \\s*
+                (?:
+                    trim\\s*\\(\\s*(?:both\\s+from\\s+)?
+                    |
+                    btrim\\s*\\(
+                )
+                \\s*[a-z_][a-z0-9_.]*\\s*
+                \\)
+                \\s*
+            \\)
+        )
+        \\s+between\\s+
+        (?P<lower>[+-]?\\d+(?:\\.\\d+)?)
+        \\s+and\\s+
+        (?P<upper>[+-]?\\d+(?:\\.\\d+)?)
+        """,
+        re.IGNORECASE | re.VERBOSE,
+    )
+
+    def replace_nested_text_length_between(match):
+        expr = match.group("expr")
+        lower = match.group("lower")
+        upper = match.group("upper")
+        return f"{expr} >= {lower} AND {expr} <= {upper}"
+
+    s = nested_text_length_between.sub(
+        replace_nested_text_length_between,
+        s,
+    )
+
+    # SQLAlchemy commonly renders simple column ranges as BETWEEN while
+    # PostgreSQL reflection returns the equivalent pair of comparisons.
     s = re.sub(
         r"\b([a-z_][a-z0-9_.]*)\s+between\s+([^\s]+)\s+and\s+([^\s)]+)",
         r"\1>=\2 and \1<=\3",
