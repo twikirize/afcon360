@@ -114,6 +114,42 @@ def _sqla_assert_postgresql_utc(dbapi_connection, connection_record):
         operation="AFCON360 application database connection",
     )
 
+    # Policy-aware application connection proof. This must be an externally
+    # managed high-entropy secret, not a static version string: arbitrary SQL
+    # callers sharing the DB login can SET a custom GUC, but cannot feasibly
+    # forge the SHA-256 preimage stored in the sealed policy row.
+    server_version = getattr(dbapi_connection, "server_version", None)
+    if server_version is None:
+        server_info = getattr(dbapi_connection, "info", None)
+        server_version = getattr(server_info, "server_version", None)
+    if server_version is None:
+        return
+
+    token = ""
+    try:
+        from flask import current_app, has_app_context
+        if has_app_context():
+            token = str(
+                current_app.config.get("TRANSPORT_OVERRIDE_POLICY_TOKEN") or ""
+            ).strip()
+    except RuntimeError:
+        token = ""
+    if not token:
+        token = os.getenv("TRANSPORT_OVERRIDE_POLICY_TOKEN", "").strip()
+
+    if token:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT set_config("
+                "'afcon360.transport_override_policy_token', %s, false"
+                ")",
+                (token,),
+            )
+        finally:
+            cursor.close()
+        dbapi_connection.commit()
+
 
 def _sqla_before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
     if not has_request_context():

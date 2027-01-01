@@ -408,6 +408,12 @@ class Config:
         in ("true", "1", "yes", "on")
     )
 
+    # High-entropy, deployment-managed proof used by the database-enforced
+    # Transport override rollback fence. Never log or expose this value.
+    TRANSPORT_OVERRIDE_POLICY_TOKEN = os.getenv(
+        "TRANSPORT_OVERRIDE_POLICY_TOKEN", ""
+    ).strip()
+
     # ---- Transport dispatch (TH-3-D2, docs/transport/d2-atomic-dispatch-claim.md §4.1) ----
     # Documented P0 defaults. Configurable override at ship/runtime; an override
     # changes only the constant, never the guard semantics (§5/§9).

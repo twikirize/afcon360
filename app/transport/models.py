@@ -3517,3 +3517,131 @@ def init_transport_module():
 if __name__ != "__main__":
     # We'll initialize via Flask app factory instead
     pass
+
+# ---------------------------------------------------------------------------
+# One-way Transport administrative override policy / application rollback fence
+# ---------------------------------------------------------------------------
+class TransportAdminOverridePolicy(db.Model):
+    """Database-owned, one-way seal for finite Transport admin overrides.
+
+    PostgreSQL triggers enforce the singleton and reject driver-profile writes
+    from connections that cannot prove possession of the deployment token.
+    """
+
+    __tablename__ = "transport_admin_override_policy"
+    __table_args__ = (
+        db.CheckConstraint(
+            "singleton_id = 1",
+            name="ck_transport_admin_override_policy_singleton",
+        ),
+        db.CheckConstraint(
+            "("
+            "sealed = false AND sealed_at IS NULL AND sealed_by IS NULL "
+            "AND approval_reference IS NULL AND lock_reason IS NULL "
+            "AND app_token_hash IS NULL"
+            ") OR ("
+            "sealed = true AND sealed_at IS NOT NULL AND sealed_by IS NOT NULL "
+            "AND approval_reference IS NOT NULL "
+            "AND length(trim(approval_reference)) BETWEEN 1 AND 200 "
+            "AND lock_reason IS NOT NULL "
+            "AND length(trim(lock_reason)) BETWEEN 10 AND 500 "
+            "AND length(app_token_hash) = 64"
+            ")",
+            name="ck_transport_admin_override_policy_seal_fields",
+        ),
+    )
+
+    singleton_id = db.Column(db.SmallInteger, primary_key=True)
+    sealed = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=sa.false(),
+    )
+    sealed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    sealed_by = db.Column(
+        db.BigInteger,
+        db.ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    approval_reference = db.Column(db.String(200), nullable=True)
+    lock_reason = db.Column(db.String(500), nullable=True)
+    app_token_hash = db.Column(db.String(64), nullable=True)
+    inventory_snapshot = db.Column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=sa.text("'{}'::jsonb"),
+    )
+
+    def __repr__(self):
+        return (
+            "<TransportAdminOverridePolicy "
+            f"singleton_id={self.singleton_id} sealed={self.sealed}>"
+        )
+
+
+
+class TransportAdminOverrideEvent(db.Model):
+    """Append-only forensic ledger for every Transport admin override event.
+
+    No FK to driver or actor: evidence survives deletion of either principal.
+    PostgreSQL migration triggers reject UPDATE, DELETE and TRUNCATE.
+    """
+
+    __tablename__ = "transport_admin_override_events"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "event_uuid",
+            name="uq_transport_admin_override_event_uuid",
+        ),
+        db.UniqueConstraint(
+            "source_audit_id",
+            name="uq_transport_admin_override_source_audit",
+        ),
+        db.Index(
+            "ix_transport_admin_override_event_driver_type",
+            "driver_id",
+            "event_type",
+            "id",
+        ),
+        db.CheckConstraint(
+            "event_type IN ("
+            "'grant', 'renew', 'legacy_transition', 'revoke', "
+            "'expire', 'first_online', 'reminder_24h', 'normal_reactivation'"
+            ")",
+            name="ck_transport_admin_override_event_type",
+        ),
+        db.CheckConstraint(
+            "duration_hours IS NULL OR duration_hours IN (24, 72, 168)",
+            name="ck_transport_admin_override_event_duration",
+        ),
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    event_uuid = db.Column(db.String(36), nullable=False)
+    driver_id = db.Column(db.BigInteger, nullable=False)
+    driver_code = db.Column(db.String(20), nullable=True)
+    event_type = db.Column(db.String(32), nullable=False)
+    grant_id = db.Column(db.String(128), nullable=True)
+    actor_user_id = db.Column(db.BigInteger, nullable=True)
+    purpose = db.Column(db.String(64), nullable=True)
+    duration_hours = db.Column(db.SmallInteger, nullable=True)
+    granted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    event_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    reason = db.Column(db.String(500), nullable=True)
+    payload = db.Column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=sa.text("'{}'::jsonb"),
+    )
+    # Migration-only link to the prior generic audit event; intentionally no FK.
+    source_audit_id = db.Column(db.BigInteger, nullable=True)
+
+    def __repr__(self):
+        return (
+            "<TransportAdminOverrideEvent "
+            f"id={self.id} driver_id={self.driver_id} event_type={self.event_type}>"
+        )

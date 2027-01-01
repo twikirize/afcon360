@@ -467,3 +467,54 @@ The override node is PASS only when all applicable items below are evidenced:
 **Approval reference:** Explicit product-owner instruction in the conversation on 31 December 2026 to proceed after the contract PRs #344–#346 had merged, followed by the clarification that platform verification and event-specific organiser certification are separate gates. This records the implementation authorization; it is not represented as a separate GitHub review.
 
 Approval is limited to implementation on the dedicated branch and reviewable PR. It does not authorize merge, production legacy inventory or transition, migration, deployment, release, or any change to production configuration/data. The event-scoped organiser certification capability remains a separate Events-owned node. This approval record confirms policy authorization only; it is not a claim that implementation, CI, browser acceptance, legacy inventory, or production readiness has passed.
+
+
+## 15. Security hardening addendum — database-enforced expiry seal
+
+This amendment records the database hardening implemented by the follow-up PR. It does not change the product authorization policy in §§1–3 and does not authorize a production migration, inventory, legacy transition, seal activation, merge or deployment.
+
+### 15.1 Dedicated database policy
+
+The implementation adds a dedicated singleton table, `transport_admin_override_policy`, rather than using the mutable `system_configs` key/value store. The seeded row starts unsealed. Its primary key and check constraint permit only singleton ID `1`; PostgreSQL triggers reject deleting, truncating, resetting or modifying the sealed policy row. The permitted state transition is one-way: `sealed=false` to `sealed=true`.
+
+The seal operation requires a persisted global `owner` or `super_admin`, the grant-creation rollout flag, a deployment-managed high-entropy token, a clean read-only inventory, an approval reference and a documented reason. It obtains `FOR UPDATE` on the policy singleton before inventory. Every `driver_profiles` INSERT, UPDATE and DELETE obtains `FOR SHARE` on that same row. The seal therefore waits for earlier profile writes and blocks later writes until the inventory/seal transaction commits.
+
+After the seal, PostgreSQL rejects driver-profile writes and TRUNCATE from connections that cannot prove possession of the deployment token. The DB stores only the token's SHA-256 hash. A public version string or arbitrary custom session setting is not accepted as proof.
+
+### 15.2 Deployment secret and connection lifecycle
+
+Generate a unique high-entropy token outside the source repository, for example:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Store the plaintext only in the deployment secret manager/environment as `TRANSPORT_OVERRIDE_POLICY_TOKEN`. Do not commit it, log it, include it in an audit payload, or store it in the policy table. The database stores only its SHA-256 hash. New PostgreSQL connections load the token into a session setting; therefore all application database pools must be recycled after first provisioning or any approved token change.
+
+Before the seal can be applied, the service verifies that the current PostgreSQL connection carries the configured token. Missing, short, mismatched or unreadable token state fails closed. After sealing, a missing or mismatched token leaves reads available but rejects driver-profile writes and hides grant/renew controls. The independent TTL flag still controls grant creation; the permanent policy controls enforcement.
+
+### 15.3 Rollback, rotation and disaster recovery
+
+After activation, the minimum supported application rollback is a policy-aware release based on this implementation (PR #355) or newer, configured with the same token. Older builds do not establish the required secret proof and PostgreSQL rejects their driver-profile writes. This is deliberately fail-closed; an old build must not silently regain the indefinite-override path.
+
+There is no application-level unlock or token-rotation endpoint. Token rotation requires a separately approved DBA-controlled procedure that preserves the sealed policy, installs the new token hash, provisions the new secret to all app instances, recycles every connection pool and verifies both old-token rejection and new-token success. Do not rotate the token by editing general system settings.
+
+The migration downgrade refuses to remove the fence after the policy is sealed. Restoring a database backup from before the migration or seal can remove the policy and triggers; restore therefore requires a separately approved disaster-recovery procedure, migration replay, inventory reconciliation and policy re-validation before application traffic is admitted.
+
+**Trust boundary:** PostgreSQL superusers, table owners and operators able to disable triggers or restore database backups can override database-level protections. A compromised application process or deployment token is also inside the trust boundary. This fence protects against ordinary application rollback and stale application connections; it is not a claim to defeat a database superuser, compromised deployment secret or arbitrary privileged SQL execution.
+
+### 15.4 Malformed-state and audit projection handling
+
+Only the literal JSON boolean `enabled=true` can be active. Strings such as `"false"`, numeric values, missing flags and non-object override projections are malformed and never authorize supply. They appear in the read-only inventory.
+
+A dedicated `transport_admin_override_events` ledger is the durable source for this decision. It has no cascading FK to the driver or actor, and PostgreSQL rejects UPDATE, DELETE and TRUNCATE. Grant, renewal, legacy-transition, revocation, expiry, first-online and reminder events are written in the same transaction as the driver-state change. The migration backfills prior grant, renewal and legacy-transition events from `data_change_logs` before installing the immutable triggers; the original audit rows remain a secondary human-facing mirror.
+
+A finite-grant event remains evidence that a grant was time-bound even if its finite fields are stripped from the current JSON projection or the corresponding generic `DataChangeLog` row is later deleted. Such a record is classified as a malformed projection, cannot be transitioned as an indefinite legacy grant, is not active under the compatibility window, and is eligible for fail-closed expiry cleanup. If the immutable event ledger cannot be read, the evaluator fails closed. Evidence already removed from the generic audit database before this migration cannot be reconstructed by backfill and remains part of the human-reviewed legacy inventory.
+
+Manual revocation remains available for malformed, expired and blocked/deleted driver records. Grant and renewal remain unavailable for blocked/deleted drivers, and a new grant after an expired/revoked/malformed override requires ordinary go-live reactivation first.
+
+### 15.5 Required security regression evidence
+
+The new tests cover exact Kampala/UTC expiry display; hidden grant/renew controls while preserving revocation; dirty-inventory seal rejection and read-only preview; owner/super-admin authorization and minimum token entropy; immutable policy UPDATE/DELETE/TRUNCATE rejection; correct-token driver writes and old/misconfigured connection rejection; strict expiry while grant creation is disabled; malformed JSON supply rejection; immutable event UPDATE/DELETE/TRUNCATE rejection; deletion of the generic audit mirror without loss of the protected event; and expiry-worker offline cleanup for stripped finite projections.
+
+The tests run only against disposable CI databases. No production token has been generated or provisioned, no production migration has been run, and no policy has been sealed in a live environment.

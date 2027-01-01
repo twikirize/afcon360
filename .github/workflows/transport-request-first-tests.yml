@@ -603,6 +603,8 @@ jobs:
               tests/auth/test_mobile_driver_core_parity_api.py
               tests/auth/test_mobile_wallet_api.py
               tests/transport/test_supply00_override.py
+              # Keep the model-vs-PostgreSQL CHECK normalizer regression suite in this DB-backed gate.
+              tests/test_sync_check_constraints.py
               # Raw SQL SystemConfig inserts must satisfy the migration-built NOT NULL schema.
               tests/test_post_install_system_config_seed.py
               tests/test_deferred_startup_seed_policy.py

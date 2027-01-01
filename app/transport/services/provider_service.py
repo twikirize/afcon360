@@ -1983,8 +1983,14 @@ class ProviderService:
                     if not AdminOnlineOverrideService.requires_normal_reactivation(driver)
                 ][:max(1, int(limit))]
             else:
-                # Preserve legacy query behavior until the approved cutover.
+                # Preserve old indefinite grants only when their JSON flag is
+                # exactly boolean true. Malformed/revoked/expired override
+                # projections are never allowed into supply, even pre-cutover.
                 drivers = query.limit(limit).all()
+                drivers = [
+                    driver for driver in drivers
+                    if not AdminOnlineOverrideService.requires_normal_reactivation(driver)
+                ]
 
             return [
                 {

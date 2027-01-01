@@ -4214,12 +4214,36 @@ def admin_driver_detail(driver_code):
         if isinstance(driver.driver_metadata, dict)
         else {}
     )
-    override = meta.get("admin_online_override")
+    raw_override_present = "admin_online_override" in meta
+    raw_override = meta.get("admin_online_override")
+    override_malformed = raw_override_present and (
+        not isinstance(raw_override, dict)
+        or "enabled" not in raw_override
+        or not (
+            raw_override.get("enabled") is True
+            or raw_override.get("enabled") is False
+        )
+    )
+    override = (
+        dict(raw_override)
+        if isinstance(raw_override, dict)
+        else (
+            {
+                "enabled": "invalid",
+                "reason": "Stored override metadata is malformed; revoke it before go-live.",
+            }
+            if raw_override_present else None
+        )
+    )
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
     )
     override_active = AdminOnlineOverrideService.is_active(driver)
-    override_ttl_enabled = AdminOnlineOverrideService.ttl_enabled()
+    # UI controls follow the grant-creation flag; expiry status follows the
+    # effective strict-enforcement state, which can remain locked after flag-off.
+    override_ttl_enabled = AdminOnlineOverrideService.ttl_management_available()
+    override_ttl_enforcement_active = AdminOnlineOverrideService.ttl_enabled()
+    override_ttl_policy_sealed = AdminOnlineOverrideService.ttl_enforcement_locked()
     override_expires_at = (
         override.get("expires_at") if isinstance(override, dict) else None
     )
@@ -4238,15 +4262,29 @@ def admin_driver_detail(driver_code):
             )
     override_remaining_seconds = None
     override_remaining_label = None
+    override_expiry_eat_label = None
+    override_expiry_utc_label = None
     if override_expires_at:
         try:
             remaining_expiry = datetime.fromisoformat(
                 str(override_expires_at).replace("Z", "+00:00")
             )
             if remaining_expiry.tzinfo is not None and remaining_expiry.utcoffset() is not None:
+                expiry_utc = remaining_expiry.astimezone(timezone.utc)
+                from zoneinfo import ZoneInfo
+                expiry_kampala = expiry_utc.astimezone(ZoneInfo("Africa/Kampala"))
+                # Keep UTC as the audit/source-of-truth value while showing
+                # the same instant in the administrator's operational timezone.
+                override_expiry_eat_label = (
+                    f"{expiry_kampala.day} "
+                    f"{expiry_kampala.strftime('%B %Y, %H:%M')} EAT"
+                )
+                override_expiry_utc_label = expiry_utc.strftime(
+                    "%Y-%m-%d %H:%M:%S UTC"
+                )
                 override_remaining_seconds = max(
                     0,
-                    int((remaining_expiry.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()),
+                    int((expiry_utc - datetime.now(timezone.utc)).total_seconds()),
                 )
                 remaining_minutes = override_remaining_seconds // 60
                 remaining_days, remainder = divmod(remaining_minutes, 24 * 60)
@@ -4254,6 +4292,8 @@ def admin_driver_detail(driver_code):
                 override_remaining_label = (
                     f"{remaining_days}d {remaining_hours}h {remaining_mins}m"
                 )
+            else:
+                override_remaining_label = "Invalid expiry"
         except (TypeError, ValueError):
             override_remaining_seconds = None
             override_remaining_label = "Invalid expiry"
@@ -4268,24 +4308,25 @@ def admin_driver_detail(driver_code):
         except (TypeError, ValueError):
             override_expiry_passed = True
     override_status = (
-        "transition" if (
-            isinstance(override, dict)
-            and override.get("enabled")
-            and override.get("legacy_transition")
-            and not override_ttl_enabled
-        ) else
-        "legacy" if (
-            isinstance(override, dict)
-            and override.get("enabled")
-            and not override_ttl_enabled
-        ) else
-        "active" if override_active else
         "revoked" if isinstance(override, dict) and override.get("revoked_at") else
+        "invalid" if override_malformed else
         "expired" if (
             isinstance(override, dict)
             and (override.get("expired_at") or override_expiry_passed)
         ) else
-        "legacy" if isinstance(override, dict) and override.get("enabled") else
+        "active" if override_active else
+        "transition" if (
+            isinstance(override, dict)
+            and override.get("enabled") is True
+            and override.get("legacy_transition") is True
+            and not override_ttl_enforcement_active
+        ) else
+        "legacy" if (
+            isinstance(override, dict)
+            and override.get("enabled") is True
+            and not override_ttl_enforcement_active
+        ) else
+        "legacy" if isinstance(override, dict) and override.get("enabled") is True else
         "off"
     )
 
@@ -4306,8 +4347,12 @@ def admin_driver_detail(driver_code):
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
         override_ttl_enabled=override_ttl_enabled,
+        override_ttl_enforcement_active=override_ttl_enforcement_active,
+        override_ttl_policy_sealed=override_ttl_policy_sealed,
         override_status=override_status,
         override_expires_at=override_expires_at,
+        override_expiry_eat_label=override_expiry_eat_label,
+        override_expiry_utc_label=override_expiry_utc_label,
         override_grantor_name=override_grantor_name,
         override_remaining_seconds=override_remaining_seconds,
         override_remaining_label=override_remaining_label,
