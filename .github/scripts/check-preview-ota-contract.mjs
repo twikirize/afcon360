@@ -58,7 +58,12 @@ check("automatic and manual publication share one serialized Preview release lan
 check("shared release checks the documented EAS currentPage history before publishing", includes(shared, "eas-cli@latest update:list") && includes(shared, "root.currentPage") && includes(shared, "duplicate=true") && includes(shared, "FORCE_REPUBLISH"));
 const publishCommand = "npx --yes eas-cli@latest update " + String.fromCharCode(92) + "\n            --channel preview";
 check("exactly one stable Preview publisher command exists in the shared procedure", shared.includes(publishCommand) && shared.indexOf(publishCommand) === shared.lastIndexOf(publishCommand));
-check("only the shared release stage publishes to stable Preview; E2E OTA stays isolated", !includes(publisherJob, "eas-cli@latest update") && !includes(orchestrator, "--channel preview") && includes(orchestrator, "--branch \\$E2E_BRANCH") && includes(shared, "--channel preview"));
+const e2ePublishStart = orchestrator.indexOf("Publish current JavaScript bundle to isolated User E2E OTA channel");
+const e2ePublishEnd = orchestrator.indexOf("Upload verified APK for independent Android compatibility matrix", e2ePublishStart);
+const e2ePublishJob = e2ePublishStart >= 0 && e2ePublishEnd > e2ePublishStart
+  ? orchestrator.slice(e2ePublishStart, e2ePublishEnd)
+  : "";
+check("only the shared release stage publishes to stable Preview; E2E OTA stays isolated", Boolean(e2ePublishJob) && includes(e2ePublishJob, 'CHANNEL="$AFCON360_USER_E2E_UPDATE_CHANNEL"') && includes(e2ePublishJob, '--branch "$BRANCH"') && !includes(orchestrator, "--channel preview") && includes(shared, "--channel preview"));
 check("operational guide documents the full qualification sequence before Preview publish", includes(releaseGuide, "Backend integration") && includes(releaseGuide, "APK qualification") && includes(releaseGuide, "Device qualification") && includes(releaseGuide, "Readiness gate"));
 check("testing guide documents fast-to-backend-to-device qualification and test-only skips", includes(testingGuide, "CI delivery qualification") && includes(testingGuide, "PR/ref-isolated") && includes(testingGuide, "Test-only changes intentionally stop"));
 check("pre-PR checklist records the shared publishing contract", includes(prePr, "shared-user-preview-ota.yml") && includes(prePr, "force_preview_ota_republish"));
