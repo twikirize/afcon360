@@ -120,31 +120,37 @@ class AdminOnlineOverrideService:
         except RuntimeError:
             pass
 
-    @classmethod
-    def ttl_enabled(cls) -> bool:
-        """Return whether strict expiry semantics are active.
-
-        Before the one-way seal, the environment flag controls the legacy
-        inventory window. After the seal, its DB marker permanently keeps
-        strict expiry semantics active even if that flag is rolled back.
-        """
+    @staticmethod
+    def ttl_mutations_enabled() -> bool:
+        """Return whether administrators may create or renew time-bound grants."""
         try:
             from flask import current_app, has_app_context
-            if not has_app_context():
-                return False
             return bool(
-                current_app.config.get("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
-                or cls.ttl_enforcement_locked()
+                has_app_context()
+                and current_app.config.get("TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
             )
         except RuntimeError:
             return False
 
     @classmethod
+    def ttl_enabled(cls) -> bool:
+        """Return whether strict expiry semantics are active.
+
+        The environment flag opens grant/renewal controls only after transition.
+        The one-way DB seal independently keeps strict expiry semantics active
+        after that flag is switched off or rolled back.
+        """
+        return bool(cls.ttl_mutations_enabled() or cls.ttl_enforcement_locked())
+
+    @classmethod
     def require_ttl_enabled(cls) -> None:
-        if not cls.ttl_enabled():
+        # Do not use ttl_enabled() here: a permanent expiry seal must not
+        # accidentally re-enable creation of new grants when the grant flag
+        # has been switched off.
+        if not cls.ttl_mutations_enabled():
             raise OverrideFeatureDisabledError(
-                "Time-bound override management is disabled until the approved "
-                "legacy override inventory and transition are complete."
+                "New time-bound grants and renewals are disabled. Strict expiry "
+                "enforcement remains active after the permanent safety seal."
             )
 
     @staticmethod
@@ -1090,6 +1096,13 @@ class AdminOnlineOverrideService:
         clean_reason = cls._reason(lock_reason)
 
         from app.models.system_config import SystemConfig
+        # No row exists to lock on the first seal. Serialize PostgreSQL callers
+        # with a transaction-scoped advisory lock, then re-check the marker.
+        if db.engine.dialect.name == "postgresql":
+            db.session.execute(
+                text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                {"lock_key": 4_706_066_343_280_751_692},
+            )
         setting = (
             SystemConfig.query
             .filter_by(key=cls.TTL_ENFORCEMENT_LOCK_KEY)

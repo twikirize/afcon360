@@ -1795,6 +1795,11 @@ def test_T27_legacy_override_can_be_revoked_before_ttl_cutover(app):
 
     with app.app_context():
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
+        # Mimic the generic super-admin settings endpoint editing the stored
+        # setting value: changing a value cannot release a presence-based latch.
+        lock_setting = SystemConfig.query.filter_by(key=lock_key).one()
+        lock_setting.value = "false"
+        db.session.commit()
         driver = db.session.get(DriverProfile, driver_id)
         metadata = dict(driver.driver_metadata or {})
         metadata["admin_online_override"] = {
@@ -2231,8 +2236,12 @@ def test_T31_ttl_enforcement_lock_requires_clean_inventory_and_is_one_way(app):
         db.session.commit()
         driver = db.session.get(DriverProfile, driver_id)
         assert AdminOnlineOverrideService.ttl_enabled() is True
+        assert AdminOnlineOverrideService.ttl_mutations_enabled() is False
         assert AdminOnlineOverrideService.is_active(driver) is False
         assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is True
+        from app.transport.services.admin_online_override_service import OverrideFeatureDisabledError
+        with pytest.raises(OverrideFeatureDisabledError):
+            AdminOnlineOverrideService.require_ttl_enabled()
 
         # No reset path is provided. Test cleanup removes only this test's row.
         SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
