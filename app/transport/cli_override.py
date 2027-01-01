@@ -216,8 +216,10 @@ def seal(actor_user_id: int, approval_reference: str, lock_reason: str, apply: b
     elif result.get("locked"):
         click.echo(
             "STRICT EXPIRY PERMANENTLY SEALED IN THE DATABASE. Use a policy-aware "
-            "release based on PR #355 or newer. PostgreSQL now rejects driver_profiles "
-            "writes from builds without the v2 connection marker. Do not downgrade this "
-            "migration or restore a pre-seal database backup without separately approved "
-            "disaster recovery. Database superusers and table owners remain the trust boundary."
+            "release based on PR #355 or newer with the same deployment-managed "
+            "TRANSPORT_OVERRIDE_POLICY_TOKEN. PostgreSQL now verifies the token's SHA-256 "
+            "hash before allowing driver_profiles writes. Changing the token requires an "
+            "approved DBA recovery/rotation procedure and recycling every app DB pool. "
+            "Do not downgrade this migration or restore a pre-seal backup without approved "
+            "disaster recovery. Database superusers/table owners remain the trust boundary."
         )

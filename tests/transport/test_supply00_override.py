@@ -2421,6 +2421,8 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
         app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
         actor = db.session.get(User, actor_id)
         driver = db.session.get(DriverProfile, driver_id)
+        driver.is_online = True
+        driver.is_available = True
         driver.driver_metadata = {
             **(driver.driver_metadata or {}),
             "admin_online_override": {
@@ -2445,6 +2447,11 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
             now=now,
         )
         db.session.commit()
+        driver = db.session.get(DriverProfile, driver_id)
+        # Even while the legacy feature flag is OFF, retained grant audit
+        # evidence prevents the stripped projection from being considered active.
+        assert AdminOnlineOverrideService.is_active(driver) is False
+        assert AdminOnlineOverrideService.requires_normal_reactivation(driver) is True
 
         inventory = AdminOnlineOverrideService.inventory_legacy_overrides(actor=actor)
         item = next(x for x in inventory["items"] if x["driver_code"] == driver.driver_code)

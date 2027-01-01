@@ -19,6 +19,25 @@ def upgrade():
     # Required for SHA-256 verification of the per-deployment policy token.
     # The extension is shared infrastructure and is intentionally not dropped.
     op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public")
+    # A prior deployment may already have pgcrypto in a non-public schema.
+    # Triggers use public.digest explicitly, so normalize the extension schema.
+    op.execute("""
+        DO $extension$
+        DECLARE
+            installed_schema text;
+        BEGIN
+            SELECT namespace.nspname
+              INTO installed_schema
+              FROM pg_extension AS extension
+              JOIN pg_namespace AS namespace
+                ON namespace.oid = extension.extnamespace
+             WHERE extension.extname = 'pgcrypto';
+            IF installed_schema IS DISTINCT FROM 'public' THEN
+                ALTER EXTENSION pgcrypto SET SCHEMA public;
+            END IF;
+        END;
+        $extension$;
+    """)
 
     op.create_table(
         "transport_admin_override_policy",

@@ -361,6 +361,10 @@ class AdminOnlineOverrideService:
             return False
 
         if not cls._has_finite_grant_fields(override):
+            # A stripped/corrupted JSON projection must not become an
+            # indefinite legacy grant when durable audit proves it was finite.
+            if cls._finite_grant_audit_exists(getattr(driver, "id", 0)):
+                return False
             return not cls.ttl_enabled()
 
         if cls._grant_metadata_error(override):
@@ -1699,9 +1703,17 @@ class AdminOnlineOverrideService:
             return False, []
         strict_mode = cls.ttl_enabled()
         finite_markers = cls._has_finite_grant_fields(override)
+        finite_audit = bool(
+            enabled_value is True
+            and not finite_markers
+            and cls._finite_grant_audit_exists(driver.id)
+        )
         if enabled_value is not True and not strict_mode and not finite_markers:
             # Legacy compatibility is limited to the exact old JSON boolean
             # true projection. Malformed truthy strings are never active.
+            return False, []
+        if enabled_value is True and not strict_mode and not finite_markers and not finite_audit:
+            # A genuinely old indefinite record is left for explicit review.
             return False, []
         if malformed_object:
             override = {
@@ -1712,6 +1724,8 @@ class AdminOnlineOverrideService:
         metadata_error = (
             "override_metadata_is_not_an_object"
             if malformed_object else
+            "finite_grant_audit_without_finite_current_projection"
+            if finite_audit else
             "enabled_flag_is_not_boolean_true"
             if enabled_value is not True else
             cls._grant_metadata_error(override)
