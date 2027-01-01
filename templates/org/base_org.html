@@ -844,11 +844,11 @@
 
     <nav class="sidebar-nav">
       <span class="nav-section-label">Overview</span>
-      <a class="nav-item active" href="{{ url_for('org.org_dashboard', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.org_dashboard' %}active{% endif %}" href="{{ url_for('org.org_dashboard', org_id=org.slug) }}">
         <i class="bi bi-speedometer2"></i> Dashboard
       </a>
       {% if 'reports' in accessible_modules or 'reports' in stats.active_modules %}
-      <a class="nav-item" href="{{ url_for('org.reports', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.reports' %}active{% endif %}" href="{{ url_for('org.reports', org_id=org.slug) }}">
         <i class="bi bi-graph-up"></i> Analytics
       </a>
       {% endif %}
@@ -864,51 +864,51 @@
       {% endif %}
 
       {% if host_events %}
-      <a class="nav-item" href="{{ url_for('org.events', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.events' %}active{% endif %}" href="{{ url_for('org.events', org_id=org.slug) }}">
         <i class="bi bi-calendar-event"></i> Events
       </a>
       {% endif %}
 
       {% if host_accommodation %}
-      <a class="nav-item" href="{{ url_for('org.accommodation', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.accommodation' %}active{% endif %}" href="{{ url_for('org.accommodation', org_id=org.slug) }}">
         <i class="bi bi-building"></i> Properties
       </a>
-      <a class="nav-item" href="{{ url_for('org.bookings', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.bookings' %}active{% endif %}" href="{{ url_for('org.bookings', org_id=org.slug) }}">
         <i class="bi bi-calendar-check"></i> Bookings
       </a>
       {% endif %}
 
       {% if host_transport %}
-      <a class="nav-item" href="{{ url_for('org.transport', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.transport' %}active{% endif %}" href="{{ url_for('org.transport', org_id=org.slug) }}">
         <i class="bi bi-truck"></i> Transport
       </a>
       {% endif %}
 
       {% if host_tourism %}
-      <a class="nav-item" href="{{ url_for('org.tourism', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.tourism' %}active{% endif %}" href="{{ url_for('org.tourism', org_id=org.slug) }}">
         <i class="bi bi-map"></i> Tourism
       </a>
       {% endif %}
 
       {% if 'wallet' in accessible_modules or 'wallet' in stats.active_modules %}
-      <a class="nav-item" href="{{ url_for('org.wallet', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.wallet' %}active{% endif %}" href="{{ url_for('org.wallet', org_id=org.slug) }}">
         <i class="bi bi-wallet2"></i> Wallet
       </a>
       {% endif %}
 
       {% if 'staff' in accessible_modules %}
-      <a class="nav-item" href="{{ url_for('org.members', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.members' %}active{% endif %}" href="{{ url_for('org.members', org_id=org.slug) }}">
         <i class="bi bi-people"></i> Members
         <span class="nav-count">{{ stats.total_members }}</span>
       </a>
       {% endif %}
 
-      <a class="nav-item" href="{{ url_for('org.org_kyb', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.org_kyb' %}active{% endif %}" href="{{ url_for('org.org_kyb', org_id=org.slug) }}">
         <i class="bi bi-shield-check"></i> KYB
       </a>
 
       {% if 'settings' in accessible_modules %}
-      <a class="nav-item" href="{{ url_for('org.settings', org_id=org.slug) }}">
+      <a class="nav-item {% if request.endpoint == 'org.settings' %}active{% endif %}" href="{{ url_for('org.settings', org_id=org.slug) }}">
         <i class="bi bi-gear"></i> Settings
       </a>
       {% endif %}
