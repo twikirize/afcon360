@@ -98,13 +98,11 @@ def service_requires_own_vehicle(driver: Any) -> bool:
 def can_go_live(driver: Any) -> "GoLiveChecklist":
     """Compose the authoritative go-live gates for a DriverProfile.
 
-    Without an active admin override, all configured identity/KYC, compliance,
-    licence, certification and assigned-vehicle requirements are enforced.
-
-    An already-active, independently authorized and audited admin override is
-    an explicit exception to those normal requirements. It bypasses them while
-    retaining two absolute protections: the driver profile must exist and be
-    active, and suspended/revoked/blacklisted compliance states remain blocked.
+    All configured identity/KYC, compliance, licence, certification and
+    assigned-vehicle requirements are enforced for normal go-live. A scoped
+    live-system override may waive only the Pamoja platform-verification tier
+    check; the profile must exist, compliance must be approved, and blocked
+    states, KYC, licence and vehicle-safety requirements remain enforced.
     """
     from app.auth.context import _BLOCKED_DRIVER_STATES
     now = datetime.now(timezone.utc)
@@ -120,9 +118,9 @@ def can_go_live(driver: Any) -> "GoLiveChecklist":
     except Exception:
         require_vehicle_verification = False
 
-    # --- 0. Admin online override (independently authorized + audited) --
-    # An active override bypasses normal eligibility requirements. Profile
-    # existence and blocked compliance states remain absolute safeguards.
+    # --- 0. Scoped admin online override (independently authorized + audited) --
+    # The normal checklist is always composed. The purpose-specific exception
+    # is applied only after all check results are available below.
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
     )

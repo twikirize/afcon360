@@ -122,7 +122,7 @@ The matrix is capability-specific. It does not grant these roles additional perm
 
 - There is exactly one authoritative server-side implementation for driver review transitions. Existing Transport and moderator route families must delegate to it; they must not each mutate `DriverProfile` independently.
 - The provider/review service must validate the current persisted state, required fields, actor capability, tenant context, and transition invariants before committing.
-- Approval and reinstatement must consult the existing go-live authority. It must honor an already-active, authorized `admin_online_override` as the product-owner-approved exception to normal eligibility checks. A review decision must never manufacture KYC evidence or create, revoke, or rewrite the override.
+- Approval and reinstatement must consult the existing go-live authority. It may honor an already-active, authorized `system_verification_failure` override for the platform-verification tier check only; KYC, compliance approval, licence and safety checks remain mandatory. A review decision must never manufacture KYC evidence or create, revoke, or rewrite the override.
 - Use existing `DriverProfile` fields, `driver_metadata` JSON storage where suitable, and existing audit/notification infrastructure. Do not create a second source of truth for compliance status.
 
 ### 5.3 Lifecycle mapping
@@ -152,7 +152,7 @@ The node is not PASS until all of the following evidence exists:
 1. **Role matrix:** automated route/service tests prove every allowed action for all five authorized roles and prove denial for `wallet_admin`-only, driver, ordinary user, unauthenticated, module-disabled, and cross-tenant contexts. Test both queue/detail reads and every mutation.
 2. **Queue and navigation:** pending, under-review, and clarification-requested records display correctly; `status=pending` and `status=pending_review` return the intended pending set; pagination and empty states work; dashboard Pending Approval and pending-driver Manage links reach the review workflow.
 3. **State transitions:** tests verify approve, reject, clarification, suspend, reinstate, and flag behavior, including required reason/message validation, invalid transitions, repeat submissions, rollback on failure, and persistence after a fresh database read.
-4. **Eligibility boundary:** without an active authorized override, an incomplete or non-compliant application cannot be approved merely by invoking the review endpoint. With an active override, tests prove the approved exception bypasses normal driver eligibility checks while deleted profiles and blocked compliance states remain denied. Approval/reinstatement still leave the driver offline and unavailable.
+4. **Eligibility boundary:** incomplete KYC, unapproved compliance, invalid/unverified licences and mandatory vehicle-safety failures cannot be approved merely by invoking the review endpoint. A valid `system_verification_failure` override may bypass only the platform-verification tier check; deleted profiles and blocked compliance states remain denied. Approval/reinstatement still leave the driver offline and unavailable.
 5. **Supply safety:** suspended drivers are persisted offline and unavailable and are excluded from the relevant available-driver/supply path; reinstatement does not silently turn them online or available.
 6. **Audit:** each successful lifecycle decision and flag has a durable actor/action/time/reason record visible in review history. A forced audit-write failure does not leave a successful state transition or success response.
 7. **Notifications:** tests prove correct reviewer and driver recipients, module attribution, actionable reason/message, correct deep links, recipient scoping, idempotency, and observable handling of delivery failures. No duplicate notification is created by a repeated request.
@@ -191,7 +191,7 @@ The product owner may approve this contract only when the following intended out
 - [ ] Approve, reject, request clarification, suspend, reinstate, and flag are all actionable and have distinct, correct semantics.
 - [ ] Clarification does not reject/revoke the driver; suspension persists the suspended state and forces offline/unavailable; reinstatement does not automatically activate supply.
 - [ ] Reasons/messages, review history, audit, and driver/reviewer notifications are durable and correctly scoped.
-- [ ] Existing KYC/go-live requirements remain enforced when no active override exists; an already-active, independently authorized and audited override permits review approval/reinstatement and bypasses normal eligibility requirements, while deleted/blocked protections remain absolute.
+- [ ] KYC/go-live requirements remain enforced; an already-active, independently authorized `system_verification_failure` override may waive only the platform-verification tier check, while deleted/blocked protections remain absolute.
 - [ ] Existing operational driver detail, online override, and payout-policy behavior remains intact.
 - [ ] The no-migration/no-schema-change constraint is accepted; any future schema requirement needs a separate amendment.
 - [ ] Implementation remains blocked until this draft receives explicit human approval.

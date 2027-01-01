@@ -750,17 +750,25 @@ def test_lifecycle_review_preserves_separate_operational_online_override(
 def test_review_approval_honors_active_admin_online_override_for_requirements(
     app, client, db_session, monkeypatch
 ):
+    from datetime import datetime, timedelta, timezone
     from app.transport.models import (
         ComplianceStatus,
         DriverProfile,
         VerificationTier,
     )
+    import app.auth.kyc_compliance as kyc_compliance
 
     # This test exercises the explicitly gated TTL grant path; the
     # production default must remain disabled until legacy transition approval.
     monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
     reviewer = _create_user(db_session, "override_reviewer", ["admin"])
     driver, _ = _create_driver(db_session)
+    driver.verification_tier = VerificationTier.PENDING
+    driver.license_number = "TEST-REVIEW-LICENCE"
+    driver.license_expiry = datetime.now(timezone.utc) + timedelta(days=365)
+    driver.license_verified = True
+    db_session.commit()
+    monkeypatch.setattr(kyc_compliance, "driver_go_live_kyc_qualified", lambda user_id: True)
     _login(client, reviewer._review_public_id)
 
     # Use the real, role-protected admin control so the override is granted
@@ -770,7 +778,8 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         json={
             "enabled": True,
             "duration_hours": 24,
-            "reason": "Product-owner-authorized eligibility exception",
+            "purpose": "system_verification_failure",
+            "reason": "Temporary platform verification system failure during review",
         },
     )
     assert override_response.status_code == 200, override_response.get_data(as_text=True)
@@ -787,14 +796,15 @@ def test_review_approval_honors_active_admin_online_override_for_requirements(
         driver_code=driver._review_driver_code
     ).one()
     assert reviewed.compliance_status == ComplianceStatus.APPROVED
-    # The override waived normal eligibility checks; it must not manufacture
-    # Pamoja's independent platform-verification result.
+    # The scoped override waived only the platform-verification tier check;
+    # it did not manufacture KYC, licence, support verification or compliance approval.
     assert reviewed.verification_tier == VerificationTier.PENDING
     assert reviewed.driver_metadata["admin_online_override"]["enabled"] is True
     assert reviewed.driver_metadata["admin_online_override"]["by"] == reviewer.id
     assert reviewed.driver_metadata["admin_online_override"]["reason"] == (
-        "Product-owner-authorized eligibility exception"
+        "Temporary platform verification system failure during review"
     )
+    assert reviewed.driver_metadata["admin_online_override"]["purpose"] == "system_verification_failure"
     # An approval decision does not silently turn supply online or available.
     assert reviewed.is_online is False
     assert reviewed.is_available is False
