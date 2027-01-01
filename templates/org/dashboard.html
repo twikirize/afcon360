@@ -221,7 +221,7 @@
       <div class="module-grid">
 
         {% if dual_caps and dual_caps.consumer.needs_hotel_booking %}
-        <a class="module-card" href="{{ url_for('accommodation.search') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('accommodation.home') }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--blue-lt); color: var(--blue);"><i class="bi bi-building-fill"></i></div>
           <h3 class="module-title">Accommodation</h3>
           <p class="module-desc">Search and book rooms, stays, and accommodations</p>
@@ -239,7 +239,7 @@
         {% endif %}
 
         {% if dual_caps and dual_caps.consumer.needs_event_creation %}
-        <a class="module-card" href="{{ url_for('events.index') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('events.list') }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--green-lt); color: var(--green);"><i class="bi bi-calendar-event-fill"></i></div>
           <h3 class="module-title">Events</h3>
           <p class="module-desc">Discover, create, and buy tickets for events</p>
@@ -1022,7 +1022,7 @@ function uploadDocuments() { window.location.href = '{{ url_for("org.settings", 
 // Consumer actions - use correct endpoints
 function bookAccommodation() { window.location.href = '{{ url_for("accommodation.guest_search") }}'; }
 function bookTransport() { window.location.href = '{{ url_for("transport.home") }}'; }
-function buyTickets() { window.location.href = '{{ url_for("events.index") }}'; }
+function buyTickets() { window.location.href = '{{ url_for("events.list") }}'; }
 
 function bookTour() { window.location.href = '{{ url_for("tourism.home") }}'; }
 // Provider actions
