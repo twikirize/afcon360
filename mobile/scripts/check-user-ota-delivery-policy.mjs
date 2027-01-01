@@ -152,7 +152,8 @@ const checks = [
   ],
   [
     journeySource.includes("require_current_dashboard_tab(initial_home_text)") &&
-      journeySource.includes("refusing positional fallback because it could tap the legacy Activity tab"),
+      journeySource.includes("Dashboard tab label is absent; refusing positional fallback") &&
+      journeySource.includes("because it could tap the legacy Activity tab from a stale embedded bundle"),
     "The journey must reject a stale embedded Activity bundle before any Dashboard coordinate fallback."
   ],
   [

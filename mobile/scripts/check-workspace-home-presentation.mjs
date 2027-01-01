@@ -170,10 +170,12 @@ const checks = [
   [
     (journey.match(/wait_for_text_scrolling\(\s*"Your Activity"/g) || []).length >= 2 &&
       journey.includes('def open_workspace_navigation(') &&
-      journey.includes('wait_for_text(\n        "Close navigation"') &&
+      journey.includes('def wait_for_workspace_drawer_state(') &&
+      journey.includes("wait_for_workspace_drawer_state(observe_budget)") &&
+      journey.includes('if opened_text and "Close navigation" in opened_text') &&
       journey.includes("anchor_label=value") &&
       journey.includes("clickable_descendants >= 2"),
-    "Dashboard checks assert the top scene and lower Activity section across their real scroll positions; drawer navigation waits for the open state and scrolls only a verified menu container."
+    "Dashboard checks assert the top scene and lower Activity section across their real scroll positions; drawer navigation waits for a dedicated fresh Close navigation observation and scrolls only a verified menu container."
   ],
   [
     journey.includes('bell_match = re.search(r"Notifications,\\s+(\\d+)\\s+unread"') &&

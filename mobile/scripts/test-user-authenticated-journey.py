@@ -142,7 +142,7 @@ class DashboardBundleGateTests(unittest.TestCase):
         with (
             patch.object(journey, "run_adb", return_value="Physical size: 1080x2400") as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 2.0]),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(3)),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -235,7 +235,7 @@ class RiderBottomActionTests(unittest.TestCase):
                 ),
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(3)),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text("See Ride Options", allow_bottom_action=True)
@@ -259,7 +259,7 @@ class RiderBottomActionTests(unittest.TestCase):
                 return_value="Physical size: 1080x2400",
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0, 13.0]),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(3)),
             patch.object(journey.time, "sleep"),
         ):
             with self.assertRaisesRegex(
@@ -545,7 +545,7 @@ class DrawerNavigationScrollTests(unittest.TestCase):
                 return_value="Physical size: 1080x2400",
             ) as adb,
             patch.object(journey, "dump_tree", return_value=root),
-            patch.object(journey.time, "monotonic", side_effect=[0.0, 0.0]),
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(3)),
             patch.object(journey.time, "sleep"),
         ):
             journey.tap_text(

@@ -64,9 +64,9 @@ on:
 
 concurrency:
   group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}
-  # Let an in-flight native build finish and save its fingerprint-keyed APK.
-  # New pushes queue and can reuse that binary if their native fingerprint is unchanged.
-  cancel-in-progress: false
+  # A newer commit on this PR supersedes any older qualification run. The
+  # separate E2E channel lock below still serializes shared EAS channel changes.
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -294,12 +294,16 @@ jobs:
         run: node scripts/check-user-journey-ui-contracts.mjs
       - name: Verify native GEO road-route and service-area presentation
         run: node scripts/check-user-road-route-contract.mjs
+      - name: Test Hermes x86_64 GWP-ASan frame-pointer source patch
+        run: node scripts/test-user-hermes-frame-pointer-fix.mjs
       - name: Test mobile API auth refresh evidence contract
         run: python scripts/test-mobile-e2e-audit-contracts.py
       - name: Test Android authenticated-journey field scrolling
         run: |
           python -m py_compile scripts/verify-user-authenticated-journey.py
           python scripts/test-user-authenticated-journey.py
+          python -m py_compile scripts/verify-user-hermes-gwp-asan-preflight.py scripts/test-user-hermes-gwp-asan-preflight.py
+          python scripts/test-user-hermes-gwp-asan-preflight.py
 
       - name: Parse Windows User App development helpers
         shell: pwsh
@@ -632,6 +636,7 @@ jobs:
       AFCON360_E2E_PASSWORD: NativeE2ePassword2026
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
+      AFCON360_USER_E2E_APK: mobile-e2e-evidence/user-e2e.apk
     steps:
       - name: Check out User App source
         uses: actions/checkout@v7
@@ -817,6 +822,7 @@ jobs:
       AFCON360_E2E_PASSWORD: NativeE2ePassword2026
       AFCON360_E2E_GEO_FIXTURES: "1"
       AFCON360_E2E_EVIDENCE_DIR: mobile-e2e-evidence
+      AFCON360_USER_E2E_APK: mobile-e2e-evidence/user-e2e.apk
       AFCON360_E2E_REQUEST_LOG: mobile-e2e-evidence/backend-requests.tsv
       AFCON360_E2E_WORKSPACE_VISUAL_AUDIT: "true"
     steps:
@@ -1255,7 +1261,19 @@ jobs:
           AFCON360_E2E_BUILD: "true"
           AFCON360_USER_E2E_UPDATE_CHANNEL: ${{ steps.user-e2e-channel.outputs.channel }}
           EXPO_PUBLIC_API_BASE_URL: http://127.0.0.1:5000
-        run: ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
+        run: |
+          set -euo pipefail
+          # The RN/Hermes source build exhausted the generated 512 MiB Gradle
+          # Metaspace during Expo Updates KSP. Raise the daemon limits for this
+          # multi-ABI native qualification build before Gradle starts.
+          GRADLE_JVMARGS="-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
+          if grep -q '^org.gradle.jvmargs=' gradle.properties; then
+            sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=$GRADLE_JVMARGS|" gradle.properties
+          else
+            printf 'org.gradle.jvmargs=%s\n' "$GRADLE_JVMARGS" >> gradle.properties
+          fi
+          echo "Gradle JVM configuration: $(grep '^org.gradle.jvmargs=' gradle.properties)"
+          ./gradlew --no-daemon --build-cache --stacktrace assembleRelease
 
       - name: Save User Gradle dependency and task cache
         if: steps.validate-user-apk.outputs.reusable != 'true' && success() && steps.user-e2e-gradle-cache.outputs.cache-hit != 'true'
@@ -1438,7 +1456,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           disable-animations: true
           emulator-boot-timeout: 600
-          script: python mobile/scripts/verify-user-authenticated-journey.py
+          script: |
+            python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py --iterations 20 --apk "$AFCON360_USER_E2E_APK" --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
+            python mobile/scripts/verify-user-authenticated-journey.py
       - name: Verify server-side logout and protected API evidence
         if: ${{ steps.android_journey.outcome == 'success' }}
         run: python mobile/scripts/mobile-user-e2e-backend.py assert
@@ -1816,7 +1836,13 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
           disable-animations: true
           emulator-boot-timeout: 900
-          script: python mobile/scripts/verify-user-authenticated-journey.py
+          script: |
+            case "${{ matrix.expected-api }}" in
+              34|35|36|37)
+                python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py --iterations 20 --apk "$AFCON360_USER_E2E_APK" --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
+                ;;
+            esac
+            python mobile/scripts/verify-user-authenticated-journey.py
 
       - name: Verify protected APIs and server-side logout for this Android version
         if: ${{ steps.android_journey.outcome == 'success' }}

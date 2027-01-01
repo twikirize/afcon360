@@ -962,11 +962,13 @@ def tap_text(
             # Calculate tap coordinates based on tab label and screen width.
             if allow_tab_bar:
                 if value == "Dashboard" and not matches:
-                    # Never map a missing Dashboard label onto the old Activity
-                    # slot by position: that hides a stale embedded JS/OTA failure.
-                    last_diagnostics = [
-                        "Dashboard tab label is absent; refusing positional fallback because it could tap the legacy Activity tab from a stale embedded bundle"
-                    ]
+                    # A fresh hierarchy proves the required Dashboard control is
+                    # absent. Fail immediately: the old Activity tab position is
+                    # never a safe substitute for the current Dashboard tab.
+                    raise AssertionError(
+                        "Dashboard tab label is absent; refusing positional fallback "
+                        "because it could tap the legacy Activity tab from a stale embedded bundle"
+                    )
                 else:
                     tab_order = ["Home", "Dashboard", "Explore", "Wallet", "More"]
                     if value in tab_order:
@@ -991,6 +993,15 @@ def tap_text(
                 last_diagnostics = [
                     f"matching text {value!r} was found but no enabled clickable ancestor with valid bounds outside navigation area"
                 ]
+        except AssertionError as error:
+            # The stale-Dashboard guard is an intentional fail-fast result, not
+            # a transient tap miss. Do not let the surrounding retry loop swallow
+            # it and continue polling a screen whose required tab is absent.
+            if allow_tab_bar and value == "Dashboard" and (
+                "Dashboard tab label is absent; refusing positional fallback" in str(error)
+            ):
+                raise
+            last_diagnostics = [f"{type(error).__name__}: {error}"]
         except Exception as error:
             last_diagnostics = [f"{type(error).__name__}: {error}"]
         time.sleep(0.5)
