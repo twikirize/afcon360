@@ -5,7 +5,7 @@
 **Node:** DRIVER-REVIEW-WORKFLOW-01  
 **Prepared:** 31 December 2026  
 **Approval:** Product owner approval recorded through PR #335, merged to `main` at `bf45340380e9d097c852785b5677440aba26077c`.  
-**Amendment (31 December 2026):** The product owner clarified that an already-active, independently authorized and audited `admin_online_override` may waive only the platform-verification tier signal while all other required go-live checks remain enforced and must permit review approval/reinstatement. The review workflow must honor the existing override; it must not create, revoke or rewrite it. Deleted profiles and blocked compliance states remain absolute protections.
+**Amendment (31 December 2026):** The product owner clarified that an already-active, independently authorized and audited `admin_online_override` may waive only the platform-verification tier signal. All other required go-live checks remain enforced, and review approval/reinstatement may proceed only when those other checks pass. The review workflow must honor the existing override; it must not create, revoke or rewrite it. Deleted profiles and blocked compliance states remain absolute protections.
 
 **Policy clarification (31 December 2026):** An active admin online override may waive only the temporary `verification_tier` platform-verification signal. KYC, compliance approval, valid/support-verified licence, required vehicle assignment and vehicle-safety checks remain mandatory. Override-assisted review approval may persist `compliance_status=APPROVED`, but it must preserve the driver's prior verification tier. `PLATFORM_VERIFIED` is earned only when Pamoja's independent platform checks have passed. The legacy global `EVENT_CERTIFIED` tier is not a substitute for platform verification and is not an event-specific organiser badge. An event organiser's certification is an additional authorisation scoped to one event; event transport requires both platform verification and that event's active certification.
 
@@ -122,7 +122,7 @@ The matrix is capability-specific. It does not grant these roles additional perm
 
 - There is exactly one authoritative server-side implementation for driver review transitions. Existing Transport and moderator route families must delegate to it; they must not each mutate `DriverProfile` independently.
 - The provider/review service must validate the current persisted state, required fields, actor capability, tenant context, and transition invariants before committing.
-- Approval and reinstatement must consult the existing go-live authority. It must honor an already-active, authorized `admin_online_override` as the product-owner-approved exception to normal eligibility checks. A review decision must never manufacture KYC evidence or create, revoke, or rewrite the override.
+- Approval and reinstatement must consult the existing go-live authority. It must honor an already-active, authorized `admin_online_override` as an exception to the platform-verification tier signal only; KYC, compliance approval, valid/support-verified licence, required vehicle assignment, vehicle approval, insurance and roadworthiness remain mandatory. A review decision must never manufacture KYC evidence or create, revoke, or rewrite the override.
 - Use existing `DriverProfile` fields, `driver_metadata` JSON storage where suitable, and existing audit/notification infrastructure. Do not create a second source of truth for compliance status.
 
 ### 5.3 Lifecycle mapping
