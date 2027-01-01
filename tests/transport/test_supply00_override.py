@@ -2168,8 +2168,8 @@ def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
     assert "UTC audit time: 2030-02-03 13:30:00 UTC" in html
     assert expires_at not in html
     assert "Strict expiry enforcement remains permanently locked." in html
-    assert "data-override-action=\\"grant\\"" not in html
-    assert "data-override-action=\\"renew\\"" not in html
+    assert 'data-override-action="grant"' not in html
+    assert 'data-override-action="renew"' not in html
 
     with app.app_context():
         assert AdminOnlineOverrideService.ttl_enabled() is True
