@@ -23,6 +23,7 @@ const mobileUi = fs.readFileSync(
   path.join(mobileRoot, "packages/ui/src/index.tsx"),
   "utf8"
 );
+const appConfig = read("app.config.ts");
 const headerConfig = read("src/components/workspace/workspaceHeaderConfig.ts");
 const journey = fs.readFileSync(
   path.join(mobileRoot, "scripts/verify-user-authenticated-journey.py"),
@@ -260,7 +261,9 @@ const checks = [
     "Dashboard checks verify both real scroll positions; drawer opening is confirmed from fresh UI snapshots, snapshot retries have a bounded observation budget, physical retries require a fresh enabled trigger, and failure stays closed unless Close navigation appears."
   ],
   [
-    mobileUi.includes("StatusBar.currentHeight") &&
+    appConfig.includes("androidStatusBar: {") &&
+      appConfig.includes("translucent: true") &&
+      mobileUi.includes("StatusBar.currentHeight") &&
       mobileUi.includes("Math.max(0, safeAreaTop, statusBarHeight)") &&
       mobileUi.includes("export function SafeAreaFrame") &&
       mobileUi.includes("const nonTopEdges = edges.filter((edge) => edge !== \"top\")") &&
