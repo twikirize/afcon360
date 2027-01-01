@@ -1,1562 +1,957 @@
-{% extends "base.html" %}
+{% extends "org/base_org.html" %}
 
 {% block title %}Organization Settings - {{ org.legal_name }}{% endblock %}
 
-{% block extra_css %}
-<style>
-/* Modern Settings Styles */
-.settings-header {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-    border-radius: 16px;
-    padding: 2rem;
-    color: white;
-    margin-bottom: 2rem;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.1);
-}
+{% block topbar_title %}Settings{% endblock %}
 
+{% block extra_style %}
+<style nonce="{{ csp_nonce }}">
+/* Settings-specific styles */
 .settings-nav {
-    background: white;
-    border-radius: 12px;
-    padding: 1rem;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
-    margin-bottom: 2rem;
+  display: flex; flex-direction: column; gap: 4px;
 }
-
-.nav-item {
-    border-radius: 8px;
-    margin-bottom: 0.5rem;
-    transition: all 0.3s ease;
+.settings-nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.15s;
+  border: 1px solid transparent;
 }
-
-.nav-item:hover {
-    background: #f8f9fa;
-}
-
-.nav-item.active {
-    background: linear-gradient(135deg, #667eea, #764ba2);
-    color: white;
-}
-
-.nav-item.active .nav-link {
-    color: white;
-}
+.settings-nav-item:hover { background: var(--bg); color: var(--ink); border-color: var(--border); }
+.settings-nav-item.active { background: var(--accent-lt); color: var(--accent-dk); border-color: var(--accent); }
+.settings-nav-item i { width: 18px; text-align: center; font-size: 14px; color: var(--muted); }
+.settings-nav-item:hover i, .settings-nav-item.active i { color: var(--accent); }
 
 .settings-section {
-    background: white;
-    border-radius: 12px;
-    padding: 2rem;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
-    margin-bottom: 2rem;
-    border: 1px solid #e9ecef;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin-bottom: 20px;
 }
-
 .settings-section h5 {
-    font-weight: 600;
-    color: #495057;
-    margin-bottom: 1.5rem;
-    display: flex;
-    align-items: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+  margin-bottom: 20px;
+  display: flex; align-items: center; gap: 10px;
 }
-
-.settings-section h5 i {
-    margin-right: 0.75rem;
-    color: #667eea;
-}
-
-.form-control, .form-select {
-    border-radius: 8px;
-    border: 2px solid #e9ecef;
-    transition: all 0.3s ease;
-}
-
-.form-control:focus, .form-select:focus {
-    border-color: #667eea;
-    box-shadow: 0 0 0 0.2rem rgba(102, 126, 234, 0.25);
-}
+.settings-section h5 i { color: var(--accent); font-size: 16px; }
 
 .form-label {
-    font-weight: 500;
-    color: #495057;
-    margin-bottom: 0.5rem;
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
+.form-control, .form-select {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.form-control:focus, .form-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(22,163,74,0.12); }
+textarea.form-control { resize: vertical; min-height: 100px; }
+.form-text { font-size: 11px; color: var(--muted); margin-top: 6px; }
 
 .toggle-switch {
-    position: relative;
-    width: 60px;
-    height: 30px;
+  position: relative;
+  width: 52px; height: 28px;
+  flex-shrink: 0;
 }
-
-.toggle-switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-}
-
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
 .toggle-slider {
-    position: absolute;
-    cursor: pointer;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: #ccc;
-    transition: 0.4s;
-    border-radius: 34px;
+  position: absolute; cursor: pointer;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-color: var(--border);
+  transition: 0.3s; border-radius: 34px;
 }
-
 .toggle-slider:before {
-    position: absolute;
-    content: "";
-    height: 22px;
-    width: 22px;
-    left: 4px;
-    bottom: 4px;
-    background-color: white;
-    transition: 0.4s;
-    border-radius: 50%;
+  position: absolute; content: "";
+  height: 20px; width: 20px;
+  left: 4px; bottom: 4px;
+  background-color: white;
+  transition: 0.3s; border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.12);
 }
-
-input:checked + .toggle-slider {
-    background: linear-gradient(135deg, #667eea, #764ba2);
-}
-
-input:checked + .toggle-slider:before {
-    transform: translateX(30px);
-}
+.toggle-switch input:checked + .toggle-slider { background: var(--accent); }
+.toggle-switch input:checked + .toggle-slider:before { transform: translateX(24px); }
 
 .status-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.5rem 1rem;
-    border-radius: 20px;
-    font-size: 0.875rem;
-    font-weight: 500;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 20px;
+  font-size: 12px; font-weight: 500;
 }
-
-.status-badge.verified {
-    background: linear-gradient(135deg, #11998e, #38ef7d);
-    color: white;
-}
-
-.status-badge.pending {
-    background: linear-gradient(135deg, #f2994a, #f2c94c);
-    color: white;
-}
-
-.status-badge.inactive {
-    background: linear-gradient(135deg, #eb3349, #f45c43);
-    color: white;
-}
+.status-badge.verified { background: linear-gradient(135deg, #11998e, #38ef7d); color: white; }
+.status-badge.pending { background: linear-gradient(135deg, #f2994a, #f2c94c); color: white; }
+.status-badge.inactive { background: linear-gradient(135deg, #eb3349, #f45c43); color: white; }
 
 .document-upload {
-    border: 2px dashed #e9ecef;
-    border-radius: 12px;
-    padding: 2rem;
-    text-align: center;
-    transition: all 0.3s ease;
-    cursor: pointer;
+  border: 2px dashed var(--border); border-radius: var(--radius-lg);
+  padding: 40px 20px; text-align: center;
+  transition: all 0.2s; cursor: pointer;
 }
-
-.document-upload:hover {
-    border-color: #667eea;
-    background: #f8f9fa;
-}
-
-.document-upload.dragover {
-    border-color: #667eea;
-    background: rgba(102, 126, 234, 0.1);
-}
-
-.save-btn {
-    background: linear-gradient(135deg, #667eea, #764ba2);
-    border: none;
-    border-radius: 8px;
-    padding: 0.75rem 2rem;
-    color: white;
-    font-weight: 500;
-    transition: all 0.3s ease;
-}
-
-.save-btn:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 30px rgba(0,0,0,0.15);
-}
+.document-upload:hover { border-color: var(--accent); background: var(--accent-lt); }
+.document-upload.dragover { border-color: var(--accent); background: rgba(22,163,74,0.1); }
+.document-upload i { font-size: 48px; color: var(--muted-2); margin-bottom: 16px; }
+.document-upload h6 { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 8px; }
+.document-upload p { font-size: 12px; color: var(--muted); margin: 0; }
 
 .progress-indicator {
-    display: flex;
-    justify-content: space-between;
-    margin-bottom: 2rem;
+  display: flex; justify-content: space-between; margin-bottom: 24px; position: relative;
 }
-
-.progress-step {
-    flex: 1;
-    text-align: center;
-    position: relative;
+.progress-indicator::before {
+  content: ''; position: absolute; top: 20px; left: 0; right: 0; height: 2px;
+  background: var(--border); z-index: 0;
 }
-
-.progress-step::before {
-    content: '';
-    position: absolute;
-    top: 20px;
-    left: 50%;
-    right: -50%;
-    height: 2px;
-    background: #e9ecef;
-    z-index: 0;
-}
-
-.progress-step:last-child::before {
-    display: none;
-}
-
-.progress-step.completed::before {
-    background: linear-gradient(135deg, #667eea, #764ba2);
-}
-
+.progress-step { flex: 1; text-align: center; position: relative; z-index: 1; }
 .progress-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: #e9ecef;
-    color: #6c757d;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 0 auto 0.5rem;
-    position: relative;
-    z-index: 1;
-    transition: all 0.3s ease;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--border); color: var(--muted);
+  display: flex; align-items: center; justify-content: center;
+  margin: 0 auto 8px; font-size: 14px;
+  transition: all 0.3s;
 }
-
-.progress-step.completed .progress-icon {
-    background: linear-gradient(135deg, #667eea, #764ba2);
-    color: white;
-}
-
-.progress-step.active .progress-icon {
-    background: linear-gradient(135deg, #667eea, #764ba2);
-    color: white;
-    box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.2);
-}
+.progress-step.completed .progress-icon { background: var(--accent); color: white; }
+.progress-step.active .progress-icon { background: var(--accent); color: white; box-shadow: 0 0 0 4px rgba(22,163,74,0.2); }
+.progress-step small { font-size: 11px; color: var(--muted); font-weight: 500; }
 
 .alert-modern {
-    border: none;
-    border-radius: 12px;
-    padding: 1rem 1.5rem;
-    margin-bottom: 1.5rem;
+  border: none; border-radius: var(--radius);
+  padding: 16px 20px; margin-bottom: 20px;
+  display: flex; align-items: flex-start; gap: 12px;
 }
+.alert-modern i { font-size: 18px; flex-shrink: 0; margin-top: 2px; }
+.alert-modern h6 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.alert-modern p { margin: 0; font-size: 13px; line-height: 1.5; }
+.alert-modern.alert-info { background: rgba(37,99,235,0.1); color: #1d4ed8; border-left: 4px solid var(--blue); }
+.alert-modern.alert-warning { background: rgba(234,88,12,0.1); color: #c2410c; border-left: 4px solid var(--orange); }
+.alert-modern.alert-success { background: rgba(22,163,74,0.1); color: #166534; border-left: 4px solid var(--green); }
+.alert-modern.alert-danger { background: rgba(220,38,38,0.1); color: #991b1b; border-left: 4px solid var(--red); }
+.alert-modern ul { margin: 8px 0 0; padding-left: 20px; font-size: 13px; }
+.alert-modern li { margin-bottom: 4px; }
 
-.alert-modern.alert-info {
-    background: linear-gradient(135deg, rgba(33, 150, 243, 0.1), rgba(33, 150, 243, 0.05));
-    color: #1976d2;
-    border-left: 4px solid #2196f3;
+.save-btn {
+  background: var(--accent); color: white;
+  border: none; border-radius: var(--radius);
+  padding: 10px 24px; font-weight: 600; font-size: 13px;
+  cursor: pointer; transition: all 0.15s;
 }
+.save-btn:hover { background: var(--accent-dk); }
 
-.alert-modern.alert-warning {
-    background: linear-gradient(135deg, rgba(255, 152, 0, 0.1), rgba(255, 152, 0, 0.05));
-    color: #f57c00;
-    border-left: 4px solid #ff9800;
-}
-
-.alert-modern.alert-success {
-    background: linear-gradient(135deg, rgba(76, 175, 80, 0.1), rgba(76, 175, 80, 0.05));
-    color: #388e3c;
-    border-left: 4px solid #4caf50;
-}
+.tab-pane { display: none; }
+.tab-pane.show { display: block; animation: fadeUp 0.2s ease; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (max-width: 768px) {
-    .settings-nav {
-        margin-bottom: 1rem;
-    }
-    
-    .settings-section {
-        padding: 1.5rem;
-    }
-    
-    .progress-indicator {
-        flex-direction: column;
-        gap: 1rem;
-    }
-    
-    .progress-step::before {
-        display: none;
-    }
+  .progress-indicator { flex-direction: column; gap: 16px; }
+  .progress-indicator::before { display: none; }
+  .settings-nav { margin-bottom: 16px; }
 }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid p-4">
-    <!-- Settings Header -->
-    <div class="settings-header">
-        <div class="row align-items-center">
+<!-- Settings Header -->
+<div class="heading-row">
+  <div>
+    <h1 class="page-heading">Organization Settings</h1>
+    <p class="page-subheading">{{ org.legal_name }} • {{ org.slug }}</p>
+  </div>
+  <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <span class="badge badge-pending">
+      <i class="bi bi-tag me-1"></i> {{ org.business_category.value if org.business_category else 'Organisation' }}
+    </span>
+    <span class="status-badge {{ org.verification_status }}">
+      <i class="bi bi-shield-check me-1"></i> {{ org.verification_status.title() }}
+    </span>
+    <button class="btn btn-outline" onclick="previewProfile()">
+      <i class="bi bi-eye me-1"></i> Preview
+    </button>
+    <button class="btn btn-outline" onclick="exportSettings()">
+      <i class="bi bi-download me-1"></i> Export
+    </button>
+  </div>
+</div>
+
+<!-- Setup Progress -->
+{% if org.verification_status != 'verified' %}
+<div class="alert-modern alert-info">
+  <i class="bi bi-info-circle"></i>
+  <div>
+    <h6>Complete Your Organization Setup</h6>
+    <p class="mb-3">Complete these steps to fully activate your organization:</p>
+    <div class="progress-indicator">
+      <div class="progress-step completed">
+        <div class="progress-icon"><i class="bi bi-check"></i></div>
+        <small>Basic Info</small>
+      </div>
+      <div class="progress-step active">
+        <div class="progress-icon"><i class="bi bi-2"></i></div>
+        <small>Documents</small>
+      </div>
+      <div class="progress-step">
+        <div class="progress-icon"><i class="bi bi-3"></i></div>
+        <small>Verification</small>
+      </div>
+      <div class="progress-step">
+        <div class="progress-icon"><i class="bi bi-4"></i></div>
+        <small>Go Live</small>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="col-layout-8-4">
+  <!-- Settings Content -->
+  <div>
+    <!-- Tab Panes -->
+    <!-- Basic Information -->
+    <div class="tab-pane show active" id="basic">
+      <form method="POST">
+        {{ form.hidden_tag() }}
+        <div class="settings-section">
+          <h5><i class="bi bi-building"></i> Organization Details</h5>
+          
+          <div class="row g-3">
             <div class="col-md-8">
-                <div class="d-flex align-items-center">
-                    <div class="me-4">
-                        <i class="bi bi-gear-fill fs-1"></i>
-                    </div>
-                    <div>
-                        <h1 class="mb-2 fw-bold">Organization Settings</h1>
-                        <p class="mb-1 opacity-90">{{ org.legal_name }} • {{ org.slug }}</p>
-                        <div class="d-flex gap-2 flex-wrap mt-2">
-                            <span class="badge bg-white text-dark px-3 py-2">
-                                <i class="bi bi-tag me-1"></i> {{ org.business_category.value if org.business_category else 'Organisation' }}
-                            </span>
-                            <span class="status-badge {{ org.verification_status }}">
-                                <i class="bi bi-shield-check me-1"></i> {{ org.verification_status.title() }}
-                            </span>
-                        </div>
-                    </div>
-                </div>
+              <div class="form-group">
+                {{ form.legal_name.label(class="form-label") }}
+                {{ form.legal_name(class="form-control") }}
+                {% if form.legal_name.errors %}
+                <div class="text-danger">{% for error in form.legal_name.errors %}<small>{{ error }}</small>{% endfor %}</div>
+                {% endif %}
+              </div>
             </div>
-            <div class="col-md-4 text-md-end">
-                <div class="d-flex gap-2 justify-content-md-end mt-3 mt-md-0">
-                    <button class="btn btn-light" onclick="previewProfile()">
-                        <i class="bi bi-eye me-2"></i> Preview Profile
-                    </button>
-                    <button class="btn btn-light" onclick="exportSettings()">
-                        <i class="bi bi-download me-2"></i> Export
-                    </button>
-                </div>
+            <div class="col-md-4">
+              <div class="form-group">
+                <label class="form-label">Organization Slug</label>
+                <input type="text" class="form-control" value="{{ org.slug }}" readonly>
+              </div>
             </div>
+          </div>
+
+          <div class="row g-3">
+            <div class="col-md-6">
+              <div class="form-group">
+                {{ form.contact_email.label(class="form-label") }}
+                {{ form.contact_email(class="form-control") }}
+                {% if form.contact_email.errors %}
+                <div class="text-danger">{% for error in form.contact_email.errors %}<small>{{ error }}</small>{% endfor %}</div>
+                {% endif %}
+              </div>
+            </div>
+            <div class="col-md-6">
+              <div class="form-group">
+                {{ form.contact_phone.label(class="form-label") }}
+                {{ form.contact_phone(class="form-control") }}
+                {% if form.contact_phone.errors %}
+                <div class="text-danger">{% for error in form.contact_phone.errors %}<small>{{ error }}</small>{% endfor %}</div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            {{ form.headquarters_address.label(class="form-label") }}
+            {{ form.headquarters_address(class="form-control", rows="3") }}
+            {% if form.headquarters_address.errors %}
+            <div class="text-danger">{% for error in form.headquarters_address.errors %}<small>{{ error }}</small>{% endfor %}</div>
+            {% endif %}
+          </div>
+
+          <div class="form-group">
+            {{ form.website.label(class="form-label") }}
+            {{ form.website(class="form-control") }}
+            {% if form.website.errors %}
+            <div class="text-danger">{% for error in form.website.errors %}<small>{{ error }}</small>{% endfor %}</div>
+            {% endif %}
+          </div>
+
+          <div class="form-group">
+            {{ form.organisation_type_code.label(class="form-label") }}
+            {% if classification_label %}
+            <div class="form-text"><i class="bi bi-patch-check me-1"></i> Currently: <strong>{{ classification_label }}</strong></div>
+            {% else %}
+            <div class="alert-modern alert-warning py-2 mb-2">
+              <i class="bi bi-exclamation-triangle me-1"></i>
+              Your organisation is not classified yet. Select a type below so it can use its platform capabilities.
+            </div>
+            {% endif %}
+            <select name="organisation_type_code" class="form-select">
+              <option value="">— Not classified —</option>
+              {% for category in classification_categories %}
+              <optgroup label="{{ category.label }}">
+                {% for type_option in category.types %}
+                <option value="{{ type_option.code }}" {{ 'selected' if form.organisation_type_code.data == type_option.code else '' }}>
+                  {{ type_option.label }}
+                </option>
+                {% endfor %}
+              </optgroup>
+              {% endfor %}
+            </select>
+            <div class="form-text">Select the type that best describes your organisation. The platform derives everything else from this classification.</div>
+            {% if form.organisation_type_code.errors %}
+            <div class="text-danger">{% for error in form.organisation_type_code.errors %}<small>{{ error }}</small>{% endfor %}</div>
+            {% endif %}
+          </div>
         </div>
+
+        <div class="settings-section">
+          <h5><i class="bi bi-globe"></i> Location Information</h5>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <div class="form-group">
+                <label class="form-label">Country</label>
+                <input type="text" class="form-control" value="{{ org.country }}" readonly>
+              </div>
+            </div>
+            <div class="col-md-6">
+              <div class="form-group">
+                <label class="form-label">Region/State</label>
+                <input type="text" class="form-control" value="{{ org.region or '' }}" readonly>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-end">
+          <button type="submit" class="save-btn"><i class="bi bi-check-circle me-2"></i> Save Changes</button>
+        </div>
+      </form>
     </div>
 
-    <!-- Setup Progress -->
-    {% if org.verification_status != 'verified' %}
-    <div class="alert-modern alert-info">
-        <h6 class="alert-heading">
-            <i class="bi bi-info-circle me-2"></i> Complete Your Organization Setup
-        </h6>
-        <p class="mb-3">Complete these steps to fully activate your organization:</p>
-        <div class="progress-indicator">
-            <div class="progress-step completed">
-                <div class="progress-icon">
-                    <i class="bi bi-check"></i>
-                </div>
-                <small>Basic Info</small>
-            </div>
-            <div class="progress-step active">
-                <div class="progress-icon">
-                    <i class="bi bi-2"></i>
-                </div>
-                <small>Documents</small>
-            </div>
-            <div class="progress-step">
-                <div class="progress-icon">
-                    <i class="bi bi-3"></i>
-                </div>
-                <small>Verification</small>
-            </div>
-            <div class="progress-step">
-                <div class="progress-icon">
-                    <i class="bi bi-4"></i>
-                </div>
-                <small>Go Live</small>
-            </div>
+    <!-- Business Details -->
+    <div class="tab-pane" id="business">
+      <div class="settings-section">
+        <h5><i class="bi bi-briefcase"></i> Business Information</h5>
+        <div class="form-group">
+          <label class="form-label">Business Description</label>
+          <textarea class="form-control" rows="4" placeholder="Tell us about your organization...">{{ org.get_setting('business_description', '') }}</textarea>
         </div>
+        <div class="row g-3">
+          <div class="col-md-4">
+            <div class="form-group">
+              <label class="form-label">Registration Number</label>
+              <input type="text" class="form-control" value="{{ org.registration_no or '' }}">
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="form-group">
+              <label class="form-label">Tax ID</label>
+              <input type="text" class="form-control" value="{{ org.tax_id or '' }}">
+            </div>
+          </div>
+          <div class="col-md-4">
+            <div class="form-group">
+              <label class="form-label">VAT Number</label>
+              <input type="text" class="form-control" value="{{ org.vat_number or '' }}">
+            </div>
+          </div>
+        </div>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <div class="form-group">
+              <label class="form-label">Industry Code</label>
+              <input type="text" class="form-control" value="{{ org.industry_code or '' }}">
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="form-group">
+              <label class="form-label">Data Residency Country</label>
+              <input type="text" class="form-control" value="{{ org.data_residency_country or '' }}">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h5><i class="bi bi-graph-up"></i> Business Metrics</h5>
+        <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr);">
+          <div class="stat-card accent" style="cursor:default;">
+            <div class="stat-icon"><i class="bi bi-people"></i></div>
+            <div class="stat-content">
+              <div class="stat-value">{{ stats.total_members }}</div>
+              <div class="stat-label">Total Members</div>
+            </div>
+          </div>
+          <div class="stat-card success" style="cursor:default;">
+            <div class="stat-icon"><i class="bi bi-grid-3x3-gap"></i></div>
+            <div class="stat-content">
+              <div class="stat-value">{{ stats.active_modules|length }}</div>
+              <div class="stat-label">Active Modules</div>
+            </div>
+          </div>
+          <div class="stat-card info" style="cursor:default;">
+            <div class="stat-icon"><i class="bi bi-calendar"></i></div>
+            <div class="stat-content">
+              <div class="stat-value">{{ org.created_at.strftime('%Y') if org.created_at else 'N/A' }}</div>
+              <div class="stat-label">Member Since</div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
-    {% endif %}
 
-    <div class="row">
-        <!-- Settings Navigation -->
-        <div class="col-md-3">
-            <div class="settings-nav">
-                <nav class="nav flex-column">
-                    <a class="nav-link active" href="#basic" data-bs-toggle="pill">
-                        <i class="bi bi-building me-2"></i> Basic Information
-                    </a>
-                    <a class="nav-link" href="#business" data-bs-toggle="pill">
-                        <i class="bi bi-briefcase me-2"></i> Business Details
-                    </a>
-                    <a class="nav-link" href="#compliance" data-bs-toggle="pill">
-                        <i class="bi bi-shield-check me-2"></i> Compliance
-                    </a>
-                    <a class="nav-link" href="#notifications" data-bs-toggle="pill">
-                        <i class="bi bi-bell me-2"></i> Notifications
-                    </a>
-                    <a class="nav-link" href="#privacy" data-bs-toggle="pill">
-                        <i class="bi bi-lock me-2"></i> Privacy
-                    </a>
-                    <a class="nav-link" href="#kyc" data-bs-toggle="pill">
-                        <i class="bi bi-shield-check me-2"></i> KYC Management
-                    </a>
-                    <a class="nav-link" href="#integrations" data-bs-toggle="pill">
-                        <i class="bi bi-link-45deg me-2"></i> Integrations
-                    </a>
-                    <a class="nav-link" href="#danger" data-bs-toggle="pill">
-                        <i class="bi bi-exclamation-triangle me-2"></i> Danger Zone
-                    </a>
-                </nav>
-            </div>
+    <!-- Compliance -->
+    <div class="tab-pane" id="compliance">
+      <div class="settings-section">
+        <h5><i class="bi bi-shield-check"></i> Compliance Requirements</h5>
+        {% if stats.requires_license or stats.requires_insurance %}
+        <div class="alert-modern alert-warning">
+          <i class="bi bi-exclamation-triangle"></i>
+          <div>
+            <h6>Required Documents</h6>
+            <p class="mb-2">Your organization type requires the following documents:</p>
+            <ul class="mb-3">
+              {% if stats.requires_license %}<li>Business License</li>{% endif %}
+              {% if stats.requires_insurance %}<li>Insurance Certificate</li>{% endif %}
+            </ul>
+            <button class="btn btn-warning btn-sm" onclick="uploadDocuments()">
+              <i class="bi bi-upload me-2"></i> Upload Documents
+            </button>
+          </div>
+        </div>
+        {% else %}
+        <div class="alert-modern alert-success">
+          <i class="bi bi-check-circle"></i>
+          <div>
+            <h6>No Special Requirements</h6>
+            <p class="mb-0">Your organization type doesn't require additional compliance documents.</p>
+          </div>
+        </div>
+        {% endif %}
+
+        <div class="form-group">
+          <label class="form-label">Document Upload</label>
+          <div class="document-upload" id="documentUpload">
+            <i class="bi bi-cloud-upload"></i>
+            <h6>Drop files here or click to upload</h6>
+            <p>Supported formats: PDF, DOC, DOCX, JPG, PNG (Max 10MB)</p>
+            <input type="file" id="fileInput" multiple accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" style="display: none;">
+          </div>
         </div>
 
-        <!-- Settings Content -->
-        <div class="col-md-9">
-            <div class="tab-content">
-                <!-- Basic Information -->
-                <div class="tab-pane fade show active" id="basic">
-                    <form method="POST">
-                        {{ form.hidden_tag() }}
-                        <div class="settings-section">
-                            <h5><i class="bi bi-building"></i> Organization Details</h5>
-                            
-                            <div class="row">
-                                <div class="col-md-8">
-                                    <div class="mb-3">
-                                        {{ form.legal_name.label(class="form-label") }}
-                                        {{ form.legal_name(class="form-control") }}
-                                        {% if form.legal_name.errors %}
-                                            <div class="text-danger">
-                                                {% for error in form.legal_name.errors %}
-                                                    <small>{{ error }}</small>
-                                                {% endfor %}
-                                            </div>
-                                        {% endif %}
-                                    </div>
-                                </div>
-                                <div class="col-md-4">
-                                    <div class="mb-3">
-                                        <label class="form-label">Organization Slug</label>
-                                        <input type="text" class="form-control" value="{{ org.slug }}" readonly>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        {{ form.contact_email.label(class="form-label") }}
-                                        {{ form.contact_email(class="form-control") }}
-                                        {% if form.contact_email.errors %}
-                                            <div class="text-danger">
-                                                {% for error in form.contact_email.errors %}
-                                                    <small>{{ error }}</small>
-                                                {% endfor %}
-                                            </div>
-                                        {% endif %}
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        {{ form.contact_phone.label(class="form-label") }}
-                                        {{ form.contact_phone(class="form-control") }}
-                                        {% if form.contact_phone.errors %}
-                                            <div class="text-danger">
-                                                {% for error in form.contact_phone.errors %}
-                                                    <small>{{ error }}</small>
-                                                {% endfor %}
-                                            </div>
-                                        {% endif %}
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="mb-3">
-                                {{ form.headquarters_address.label(class="form-label") }}
-                                {{ form.headquarters_address(class="form-control", rows="3") }}
-                                {% if form.headquarters_address.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.headquarters_address.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                            </div>
-
-                            <div class="mb-3">
-                                {{ form.website.label(class="form-label") }}
-                                {{ form.website(class="form-control") }}
-                                {% if form.website.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.website.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                            </div>
-
-                            <div class="mb-3">
-                                {{ form.organisation_type_code.label(class="form-label") }}
-                                {% if classification_label %}
-                                    <div class="text-muted small mb-2">
-                                        <i class="bi bi-patch-check me-1"></i>
-                                        Currently: <strong>{{ classification_label }}</strong>
-                                    </div>
-                                {% else %}
-                                    <div class="alert-modern alert-warning py-2 mb-2">
-                                        <i class="bi bi-exclamation-triangle me-1"></i>
-                                        Your organisation is not classified yet. Select a type below so
-                                        it can use its platform capabilities.
-                                    </div>
-                                {% endif %}
-                                <select name="organisation_type_code" class="form-select">
-                                    <option value="">— Not classified —</option>
-                                    {% for category in classification_categories %}
-                                    <optgroup label="{{ category.label }}">
-                                        {% for type_option in category.types %}
-                                        <option value="{{ type_option.code }}"
-                                            {{ 'selected' if form.organisation_type_code.data == type_option.code else '' }}>
-                                            {{ type_option.label }}
-                                        </option>
-                                        {% endfor %}
-                                    </optgroup>
-                                    {% endfor %}
-                                </select>
-                                <div class="form-text">
-                                    Select the type that best describes your organisation. The
-                                    platform derives everything else from this classification.
-                                </div>
-                                {% if form.organisation_type_code.errors %}
-                                    <div class="text-danger">
-                                        {% for error in form.organisation_type_code.errors %}
-                                            <small>{{ error }}</small>
-                                        {% endfor %}
-                                    </div>
-                                {% endif %}
-                            </div>
-                        </div>
-
-                        <div class="settings-section">
-                            <h5><i class="bi bi-globe"></i> Location Information</h5>
-                            
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        <label class="form-label">Country</label>
-                                        <input type="text" class="form-control" value="{{ org.country }}" readonly>
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        <label class="form-label">Region/State</label>
-                                        <input type="text" class="form-control" value="{{ org.region or '' }}" readonly>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="text-end">
-                            <button type="submit" class="save-btn">
-                                <i class="bi bi-check-circle me-2"></i> Save Changes
-                            </button>
-                        </div>
-                    </form>
+        <div class="form-group">
+          <label class="form-label">Uploaded Documents</label>
+          <div class="list-group">
+            <div class="list-group-item">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <i class="bi bi-file-pdf text-danger me-2"></i>
+                  <strong>Business License.pdf</strong>
+                  <small class="text-muted d-block">Uploaded on 2024-01-15</small>
                 </div>
-
-                <!-- Business Details -->
-                <div class="tab-pane fade" id="business">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-briefcase"></i> Business Information</h5>
-                        
-                        <div class="mb-3">
-                            <label class="form-label">Business Description</label>
-                            <textarea class="form-control" rows="4" placeholder="Tell us about your organization...">{{ org.get_setting('business_description', '') }}</textarea>
-                        </div>
-
-                        <div class="row">
-                            <div class="col-md-4">
-                                <div class="mb-3">
-                                    <label class="form-label">Registration Number</label>
-                                    <input type="text" class="form-control" value="{{ org.registration_no or '' }}">
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="mb-3">
-                                    <label class="form-label">Tax ID</label>
-                                    <input type="text" class="form-control" value="{{ org.tax_id or '' }}">
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="mb-3">
-                                    <label class="form-label">VAT Number</label>
-                                    <input type="text" class="form-control" value="{{ org.vat_number or '' }}">
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="row">
-                            <div class="col-md-6">
-                                <div class="mb-3">
-                                    <label class="form-label">Industry Code</label>
-                                    <input type="text" class="form-control" value="{{ org.industry_code or '' }}">
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="mb-3">
-                                    <label class="form-label">Data Residency Country</label>
-                                    <input type="text" class="form-control" value="{{ org.data_residency_country or '' }}">
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="settings-section">
-                        <h5><i class="bi bi-graph-up"></i> Business Metrics</h5>
-                        
-                        <div class="row">
-                            <div class="col-md-4">
-                                <div class="text-center">
-                                    <h3 class="text-primary">{{ stats.total_members }}</h3>
-                                    <p class="text-muted">Total Members</p>
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="text-center">
-                                    <h3 class="text-success">{{ stats.active_modules|length }}</h3>
-                                    <p class="text-muted">Active Modules</p>
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="text-center">
-                                    <h3 class="text-info">{{ org.created_at.strftime('%Y') if org.created_at else 'N/A' }}</h3>
-                                    <p class="text-muted">Member Since</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                <div>
+                  <span class="badge badge-approved">Verified</span>
+                  <button class="btn btn-sm btn-outline ms-2"><i class="bi bi-eye"></i></button>
                 </div>
-
-                <!-- Compliance -->
-                <div class="tab-pane fade" id="compliance">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-shield-check"></i> Compliance Requirements</h5>
-                        
-                        {% if stats.requires_license or stats.requires_insurance %}
-                        <div class="alert-modern alert-warning">
-                            <h6 class="alert-heading">
-                                <i class="bi bi-exclamation-triangle me-2"></i> Required Documents
-                            </h6>
-                            <p class="mb-2">Your organization type requires the following documents:</p>
-                            <ul class="mb-3">
-                                {% if stats.requires_license %}
-                                <li>Business License</li>
-                                {% endif %}
-                                {% if stats.requires_insurance %}
-                                <li>Insurance Certificate</li>
-                                {% endif %}
-                            </ul>
-                            <button class="btn btn-warning btn-sm" onclick="uploadDocuments()">
-                                <i class="bi bi-upload me-2"></i> Upload Documents
-                            </button>
-                        </div>
-                        {% else %}
-                        <div class="alert-modern alert-success">
-                            <h6 class="alert-heading">
-                                <i class="bi bi-check-circle me-2"></i> No Special Requirements
-                            </h6>
-                            <p class="mb-0">Your organization type doesn't require additional compliance documents.</p>
-                        </div>
-                        {% endif %}
-
-                        <div class="mb-4">
-                            <h6>Document Upload</h6>
-                            <div class="document-upload" id="documentUpload">
-                                <i class="bi bi-cloud-upload fs-1 text-muted mb-3"></i>
-                                <h5>Drop files here or click to upload</h5>
-                                <p class="text-muted">Supported formats: PDF, DOC, DOCX, JPG, PNG (Max 10MB)</p>
-                                <input type="file" id="fileInput" multiple accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" style="display: none;">
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Uploaded Documents</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <i class="bi bi-file-pdf text-danger me-2"></i>
-                                            <strong>Business License.pdf</strong>
-                                            <small class="text-muted d-block">Uploaded on 2024-01-15</small>
-                                        </div>
-                                        <div>
-                                            <span class="badge bg-success">Verified</span>
-                                            <button class="btn btn-sm btn-outline-secondary ms-2">
-                                                <i class="bi bi-eye"></i>
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="settings-section">
-                        <h5><i class="bi bi-clock-history"></i> Verification Status</h5>
-                        
-                        <div class="row">
-                            <div class="col-md-6">
-                                <div class="text-center p-4">
-                                    <div class="mb-3">
-                                        {% if org.verification_status == 'verified' %}
-                                        <i class="bi bi-check-circle-fill text-success fs-1"></i>
-                                        {% elif org.verification_status == 'pending' %}
-                                        <i class="bi bi-hourglass-split text-warning fs-1"></i>
-                                        {% else %}
-                                        <i class="bi bi-x-circle-fill text-danger fs-1"></i>
-                                        {% endif %}
-                                    </div>
-                                    <h5>{{ org.verification_status.title() }}</h5>
-                                    <p class="text-muted">
-                                        {% if org.verification_status == 'verified' %}
-                                        Your organization is fully verified
-                                        {% elif org.verification_status == 'pending' %}
-                                        Verification in progress
-                                        {% else %}
-                                        Verification required
-                                        {% endif %}
-                                    </p>
-                                </div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="text-center p-4">
-                                    <div class="mb-3">
-                                        {% if org.is_operational %}
-                                        <i class="bi bi-lightning-fill text-info fs-1"></i>
-                                        {% else %}
-                                        <i class="bi bi-lightning fs-1 text-muted"></i>
-                                        {% endif %}
-                                    </div>
-                                    <h5>{{ 'Operational' if org.is_operational else 'Not Operational' }}</h5>
-                                    <p class="text-muted">
-                                        {% if org.is_operational %}
-                                        Your organization is operational
-                                        {% else %}
-                                        Organization not yet operational
-                                        {% endif %}
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Notifications -->
-                <div class="tab-pane fade" id="notifications">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-bell"></i> Notification Preferences</h5>
-                        
-                        <div class="mb-4">
-                            <h6>Email Notifications</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>General Updates</strong>
-                                            <p class="text-muted small mb-0">Receive important updates about your organization</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" {{ 'checked' if org.get_setting('email_notifications', True) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>New Members</strong>
-                                            <p class="text-muted small mb-0">Get notified when new members join</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" checked>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Financial Updates</strong>
-                                            <p class="text-muted small mb-0">Wallet transactions and payment notifications</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" checked>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>SMS Notifications</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Security Alerts</strong>
-                                            <p class="text-muted small mb-0">Important security notifications</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" {{ 'checked' if org.get_setting('sms_notifications', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Payment Confirmations</strong>
-                                            <p class="text-muted small mb-0">Payment and transaction confirmations</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox">
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Notification Frequency</h6>
-                            <select class="form-select">
-                                <option>Real-time</option>
-                                <option>Daily Digest</option>
-                                <option>Weekly Summary</option>
-                                <option>Never</option>
-                            </select>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Privacy -->
-                <div class="tab-pane fade" id="privacy">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-lock"></i> Privacy Settings</h5>
-                        
-                        <div class="mb-4">
-                            <h6>Profile Visibility</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Public Profile</strong>
-                                            <p class="text-muted small mb-0">Make your organization profile visible to the public</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" {{ 'checked' if org.get_setting('public_profile', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Member Directory</strong>
-                                            <p class="text-muted small mb-0">Show member list in public profile</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox">
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Contact Information</strong>
-                                            <p class="text-muted small mb-0">Display contact details publicly</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox">
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Member Permissions</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Allow Member Invites</strong>
-                                            <p class="text-muted small mb-0">Members can invite others to join</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" {{ 'checked' if org.get_setting('allow_member_invites', True) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Member Profile Editing</strong>
-                                            <p class="text-muted small mb-0">Members can edit their own profiles</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" checked>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Data Sharing</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Analytics Data</strong>
-                                            <p class="text-muted small mb-0">Share anonymized usage data for improvements</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" checked>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Third-party Integrations</strong>
-                                            <p class="text-muted small mb-0">Allow data sharing with integrated services</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox">
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- KYC Management -->
-                <div class="tab-pane fade" id="kyc">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-shield-check"></i> KYC Requirements Management</h5>
-                        
-                        <div class="alert-modern alert-info">
-                            <h6 class="alert-heading">
-                                <i class="bi bi-info-circle me-2"></i> KYC Level Control
-                            </h6>
-                            <p class="mb-0">As the organization owner, you can toggle KYC requirements for your organization. This affects what information members need to provide during registration and verification.</p>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Current KYC Mode</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Enable KYC Requirements</strong>
-                                            <p class="text-muted small mb-0">Require members to complete KYC verification</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" id="kycEnabled" {{ 'checked' if org.get_setting('kyc_enabled', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Strict KYC Mode</strong>
-                                            <p class="text-muted small mb-0">Enforce all KYC requirements (documents, verification, etc.)</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" id="kycStrict" {{ 'checked' if org.get_setting('kyc_strict', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Auto-approve Members</strong>
-                                            <p class="text-muted small mb-0">Automatically approve members without manual review</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" id="kycAutoApprove" {{ 'checked' if org.get_setting('kyc_auto_approve', True) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>KYC Requirements</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Identity Verification</strong>
-                                            <p class="text-muted small mb-0">Require government ID verification</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" class="kyc-requirement" data-requirement="identity" {{ 'checked' if org.get_setting('kyc_require_identity', True) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Address Verification</strong>
-                                            <p class="text-muted small mb-0">Require proof of address document</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" class="kyc-requirement" data-requirement="address" {{ 'checked' if org.get_setting('kyc_require_address', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Business Documents</strong>
-                                            <p class="text-muted small mb-0">Require business registration documents</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" class="kyc-requirement" data-requirement="business" {{ 'checked' if org.get_setting('kyc_require_business', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <strong>Financial Information</strong>
-                                            <p class="text-muted small mb-0">Require bank account or financial details</p>
-                                        </div>
-                                        <label class="toggle-switch">
-                                            <input type="checkbox" class="kyc-requirement" data-requirement="financial" {{ 'checked' if org.get_setting('kyc_require_financial', False) else '' }}>
-                                            <span class="toggle-slider"></span>
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>KYC Level Configuration</h6>
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        <label class="form-label">Default KYC Level for New Members</label>
-                                        <select class="form-select" id="defaultKycLevel">
-                                            <option value="0" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 0 else '' }}>Level 0 - Basic (No KYC)</option>
-                                            <option value="1" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 1 else '' }}>Level 1 - Email Verified</option>
-                                            <option value="2" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 2 else '' }}>Level 2 - Identity Verified</option>
-                                            <option value="3" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 3 else '' }}>Level 3 - Full KYC</option>
-                                        </select>
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <div class="mb-3">
-                                        <label class="form-label">Maximum KYC Level Allowed</label>
-                                        <select class="form-select" id="maxKycLevel">
-                                            <option value="0" {{ 'selected' if org.get_setting('max_kyc_level', 3) == 0 else '' }}>Level 0 - Basic (No KYC)</option>
-                                            <option value="1" {{ 'selected' if org.get_setting('max_kyc_level', 3) == 1 else '' }}>Level 1 - Email Verified</option>
-                                            <option value="2" {{ 'selected' if org.get_setting('max_kyc_level', 3) == 2 else '' }}>Level 2 - Identity Verified</option>
-                                            <option value="3" {{ 'selected' if org.get_setting('max_kyc_level', 3) == 3 else '' }}>Level 3 - Full KYC</option>
-                                        </select>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Registration Mode</h6>
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <div class="card">
-                                        <div class="card-body">
-                                            <h6 class="card-title">
-                                                <i class="bi bi-shield-slash text-warning me-2"></i>
-                                                Testing Mode
-                                            </h6>
-                                            <p class="card-text small">Minimal requirements - just organization name and basic details</p>
-                                            <div class="form-check">
-                                                <input class="form-check-input" type="radio" name="registrationMode" id="testingMode" value="testing" {{ 'checked' if org.get_setting('registration_mode', 'standard') == 'testing' else '' }}>
-                                                <label class="form-check-label" for="testingMode">
-                                                    Enable Testing Mode
-                                                </label>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <div class="card">
-                                        <div class="card-body">
-                                            <h6 class="card-title">
-                                                <i class="bi bi-shield-check text-success me-2"></i>
-                                                Standard Mode
-                                            </h6>
-                                            <p class="card-text small">Full requirements - complete verification and compliance</p>
-                                            <div class="form-check">
-                                                <input class="form-check-input" type="radio" name="registrationMode" id="standardMode" value="standard" {{ 'checked' if org.get_setting('registration_mode', 'standard') == 'standard' else '' }}>
-                                                <label class="form-check-label" for="standardMode">
-                                                    Enable Standard Mode
-                                                </label>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="text-end">
-                            <button type="button" class="save-btn" onclick="saveKycSettings()">
-                                <i class="bi bi-check-circle me-2"></i> Save KYC Settings
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Integrations -->
-                <div class="tab-pane fade" id="integrations">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-link-45deg"></i> Connected Services</h5>
-                        
-                        <div class="mb-4">
-                            <h6>Payment Gateways</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <i class="bi bi-credit-card text-primary me-2"></i>
-                                            <strong>Stripe</strong>
-                                            <p class="text-muted small mb-0">Credit card processing</p>
-                                        </div>
-                                        <div>
-                                            <span class="badge bg-success">Connected</span>
-                                            <button class="btn btn-sm btn-outline-secondary ms-2">Configure</button>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <i class="bi bi-phone text-success me-2"></i>
-                                            <strong>Mobile Money</strong>
-                                            <p class="text-muted small mb-0">Mobile payment integration</p>
-                                        </div>
-                                        <div>
-                                            <span class="badge bg-secondary">Not Connected</span>
-                                            <button class="btn btn-sm btn-primary ms-2">Connect</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Communication</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <i class="bi bi-envelope text-info me-2"></i>
-                                            <strong>Email Service</strong>
-                                            <p class="text-muted small mb-0">Transactional emails</p>
-                                        </div>
-                                        <div>
-                                            <span class="badge bg-success">Connected</span>
-                                            <button class="btn btn-sm btn-outline-secondary ms-2">Configure</button>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <i class="bi bi-chat-dots text-warning me-2"></i>
-                                            <strong>SMS Service</strong>
-                                            <p class="text-muted small mb-0">SMS notifications</p>
-                                        </div>
-                                        <div>
-                                            <span class="badge bg-secondary">Not Connected</span>
-                                            <button class="btn btn-sm btn-primary ms-2">Connect</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Analytics</h6>
-                            <div class="list-group">
-                                <div class="list-group-item">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <i class="bi bi-graph-up text-success me-2"></i>
-                                            <strong>Google Analytics</strong>
-                                            <p class="text-muted small mb-0">Website and app analytics</p>
-                                        </div>
-                                        <div>
-                                            <span class="badge bg-secondary">Not Connected</span>
-                                            <button class="btn btn-sm btn-primary ms-2">Connect</button>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Danger Zone -->
-                <div class="tab-pane fade" id="danger">
-                    <div class="settings-section">
-                        <h5><i class="bi bi-exclamation-triangle"></i> Danger Zone</h5>
-                        
-                        <div class="alert-modern alert-warning">
-                            <h6 class="alert-heading">
-                                <i class="bi bi-exclamation-triangle me-2"></i> Caution
-                            </h6>
-                            <p class="mb-0">These actions are irreversible. Please be certain before proceeding.</p>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Transfer Ownership</h6>
-                            <p class="text-muted">Transfer organization ownership to another member</p>
-                            <button class="btn btn-warning" data-bs-toggle="modal" data-bs-target="#transferModal">
-                                <i class="bi bi-arrow-right-left me-2"></i> Transfer Ownership
-                            </button>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Deactivate Organization</h6>
-                            <p class="text-muted">Temporarily disable your organization (can be reactivated later)</p>
-                            <button class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#deactivateModal">
-                                <i class="bi bi-pause-circle me-2"></i> Deactivate Organization
-                            </button>
-                        </div>
-
-                        <div class="mb-4">
-                            <h6>Delete Organization</h6>
-                            <p class="text-danger">Permanently delete your organization and all associated data</p>
-                            <button class="btn btn-danger" data-bs-toggle="modal" data-bs-target="#deleteModal">
-                                <i class="bi bi-trash me-2"></i> Delete Organization
-                            </button>
-                        </div>
-                    </div>
-                </div>
+              </div>
             </div>
+          </div>
         </div>
+      </div>
+
+      <div class="settings-section">
+        <h5><i class="bi bi-clock-history"></i> Verification Status</h5>
+        <div class="col-layout-2">
+          <div class="panel" style="text-align: center; padding: 24px;">
+            <div style="font-size: 48px; margin-bottom: 12px;">
+              {% if org.verification_status == 'verified' %}
+              <i class="bi bi-check-circle-fill" style="color: var(--green);"></i>
+              {% elif org.verification_status == 'pending' %}
+              <i class="bi bi-hourglass-split" style="color: var(--orange);"></i>
+              {% else %}
+              <i class="bi bi-x-circle-fill" style="color: var(--red);"></i>
+              {% endif %}
+            </div>
+            <h5>{{ org.verification_status.title() }}</h5>
+            <p class="text-muted">
+              {% if org.verification_status == 'verified' %}Your organization is fully verified
+              {% elif org.verification_status == 'pending' %}Verification in progress
+              {% else %}Verification required{% endif %}
+            </p>
+          </div>
+          <div class="panel" style="text-align: center; padding: 24px;">
+            <div style="font-size: 48px; margin-bottom: 12px;">
+              {% if org.is_operational %}
+              <i class="bi bi-lightning-fill" style="color: var(--blue);"></i>
+              {% else %}
+              <i class="bi bi-lightning" style="color: var(--muted);"></i>
+              {% endif %}
+            </div>
+            <h5>{{ 'Operational' if org.is_operational else 'Not Operational' }}</h5>
+            <p class="text-muted">
+              {% if org.is_operational %}Your organization is operational{% else %}Organization not yet operational{% endif %}
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
+
+    <!-- Notifications -->
+    <div class="tab-pane" id="notifications">
+      <div class="settings-section">
+        <h5><i class="bi bi-bell"></i> Notification Preferences</h5>
+        <div class="form-group">
+          <label class="form-label">Email Notifications</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>General Updates</strong>
+                  <p class="text-muted small mb-0">Receive important updates about your organization</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" {{ 'checked' if org.get_setting('email_notifications', True) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>New Members</strong>
+                  <p class="text-muted small mb-0">Get notified when new members join</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox" checked><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Financial Updates</strong>
+                  <p class="text-muted small mb-0">Wallet transactions and payment notifications</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox" checked><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">SMS Notifications</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Security Alerts</strong>
+                  <p class="text-muted small mb-0">Important security notifications</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" {{ 'checked' if org.get_setting('sms_notifications', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Payment Confirmations</strong>
+                  <p class="text-muted small mb-0">Payment and transaction confirmations</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox"><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Notification Frequency</label>
+          <select class="form-select">
+            <option>Real-time</option>
+            <option>Daily Digest</option>
+            <option>Weekly Summary</option>
+            <option>Never</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Privacy -->
+    <div class="tab-pane" id="privacy">
+      <div class="settings-section">
+        <h5><i class="bi bi-lock"></i> Privacy Settings</h5>
+        <div class="form-group">
+          <label class="form-label">Profile Visibility</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Public Profile</strong>
+                  <p class="text-muted small mb-0">Make your organization profile visible to the public</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" {{ 'checked' if org.get_setting('public_profile', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Member Directory</strong>
+                  <p class="text-muted small mb-0">Show member list in public profile</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox"><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Contact Information</strong>
+                  <p class="text-muted small mb-0">Display contact details publicly</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox"><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Member Permissions</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Allow Member Invites</strong>
+                  <p class="text-muted small mb-0">Members can invite others to join</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" {{ 'checked' if org.get_setting('allow_member_invites', True) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Member Profile Editing</strong>
+                  <p class="text-muted small mb-0">Members can edit their own profiles</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox" checked><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Data Sharing</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Analytics Data</strong>
+                  <p class="text-muted small mb-0">Share anonymized usage data for improvements</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox" checked><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Third-party Integrations</strong>
+                  <p class="text-muted small mb-0">Allow data sharing with integrated services</p>
+                </div>
+                <label class="toggle-switch"><input type="checkbox"><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- KYC Management -->
+    <div class="tab-pane" id="kyc">
+      <div class="settings-section">
+        <h5><i class="bi bi-shield-check"></i> KYC Requirements Management</h5>
+        <div class="alert-modern alert-info">
+          <i class="bi bi-info-circle"></i>
+          <div>
+            <h6>KYC Level Control</h6>
+            <p class="mb-0">As the organization owner, you can toggle KYC requirements for your organization. This affects what information members need to provide during registration and verification.</p>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Current KYC Mode</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Enable KYC Requirements</strong>
+                  <p class="text-muted small mb-0">Require members to complete KYC verification</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="kycEnabled" {{ 'checked' if org.get_setting('kyc_enabled', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Strict KYC Mode</strong>
+                  <p class="text-muted small mb-0">Enforce all KYC requirements (documents, verification, etc.)</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="kycStrict" {{ 'checked' if org.get_setting('kyc_strict', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Auto-approve Members</strong>
+                  <p class="text-muted small mb-0">Automatically approve members without manual review</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="kycAutoApprove" {{ 'checked' if org.get_setting('kyc_auto_approve', True) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">KYC Requirements</label>
+          <div class="list-group" style="background: transparent; border: none;">
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Identity Verification</strong>
+                  <p class="text-muted small mb-0">Require government ID verification</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" class="kyc-requirement" data-requirement="identity" {{ 'checked' if org.get_setting('kyc_require_identity', True) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Address Verification</strong>
+                  <p class="text-muted small mb-0">Require proof of address document</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" class="kyc-requirement" data-requirement="address" {{ 'checked' if org.get_setting('kyc_require_address', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; border-bottom: 1px solid var(--border); padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Business Documents</strong>
+                  <p class="text-muted small mb-0">Require business registration documents</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" class="kyc-requirement" data-requirement="business" {{ 'checked' if org.get_setting('kyc_require_business', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div class="list-group-item" style="background: transparent; padding: 16px 0;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <strong>Financial Information</strong>
+                  <p class="text-muted small mb-0">Require bank account or financial details</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" class="kyc-requirement" data-requirement="financial" {{ 'checked' if org.get_setting('kyc_require_financial', False) else '' }}>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Default KYC Level for New Members</label>
+          <select class="form-select" id="defaultKycLevel">
+            <option value="0" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 0 else '' }}>Level 0 - Basic (No KYC)</option>
+            <option value="1" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 1 else '' }}>Level 1 - Email Verified</option>
+            <option value="2" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 2 else '' }}>Level 2 - Identity Verified</option>
+            <option value="3" {{ 'selected' if org.get_setting('default_kyc_level', 0) == 3 else '' }}>Level 3 - Full KYC</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Integrations -->
+    <div class="tab-pane" id="integrations">
+      <div class="settings-section">
+        <h5><i class="bi bi-link-45deg"></i> Third-party Integrations</h5>
+        <p class="text-muted mb-4">Connect your organization with external services.</p>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <div class="panel" style="padding: 20px;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <h6 class="mb-1">Payment Gateway</h6>
+                  <p class="text-muted small mb-0">Connect Stripe, PayPal, or Mobile Money</p>
+                </div>
+                <button class="btn btn-outline btn-sm">Configure</button>
+              </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel" style="padding: 20px;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <h6 class="mb-1">Email Service</h6>
+                  <p class="text-muted small mb-0">SendGrid, Mailgun, or AWS SES</p>
+                </div>
+                <button class="btn btn-outline btn-sm">Configure</button>
+              </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel" style="padding: 20px;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <h6 class="mb-1">SMS Gateway</h6>
+                  <p class="text-muted small mb-0">Twilio, Africa's Talking, or Vonage</p>
+                </div>
+                <button class="btn btn-outline btn-sm">Configure</button>
+              </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel" style="padding: 20px;">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <h6 class="mb-1">Analytics</h6>
+                  <p class="text-muted small mb-0">Google Analytics, Mixpanel, or Amplitude</p>
+                </div>
+                <button class="btn btn-outline btn-sm">Configure</button>
+              </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Danger Zone -->
+    <div class="tab-pane" id="danger">
+      <div class="settings-section" style="border-color: var(--red);">
+        <h5 style="color: var(--red);"><i class="bi bi-exclamation-triangle"></i> Danger Zone</h5>
+        <p class="text-muted mb-4">Irreversible actions. Proceed with caution.</p>
+        
+        <div class="alert-modern alert-danger">
+          <i class="bi bi-exclamation-triangle"></i>
+          <div>
+            <h6>Delete Organization</h6>
+            <p class="mb-0">Permanently delete this organization and all its data. This action cannot be undone.</p>
+          </div>
+        </div>
+        
+        <button class="btn btn-danger" onclick="confirmDeleteOrg()">
+          <i class="bi bi-trash me-2"></i> Delete Organization
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Navigation Sidebar -->
+  <div>
+    <div class="panel" style="position: sticky; top: 80px;">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span class="panel-title-icon accent"><i class="bi bi-gear"></i></span>
+          Settings Navigation
+        </div>
+      </div>
+      <div class="panel-body" style="padding: 8px;">
+        <nav class="settings-nav">
+          <a class="settings-nav-item active" href="#basic" data-bs-toggle="tab"><i class="bi bi-building"></i> Basic Information</a>
+          <a class="settings-nav-item" href="#business" data-bs-toggle="tab"><i class="bi bi-briefcase"></i> Business Details</a>
+          <a class="settings-nav-item" href="#compliance" data-bs-toggle="tab"><i class="bi bi-shield-check"></i> Compliance</a>
+          <a class="settings-nav-item" href="#notifications" data-bs-toggle="tab"><i class="bi bi-bell"></i> Notifications</a>
+          <a class="settings-nav-item" href="#privacy" data-bs-toggle="tab"><i class="bi bi-lock"></i> Privacy</a>
+          <a class="settings-nav-item" href="#kyc" data-bs-toggle="tab"><i class="bi bi-shield-check"></i> KYC Management</a>
+          <a class="settings-nav-item" href="#integrations" data-bs-toggle="tab"><i class="bi bi-link-45deg"></i> Integrations</a>
+          <a class="settings-nav-item" href="#danger" data-bs-toggle="tab" style="color: var(--red);"><i class="bi bi-exclamation-triangle"></i> Danger Zone</a>
+        </nav>
+      </div>
+    </div>
+  </div>
 </div>
 
-<!-- Transfer Ownership Modal -->
-<div class="modal fade" id="transferModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">Transfer Ownership</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <p>Select a member to transfer ownership to:</p>
-                <select class="form-select">
-                    <option>Choose a member...</option>
-                    <!-- Members would be populated here -->
-                </select>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-warning">Transfer Ownership</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Deactivate Modal -->
-<div class="modal fade" id="deactivateModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">Deactivate Organization</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <p>Are you sure you want to deactivate your organization?</p>
-                <p class="text-muted">You can reactivate it later by contacting support.</p>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-warning">Deactivate</button>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Delete Modal -->
-<div class="modal fade" id="deleteModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title text-danger">Delete Organization</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <div class="alert alert-danger">
-                    <h6 class="alert-heading">⚠️ This action cannot be undone!</h6>
-                    <p>This will permanently delete your organization and all associated data including:</p>
-                    <ul>
-                        <li>All member accounts and roles</li>
-                        <li>Financial data and transactions</li>
-                        <li>Documents and files</li>
-                        <li>Event and booking history</li>
-                    </ul>
-                </p>
-                <p>Type <strong>{{ org.legal_name }}</strong> to confirm:</p>
-                <input type="text" class="form-control" placeholder="Type organization name here">
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-danger" disabled>Delete Organization</button>
-            </div>
-        </div>
-    </div>
-</div>
 {% endblock %}
 
-{% block extra_js %}
+{% block extra_script %}
 <script>
-// Document upload functionality
-const documentUpload = document.getElementById('documentUpload');
-const fileInput = document.getElementById('fileInput');
+document.addEventListener('DOMContentLoaded', function () {
+  // Tab activation
+  const hash = window.location.hash;
+  if (hash) {
+    const tab = document.querySelector('[href="' + hash + '"]');
+    if (tab) tab.click();
+  }
+  
+  // Update URL on tab click
+  document.querySelectorAll('[data-bs-toggle="tab"]').forEach(tab => {
+    tab.addEventListener('click', function() {
+      history.replaceState(null, null, this.getAttribute('href'));
+    });
+  });
 
-documentUpload.addEventListener('click', () => fileInput.click());
+  // Document upload drag & drop
+  const uploadZone = document.getElementById('documentUpload');
+  const fileInput = document.getElementById('fileInput');
+  if (uploadZone && fileInput) {
+    uploadZone.addEventListener('click', () => fileInput.click());
+    uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+    uploadZone.addEventListener('dragleave', e => { e.preventDefault(); uploadZone.classList.remove('dragover'); });
+    uploadZone.addEventListener('drop', e => {
+      e.preventDefault(); uploadZone.classList.remove('dragover');
+      fileInput.files = e.dataTransfer.files;
+      // Handle file upload
+    });
+  }
 
-documentUpload.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    documentUpload.classList.add('dragover');
-});
-
-documentUpload.addEventListener('dragleave', () => {
-    documentUpload.classList.remove('dragover');
-});
-
-documentUpload.addEventListener('drop', (e) => {
-    e.preventDefault();
-    documentUpload.classList.remove('dragover');
-    handleFiles(e.dataTransfer.files);
-});
-
-fileInput.addEventListener('change', (e) => {
-    handleFiles(e.target.files);
-});
-
-function handleFiles(files) {
-    console.log('Files uploaded:', files);
-    // Handle file upload logic here
-}
-
-// Navigation active state
-document.querySelectorAll('.nav-link').forEach(link => {
-    link.addEventListener('click', function() {
-        document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
+  // Smooth scroll for sidebar links
+  document.querySelectorAll('.settings-nav-item').forEach(link => {
+    link.addEventListener('click', function(e) {
+      e.preventDefault();
+      const target = document.querySelector(this.getAttribute('href'));
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.querySelectorAll('.settings-nav-item').forEach(l => l.classList.remove('active'));
         this.classList.add('active');
+        // Show the tab
+        const tabId = this.getAttribute('href').substring(1);
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('show', 'active'));
+        const tabPane = document.getElementById(tabId);
+        if (tabPane) tabPane.classList.add('show', 'active');
+      }
     });
+  });
 });
 
-// Delete confirmation
-document.querySelector('#deleteModal input[type="text"]').addEventListener('input', function() {
-    const deleteBtn = document.querySelector('#deleteModal .btn-danger');
-    if (this.value === '{{ org.legal_name }}') {
-        deleteBtn.disabled = false;
-    } else {
-        deleteBtn.disabled = true;
-    }
-});
-
-// Preview profile
-function previewProfile() {
-    window.open('{{ url_for('org.org_dashboard', org_id=org.slug) }}', '_blank');
+function previewProfile() { console.log('Preview profile'); }
+function exportSettings() { console.log('Export settings'); }
+function uploadDocuments() { console.log('Upload documents'); }
+function confirmDeleteOrg() { 
+  if (confirm('Are you sure you want to permanently delete this organization? This action cannot be undone.')) {
+    console.log('Delete organization');
+  }
 }
-
-// Export settings
-function exportSettings() {
-    const settings = {
-        organization: {
-            name: '{{ org.legal_name }}',
-            id: '{{ org.slug }}',
-            type: '{{ org.business_category.value if org.business_category else '' }}',
-            email: '{{ org.contact_email }}',
-            phone: '{{ org.contact_phone }}',
-            website: '{{ org.website }}'
-        },
-        settings: {
-            email_notifications: {{ org.get_setting('email_notifications', True)|lower }},
-            sms_notifications: {{ org.get_setting('sms_notifications', False)|lower }},
-            public_profile: {{ org.get_setting('public_profile', False)|lower }},
-            allow_member_invites: {{ org.get_setting('allow_member_invites', True)|lower }}
-        }
-    };
-    
-    const blob = new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'organization-settings.json';
-    a.click();
-    window.URL.revokeObjectURL(url);
-}
-
-// Upload documents
-function uploadDocuments() {
-    document.getElementById('compliance').click();
-    document.querySelector('[href="#compliance"]').click();
-}
-
-// Save KYC settings
-function saveKycSettings() {
-    const settings = {
-        kyc_enabled: document.getElementById('kycEnabled').checked,
-        kyc_strict: document.getElementById('kycStrict').checked,
-        kyc_auto_approve: document.getElementById('kycAutoApprove').checked,
-        default_kyc_level: parseInt(document.getElementById('defaultKycLevel').value),
-        max_kyc_level: parseInt(document.getElementById('maxKycLevel').value),
-        registration_mode: document.querySelector('input[name="registrationMode"]:checked').value,
-        kyc_require_identity: document.querySelector('[data-requirement="identity"]').checked,
-        kyc_require_address: document.querySelector('[data-requirement="address"]').checked,
-        kyc_require_business: document.querySelector('[data-requirement="business"]').checked,
-        kyc_require_financial: document.querySelector('[data-requirement="financial"]').checked
-    };
-
-    // Send settings to server
-    fetch(`/org/{{ org.slug }}/settings/kyc`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
-        },
-        body: JSON.stringify(settings)
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            // Show success message
-            const alert = document.createElement('div');
-            alert.className = 'alert alert-success alert-dismissible fade show';
-            alert.innerHTML = `
-                <i class="bi bi-check-circle me-2"></i>
-                KYC settings saved successfully!
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            `;
-            document.querySelector('.settings-section').prepend(alert);
-            
-            // Auto-dismiss after 5 seconds
-            setTimeout(() => {
-                alert.remove();
-            }, 5000);
-        } else {
-            // Show error message
-            const alert = document.createElement('div');
-            alert.className = 'alert alert-danger alert-dismissible fade show';
-            alert.innerHTML = `
-                <i class="bi bi-exclamation-triangle me-2"></i>
-                Error saving KYC settings: ${data.message}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            `;
-            document.querySelector('.settings-section').prepend(alert);
-        }
-    })
-    .catch(error => {
-        console.error('Error saving KYC settings:', error);
-        // Show error message
-        const alert = document.createElement('div');
-        alert.className = 'alert alert-danger alert-dismissible fade show';
-        alert.innerHTML = `
-            <i class="bi bi-exclamation-triangle me-2"></i>
-            Error saving KYC settings. Please try again.
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        `;
-        document.querySelector('.settings-section').prepend(alert);
-    });
-}
-
-// Handle KYC enabled/disabled state
-document.getElementById('kycEnabled').addEventListener('change', function() {
-    const kycRequirements = document.querySelectorAll('.kyc-requirement');
-    const kycLevelConfig = document.querySelectorAll('#defaultKycLevel, #maxKycLevel');
-    
-    if (!this.checked) {
-        // Disable all KYC requirements when KYC is disabled
-        kycRequirements.forEach(req => {
-            req.disabled = true;
-            req.checked = false;
-        });
-        kycLevelConfig.forEach(select => {
-            select.disabled = true;
-            select.value = '0';
-        });
-        document.getElementById('kycStrict').disabled = true;
-        document.getElementById('kycStrict').checked = false;
-    } else {
-        // Enable KYC requirements when KYC is enabled
-        kycRequirements.forEach(req => {
-            req.disabled = false;
-        });
-        kycLevelConfig.forEach(select => {
-            select.disabled = false;
-        });
-        document.getElementById('kycStrict').disabled = false;
-    }
-});
-
-// Handle strict mode changes
-document.getElementById('kycStrict').addEventListener('change', function() {
-    if (this.checked) {
-        // Enable all requirements in strict mode
-        document.querySelectorAll('.kyc-requirement').forEach(req => {
-            req.checked = true;
-        });
-        document.getElementById('defaultKycLevel').value = '3';
-        document.getElementById('maxKycLevel').value = '3';
-    }
-});
-
-// Handle registration mode changes
-document.querySelectorAll('input[name="registrationMode"]').forEach(radio => {
-    radio.addEventListener('change', function() {
-        if (this.value === 'testing') {
-            // Disable KYC in testing mode
-            document.getElementById('kycEnabled').checked = false;
-            document.getElementById('kycEnabled').disabled = true;
-            document.getElementById('kycStrict').checked = false;
-            document.getElementById('kycStrict').disabled = true;
-            document.querySelectorAll('.kyc-requirement').forEach(req => {
-                req.checked = false;
-                req.disabled = true;
-            });
-        } else {
-            // Enable KYC controls in standard mode
-            document.getElementById('kycEnabled').disabled = false;
-            document.getElementById('kycStrict').disabled = false;
-            document.querySelectorAll('.kyc-requirement').forEach(req => {
-                req.disabled = false;
-            });
-        }
-    });
-});
-
-// Add smooth animations
-document.addEventListener('DOMContentLoaded', function() {
-    const observer = new IntersectionObserver((entries) => {
-        entries.forEach(entry => {
-            if (entry.isIntersecting) {
-                entry.target.style.opacity = '1';
-                entry.target.style.transform = 'translateY(0)';
-            }
-        });
-    });
-
-    document.querySelectorAll('.settings-section').forEach(section => {
-        section.style.opacity = '0';
-        section.style.transform = 'translateY(20px)';
-        section.style.transition = 'all 0.6s ease';
-        observer.observe(section);
-    });
-});
 </script>
 {% endblock %}
