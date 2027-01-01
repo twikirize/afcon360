@@ -230,7 +230,7 @@
         {% endif %}
 
         {% if dual_caps and dual_caps.consumer.needs_transport_booking %}
-        <a class="module-card" href="{{ url_for('transport.index') }}" style="text-decoration:none; color:inherit;">
+        <a class="module-card" href="{{ url_for('transport.home') }}" style="text-decoration:none; color:inherit;">
           <div class="module-icon" style="background: var(--orange-lt); color: var(--orange);"><i class="bi bi-bus-front-fill"></i></div>
           <h3 class="module-title">Transport</h3>
           <p class="module-desc">Book rides, shuttles, and transport services</p>
@@ -1021,7 +1021,7 @@ function uploadDocuments() { window.location.href = '{{ url_for("org.settings", 
 
 // Consumer actions - use correct endpoints
 function bookAccommodation() { window.location.href = '{{ url_for("accommodation.guest_search") }}'; }
-function bookTransport() { window.location.href = '{{ url_for("transport.index") }}'; }
+function bookTransport() { window.location.href = '{{ url_for("transport.home") }}'; }
 function buyTickets() { window.location.href = '{{ url_for("events.index") }}'; }
 
 function bookTour() { window.location.href = '{{ url_for("tourism.home") }}'; }
