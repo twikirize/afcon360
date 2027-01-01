@@ -236,19 +236,19 @@ def upgrade():
         BEGIN
             IF TG_OP = 'UPDATE' THEN
                 old_override := COALESCE(
-                    OLD.metadata -> 'admin_online_override',
+                    OLD."metadata" -> 'admin_online_override',
                     '{}'::jsonb
                 );
                 old_normal_reactivated_at :=
-                    OLD.metadata ->> 'transport_override_normal_reactivated_at';
+                    OLD."metadata" ->> 'transport_override_normal_reactivated_at';
             END IF;
 
             override_key_present := COALESCE(
-                NEW.metadata ? 'admin_online_override',
+                NEW."metadata" ? 'admin_online_override',
                 false
             );
             new_override := COALESCE(
-                NEW.metadata -> 'admin_online_override',
+                NEW."metadata" -> 'admin_online_override',
                 '{}'::jsonb
             );
 
@@ -269,7 +269,7 @@ def upgrade():
             new_reminder_24h_sent_at :=
                 new_override ->> 'reminder_24h_sent_at';
             new_normal_reactivated_at :=
-                NEW.metadata ->> 'transport_override_normal_reactivated_at';
+                NEW."metadata" ->> 'transport_override_normal_reactivated_at';
 
             IF TG_OP = 'UPDATE'
                AND NULLIF(old_normal_reactivated_at, '') IS DISTINCT FROM NULLIF(new_normal_reactivated_at, '') 
@@ -439,7 +439,7 @@ def upgrade():
     """)
     op.execute("""
         CREATE TRIGGER trg_transport_driver_override_event_capture
-        BEFORE INSERT OR UPDATE OF metadata ON public.driver_profiles
+        BEFORE INSERT OR UPDATE OF "metadata" ON public.driver_profiles
         FOR EACH ROW
         EXECUTE FUNCTION public.transport_driver_override_event_capture();
     """)
@@ -602,8 +602,8 @@ def upgrade():
                 -- eventless legacy/malformed override projection cannot fall
                 -- through the legacy compatibility path.
                 IF policy_is_sealed IS TRUE
-                   AND NEW.metadata ? 'admin_online_override' THEN
-                    override_projection := NEW.metadata -> 'admin_online_override';
+                   AND NEW."metadata" ? 'admin_online_override' THEN
+                    override_projection := NEW."metadata" -> 'admin_online_override';
                     IF jsonb_typeof(override_projection) IS DISTINCT FROM 'object'
                        OR jsonb_typeof(override_projection -> 'enabled') IS DISTINCT FROM 'boolean'
                        OR override_projection ->> 'enabled' IS DISTINCT FROM 'false' THEN
@@ -625,7 +625,7 @@ def upgrade():
                     USING ERRCODE = '55000';
             END IF;
 
-            override_projection := NEW.metadata -> 'admin_online_override';
+            override_projection := NEW."metadata" -> 'admin_online_override';
             IF jsonb_typeof(override_projection) IS DISTINCT FROM 'object'
                OR jsonb_typeof(override_projection -> 'enabled') IS DISTINCT FROM 'boolean'
                OR override_projection ->> 'enabled' IS DISTINCT FROM 'true' THEN
@@ -778,7 +778,7 @@ def downgrade():
                 EXISTS (
                     SELECT 1
                     FROM public.driver_profiles
-                    WHERE COALESCE(metadata, '{}'::jsonb) ? 'admin_online_override'
+                    WHERE COALESCE("metadata", '{}'::jsonb) ? 'admin_online_override'
                 ) AS has_override_projections,
                 EXISTS (
                     SELECT 1
