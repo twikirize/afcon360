@@ -1118,7 +1118,9 @@ def tap_text_scrolling(
         try:
             tap_text(
                 value,
-                timeout=2,
+                # A short tap budget is rounded down to a one-second adb UI dump timeout.
+                # Give the React Native drawer snapshot a bounded CI-safe window.
+                timeout=8,
                 allow_bottom_action=allow_bottom_action,
                 allow_drawer_navigation=allow_drawer_navigation,
                 last=last,

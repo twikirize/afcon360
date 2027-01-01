@@ -1166,5 +1166,45 @@ class RiderLocationPromptTests(unittest.TestCase):
         adb.assert_not_called()
 
 
+class WorkspaceDrawerNavigationTapTests(unittest.TestCase):
+    def test_scrolling_drawer_tap_uses_a_multi_second_snapshot_window(self) -> None:
+        with patch.object(journey, "tap_text") as tap:
+            journey.tap_text_scrolling(
+                "Events",
+                allow_drawer_navigation=True,
+                max_swipes=4,
+            )
+
+        tap.assert_called_once()
+        self.assertEqual(tap.call_args.args, ("Events",))
+        self.assertEqual(tap.call_args.kwargs["timeout"], 8)
+        self.assertTrue(tap.call_args.kwargs["allow_drawer_navigation"])
+
+    def test_tap_allocates_a_multi_second_android_ui_dump_timeout(self) -> None:
+        root = ET.fromstring(
+            '<hierarchy><node class="android.widget.Button" text="Events" '
+            'clickable="true" enabled="true" bounds="[100,500][500,600]" />'
+            '</hierarchy>'
+        )
+
+        def fake_run_adb(*args, **kwargs):
+            if args == ("shell", "wm", "size"):
+                return "Physical size: 1080x2400"
+            return ""
+
+        with (
+            patch.object(journey, "run_adb", side_effect=fake_run_adb),
+            patch.object(journey, "dump_tree", return_value=root) as dump_tree,
+            patch.object(journey.time, "monotonic", side_effect=clock_that_stops_after(4)),
+            patch.object(journey.time, "sleep"),
+        ):
+            journey.tap_text("Events", timeout=8)
+
+        self.assertEqual(
+            dump_tree.call_args.kwargs,
+            {"retries": 1, "command_timeout": 4},
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
