@@ -312,10 +312,10 @@ const checks = [
   ["Android E2E selects Explore through the FAB accessibility label, not the obsolete five-equal-tab coordinate fallback", read("scripts/verify-user-authenticated-journey.py").includes('tap_text("Explore Pamoja", last=True, allow_tab_bar=True)') && /accessibilityLabel="Explore Pamoja"/.test(read("apps/user/src/components/home/PamojaTabBar.tsx"))],
   ["Android-version matrix runs after a successful primary journey for rebuilt APKs, OTA app changes or E2E harness changes", (() => {
     const workflow = read("../.github/workflows/mobile-workspace.yml");
-    const lines = workflow.split(/\\r?\\n/);
+    const lines = workflow.split(/\r?\n/);
     const start = lines.findIndex((line) => line === "  user-android-version-compatibility:");
     const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9-]+:$/.test(line));
-    const matrix = start >= 0 ? lines.slice(start, next < 0 ? lines.length : next).join("\\n") : "";
+    const matrix = start >= 0 ? lines.slice(start, next < 0 ? lines.length : next).join("\n") : "";
     return matrix.includes("needs.user-authenticated-journey.result == 'success'") &&
       matrix.includes("needs.user-authenticated-journey.outputs.apk_ready == 'true'") &&
       matrix.includes("needs.user-authenticated-journey.outputs.apk_rebuilt == 'true'") &&
