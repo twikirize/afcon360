@@ -343,6 +343,67 @@ DUAL_ORGANIZATION_CAPABILITIES: Dict[
         has_compliance_requirements=True,
     ),
 
+    OrganizationType.ACCOMMODATION_PROVIDER: OrganizationCapabilities(
+        provider=ProviderCapabilities(
+            provides_hotel_rooms=True,
+            provides_conference_rooms=True,
+            provides_catering=True,
+        ),
+        consumer=ConsumerCapabilities(
+            needs_transport_booking=True,
+        ),
+        can_manage_staff=True,
+        can_manage_finance=True,
+        can_view_analytics=True,
+        requires_kyb=True,
+        has_compliance_requirements=True,
+    ),
+
+    OrganizationType.HOSTEL: OrganizationCapabilities(
+        provider=ProviderCapabilities(
+            provides_hotel_rooms=True,
+            provides_catering=True,
+        ),
+        consumer=ConsumerCapabilities(
+            needs_transport_booking=True,
+        ),
+        can_manage_staff=True,
+        can_manage_finance=True,
+        can_view_analytics=True,
+        requires_kyb=True,
+        has_compliance_requirements=True,
+    ),
+
+    OrganizationType.VACATION_RENTAL: OrganizationCapabilities(
+        provider=ProviderCapabilities(
+            provides_hotel_rooms=True,
+        ),
+        consumer=ConsumerCapabilities(
+            needs_transport_booking=True,
+            needs_hotel_booking=True,
+        ),
+        can_manage_staff=True,
+        can_manage_finance=True,
+        can_view_analytics=True,
+        requires_kyb=True,
+        has_compliance_requirements=True,
+    ),
+
+    OrganizationType.CAMPING_SITE: OrganizationCapabilities(
+        provider=ProviderCapabilities(
+            provides_hotel_rooms=True,
+        ),
+        consumer=ConsumerCapabilities(
+            needs_transport_booking=True,
+            needs_hotel_booking=True,
+        ),
+        can_manage_staff=True,
+        can_manage_finance=True,
+        can_view_analytics=True,
+        requires_kyb=True,
+        has_compliance_requirements=True,
+    ),
+
     OrganizationType.TOUR_OPERATOR: OrganizationCapabilities(
         provider=ProviderCapabilities(
             provides_tour_guides=True,
@@ -479,6 +540,54 @@ ORGANIZATION_CAPABILITIES: Dict[
         can_manage_inventory=True,
         can_provide_services=True,
         requires_license=True,
+        integrates_with_accommodation=True,
+        integrates_with_wallet=True,
+    ),
+
+    OrganizationType.ACCOMMODATION_PROVIDER: OrganizationCapability(
+        can_manage_accommodation=True,
+        can_manage_staff=True,
+        can_process_payments=True,
+        can_manage_inventory=True,
+        can_provide_services=True,
+        requires_license=True,
+        requires_insurance=True,
+        integrates_with_accommodation=True,
+        integrates_with_wallet=True,
+    ),
+
+    OrganizationType.HOSTEL: OrganizationCapability(
+        can_manage_accommodation=True,
+        can_manage_staff=True,
+        can_process_payments=True,
+        can_manage_inventory=True,
+        can_provide_services=True,
+        requires_license=True,
+        requires_insurance=True,
+        integrates_with_accommodation=True,
+        integrates_with_wallet=True,
+    ),
+
+    OrganizationType.VACATION_RENTAL: OrganizationCapability(
+        can_manage_accommodation=True,
+        can_manage_staff=True,
+        can_process_payments=True,
+        can_manage_inventory=True,
+        can_provide_services=True,
+        requires_license=True,
+        requires_insurance=True,
+        integrates_with_accommodation=True,
+        integrates_with_wallet=True,
+    ),
+
+    OrganizationType.CAMPING_SITE: OrganizationCapability(
+        can_manage_accommodation=True,
+        can_manage_staff=True,
+        can_process_payments=True,
+        can_manage_inventory=True,
+        can_provide_services=True,
+        requires_license=True,
+        requires_insurance=True,
         integrates_with_accommodation=True,
         integrates_with_wallet=True,
     ),
