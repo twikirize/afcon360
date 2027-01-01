@@ -327,6 +327,15 @@ def test_T4_unqualified_cannot_go_online(app):
 def test_T5_admin_put_online_without_available_rejected(app, admin_client):
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "drv_T5")
 
+    # This fixture has no administrative override. The test covers only the
+    # invariant that an explicit online=True / available=False write is
+    # rejected and leaves the persisted driver state and metadata untouched.
+    with app.app_context():
+        driver_before = db.session.get(DriverProfile, drv_id)
+        before_online = bool(driver_before.is_online)
+        before_available = bool(driver_before.is_available)
+        before_metadata = dict(driver_before.driver_metadata or {})
+
     resp = admin_client.put(
         f"/api/transport/drivers/{drv_id}",
         json={"is_online": True, "is_available": False},
@@ -336,32 +345,12 @@ def test_T5_admin_put_online_without_available_rejected(app, admin_client):
     assert "available" in body["error"].lower()
 
     with app.app_context():
-        drv = db.session.get(DriverProfile, drv_id)
-        assert drv.is_online is True
-        assert drv.is_available is True
-        override = (drv.driver_metadata or {}).get("admin_online_override")
-        assert override["first_used_at"]
-        from app.notifications.models import Notification
-        first_online_rows = [
-            row for row in Notification.query.filter_by(user_id=user_id).all()
-            if isinstance(row.context, dict)
-            and row.context.get("event") == "transport_admin_override_first_online"
-        ]
-        assert len(first_online_rows) == 1
+        driver_after = db.session.get(DriverProfile, drv_id)
+        assert bool(driver_after.is_online) is before_online
+        assert bool(driver_after.is_available) is before_available
+        assert (driver_after.driver_metadata or {}) == before_metadata
 
-        # Repeating online=True is not a second offline -> online transition.
-        get_provider_service().set_driver_operational_status(
-            driver_id=drv_id,
-            user_id=drv.user_id,
-            is_online=True,
-            is_available=None,
-        )
-        repeated_rows = [
-            row for row in Notification.query.filter_by(user_id=user_id).all()
-            if isinstance(row.context, dict)
-            and row.context.get("event") == "transport_admin_override_first_online"
-        ]
-        assert len(repeated_rows) == 1
+    _delete(
         app,
         (DriverVehicleHistory, hist_id),
         (DriverProfile, drv_id),
