@@ -254,7 +254,16 @@ jobs:
               # The fast Jest/Router foundation and workflow-gate wiring do not
               # change an Android journey. Only real journey scripts or edits to
               # the emulator/APK qualification contract require the long device lane.
-              if path.startswith("mobile/scripts/") and path != "mobile/scripts/verify-user-test-foundation.mjs":
+              e2e_harness_paths = {
+                  "mobile/scripts/verify-user-authenticated-journey.py",
+                  "mobile/scripts/verify-user-authenticated-journey-android17.sh",
+                  "mobile/scripts/verify-user-apk-android17.sh",
+                  "mobile/scripts/verify-user-apk-platform-install.sh",
+                  "mobile/scripts/verify-android-emulator-install.sh",
+                  "mobile/scripts/verify-user-packageinstaller-ui.py",
+                  "mobile/scripts/verify-user-dev-client-delivery.py",
+              }
+              if path in e2e_harness_paths or path.startswith("mobile/scripts/packageinstaller-harness/"):
                   e2e_harness = True
               elif path == ".github/workflows/mobile-workspace.yml":
                   workflow_diff = git(
