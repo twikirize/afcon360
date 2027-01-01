@@ -51,6 +51,17 @@ check("shared classifier blocks native-incompatible files", includes(shared, "na
 check("shared classifier narrowly exempts only the reviewed PR-scoped E2E app.config change", includes(shared, "app_config_change_is_e2e_only") && includes(shared, "AFCON360_USER_E2E_UPDATE_CHANNEL") && includes(shared, "changed_lines") && includes(shared, "allowed_e2e_lines") && includes(shared, "e2e_app_config_exempted"));
 check("shared classifier exempts metadata/scripts-only package.json edits but not dependency fields", includes(shared, "metadata_only_keys") && includes(shared, "manifest_change_is_metadata_only") && includes(shared, "changed_keys.issubset(metadata_only_keys)") && !includes(shared, '"dependencies"'));
 check("Mobile workspace CI owns typecheck and Android/iOS bundle exports", includes(orchestrator, "pnpm user:typecheck") && includes(orchestrator, "--platform android") && includes(orchestrator, "--platform ios"));
+const dependencyInstallCommands = [
+  ...orchestrator.matchAll(/pnpm install[^\\r\\n]*/g),
+  ...shared.matchAll(/pnpm install[^\\r\\n]*/g)
+].map(match => match[0]);
+check(
+  "all Native User CI dependency installs use a frozen lockfile and prefer the restored package cache",
+  dependencyInstallCommands.length === 6 &&
+    dependencyInstallCommands.every(command => command.includes("--frozen-lockfile") && command.includes("--prefer-offline")) &&
+    !orchestrator.includes("--no-frozen-lockfile") &&
+    !shared.includes("--no-frozen-lockfile")
+);
 check("shared release stage uses a frozen lockfile and does not repeat fast or bundle gates", includes(shared, "pnpm install --frozen-lockfile") && !includes(shared, "pnpm user:typecheck") && !includes(shared, "--platform android") && !includes(shared, "--platform ios"));
 check("shared release gate verifies the pinned installed Preview runtime", includes(shared, 'EXPECTED_PREVIEW_RUNTIME_VERSION: "1.0.3"') && includes(shared, "runtimeMatchesInstalledPreview") && includes(shared, 'runtimePolicyUsesAppVersion: config.runtimeVersion?.policy === "appVersion"'));
 check("shared release gate enforces Preview identity and live API", includes(shared, "AFCON360 Preview") && includes(shared, "https://www.pamoja.space") && includes(shared, 'requestHeaders?.["expo-channel-name"]'));
