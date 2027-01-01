@@ -116,6 +116,11 @@ const config: ExpoConfig = {
       }
     : undefined,
   orientation: "default",
+  // The workspace hero intentionally renders behind the Android status bar.
+  // Every screen header must therefore consume the measured safe-area inset.
+  androidStatusBar: {
+    translucent: true
+  },
   userInterfaceStyle: "automatic",
   ios: {
     bundleIdentifier: appId,
