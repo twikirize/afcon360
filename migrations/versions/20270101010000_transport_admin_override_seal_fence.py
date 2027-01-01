@@ -176,6 +176,32 @@ def upgrade():
         FOR EACH STATEMENT
         EXECUTE FUNCTION public.transport_admin_override_event_immutable_guard();
     """)
+    # An append-only table must also prevent forged INSERTs. Only the nested
+    # INSERT issued by the driver_profiles metadata-capture trigger is allowed;
+    # direct application SQL cannot forge a normal_reactivation event to clear
+    # the supply reactivation gate.
+    op.execute("""
+        CREATE FUNCTION public.transport_admin_override_event_insert_guard()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = pg_catalog, public
+        AS $function$
+        BEGIN
+            IF pg_trigger_depth() < 2 THEN
+                RAISE EXCEPTION
+                    'Transport override events may only be appended by the driver metadata capture trigger'
+                    USING ERRCODE = '55000';
+            END IF;
+            RETURN NEW;
+        END;
+        $function$;
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_transport_admin_override_event_insert_guard
+        BEFORE INSERT ON public.transport_admin_override_events
+        FOR EACH ROW
+        EXECUTE FUNCTION public.transport_admin_override_event_insert_guard();
+    """)
 
     # Capture metadata transitions from both old and new app builds. This
     # closes the post-backfill/pre-seal window and avoids a Python-only writer.
@@ -198,6 +224,8 @@ def upgrade():
             new_expires_at text;
             old_normal_reactivated_at text;
             new_normal_reactivated_at text;
+            old_reminder_24h_sent_at text;
+            new_reminder_24h_sent_at text;
             event_kind text;
             actor_text text;
             actor_id bigint;
@@ -236,6 +264,10 @@ def upgrade():
             new_grant_id := new_override ->> 'grant_id';
             old_expires_at := old_override ->> 'expires_at';
             new_expires_at := new_override ->> 'expires_at';
+            old_reminder_24h_sent_at :=
+                old_override ->> 'reminder_24h_sent_at';
+            new_reminder_24h_sent_at :=
+                new_override ->> 'reminder_24h_sent_at';
             new_normal_reactivated_at :=
                 NEW.metadata ->> 'transport_override_normal_reactivated_at';
 
@@ -246,6 +278,10 @@ def upgrade():
             ELSIF NULLIF(old_override ->> 'first_used_at', '') IS NULL
                AND NULLIF(new_override ->> 'first_used_at', '') IS NOT NULL THEN
                 event_kind := 'first_online';
+
+            ELSIF NULLIF(old_reminder_24h_sent_at, '') IS NULL
+               AND NULLIF(new_reminder_24h_sent_at, '') IS NOT NULL THEN
+                event_kind := 'reminder_24h';
 
             ELSIF new_enabled_type = 'boolean'
                AND new_enabled = 'true'
@@ -819,6 +855,13 @@ def downgrade():
     )
     op.execute(
         "DROP FUNCTION IF EXISTS public.transport_driver_override_event_capture()"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_transport_admin_override_event_insert_guard "
+        "ON public.transport_admin_override_events"
+    )
+    op.execute(
+        "DROP FUNCTION IF EXISTS public.transport_admin_override_event_insert_guard()"
     )
     op.execute(
         "DROP TRIGGER IF EXISTS trg_transport_admin_override_event_no_truncate "
