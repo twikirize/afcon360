@@ -1456,10 +1456,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           script: |
-            python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py \
-              --iterations 20 \
-              --apk "$AFCON360_USER_E2E_APK" \
-              --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
+            python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py --iterations 20 --apk "$AFCON360_USER_E2E_APK" --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
             python mobile/scripts/verify-user-authenticated-journey.py
       - name: Verify server-side logout and protected API evidence
         if: ${{ steps.android_journey.outcome == 'success' }}
@@ -1841,10 +1838,7 @@ jobs:
           script: |
             case "${{ matrix.expected-api }}" in
               34|35|36|37)
-                python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py \
-                  --iterations 20 \
-                  --apk "$AFCON360_USER_E2E_APK" \
-                  --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
+                python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py --iterations 20 --apk "$AFCON360_USER_E2E_APK" --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"
                 ;;
             esac
             python mobile/scripts/verify-user-authenticated-journey.py

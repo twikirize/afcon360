@@ -308,10 +308,16 @@ const checks = [
     const scriptStart = step.indexOf("script:");
     const script = scriptStart >= 0 ? step.slice(scriptStart) : "";
     const hermesPreflight = "python mobile/scripts/verify-user-hermes-gwp-asan-preflight.py";
+    const preflightInvocation = hermesPreflight + ' --iterations 20 --apk "$AFCON360_USER_E2E_APK" --evidence-dir "$AFCON360_E2E_EVIDENCE_DIR/hermes-gwp-asan"';
     const authenticatedJourney = "python mobile/scripts/verify-user-authenticated-journey.py";
+    const runtimePreflightLines = workflow.split("\\n").filter(line =>
+      line.includes(hermesPreflight) && line.includes("--iterations 20")
+    );
     return step.includes("id: android_journey") &&
       step.includes("uses: reactivecircus/android-emulator-runner@") &&
-      script.includes(hermesPreflight) &&
+      script.includes(preflightInvocation) &&
+      runtimePreflightLines.length === 2 &&
+      runtimePreflightLines.every(line => line.includes("--apk ") && line.includes("--evidence-dir ")) &&
       script.includes(authenticatedJourney) &&
       script.indexOf(hermesPreflight) < script.indexOf(authenticatedJourney) &&
       !workflow.includes("login_navigation_journey") &&
