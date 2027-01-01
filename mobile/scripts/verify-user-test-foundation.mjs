@@ -21,7 +21,7 @@ const checks = [
   ["RNTL uses the React 19-compatible test-renderer package", /^~1\./.test(pkg.devDependencies?.["test-renderer"] ?? "") && !("react-test-renderer" in (pkg.devDependencies ?? {}))],
   ["Jest preset is jest-expo and tests live outside the Expo Router app tree", /preset:\s*"jest-expo"/.test(jestConfig) && /<rootDir>\/tests\//.test(jestConfig) && !/app\//.test(jestConfig)],
   ["Jest CI command is wired into mobile workspace CI before bundle export", workflow.indexOf("Run User unit, component and Router tests") >= 0 && workflow.indexOf("Run User unit, component and Router tests") < workflow.indexOf("Bundle User app for Android and iOS")],
-  ["Test-only code is not classified as a mobile runtime or OTA change", /testOnlyPath/.test(workflow) && /mobile\/apps\/user\/tests\//.test(workflow) && /isUserPackageRuntimeChange/.test(workflow)],
+  ["Test-only code and app devDependencies are not classified as native or OTA payloads", /testOnlyPath/.test(workflow) && /mobile\\/apps\\/user\\/tests\\//.test(workflow) && /isUserPackageRuntimeChange/.test(workflow) && /path\\.endswith\\("\\/package\\.json"\\) and path != "mobile\\/apps\\/user\\/package\\.json"/.test(workflow) && /runtime_lock_change/.test(workflow)],
   ...testFiles.map(file => [`Test file exists: ${file}`, fs.existsSync(path.join(root, file))])
 ];
 

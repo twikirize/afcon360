@@ -213,7 +213,9 @@ jobs:
               suffix = PurePosixPath(path).suffix.lower()
               is_native = (
                   path in native_exact
-                  or path.endswith("/package.json")
+                  or (path == "mobile/apps/user/package.json" and user_package_runtime_change)
+                  or (path == "mobile/pnpm-lock.yaml" and runtime_lock_change)
+                  or (path.endswith("/package.json") and path != "mobile/apps/user/package.json")
                   or path.endswith("/expo-module.config.json")
                   or path.endswith("/react-native.config.js")
                   or path.startswith(native_prefixes)
