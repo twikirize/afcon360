@@ -1,3 +1,4 @@
+import { describe, expect, it } from "@jest/globals";
 import React from "react";
 import { Text } from "react-native";
 import { renderRouter, screen, testRouter } from "expo-router/testing-library";
