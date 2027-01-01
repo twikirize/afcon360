@@ -67,7 +67,7 @@ describe("User offline repository privacy and resilience", () => {
 
     const result = await userOfflineRepository.refreshEventRegistrations("usr_test_123");
 
-    expect(result.items[0]).toHaveProperty("qr_code", "private-ticket-access-payload");
+    expect(result.items[0]).not.toHaveProperty("qr_code");
     expect(writeOfflineCache).toHaveBeenCalledTimes(1);
     const [, cacheKey, cachedValue, ttl] = jest.mocked(writeOfflineCache).mock.calls[0] as [
       string,
