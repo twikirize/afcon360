@@ -2375,7 +2375,7 @@ def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
                     "ENABLE TRIGGER trg_transport_admin_override_policy_guard"
                 ))
                 connection.execute(text(
-                    "UPDATE driver_profiles SET metadata = '{}'::jsonb, "
+                    'UPDATE driver_profiles SET "metadata" = \'{}\'::jsonb, '
                     "is_online = false, is_available = false "
                     "WHERE id IN (:driver_id, :legacy_driver_id)"
                 ), {
