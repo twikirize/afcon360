@@ -11,6 +11,7 @@ off; the flag then controls only whether new grants or renewals may be created.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -131,6 +132,54 @@ class AdminOnlineOverrideService:
             return False
 
     @classmethod
+    def policy_connection_authenticated(cls) -> bool:
+        """Check that this pooled connection proves the sealed deployment token."""
+        try:
+            from flask import current_app, has_app_context
+            if not has_app_context():
+                return False
+            token = str(
+                current_app.config.get("TRANSPORT_OVERRIDE_POLICY_TOKEN") or ""
+            ).strip()
+            if len(token.encode("utf-8")) < 32:
+                return False
+            from app.transport.models import TransportAdminOverridePolicy
+            policy = (
+                TransportAdminOverridePolicy.query
+                .filter_by(singleton_id=cls.TTL_POLICY_SINGLETON_ID)
+                .first()
+            )
+            if policy is None:
+                return False
+            if policy.sealed is not True:
+                return True
+            marker = db.session.execute(
+                text(
+                    "SELECT current_setting("
+                    "'afcon360.transport_override_policy_token', true)"
+                )
+            ).scalar()
+            return bool(
+                marker
+                and hmac.compare_digest(str(marker), token)
+                and hmac.compare_digest(
+                    hashlib.sha256(token.encode("utf-8")).hexdigest(),
+                    str(policy.app_token_hash or ""),
+                )
+            )
+        except Exception:
+            logger.exception("Transport override policy token verification failed")
+            return False
+
+    @classmethod
+    def ttl_management_available(cls) -> bool:
+        """Whether grant/renew controls are enabled and DB token compatibility holds."""
+        return bool(
+            cls.ttl_mutations_enabled()
+            and cls.policy_connection_authenticated()
+        )
+
+    @classmethod
     def ttl_enabled(cls) -> bool:
         """Return whether strict expiry semantics are active.
 
@@ -149,6 +198,11 @@ class AdminOnlineOverrideService:
             raise OverrideFeatureDisabledError(
                 "New time-bound grants and renewals are disabled. Strict expiry "
                 "enforcement remains active after the permanent safety seal."
+            )
+        if cls.ttl_enforcement_locked() and not cls.policy_connection_authenticated():
+            raise OverrideFeatureDisabledError(
+                "This application connection does not have the deployment token "
+                "required by the sealed Transport override policy."
             )
 
     @staticmethod

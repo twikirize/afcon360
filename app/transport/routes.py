@@ -4241,7 +4241,7 @@ def admin_driver_detail(driver_code):
     override_active = AdminOnlineOverrideService.is_active(driver)
     # UI controls follow the grant-creation flag; expiry status follows the
     # effective strict-enforcement state, which can remain locked after flag-off.
-    override_ttl_enabled = AdminOnlineOverrideService.ttl_mutations_enabled()
+    override_ttl_enabled = AdminOnlineOverrideService.ttl_management_available()
     override_ttl_enforcement_active = AdminOnlineOverrideService.ttl_enabled()
     override_ttl_policy_sealed = AdminOnlineOverrideService.ttl_enforcement_locked()
     override_expires_at = (

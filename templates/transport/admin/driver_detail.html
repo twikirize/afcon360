@@ -152,7 +152,7 @@
             {% else %}Time-bound override controls are not yet enabled.{% endif %}
           </strong>
           {% if override_ttl_policy_sealed %}
-            Expiry checks remain active even with grant creation disabled. New grants and renewals require the separate environment flag to be enabled by an authorized rollout decision.
+            Expiry checks remain active. New grants and renewals require both the authorized rollout flag and the deployment policy token to be available on this application connection.
           {% elif override_status == 'invalid' %}
             New grants and renewals are unavailable until this malformed override is safely revoked or manually reconciled.
           {% else %}
