@@ -235,39 +235,31 @@ class AdminOnlineOverrideService:
 
     @staticmethod
     def _finite_grant_audit_exists(driver_id: int) -> bool:
-        """Detect a finite grant whose current JSON projection was stripped."""
-        from app.audit.comprehensive_audit import DataChangeLog
+        """Check immutable history for a grant, renewal or legacy transition."""
+        from app.transport.models import TransportAdminOverrideEvent
 
         try:
-            rows = (
-                DataChangeLog.query.filter(
-                    DataChangeLog.entity_type == "transport_driver",
-                    DataChangeLog.entity_id == str(int(driver_id)),
-                    DataChangeLog.operation.in_([
-                        "driver_admin_online_override_grant",
-                        "driver_admin_online_override_renew",
-                        "driver_admin_online_override_legacy_transition",
+            return (
+                TransportAdminOverrideEvent.query
+                .filter(
+                    TransportAdminOverrideEvent.driver_id == int(driver_id),
+                    TransportAdminOverrideEvent.event_type.in_([
+                        "grant", "renew", "legacy_transition",
                     ]),
                 )
-                .order_by(DataChangeLog.id.desc())
-                .all()
-            )
-            return any(
-                isinstance(row.new_value, dict)
-                and any(
-                    key in row.new_value and row.new_value.get(key) not in (None, "")
-                    for key in ("grant_id", "expires_at", "duration_hours", "purpose")
-                )
-                for row in rows
+                .order_by(TransportAdminOverrideEvent.id.desc())
+                .first()
+                is not None
             )
         except Exception:
-            # If durable evidence cannot be read, do not grant legacy
-            # compatibility. A query/storage fault is a policy uncertainty.
+            # An unavailable ledger is uncertainty: never reopen the legacy
+            # indefinite compatibility path.
             logger.exception(
-                "Could not verify finite-grant audit evidence for driver %s; failing closed",
+                "Could not verify immutable override event history for driver %s; failing closed",
                 driver_id,
             )
             return True
+
 
     @staticmethod
     def _testing_mode() -> bool:
@@ -563,23 +555,27 @@ class AdminOnlineOverrideService:
 
     @staticmethod
     def _audit(
-        *, driver, actor_id: Optional[int], event: str, old_state: dict,
+        *,
+        driver, actor_id: Optional[int], event: str, old_state: dict,
         new_state: dict, reason: Optional[str], now: datetime,
     ) -> None:
         from app.audit.comprehensive_audit import DataChangeLog
+        from app.transport.models import TransportAdminOverrideEvent
+
+        recorded_state = {
+            **new_state,
+            "driver_code": driver.driver_code,
+            "actor_user_id": actor_id,
+            "actor_type": "user" if actor_id is not None else "system",
+            "reason": reason,
+            "recorded_at": now.isoformat(),
+        }
         DataChangeLog.log_change(
             entity_type="transport_driver",
             entity_id=str(driver.id),
             operation=f"driver_admin_online_override_{event}",
             old_value=old_state,
-            new_value={
-                **new_state,
-                "driver_code": driver.driver_code,
-                "actor_user_id": actor_id,
-                "actor_type": "user" if actor_id is not None else "system",
-                "reason": reason,
-                "recorded_at": now.isoformat(),
-            },
+            new_value=recorded_state,
             changed_by=actor_id,
             extra_data={
                 "workflow": OVERRIDE_NODE,
@@ -588,6 +584,64 @@ class AdminOnlineOverrideService:
                 "actor_type": "user" if actor_id is not None else "system",
             },
         )
+
+        # Durable, transaction-local evidence. It deliberately has no FK to
+        # the driver/user so deletion cannot cascade away grant history.
+        projection = AdminOnlineOverrideService.override_snapshot(driver)
+        grant_id = (
+            new_state.get("grant_id")
+            or old_state.get("grant_id")
+            or projection.get("grant_id")
+        )
+        purpose = (
+            new_state.get("purpose")
+            or old_state.get("purpose")
+            or projection.get("purpose")
+        )
+        duration_raw = (
+            new_state.get("duration_hours")
+            or old_state.get("duration_hours")
+            or projection.get("duration_hours")
+        )
+        try:
+            duration_hours = int(duration_raw) if duration_raw is not None else None
+        except (TypeError, ValueError):
+            duration_hours = None
+        if isinstance(duration_raw, bool) or duration_hours not in (24, 72, 168):
+            duration_hours = None
+
+        granted_at = _parse_utc(
+            new_state.get("granted_at")
+            or new_state.get("at")
+            or old_state.get("granted_at")
+            or old_state.get("at")
+            or projection.get("granted_at")
+            or projection.get("at")
+        )
+        expires_at = _parse_utc(
+            new_state.get("expires_at")
+            or old_state.get("expires_at")
+            or projection.get("expires_at")
+        )
+        event_at = _parse_utc(now.isoformat()) or now
+        db.session.add(TransportAdminOverrideEvent(
+            event_uuid=str(uuid.uuid4()),
+            driver_id=int(driver.id),
+            driver_code=str(driver.driver_code or "")[:20] or None,
+            event_type=str(event),
+            grant_id=str(grant_id)[:128] if grant_id else None,
+            actor_user_id=int(actor_id) if actor_id is not None else None,
+            purpose=str(purpose)[:64] if purpose else None,
+            duration_hours=duration_hours,
+            granted_at=granted_at,
+            expires_at=expires_at,
+            event_at=event_at,
+            reason=str(reason)[:500] if reason is not None else None,
+            payload={
+                "old_state": old_state if isinstance(old_state, dict) else {},
+                "new_state": recorded_state,
+            },
+        ))
 
     @classmethod
     def _fallback_admin_user_id(cls) -> Optional[int]:

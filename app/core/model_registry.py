@@ -147,6 +147,7 @@ def register_all_models():
             SearchCycle,
             OfferAttempt,
             TransportAdminOverridePolicy,
+            TransportAdminOverrideEvent,
         )
     except ImportError as e:
         _record_failure("transport", e)

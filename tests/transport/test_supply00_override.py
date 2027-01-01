@@ -2409,6 +2409,10 @@ def test_T32_malformed_override_projection_never_enters_supply(app, raw_override
 
 
 def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
+    from app.audit.comprehensive_audit import DataChangeLog
+    from app.transport.models import TransportAdminOverrideEvent
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
     from app.transport.services.admin_online_override_service import (
         AdminOnlineOverrideService,
         OverrideConflictError,
@@ -2447,6 +2451,49 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
             now=now,
         )
         db.session.commit()
+        ledger_event = (
+            TransportAdminOverrideEvent.query
+            .filter_by(driver_id=driver_id, event_type="grant")
+            .order_by(TransportAdminOverrideEvent.id.desc())
+            .first()
+        )
+        assert ledger_event is not None
+
+        # Prove the generic audit table is not the source of truth: deleting
+        # its mirrored row must not erase the immutable Transport event.
+        DataChangeLog.query.filter_by(
+            entity_type="transport_driver",
+            entity_id=str(driver_id),
+            operation="driver_admin_online_override_grant",
+        ).delete(synchronize_session=False)
+        db.session.commit()
+        assert AdminOnlineOverrideService._finite_grant_audit_exists(driver_id) is True
+
+        # Direct mutation and truncation of the dedicated ledger are rejected.
+        with pytest.raises(DBAPIError):
+            db.session.execute(
+                text(
+                    "UPDATE transport_admin_override_events "
+                    "SET reason = 'tampered' WHERE id = :event_id"
+                ),
+                {"event_id": ledger_event.id},
+            )
+            db.session.commit()
+        db.session.rollback()
+        with pytest.raises(DBAPIError):
+            db.session.execute(
+                text(
+                    "DELETE FROM transport_admin_override_events WHERE id = :event_id"
+                ),
+                {"event_id": ledger_event.id},
+            )
+            db.session.commit()
+        db.session.rollback()
+        with pytest.raises(DBAPIError):
+            db.session.execute(text("TRUNCATE transport_admin_override_events"))
+            db.session.commit()
+        db.session.rollback()
+
         driver = db.session.get(DriverProfile, driver_id)
         # Even while the legacy feature flag is OFF, retained grant audit
         # evidence prevents the stripped projection from being considered active.

@@ -3579,3 +3579,69 @@ class TransportAdminOverridePolicy(db.Model):
             "<TransportAdminOverridePolicy "
             f"singleton_id={self.singleton_id} sealed={self.sealed}>"
         )
+
+
+
+class TransportAdminOverrideEvent(db.Model):
+    """Append-only forensic ledger for every Transport admin override event.
+
+    No FK to driver or actor: evidence survives deletion of either principal.
+    PostgreSQL migration triggers reject UPDATE, DELETE and TRUNCATE.
+    """
+
+    __tablename__ = "transport_admin_override_events"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "event_uuid",
+            name="uq_transport_admin_override_event_uuid",
+        ),
+        db.UniqueConstraint(
+            "source_audit_id",
+            name="uq_transport_admin_override_source_audit",
+        ),
+        db.Index(
+            "ix_transport_admin_override_event_driver_type",
+            "driver_id",
+            "event_type",
+            "id",
+        ),
+        db.CheckConstraint(
+            "event_type IN ("
+            "'grant', 'renew', 'legacy_transition', 'revoke', "
+            "'expire', 'first_online', 'reminder_24h'"
+            ")",
+            name="ck_transport_admin_override_event_type",
+        ),
+        db.CheckConstraint(
+            "duration_hours IS NULL OR duration_hours IN (24, 72, 168)",
+            name="ck_transport_admin_override_event_duration",
+        ),
+    )
+
+    id = db.Column(db.BigInteger, primary_key=True, autoincrement=True)
+    event_uuid = db.Column(db.String(36), nullable=False)
+    driver_id = db.Column(db.BigInteger, nullable=False)
+    driver_code = db.Column(db.String(20), nullable=True)
+    event_type = db.Column(db.String(32), nullable=False)
+    grant_id = db.Column(db.String(128), nullable=True)
+    actor_user_id = db.Column(db.BigInteger, nullable=True)
+    purpose = db.Column(db.String(64), nullable=True)
+    duration_hours = db.Column(db.SmallInteger, nullable=True)
+    granted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    event_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    reason = db.Column(db.String(500), nullable=True)
+    payload = db.Column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=sa.text("'{}'::jsonb"),
+    )
+    # Migration-only link to the prior generic audit event; intentionally no FK.
+    source_audit_id = db.Column(db.BigInteger, nullable=True)
+
+    def __repr__(self):
+        return (
+            "<TransportAdminOverrideEvent "
+            f"id={self.id} driver_id={self.driver_id} event_type={self.event_type}>"
+        )
