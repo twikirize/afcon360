@@ -2192,6 +2192,9 @@ def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
     monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
     actor_id = _make_role_user(app, "ttlSealOwner", "owner")
     user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT31")
+    legacy_user_id, legacy_driver_id, legacy_vehicle_id, legacy_history_id = (
+        _make_matchable_driver(app, "ovrT31L")
+    )
 
     try:
         with app.app_context():
@@ -2258,6 +2261,28 @@ def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
             assert policy.sealed_by == actor_id
             assert policy.app_token_hash == sha256(token.encode("utf-8")).hexdigest()
 
+            # An eventless pre-TTL legacy projection written after the seal
+            # cannot fall through to the old indefinite-override compatibility path.
+            legacy_driver = db.session.get(DriverProfile, legacy_driver_id)
+            legacy_driver.driver_metadata = {
+                **(legacy_driver.driver_metadata or {}),
+                "admin_online_override": {
+                    "enabled": True,
+                    "by": actor_id,
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "reason": "Adversarial eventless legacy projection after seal",
+                },
+            }
+            legacy_driver.is_online = True
+            legacy_driver.is_available = True
+            with pytest.raises(DBAPIError, match="eventless legacy or malformed override"):
+                db.session.commit()
+            db.session.rollback()
+            legacy_driver = db.session.get(DriverProfile, legacy_driver_id)
+            assert legacy_driver.is_online is False
+            assert legacy_driver.is_available is False
+            assert AdminOnlineOverrideService._latest_override_event(legacy_driver_id) is None
+
             # Turning off grant creation must not turn off expiry enforcement.
             app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = False
             assert AdminOnlineOverrideService.ttl_enabled() is True
@@ -2309,11 +2334,13 @@ def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
                         {"driver_id": driver_id},
                     )
 
-            # Correct policy-aware connections remain able to write.
+            # Correct policy-aware connections remain able to write. This driver
+            # has a terminal revoke event, so exercise an unrelated field rather
+            # than attempting online activation without normal reactivation.
             driver = db.session.get(DriverProfile, driver_id)
-            driver.is_online = True
-            driver.is_available = True
+            driver.is_available = False
             db.session.commit()
+            assert db.session.get(DriverProfile, driver_id).is_available is False
 
     finally:
         # The seal is permanent in real use. Only this isolated test database
@@ -2338,9 +2365,13 @@ def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
                     "ENABLE TRIGGER trg_transport_admin_override_policy_guard"
                 ))
                 connection.execute(text(
-                    "UPDATE driver_profiles SET driver_metadata = '{}'::jsonb, "
-                    "is_online = false, is_available = false WHERE id = :driver_id"
-                ), {"driver_id": driver_id})
+                    "UPDATE driver_profiles SET metadata = '{}'::jsonb, "
+                    "is_online = false, is_available = false "
+                    "WHERE id IN (:driver_id, :legacy_driver_id)"
+                ), {
+                    "driver_id": driver_id,
+                    "legacy_driver_id": legacy_driver_id,
+                })
             AdminOnlineOverrideService._cache_ttl_enforcement_lock(False)
             db.session.remove()
             db.engine.dispose()
@@ -2351,6 +2382,10 @@ def test_T31_database_policy_seal_fences_old_connections_and_is_one_way(
         (DriverProfile, driver_id),
         (Vehicle, vehicle_id),
         (User, user_id),
+        (DriverVehicleHistory, legacy_history_id),
+        (DriverProfile, legacy_driver_id),
+        (Vehicle, legacy_vehicle_id),
+        (User, legacy_user_id),
         (User, actor_id),
     )
 
