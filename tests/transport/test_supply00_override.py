@@ -863,7 +863,9 @@ def test_T15_role_can_use_override(app, client, role_name):
 # ============================================================================
 # T16: admin driver detail resolves by public driver code only
 # ============================================================================
-def test_T16_admin_driver_detail_uses_public_code(app, admin_client):
+def test_T16_admin_driver_detail_uses_public_code(app, admin_client, monkeypatch):
+    # Enable override controls only for this rendering test; production stays gated.
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
     user_id, drv_id, veh_id, hist_id = _make_matchable_driver(app, "drv_T16")
     driver_code = _driver_code(app, drv_id)
 
@@ -955,51 +957,69 @@ def test_T17_admin_vehicle_detail_uses_public_reference(app, admin_client):
 def test_override_notifications_link_to_public_driver_detail_route(
     app, db_session, monkeypatch
 ):
-    from types import SimpleNamespace
-
     from app.identity.models.user import User
-    from app.notifications.services import NotificationService
-    from app.transport.services.provider_service import ProviderService
-
-    uid = uuid.uuid4().hex[:8]
-    admin = User(
-        username=f"override_admin_{uid}",
-        email=f"override_admin_{uid}@example.test",
-        is_verified=True,
-        is_active=True,
+    from app.notifications.models import Notification
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
     )
-    admin.set_password("TestPass123!")
-    db_session.add(admin)
-    db_session.commit()
 
-    sent = []
+    driver_user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(
+        app, "ntc"
+    )
+    admin_id = _make_role_user(app, "overrideAdmin", "admin")
+    driver_code = _driver_code(app, driver_id)
+    expected_admin_link = f"/transport/admin/drivers/{driver_code}/detail"
+
+    # The notification inbox write is part of the same transaction as the
+    # grant. Skip only the optional post-commit channel dispatcher; verify
+    # the persisted, recipient-scoped rows and their canonical public-code link.
     monkeypatch.setattr(
-        NotificationService,
-        "send",
-        staticmethod(lambda **kwargs: sent.append(kwargs)),
+        AdminOnlineOverrideService,
+        "_dispatch",
+        staticmethod(lambda _notifications: None),
     )
-
-    driver = SimpleNamespace(
-        id=987654,
-        user_id=987655,
-        driver_code="DRV-PUBLIC-OVERRIDE",
-    )
-    service = ProviderService.__new__(ProviderService)
 
     with app.app_context():
-        service._notify_override_enabled(driver, "controlled verification", admin.id)
-        service._notify_override_online(driver, "controlled verification", admin.id)
+        app.config["TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED"] = True
+        actor = db.session.get(User, admin_id)
+        AdminOnlineOverrideService.transition(
+            driver_code=driver_code,
+            action="grant",
+            actor=actor,
+            reason="Controlled verification exception",
+            duration_hours=24,
+        )
 
-    expected_link = "/transport/admin/drivers/DRV-PUBLIC-OVERRIDE/detail"
-    driver_notifications = [
-        item for item in sent if item.get("user_id") == driver.user_id
-    ]
-    admin_notifications = [
-        item for item in sent if item.get("user_id") == admin.id
-    ]
-    assert len(driver_notifications) == 2
-    assert len(admin_notifications) == 2
-    assert all(item.get("link") == expected_link for item in admin_notifications)
+        notices = Notification.query.filter(
+            Notification.user_id.in_([driver_user_id, admin_id])
+        ).all()
+        driver_notices = [
+            row for row in notices
+            if row.user_id == driver_user_id
+            and isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_grant"
+        ]
+        admin_notices = [
+            row for row in notices
+            if row.user_id == admin_id
+            and isinstance(row.context, dict)
+            and row.context.get("event") == "transport_admin_override_grant"
+        ]
+
+        assert len(driver_notices) == 1
+        assert len(admin_notices) == 1
+        assert driver_notices[0].link == "/transport/driver-dashboard"
+        assert admin_notices[0].link == expected_admin_link
+        assert admin_notices[0].context["driver_code"] == driver_code
+
+    _delete(
+        app,
+        (DriverVehicleHistory, history_id),
+        (DriverProfile, driver_id),
+        (Vehicle, vehicle_id),
+        (User, driver_user_id),
+        (User, admin_id),
+    )
 
 
 
@@ -1413,7 +1433,7 @@ def test_T22_force_claim_cannot_bypass_expired_override(app):
                 actor=owner,
                 force=True,
             )
-        assert caught.value.code == "driver_unavailable"
+        assert caught.value.kind == "driver_unavailable"
         booking = db.session.get(Booking, booking_id)
         assert booking.assigned_driver_id is None
         assert booking.assigned_vehicle_id is None
@@ -1520,7 +1540,7 @@ def test_event_certified_legacy_tier_cannot_qualify_event_transport(app):
         TransportCoordinationContractError,
     )
 
-    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "eventTier")
+    user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "evt")
     with app.app_context():
         driver = db.session.get(DriverProfile, driver_id)
         vehicle = db.session.get(Vehicle, vehicle_id)
