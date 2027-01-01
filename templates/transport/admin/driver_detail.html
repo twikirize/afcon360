@@ -144,9 +144,14 @@
           <strong>
             {% if override_status == 'transition' %}A one-time transition grace period is in force.
             {% elif override_status == 'legacy' %}Legacy override requires explicit transition review.
+            {% elif override_ttl_enforcement_active %}Strict expiry enforcement remains permanently locked.
             {% else %}Time-bound override controls are not yet enabled.{% endif %}
           </strong>
-          New grants and renewals remain disabled until the read-only legacy inventory and separately approved transition are complete.
+          {% if override_ttl_enforcement_active %}
+            Expiry checks remain active even with grant creation disabled. New grants and renewals require the separate environment flag to be enabled by an authorized rollout decision.
+          {% else %}
+            New grants and renewals remain disabled until the read-only legacy inventory and separately approved transition are complete.
+          {% endif %}
           {% if override_status == 'legacy' %}Do not treat an indefinite legacy enabled flag as a time-limited grant.
           {% elif override_status == 'transition' %}The displayed expiry is the final grace deadline; no automatic extension is permitted.{% endif %}
         </div>

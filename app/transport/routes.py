@@ -4219,7 +4219,10 @@ def admin_driver_detail(driver_code):
         AdminOnlineOverrideService,
     )
     override_active = AdminOnlineOverrideService.is_active(driver)
-    override_ttl_enabled = AdminOnlineOverrideService.ttl_enabled()
+    # UI controls follow the grant-creation flag; expiry status follows the
+    # effective strict-enforcement state, which can remain locked after flag-off.
+    override_ttl_enabled = AdminOnlineOverrideService.ttl_mutations_enabled()
+    override_ttl_enforcement_active = AdminOnlineOverrideService.ttl_enabled()
     override_expires_at = (
         override.get("expires_at") if isinstance(override, dict) else None
     )
@@ -4294,12 +4297,12 @@ def admin_driver_detail(driver_code):
             isinstance(override, dict)
             and override.get("enabled")
             and override.get("legacy_transition")
-            and not override_ttl_enabled
+            and not override_ttl_enforcement_active
         ) else
         "legacy" if (
             isinstance(override, dict)
             and override.get("enabled")
-            and not override_ttl_enabled
+            and not override_ttl_enforcement_active
         ) else
         "legacy" if isinstance(override, dict) and override.get("enabled") else
         "off"
@@ -4322,6 +4325,7 @@ def admin_driver_detail(driver_code):
         override=override if isinstance(override, dict) else None,
         override_active=override_active,
         override_ttl_enabled=override_ttl_enabled,
+        override_ttl_enforcement_active=override_ttl_enforcement_active,
         override_status=override_status,
         override_expires_at=override_expires_at,
         override_expiry_eat_label=override_expiry_eat_label,

@@ -2109,14 +2109,33 @@ def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
     app, admin_client, monkeypatch
 ):
     """Expiry is human-readable in Kampala while UTC remains explicit for audit."""
-    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
+    from app.models.system_config import SystemConfig
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+    )
+
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", False)
     user_id, driver_id, vehicle_id, history_id = _make_matchable_driver(app, "ovrT30")
     grantor_id = _make_role_user(app, "expiryDisplayGrantor", "super_admin")
     driver_code = _driver_code(app, driver_id)
     granted_at = "2030-02-02T13:30:00+00:00"
     expires_at = "2030-02-03T13:30:00+00:00"
+    lock_key = AdminOnlineOverrideService.TTL_ENFORCEMENT_LOCK_KEY
 
     with app.app_context():
+        # A sealed installation keeps expiry enforcement active while new
+        # grants are disabled by the independent environment flag.
+        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
+        db.session.add(SystemConfig(
+            key=lock_key,
+            value="locked",
+            value_type="str",
+            category="transport_override_safety",
+            description="Test-only permanent TTL enforcement marker",
+            is_public=False,
+            requires_restart=False,
+            updated_by=grantor_id,
+        ))
         driver = db.session.get(DriverProfile, driver_id)
         metadata = dict(driver.driver_metadata or {})
         metadata["admin_online_override"] = {
@@ -2148,6 +2167,15 @@ def test_T30_admin_driver_detail_displays_kampala_and_utc_expiry(
     assert "Expires: 3 February 2030, 16:30 EAT" in html
     assert "UTC audit time: 2030-02-03 13:30:00 UTC" in html
     assert expires_at not in html
+    assert AdminOnlineOverrideService.ttl_enabled() is True
+    assert AdminOnlineOverrideService.ttl_mutations_enabled() is False
+    assert "Strict expiry enforcement remains permanently locked." in html
+    assert "data-override-action=\\"grant\\"" not in html
+    assert "data-override-action=\\"renew\\"" not in html
+
+    with app.app_context():
+        SystemConfig.query.filter_by(key=lock_key).delete(synchronize_session=False)
+        db.session.commit()
 
     _delete(
         app,
