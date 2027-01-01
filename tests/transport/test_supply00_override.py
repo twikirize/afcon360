@@ -2468,6 +2468,22 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
                 apply=True,
             )
 
+        # Expiry worker also terminates an enabled record with stripped finite
+        # metadata when the append-only grant audit proves it was time-bound.
+        current = db.session.get(DriverProfile, driver_id)
+        expired, _notices = AdminOnlineOverrideService._expire_one(
+            current,
+            now=now + timedelta(minutes=1),
+        )
+        assert expired is True
+        assert current.is_online is False
+        assert current.is_available is False
+        assert current.driver_metadata["admin_online_override"]["enabled"] is False
+        assert current.driver_metadata["admin_online_override"]["expiry_failure_reason"] == (
+            "finite_grant_audit_without_finite_current_projection"
+        )
+        db.session.commit()
+
     _delete(
         app,
         (DriverVehicleHistory, history_id),
@@ -2475,4 +2491,46 @@ def test_T33_stripped_finite_projection_cannot_be_reclassified_as_legacy(app):
         (Vehicle, vehicle_id),
         (User, user_id),
         (User, actor_id),
+    )
+
+
+
+def test_T34_seal_requires_owner_role_and_high_entropy_policy_token(app, monkeypatch):
+    from app.transport.models import TransportAdminOverridePolicy
+    from app.transport.services.admin_online_override_service import (
+        AdminOnlineOverrideService,
+        OverrideAuthorizationError,
+        OverrideConflictError,
+    )
+
+    monkeypatch.setitem(app.config, "TRANSPORT_ADMIN_OVERRIDE_TTL_ENABLED", True)
+    monkeypatch.setitem(app.config, "TRANSPORT_OVERRIDE_POLICY_TOKEN", "short-token")
+    admin_id = _make_role_user(app, "sealOrdinaryAdmin", "admin")
+    owner_id = _make_role_user(app, "sealHighEntropyOwner", "owner")
+
+    with app.app_context():
+        db.session.remove()
+        db.engine.dispose()
+        admin = db.session.get(User, admin_id)
+        owner = db.session.get(User, owner_id)
+
+        with pytest.raises(OverrideAuthorizationError, match="global owner or super_admin"):
+            AdminOnlineOverrideService.seal_ttl_enforcement(
+                actor=admin,
+                apply=False,
+            )
+
+        with pytest.raises(OverrideConflictError, match="at least 32 bytes"):
+            AdminOnlineOverrideService.seal_ttl_enforcement(
+                actor=owner,
+                apply=False,
+            )
+
+        policy = TransportAdminOverridePolicy.query.filter_by(singleton_id=1).one()
+        assert policy.sealed is False
+
+    _delete(
+        app,
+        (User, admin_id),
+        (User, owner_id),
     )
