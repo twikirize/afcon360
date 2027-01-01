@@ -202,6 +202,37 @@ def test_normalize_equal_pairs(db_sql, model_sql, reason):
     assert normalize_sql(db_sql) == normalize_sql(model_sql), reason
 
 
+
+def test_transport_override_seal_check_matches_postgresql_deparse():
+    database_expression = (
+        "sealed = false AND sealed_at IS NULL AND sealed_by IS NULL "
+        "AND approval_reference IS NULL AND lock_reason IS NULL "
+        "AND app_token_hash IS NULL OR sealed = true "
+        "AND sealed_at IS NOT NULL AND sealed_by IS NOT NULL "
+        "AND approval_reference IS NOT NULL "
+        "AND length(TRIM(BOTH FROM approval_reference)) >= 1 "
+        "AND length(TRIM(BOTH FROM approval_reference)) <= 200 "
+        "AND lock_reason IS NOT NULL "
+        "AND length(TRIM(BOTH FROM lock_reason)) >= 10 "
+        "AND length(TRIM(BOTH FROM lock_reason)) <= 500 "
+        "AND length(app_token_hash::text) = 64"
+    )
+    model_expression = (
+        "(sealed = false AND sealed_at IS NULL AND sealed_by IS NULL "
+        "AND approval_reference IS NULL AND lock_reason IS NULL "
+        "AND app_token_hash IS NULL) OR (sealed = true "
+        "AND sealed_at IS NOT NULL AND sealed_by IS NOT NULL "
+        "AND approval_reference IS NOT NULL "
+        "AND length(trim(approval_reference)) BETWEEN 1 AND 200 "
+        "AND lock_reason IS NOT NULL "
+        "AND length(trim(lock_reason)) BETWEEN 10 AND 500 "
+        "AND length(app_token_hash) = 64)"
+    )
+    assert normalize_sql(database_expression) == normalize_sql(
+        model_expression
+    )
+
+
 def test_nested_text_length_between_keeps_changed_bounds_different():
     database_expression = (
         "length(TRIM(BOTH FROM approval_reference)) >= 1 AND "
