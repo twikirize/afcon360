@@ -64,10 +64,9 @@ on:
 
 concurrency:
   group: afcon360-user-mobile-${{ github.event.pull_request.number || github.ref }}
-  # This PR contains only fast test-foundation work. Cancel its obsolete
-  # same-PR snapshots instead of queuing a redundant APK/E2E run.
-  # Preserve the shared branch policy for every other PR and push.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.head_ref == 'test/native-user-fast-test-foundation-20270101' }}
+  # Let an in-flight native build finish and save its fingerprint-keyed APK.
+  # New pushes queue and can reuse that binary if their native fingerprint is unchanged.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -362,15 +361,7 @@ jobs:
             afcon360-user-pnpm-v1-${{ runner.os }}-${{ runner.arch }}-node22-pnpm10-
       
       - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
-      - name: Capture generated test dependency lockfile for bootstrap
-        if: github.event_name == 'pull_request' && github.head_ref == 'test/native-user-fast-test-foundation-20270101'
-        uses: actions/upload-artifact@v4
-        with:
-          name: user-test-foundation-lockfile-bootstrap
-          path: mobile/pnpm-lock.yaml
-          if-no-files-found: error
-          retention-days: 1
+        run: pnpm install --frozen-lockfile
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -686,50 +677,6 @@ jobs:
       force_republish: ${{ inputs.force_preview_ota_republish }}
     secrets:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-
-  commit-user-test-lockfile:
-    name: Pin generated User test dependency lockfile
-    needs: [mobile-typecheck]
-    if: >-
-      ${{
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.head_ref == 'test/native-user-fast-test-foundation-20270101' &&
-        needs.mobile-typecheck.result == 'success'
-      }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      # This job only copies the generated lockfile artifact. It does not check
-      # out or execute PR scripts while a write-capable token is available.
-      - name: Check out the exact PR head
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.head_ref }}
-          persist-credentials: true
-      - name: Download generated pnpm lockfile
-        uses: actions/download-artifact@v4
-        with:
-          name: user-test-foundation-lockfile-bootstrap
-          path: /tmp/user-test-lockfile
-      - name: Commit the resolved lockfile to the PR branch
-        shell: bash
-        env:
-          GITHUB_HEAD_REF: ${{ github.head_ref }}
-        run: |
-          set -euo pipefail
-          test -s /tmp/user-test-lockfile/pnpm-lock.yaml
-          cp /tmp/user-test-lockfile/pnpm-lock.yaml mobile/pnpm-lock.yaml
-          if git diff --quiet -- mobile/pnpm-lock.yaml; then
-            echo "The pnpm lockfile already matches the resolved dependency graph."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mobile/pnpm-lock.yaml
-          git commit -m "chore(mobile): pin User test dependency lockfile"
-          git push origin "HEAD:${GITHUB_HEAD_REF}"
 
   user-prebuild-tests:
     name: User pre-build backend integration and session-security tests

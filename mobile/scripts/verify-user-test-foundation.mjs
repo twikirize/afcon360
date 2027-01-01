@@ -6,6 +6,7 @@ const read = relative => fs.readFileSync(path.join(root, relative), "utf8");
 const pkg = JSON.parse(read("apps/user/package.json"));
 const workflow = read("../.github/workflows/mobile-workspace.yml");
 const jestConfig = read("apps/user/jest.config.js");
+const lockfile = read("pnpm-lock.yaml");
 
 const testFiles = [
   "apps/user/tests/unit/feedUtils.test.ts",
@@ -16,6 +17,8 @@ const testFiles = [
 
 const checks = [
   ["User package exposes a deterministic CI Jest command", pkg.scripts?.test === "jest --ci --maxWorkers=2"],
+  ["CI installs from the committed lockfile in frozen mode", workflow.includes("pnpm install --frozen-lockfile") && !workflow.includes("pnpm install --no-frozen-lockfile")],
+  ["pnpm lockfile pins SDK-compatible Jest, RNTL and React 19 test renderer", lockfile.includes("'@testing-library/react-native@14.2.0':") && lockfile.includes("jest-expo@58.0.18:") && lockfile.includes("jest@30.5.2:") && lockfile.includes("test-renderer@1.3.4(")],
   ["jest-expo is declared for the installed Expo SDK", typeof pkg.devDependencies?.["jest-expo"] === "string" && /^~58\./.test(pkg.devDependencies["jest-expo"])],
   ["Jest 30 and React Native Testing Library 14 are declared", /^\^30\./.test(pkg.devDependencies?.jest ?? "") && /^\^14\./.test(pkg.devDependencies?.["@testing-library/react-native"] ?? "")],
   ["RNTL uses the React 19-compatible test-renderer package", /^~1\./.test(pkg.devDependencies?.["test-renderer"] ?? "") && !("react-test-renderer" in (pkg.devDependencies ?? {}))],
