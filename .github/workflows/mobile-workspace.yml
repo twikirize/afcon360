@@ -129,13 +129,70 @@ jobs:
           native_exact = {
               "mobile/apps/user/app.config.ts",
               "mobile/apps/user/eas.json",
-              "mobile/apps/user/package.json",
               "mobile/apps/user/fingerprint.config.js",
               "mobile/package.json",
-              "mobile/pnpm-lock.yaml",
               "mobile/pnpm-workspace.yaml",
               "mobile/.npmrc",
           }
+
+          # Test-only dependencies and tests do not alter the native binary or OTA payload.
+          # The app package manifest is native only when runtime fields change.
+          def isUserPackageRuntimeChange():
+              package_path = "mobile/apps/user/package.json"
+              if package_path not in changed:
+                  return False
+              import json
+              current = json.loads(open(package_path, encoding="utf-8").read())
+              previous = json.loads(git("show", f"{base}:{package_path}"))
+              for manifest in (current, previous):
+                  manifest.pop("devDependencies", None)
+                  manifest.pop("scripts", None)
+              return current != previous
+
+          def runtime_lock_importers(content):
+              lines = content.splitlines()
+              try:
+                  start = lines.index("importers:") + 1
+              except ValueError:
+                  return content
+              end = next(
+                  (index for index in range(start, len(lines)) if lines[index] in {"packages:", "snapshots:"}),
+                  len(lines),
+              )
+              result = []
+              skipping_dev_dependencies = False
+              for line in lines[start:end]:
+                  indent = len(line) - len(line.lstrip())
+                  if indent == 4 and line.strip() == "devDependencies:":
+                      skipping_dev_dependencies = True
+                      continue
+                  if skipping_dev_dependencies:
+                      if line.strip() and indent > 4:
+                          continue
+                      skipping_dev_dependencies = False
+                  result.append(line)
+              return "\n".join(result)
+
+          def isRuntimeLockChange():
+              lock_path = "mobile/pnpm-lock.yaml"
+              if lock_path not in changed:
+                  return False
+              previous = git("show", f"{base}:{lock_path}")
+              current = open(lock_path, encoding="utf-8").read()
+              return runtime_lock_importers(previous) != runtime_lock_importers(current)
+
+          user_package_runtime_change = isUserPackageRuntimeChange()
+          runtime_lock_change = isRuntimeLockChange()
+          testOnlyPath = lambda path: (
+              path.startswith((
+                  "mobile/apps/user/tests/",
+                  "mobile/apps/user/__tests__/",
+              ))
+              or path in {
+                  "mobile/apps/user/jest.config.js",
+                  "mobile/apps/user/TESTING.md",
+              }
+          )
           native_prefixes = (
               "mobile/apps/user/android/",
               "mobile/apps/user/ios/",
@@ -180,10 +237,16 @@ jobs:
                       "mobile/pnpm-workspace.yaml",
                   }
               )
-              if ota_paths and path not in {
-                  "mobile/apps/user/eas.json",
-                  "mobile/apps/user/fingerprint.config.js",
-              }:
+              if (
+                  ota_paths
+                  and not testOnlyPath(path)
+                  and not (path == "mobile/apps/user/package.json" and not user_package_runtime_change)
+                  and not (path == "mobile/pnpm-lock.yaml" and not runtime_lock_change)
+                  and path not in {
+                      "mobile/apps/user/eas.json",
+                      "mobile/apps/user/fingerprint.config.js",
+                  }
+              ):
                   ota = True
 
               if path.startswith("mobile/scripts/") or path == ".github/workflows/mobile-workspace.yml":
@@ -266,6 +329,14 @@ jobs:
       
       - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile
+      - name: Capture generated test dependency lockfile for bootstrap
+        if: github.ref == 'refs/heads/test/native-user-fast-test-foundation-20270101'
+        uses: actions/upload-artifact@v4
+        with:
+          name: user-test-foundation-lockfile-bootstrap
+          path: mobile/pnpm-lock.yaml
+          if-no-files-found: error
+          retention-days: 1
       - name: Save User workspace package cache
         if: success() && steps.user-pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -277,6 +348,11 @@ jobs:
 
       - name: Verify automatic and manual Preview OTA publishers share one contract
         run: node ../.github/scripts/check-preview-ota-contract.mjs
+
+      - name: Run User unit, component and Router tests
+        run: |
+          node scripts/verify-user-test-foundation.mjs
+          pnpm --filter @afcon360/user-app test
 
       - name: Check approved website handoffs and native account deletion
         run: pnpm navigation:check

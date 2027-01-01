@@ -53,6 +53,7 @@ From the `mobile/` directory:
 
 ```bash
 pnpm install
+pnpm --filter @afcon360/user-app test
 pnpm navigation:check
 pnpm --filter @afcon360/user-app exec expo install --check
 pnpm --filter @afcon360/driver-app exec expo install --check

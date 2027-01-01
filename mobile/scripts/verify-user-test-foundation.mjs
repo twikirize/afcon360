@@ -1,0 +1,34 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const root = process.cwd();
+const read = relative => fs.readFileSync(path.join(root, relative), "utf8");
+const pkg = JSON.parse(read("apps/user/package.json"));
+const workflow = read("../.github/workflows/mobile-workspace.yml");
+const jestConfig = read("apps/user/jest.config.js");
+
+const testFiles = [
+  "apps/user/tests/unit/feedUtils.test.ts",
+  "apps/user/tests/unit/ride-utils.test.ts",
+  "apps/user/tests/components/PamojaScreen.test.tsx",
+  "apps/user/tests/integration/router.test.tsx"
+];
+
+const checks = [
+  ["User package exposes a deterministic CI Jest command", pkg.scripts?.test === "jest --ci --maxWorkers=2"],
+  ["jest-expo is declared for the installed Expo SDK", typeof pkg.devDependencies?.["jest-expo"] === "string" && /^~58\./.test(pkg.devDependencies["jest-expo"])],
+  ["Jest 30 and React Native Testing Library 14 are declared", /^\^30\./.test(pkg.devDependencies?.jest ?? "") && /^\^14\./.test(pkg.devDependencies?.["@testing-library/react-native"] ?? "")],
+  ["RNTL uses the React 19-compatible test-renderer package", /^~1\./.test(pkg.devDependencies?.["test-renderer"] ?? "") && !("react-test-renderer" in (pkg.devDependencies ?? {}))],
+  ["Jest preset is jest-expo and tests live outside the Expo Router app tree", /preset:\s*"jest-expo"/.test(jestConfig) && /<rootDir>\/tests\//.test(jestConfig) && !/app\//.test(jestConfig)],
+  ["Jest CI command is wired into mobile workspace CI before bundle export", workflow.indexOf("Run User unit, component and Router tests") >= 0 && workflow.indexOf("Run User unit, component and Router tests") < workflow.indexOf("Bundle User app for Android and iOS")],
+  ["Test-only code is not classified as a mobile runtime or OTA change", /testOnlyPath/.test(workflow) && /mobile\/apps\/user\/tests\//.test(workflow) && /isUserPackageRuntimeChange/.test(workflow)],
+  ...testFiles.map(file => [`Test file exists: ${file}`, fs.existsSync(path.join(root, file))])
+];
+
+let failed = false;
+for (const [label, passed] of checks) {
+  console.log(`${passed ? "PASS" : "FAIL"} ${label}`);
+  if (!passed) failed = true;
+}
+if (failed) process.exit(1);
+console.log(`PASS ${checks.length} User testing-foundation contracts`);
